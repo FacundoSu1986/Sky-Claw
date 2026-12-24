@@ -70,9 +70,7 @@ def test_vista_resolver_excluye_meta_ini_de_raiz_de_mods_como_mo2_real(tmp_path:
     assert "ignorado.esp" not in entradas
 
 
-def test_registrar_biblioteca_realista_y_rechazos_fail_closed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_registrar_biblioteca_realista_y_rechazos_fail_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home = tmp_path / "home"
     home.mkdir()
     kit = tmp_path / "kit"

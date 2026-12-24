@@ -155,17 +155,16 @@ async def test_perdida_de_eventos_y_copia_de_un_solo_uso_escriben_failure_sin_re
     monkeypatch.setattr(stock, "wrye_mutation_targets", lambda r, m, p: (r, mo / "overwrite", mo / "mods", m, r))
     monkeypatch.setattr(stock.tx, "inventory", lambda p: {})
 
-    with stock.port.vincular(s):
-        with pytest.raises(ValueError, match="broker limpio"):
-            await stock.ejecutar(
-                raiz,
-                ident,
-                BrokerConPerdida(),  # type: ignore[arg-type]
-                1,
-                AsyncMock(),
-                AsyncMock(),
-                seleccion=seleccion,  # type: ignore[arg-type]
-            )
+    with stock.port.vincular(s), pytest.raises(ValueError, match="broker limpio"):
+        await stock.ejecutar(
+            raiz,
+            ident,
+            BrokerConPerdida(),  # type: ignore[arg-type]
+            1,
+            AsyncMock(),
+            AsyncMock(),
+            seleccion=seleccion,  # type: ignore[arg-type]
+        )
 
     fallo = json.loads((proof / "failure.json").read_text("utf-8"))
     assert fallo["stage"] == "consulta"
@@ -175,17 +174,16 @@ async def test_perdida_de_eventos_y_copia_de_un_solo_uso_escriben_failure_sin_re
 
     # Reintentar sobre la misma copia con snapshot preexistente falla cerrado por un solo uso.
     (run / "snapshot").mkdir(parents=True)
-    with stock.port.vincular(s):
-        with pytest.raises(ValueError, match="un solo uso"):
-            await stock.ejecutar(
-                raiz,
-                ident,
-                BrokerConPerdida(),  # type: ignore[arg-type]
-                2,
-                AsyncMock(),
-                AsyncMock(),
-                seleccion=seleccion,  # type: ignore[arg-type]
-            )
+    with stock.port.vincular(s), pytest.raises(ValueError, match="un solo uso"):
+        await stock.ejecutar(
+            raiz,
+            ident,
+            BrokerConPerdida(),  # type: ignore[arg-type]
+            2,
+            AsyncMock(),
+            AsyncMock(),
+            seleccion=seleccion,  # type: ignore[arg-type]
+        )
     assert (proof / "failure.json").is_file()
 
 

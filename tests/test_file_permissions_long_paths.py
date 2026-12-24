@@ -53,7 +53,7 @@ def test_principal_de_linea_de_ruta_con_prefijo_extendido_espacios_y_unicode() -
 @pytest.mark.skipif(sys.platform != "win32", reason="Solo Windows NTFS real")
 def test_fallback_powershell_resuelve_sid_y_nombre_sin_v10_en_path(monkeypatch: pytest.MonkeyPatch) -> None:
     """Reproduce PATH mínimo de e2e58c: System32;SystemRoot sin WindowsPowerShell\\v1.0."""
-    sys_root = os.environ["SystemRoot"]
+    sys_root = os.environ["SYSTEMROOT"]
     monkeypatch.setenv("PATH", os.pathsep.join((str(Path(sys_root) / "System32"), sys_root)))
     sid = fp._get_current_user_sid()
     nombre = fp._get_current_user_name()
@@ -73,7 +73,7 @@ def test_restrict_to_owner_en_ruta_larga_real_con_path_minimo(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, carpeta: str
 ) -> None:
     """Reproduce e2e58c sobre NTFS real (> 260 chars), espacios y Unicode."""
-    sys_root = os.environ["SystemRoot"]
+    sys_root = os.environ["SYSTEMROOT"]
     monkeypatch.setenv("PATH", os.pathsep.join((str(Path(sys_root) / "System32"), sys_root)))
     directorio = _crear_ruta_larga(tmp_path, carpeta, largo_minimo=285)
     archivo = directorio / ".743bf431-838a-4ec9-b54f-cc81da36863d.json.ed6c44402ded4ae69e2c9906d87bf5fd.tmp"
@@ -96,7 +96,7 @@ def test_write_worker_manifest_en_ruta_larga_real_con_path_minimo(
     """Reproduce el flujo exacto broker.submit -> write_worker_manifest -> restrict_to_owner."""
     from unittest.mock import MagicMock
 
-    sys_root = os.environ["SystemRoot"]
+    sys_root = os.environ["SYSTEMROOT"]
     monkeypatch.setenv("PATH", os.pathsep.join((str(Path(sys_root) / "System32"), sys_root)))
     directorio = _crear_ruta_larga(tmp_path, "usuario_dest_manifest_repro", largo_minimo=290)
     destino = directorio / "743bf431-838a-4ec9-b54f-cc81da36863d.json"

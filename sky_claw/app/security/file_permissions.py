@@ -88,7 +88,7 @@ def _ejecutable_powershell() -> str | None:
         return None
     if shutil.which("powershell") is not None:
         return None
-    sys_root = os.environ.get("SystemRoot") or os.environ.get("WINDIR")
+    sys_root = os.environ.get("SYSTEMROOT") or os.environ.get("WINDIR")
     if not sys_root:
         return None
     candidato = _Path(sys_root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
