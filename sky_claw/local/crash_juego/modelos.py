@@ -65,7 +65,8 @@ class TextoDeLog:
     huella: str  #: SHA-256 de los bytes: identifica el crash aunque renombren el archivo.
     modificado_ns: int
     lineas: tuple[str, ...]
-    recortado: bool  #: Alguna línea pasaba el tope de largo.
+    #: Falta texto: una línea pasaba el tope de largo, o hay nulos, que es lo que deja un corte de luz donde no se llegó a escribir.
+    recortado: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,4 +189,5 @@ class SesionDeSkse:
     vr: bool
     inicio: datetime  #: UTC. Es la hora que SKSE escribe en la cabecera, no la fecha del archivo.
     plugins: tuple[PluginDeSkse, ...]
-    recortado: bool  #: Hubo algún renglón que no se pudo leer entero: que una DLL no figure no prueba que no estaba.
+    #: Puede faltar el final, o hubo un renglón que no se entendió: que una DLL no figure no prueba que no estaba.
+    recortado: bool

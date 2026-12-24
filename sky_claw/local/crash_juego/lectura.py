@@ -117,13 +117,14 @@ def leer_skse_log(ruta: pathlib.Path) -> SesionDeSkse:
 def leer_texto_de_log(ruta: pathlib.Path) -> TextoDeLog:
     """El log entero, partido en las mismas líneas que numera un editor."""
     datos, info = _leer_bytes(ruta, TOPE_DE_BYTES + 1)
-    if not datos.strip(b"\0 \t\r\n"):
-        raise LogNoLeidoError(
-            MotivoInconcluso.VACIO, "El archivo está vacío: el juego se cerró sin llegar a escribirlo."
-        )
+    # Antes de decir que está vacío: de lo que pasa el tope no se leyó nada.
     if len(datos) > TOPE_DE_BYTES or datos.count(b"\n") >= TOPE_DE_LINEAS:
         raise LogNoLeidoError(
             MotivoInconcluso.DEMASIADO_GRANDE, "El archivo es demasiado grande para ser un log del juego."
+        )
+    if not datos.strip(b"\0 \t\r\n"):
+        raise LogNoLeidoError(
+            MotivoInconcluso.VACIO, "El archivo está vacío: el juego se cerró sin llegar a escribirlo."
         )
     enteras = _partir_en_lineas(datos)
     return TextoDeLog(
@@ -131,7 +132,7 @@ def leer_texto_de_log(ruta: pathlib.Path) -> TextoDeLog:
         huella=hashlib.sha256(datos).hexdigest(),
         modificado_ns=info.st_mtime_ns,
         lineas=tuple(linea[:TOPE_DE_LARGO_DE_LINEA] for linea in enteras),
-        recortado=any(len(linea) > TOPE_DE_LARGO_DE_LINEA for linea in enteras),
+        recortado=b"\0" in datos or any(len(linea) > TOPE_DE_LARGO_DE_LINEA for linea in enteras),
     )
 
 

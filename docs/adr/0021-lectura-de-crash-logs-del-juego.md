@@ -4,6 +4,7 @@
 **Estado:** Aceptada el 2026-12-23 por el operador en sesión («Si autorizo», sobre el diseño de la tool de
 diagnóstico de crashes y su PR-1). Está implementada la lectura (`sky_claw/local/crash_juego/`). La
 correlación con MO2, las tools y la remediación van en PRs aparte.
+**Enmienda (2026-12-24):** logs dañados (issue #1261). Cambian §2.1, §2.2, §2.3, §2.6 y lo que queda sin confirmar.
 **Base:** `origin/main` `981acf5f`.
 **Rama:** `claude/optimistic-fermi-58rn08`
 
@@ -41,11 +42,17 @@ motivo de una lista cerrada:
 | `formato_desconocido` | No es de un logger soportado, no dice qué falló, tiene más de un crash o la numeración de plugins no cierra |
 | `truncado` | La lista de plugins falta, tiene un renglón roto o no llega al total que el log declara |
 
+Si alcanza, pero algo quedó afuera, la lectura lo avisa: que un dato no figure no prueba que no estaba. Pasa con una línea
+demasiado larga, con un renglón que no se entiende y con los nulos que deja un corte de luz donde no se llegó a escribir.
+
 ### 2.2 El formato se decide por la cabecera
 
-El nombre del archivo lo cambia cualquiera. Se exige que las primeras 40 líneas digan qué logger escribió,
-qué versión de Skyrim SE o AE corría y qué falló. Sin eso no hay interpretación: Trainwreck también escribe
-logs de Starfield, y Crash Logger también guarda volcados de hilos a pedido, sin que haya habido un crash.
+El nombre del archivo lo cambia cualquiera. Se exige que la cabecera diga qué logger escribió, qué versión de
+Skyrim SE o AE corría y qué falló. Sin eso no hay interpretación: Trainwreck también escribe logs de Starfield, y
+Crash Logger también guarda volcados de hilos a pedido, sin que haya habido un crash.
+
+La cabecera es lo que está antes de la primera sección, hasta 40 líneas. Más abajo hay textos de la memoria, que
+pueden decir cualquier cosa: también que son otro crash o de otro logger.
 
 Las tres cosas tienen que salir del mismo log. Si alguna aparece repetida, en el archivo hay más de un crash, aunque
 del primero haya quedado un solo renglón, y no se interpreta ninguno. Hay un caso que no se distingue: si de un log de
@@ -58,15 +65,18 @@ en la lista. Saltearlo haría pasar por «el último crash» a uno anterior.
 ### 2.3 La lista de plugins es la prueba de que el log está entero
 
 Es lo último que se escribe. Si el log declara un total, tiene que coincidir con lo leído, y la numeración
-tiene que ser correlativa. Con un renglón de menos, todos los FormID siguientes apuntarían a otro mod.
+tiene que ser correlativa. Con un renglón de menos, todos los FormID siguientes apuntarían a otro mod. Se numera en
+hexadecimal o en decimal, pero todos igual: mezclando las dos, `[F]` y `[16]` parecerían seguidos aunque falten seis.
+Los plugins comunes y los light se numeran aparte.
 
 Además, cada renglón se tiene que entender entero, también el encabezado y el del total. Un renglón roto no pasa aunque
 la cuenta cierre: es un plugin que el juego tenía cargado, así que la cuenta está mal.
 
-Las versiones que no declaran un total solo permiten comprobar que cada renglón termine en un plugin y que esté al
-menos `Skyrim.esm`. Hay dos cortes que no se ven acá: justo al final de una línea, y dentro de un nombre como
-`Parche.esp - Otro.esp`, justo después del primer `.esp`. Los detecta la comparación con el perfil activo, que es
-parte de la correlación con MO2.
+Las versiones que no declaran un total solo permiten comprobar que cada renglón termine en un plugin, que esté al
+menos `Skyrim.esm` y que la numeración cierre. Hay tres faltantes que no se ven acá: un corte justo al final de una
+línea; otro dentro de un nombre como `Parche.esp - Otro.esp`, justo después del primer `.esp`; y los seis plugins de
+`[A]` a `[F]`, si después quedan hasta diez, porque lo que queda es igual a una lista en decimal. Los detecta la
+comparación con el perfil activo, que es parte de la correlación con MO2.
 
 ### 2.4 Lo que no se conoce se saltea
 
@@ -101,7 +111,12 @@ sesión: contestar con la anterior sería decir cuándo arrancó otra partida.
 
 De cada DLL queda la frase de SKSE, tal cual. Que no la haya aceptado no alcanza para culparla:
 `does not appear to be an SKSE plugin` quiere decir que no usa SKSE, y Windows puede haberla cargado igual. Un renglón
-roto no se da por un rechazo: la DLL no figura, y la lectura avisa que falta algo.
+roto no se da por un rechazo: la DLL no figura, y la lectura avisa que falta algo. Lo mismo el último, si no termina en
+un salto de línea: quedó a medio escribir.
+
+SKSE anuncia cada DLL y después dice qué pasó con ella. Si el log termina antes, le falta el final. Si no nombra ninguna,
+puede ser eso o que el juego se haya abierto sin los mods: no se distingue, y también se avisa. Un solo corte no se nota:
+justo después de un renglón que dice qué pasó con una DLL.
 
 ### 2.7 El texto del log no es confiable
 
@@ -150,10 +165,12 @@ los logs, no una especificación. Las fixtures de `tests/fixtures/crash_juego/` 
 - La sangría exacta de cada sección. Sin ella, el lector reconoce las secciones pero no de qué objeto es cada dato, y
   lo avisa.
 - Si Trainwreck escribe la lista de plugins del juego. Si no la escribe, todos sus logs salen `truncado`.
-- Cómo se numeran los plugins comunes a partir del décimo. Se acepta hexadecimal o decimal.
+- Cómo se numeran los plugins comunes a partir del décimo. Se acepta hexadecimal o decimal, pero no las dos.
 - El nombre de las secciones que Crash Logger agregó desde la 1.26, entre ellas la de los últimos modelos
   pedidos. Hoy se saltean, y sería la evidencia más directa de una malla dañada.
 - Que la hora de `skse64.log` sea UTC y no la local. Importa al compararla con la del crash, que no dice su zona.
+- Si `init complete` va siempre después de la última DLL. Entonces, que falte delataría también el corte que hoy se
+  escapa.
 
 Dos o tres logs reales del operador alcanzan para cerrarlo.
 

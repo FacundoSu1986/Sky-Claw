@@ -109,13 +109,17 @@ def test_un_error_del_disco_es_ilegible_y_no_filtra_la_ruta(
     assert str(tmp_path) not in error.value.detalle
 
 
+@pytest.mark.parametrize("relleno", [b"x", b" ", b"\0"], ids=["texto", "espacios", "nulos"])
 def test_un_log_mas_grande_que_el_tope_no_se_lee_a_medias(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, relleno: bytes
 ) -> None:
+    """Tampoco pasa por vacío si empieza en blanco: lo que hay después del tope no se leyó."""
     monkeypatch.setattr(lectura, "TOPE_DE_BYTES", 64)
 
-    assert _motivo(_escribir(tmp_path, _NOMBRE, b"x" * 65)) is MotivoInconcluso.DEMASIADO_GRANDE
-    assert leer_texto_de_log(_escribir(tmp_path, "justo.log", b"x" * 64)).lineas == ("x" * 64,)
+    assert _motivo(_escribir(tmp_path, _NOMBRE, relleno * 65 + _CRASH)) is MotivoInconcluso.DEMASIADO_GRANDE
+    assert leer_texto_de_log(_escribir(tmp_path, "justo.log", relleno * 63 + b"x")).lineas == (
+        relleno.decode() * 63 + "x",
+    )
 
 
 def test_un_log_con_demasiadas_lineas_no_se_lee_a_medias(
@@ -136,6 +140,21 @@ def test_una_linea_gigante_se_recorta(tmp_path: pathlib.Path) -> None:
     assert [len(linea) for linea in texto.lineas] == [5, lectura.TOPE_DE_LARGO_DE_LINEA, 4]
     assert texto.recortado
     assert not leer_texto_de_log(_escribir(tmp_path, "justo.log", b"y" * lectura.TOPE_DE_LARGO_DE_LINEA)).recortado
+
+
+def test_los_nulos_de_un_corte_de_luz_dicen_que_falta_texto(tmp_path: pathlib.Path) -> None:
+    """Windows los deja donde no llegó a escribir. Lo que se lee está bien, pero no es todo lo que había."""
+    skse = (_FIXTURES / "skse64_1_6_1170.txt").read_bytes()
+    hasta_la_mitad = skse[: skse.index(b'loading plugin "Ejemplo HUD')]
+
+    avisan = []
+    for nulos in (b"", b"\0" * 512):
+        crash = leer_crash_log(_escribir(tmp_path, _NOMBRE, _CRASH + nulos)).crash
+        sesion = leer_skse_log(_escribir(tmp_path, "skse64.log", hasta_la_mitad + nulos))
+        assert crash is not None
+        avisan.append((crash.recortado, sesion.recortado))
+
+    assert avisan == [(False, False), (True, True)]
 
 
 def test_si_se_recorto_una_linea_el_crash_lo_dice(tmp_path: pathlib.Path) -> None:
@@ -243,6 +262,8 @@ def test_una_linea_gigante_no_cuelga_el_parser(tmp_path: pathlib.Path) -> None:
         b"meshes/" * 580 + b"x.nif",
         b"\t" * 4_000 + b"Name:",
         b".dll" * 1_000,
+        b".dll v1." * 500,
+        b"a.nif.nif\\" * 400,
     ]
     cabeceras = {
         b"Skyrim SSE v1.6.1170\nCrashLoggerSSE v1-15-0-0\nUnhandled exception at 0x1 a.dll+1\n": (
@@ -441,18 +462,19 @@ def test_leer_skse_log_dice_por_que_no_pudo(tmp_path: pathlib.Path) -> None:
 @pytest.mark.parametrize(
     ("renglon", "dlls", "recortado"),
     [
-        ("plugin A.dll (00000001 A 01000000) loaded correctly (handle 1)", 1, False),
-        (f"plugin A.dll (00000001 {'x' * 5_000} 01000000) loaded correctly (handle 1)", 0, True),
-        (f"plugin A.dll (00000001 A 01000000) {'x' * 5_000}", 1, True),
-        ("plugin A.dll (00000001 A 0100", 0, True),
+        ("plugin A.dll (00000001 A 01000000) loaded correctly (handle 1)\n", 1, False),
+        (f"plugin A.dll (00000001 {'x' * 5_000} 01000000) loaded correctly (handle 1)\n", 0, True),
+        (f"plugin A.dll (00000001 A 01000000) {'x' * 5_000}\n", 1, True),
+        ("plugin A.dll (00000001 A 0100\n", 0, True),
+        ("plugin A.dll (00000001 A 01000000) loaded correctly (handle 1", 0, True),
     ],
-    ids=["entero", "nombre_larguisimo", "estado_larguisimo", "ya_venia_cortado"],
+    ids=["entero", "nombre_larguisimo", "estado_larguisimo", "ya_venia_cortado", "sin_terminar"],
 )
 def test_leer_skse_log_avisa_si_recorto_una_linea(
     tmp_path: pathlib.Path, renglon: str, dlls: int, recortado: bool
 ) -> None:
     """El renglón recortado pierde su final, y con él la DLL: que no figure no prueba que SKSE no la cargó."""
-    contenido = f"SKSE64 runtime: initialize (version = 2.2.6 01064920 01DC7B1627B5E000, os = 6.2 (9200))\n{renglon}\n"
+    contenido = f"SKSE64 runtime: initialize (version = 2.2.6 01064920 01DC7B1627B5E000, os = 6.2 (9200))\n{renglon}"
 
     sesion = leer_skse_log(_escribir(tmp_path, "skse64.log", contenido.encode()))
 

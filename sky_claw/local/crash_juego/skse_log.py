@@ -26,8 +26,13 @@ _NOMBRE_DE_UN_MOD: Final = re.compile(r'(?:loading )?plugin .*(?:"|[0-9A-Fa-f]{8
 _CABECERA: Final = re.compile(
     r"SKSE(64|VR) runtime: initialize \(version = (\d{1,4}(?:\.\d{1,4}){1,3}) ([0-9A-Fa-f]{8}) ([0-9A-Fa-f]{16}),"
 )
-#: Los renglones que dicen qué pasó con una DLL. ``plugin directory = …`` empieza igual y no es uno.
-_SOBRE_UNA_DLL: Final = re.compile(r"(?:couldn't load )?plugin (?!directory = )")
+#: Así anuncia SKSE con qué DLL sigue, y así dice qué pasó con ella.
+_ANUNCIOS: Final = ("checking plugin ", "loading plugin ")
+_RESULTADOS: Final = ("plugin ", "couldn't load plugin ")
+#: Empieza como un resultado y no es uno.
+_LA_CARPETA: Final = "plugin directory = "
+#: Los nulos son lo que deja un corte de luz donde no se llegó a escribir.
+_BORDES: Final = "\0 \t\r"
 #: ``plugin X.dll (00000001 Nombre 01020010) estado 0 (handle 4)``. El nombre lo elige el mod y puede traer paréntesis y hasta
 #: algo igual a una versión: por eso se busca dónde termina el DLL y dónde termina la **última** versión, en vez de describir la línea
 #: con una sola expresión.
@@ -52,19 +57,27 @@ def interpretar_skse_log(lineas: Sequence[str]) -> SesionDeSkse | None:
     """La **última** corrida registrada, o ``None`` si ninguna cabecera es creíble.
 
     No está confirmado si SKSE reescribe el archivo en cada arranque o le agrega al final: tomar la última sirve en los dos casos.
+
+    *lineas* es el texto partido en cada salto de línea, así que la última está vacía. Si no, quedó a medio escribir.
     """
     sesion: _Cabecera | None = None
     plugins: list[PluginDeSkse] = []
     falta_algo = False
+    # SKSE recién arrancó, o anunció una DLL, y todavía no dijo qué pasó con ninguna: si el log termina así, puede faltarle el final.
+    pendiente = False
     for numero, cruda in enumerate(lineas, start=1):
-        linea = cruda.strip()
+        linea = cruda.strip(_BORDES)
         if _empieza_una_corrida(linea):
-            sesion, plugins, falta_algo = _interpretar_cabecera(linea), [], False
-        elif _SOBRE_UNA_DLL.match(linea):
-            if plugin := _interpretar_plugin(numero, linea):
+            sesion, plugins, falta_algo, pendiente = _interpretar_cabecera(linea), [], False, True
+        elif _empieza_con(linea, _RESULTADOS) and not linea.startswith(_LA_CARPETA):
+            pendiente = False
+            esta_entero = numero < len(lineas)
+            if esta_entero and (plugin := _interpretar_plugin(numero, linea)):
                 plugins.append(plugin)
             else:
                 falta_algo = True
+        elif _empieza_con(linea, _ANUNCIOS):
+            pendiente = True
     if sesion is None:
         return None
     version_de_skse, version_del_juego, vr, inicio = sesion
@@ -74,16 +87,20 @@ def interpretar_skse_log(lineas: Sequence[str]) -> SesionDeSkse | None:
         vr=vr,
         inicio=inicio,
         plugins=tuple(plugins),
-        recortado=falta_algo,
+        recortado=falta_algo or pendiente,
     )
 
 
 def _empieza_una_corrida(linea: str) -> bool:
     """Aunque la cabecera esté cortada, en la letra que sea, o pegada a un renglón que quedó por la mitad."""
-    linea = linea.rstrip("\0")  # Los nulos con que un corte de luz puede dejar el final del archivo.
     nombre = _NOMBRE_DE_UN_MOD.match(linea)
     sin_el_nombre = linea if nombre is None else linea[nombre.end() :]
-    return _ARRANQUE in sin_el_nombre or (linea != "" and any(comienzo.startswith(linea) for comienzo in _COMIENZOS))
+    return _ARRANQUE in sin_el_nombre or _empieza_con(linea, _COMIENZOS)
+
+
+def _empieza_con(linea: str, comienzos: tuple[str, ...]) -> bool:
+    """Aunque se haya cortado antes de terminar de decirlo: ``couldn't load plug``."""
+    return linea.startswith(comienzos) or (linea != "" and any(comienzo.startswith(linea) for comienzo in comienzos))
 
 
 def _interpretar_cabecera(linea: str) -> _Cabecera | None:
