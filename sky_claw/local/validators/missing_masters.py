@@ -62,9 +62,10 @@ class MasterIssue:
     Attributes:
         plugin: Plugin del load order al que pertenece el issue.
         master: Master afectado (``None`` para issues del plugin en sí).
-        kind: ``missing`` (master no instalado), ``disabled`` (instalado pero
-            fuera del load order), ``unreadable`` (header ilegible) o
-            ``plugin_not_found`` (el load order lista un plugin inexistente).
+        kind: ``missing`` (ninguna carpeta activa trae el master), ``disabled``
+            (está, pero fuera del load order), ``unreadable`` (header ilegible)
+            o ``plugin_not_found`` (el load order lista un plugin que ninguna
+            carpeta activa trae).
         severity: ``critical`` bloquea (el juego crashea al cargar);
             ``warning`` avisa.
         remediation: Qué hacer al respecto, en términos del usuario.
@@ -99,7 +100,9 @@ class MissingMastersChecker:
         plugin_dirs: Directorios donde viven los plugins (``Data`` del juego
             y/o carpetas de mods de MO2 — fuera del VFS los plugins están
             repartidos entre mods, por eso se aceptan varios). No se recorre
-            recursivo: los plugins van en la raíz de cada carpeta.
+            recursivo: los plugins van en la raíz de cada carpeta. Los sensores
+            pasan solo las activas: lo que está en un mod deshabilitado cuenta
+            como faltante, y los textos lo dicen así.
     """
 
     def __init__(self, *, plugin_dirs: Sequence[pathlib.Path]) -> None:
@@ -121,8 +124,8 @@ class MissingMastersChecker:
                         kind="plugin_not_found",
                         severity="warning",
                         remediation=(
-                            f"'{plugin_name}' está en el load order pero no existe en disco: "
-                            "load order desactualizado — quitalo o reinstalá el mod."
+                            f"'{plugin_name}' está en el load order pero ningún mod activo lo trae: "
+                            "activá en MO2 el mod que lo incluye, reinstalalo o quitalo del load order."
                         ),
                     )
                 )
@@ -167,8 +170,9 @@ class MissingMastersChecker:
                             kind="missing",
                             severity="critical",
                             remediation=(
-                                f"'{plugin_name}' necesita '{master}', que no está instalado: "
-                                "instalá el mod que lo provee (o desinstalá el dependiente)."
+                                f"'{plugin_name}' necesita '{master}', y ningún mod activo lo trae: "
+                                "activá en MO2 el mod que lo incluye o, si no lo tenés, instalalo "
+                                f"(o desactivá '{plugin_name}')."
                             ),
                         )
                     )

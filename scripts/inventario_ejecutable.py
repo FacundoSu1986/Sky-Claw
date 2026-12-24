@@ -86,6 +86,7 @@ _ACTIVOS_IA_DECLARADOS_PROPIETARIO = frozenset(
     {
         "sky_claw/app/gui/assets/dragon_hero_bg.jpg",
         "sky_claw/app/gui/assets/emblema_draconato.webp",
+        "sky_claw/app/gui/assets/sky_claw.ico",  # de 48 px para arriba es un recorte del dragón
     }
 )
 #: Módulos adaptados de upstream GPL-3.0-only con atribución explícita (PR-LIC-05).

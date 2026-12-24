@@ -2392,15 +2392,16 @@ def test_el_apagado_del_supervisor_cierra_la_coordinacion() -> None:
     from sky_claw.app.orchestrator import supervisor as modulo
 
     arbol = _ast.parse(pathlib.Path(modulo.__file__).read_text(encoding="utf-8"))
-    start = next(n for n in _ast.walk(arbol) if isinstance(n, _ast.AsyncFunctionDef) and n.name == "start")
-    finales = [n for n in _ast.walk(start) if isinstance(n, _ast.Try) for n in n.finalbody]
-    llamadas = {
-        n.func.attr
-        for bloque in finales
-        for n in _ast.walk(bloque)
-        if isinstance(n, _ast.Call) and isinstance(n.func, _ast.Attribute)
-    }
-    assert "_cerrar_coordinacion_propia" in llamadas, (
+    metodos = {n.name: n for n in _ast.walk(arbol) if isinstance(n, _ast.AsyncFunctionDef)}
+
+    def _usa(metodo: str, atributo: str) -> bool:
+        return any(isinstance(n, _ast.Attribute) and n.attr == atributo for n in _ast.walk(metodos[metodo]))
+
+    # La cadena entera: `start()` cierra → corre los pasos → uno de ellos es este. Que
+    # cada paso corra pase lo que pase lo prueba `test_supervisor_cierre_completo.py`.
+    assert _usa("start", "_cerrar_recursos")
+    assert _usa("_cerrar_recursos", "_correr_cierres")
+    assert _usa("_correr_cierres", "_cerrar_coordinacion_propia"), (
         "el apagado del supervisor no cierra la coordinación de etapa 9 que construyó"
     )
     # Y la propiedad se decide por el parámetro, no por inspeccionar el objeto.

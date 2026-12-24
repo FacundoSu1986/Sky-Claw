@@ -377,6 +377,13 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # habilitado de mayor prioridad puede proveer `grass/` ni los INIs de consumo. Lo resuelve con el parser
         # canónico `parsear_modlist_bytes` sobre las líneas que recibe (no lee el archivo por su cuenta).
         "sky_claw/local/mo2/grass_consumo.py",
+        # Límite de plugins (#1243): `_capas_del_perfil` lee el perfil con `read_enabled_mods` y ordena las capas de
+        # MAYOR a menor prioridad para saber de qué copia de cada plugin vale el flag light. Interpreta la
+        # prioridad ⇒ Family A; es solo lectura.
+        "sky_claw/local/mo2/plugin_sources.py",
+        # Diagnóstico de crashes (ADR 0021 §2.10): `VistaDelPerfil` lee el perfil con `read_enabled_mods` y recorre
+        # las capas de MAYOR a menor prioridad para decir qué mod entrega lo que nombra un crash log. Solo lectura.
+        "sky_claw/local/crash_juego/correlacion.py",
     },
     # Family B: Writers (mutadores autorizados de modlist.txt)
     "FAMILY_B_WRITERS": {
@@ -401,6 +408,9 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         "sky_claw/local/mo2/vfs_attestation.py",
         "sky_claw/local/mo2/profile_sandbox.py",
         "sky_claw/app/orchestrator/watcher_daemon.py",
+        # Límite de plugins (#1243): el preview nombra el `modlist.txt` del perfil y se lo pasa a `plugin_sources`,
+        # que es quien interpreta la prioridad; acá no se lee.
+        "sky_claw/app/orchestrator/preview/chain_preview_service.py",
         "sky_claw/local/discovery/scanner.py",
         "sky_claw/app/core/path_resolver.py",
         # #661: guard de etapas previas. Nombra el `modlist.txt` del perfil y se lo pasa a
@@ -432,6 +442,11 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # se lee ni se escribe (mismo caso que `etapas_previas_lods`). No escribe el modlist: la activación de PR-L
         # (`grass_activacion`, Family B) es la única que lo hace (anclado en tests/test_grass_publicacion.py).
         "sky_claw/local/tools/grass_publicacion.py",
+        # PR-E grass cache: `es_cobertura_usvfs_verificada` recibe `EvidenciaI2Autenticada` (`modlist_bytes`/
+        # `modlist_digest`) como bytes opacos y re-verifica el digest delegando en `vfs_attestation.digest_seccion_modlist`,
+        # sin leer ni escribir `modlist.txt` ni interpretar prioridad (análogo a `wrye_bash_asistida.py` y
+        # `grass_publicacion.py`). `FAMILY_D` subestimaría esa interacción real en código productivo.
+        "sky_claw/local/tools/grass_cache_safety.py",
     },
     # Family D: Documentación, payloads o referencias estáticas de nombre
     "FAMILY_D_DOC_OR_REFERENCE": {

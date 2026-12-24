@@ -41,6 +41,7 @@ perfiles está activo y qué plugins trae, y espera tu aprobación.
 - **Para deshacer:** cerrá Mod Organizer y pedile «restaurá SkyUI». Vuelve con el mismo estado (activo o no)
   y la misma prioridad. Si ya instalaste otro mod con ese nombre, no lo pisa: te avisa.
 - **Cerrá Skyrim antes.** Con el juego abierto no se desinstala ni se restaura.
+- **Si LOOT está ordenando,** Sky-Claw te avisa y no toca nada: pedilo de nuevo cuando termine.
 - **Partidas guardadas:** si el mod trae plugins, una partida creada con ellos puede fallar sin el mod.
 - **Espacio en disco:** la papelera no se vacía sola. Está en la carpeta `.skyclaw\papelera`, al lado de tu
   carpeta `mods`. Cada mod es una subcarpeta con fecha, y su `ficha.json` dice cuál es. Cuando estés seguro

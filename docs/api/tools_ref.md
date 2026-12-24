@@ -84,8 +84,15 @@ editan todos los perfiles. `uninstall_mod` pide aprobación siempre (también co
 borra**: mueve el mod a `<padre de mods>/.skyclaw/papelera/<fecha>-<id>/` y responde `status`
 (`uninstalled` o `uninstalled_partial`, este con `success: false` y los `perfiles_sin_actualizar`),
 `papelera`, `como_deshacer` y `avisos`. `restore_mod` devuelve el último mod desinstalado con ese nombre
-(`restored` o `restored_partial`) y exige MO2 cerrado. Las dos fallan cerrado sin candado de instalación
-y con Skyrim abierto. Ancla: `tests/test_desinstalar_mod_papelera.py`.
+(`restored` o `restored_partial`) y exige MO2 cerrado. Las dos se rechazan con Skyrim abierto. Ancla:
+`tests/test_desinstalar_mod_papelera.py`.
+
+`install_mod_from_archive`, `uninstall_mod`, `restore_mod`, `toggle_mod` y la activación de
+`setup_tools` cambian los mods bajo un candado que LOOT también toma. Mientras LOOT ordena, o sin
+gestor de candados, responden `success: false` con el motivo y no cambian nada; `setup_tools` deja
+lo que ya instaló en disco, sin activar. Al revés, LOOT no arranca con una instalación a medio
+copiar. Quien agregue otra forma de cambiar mods toma `candado_de_mods`
+(`sky_claw/local/mo2/candado_de_mods.py`). Ancla: `tests/test_candado_de_mods.py`.
 
 `setup_tools` acepta `loot`, `xedit`, `pandora`, `bodyslide`, `ngio` y
 `community_shaders`. Su lista por defecto contiene los cinco primeros:

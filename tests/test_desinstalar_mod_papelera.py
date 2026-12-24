@@ -6,7 +6,7 @@ tres familias de este archivo:
 
 - el ``MO2Controller`` sobre disco real: mover, quitar de TODOS los perfiles (``mods/`` es de la
   instancia, no del perfil) y restaurar con el mismo estado y la misma prioridad;
-- las tools del agente (``uninstall_mod``/``restore_mod``) por el registry: candado de instalación,
+- las tools del agente (``uninstall_mod``/``restore_mod``) por el registry: candado de ``mods/``,
   texto del pedido y contrato ``success``/``message`` (la aprobación, por enumeración, vive en
   ``tests/test_aprobacion_corridas_agente.py``);
 - las anclas: el borrado definitivo no existe y la papelera nunca borra un árbol.
@@ -30,6 +30,7 @@ from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.app.security.hitl import Decision, HITLGuard
 from sky_claw.app.security.path_validator import PathValidator, PathViolationError
 from sky_claw.local.mo2 import papelera
+from sky_claw.local.mo2.candado_de_mods import MODS_OCUPADOS, SIN_CANDADO
 from sky_claw.local.mo2.grass_consumo import GrassCacheHelperSinCacheError
 from sky_claw.local.mo2.papelera import PapeleraError
 from sky_claw.local.mo2.vfs import MO2Controller
@@ -524,7 +525,7 @@ class _Guard:
 
 @pytest.fixture()
 def candados(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Registra los recursos del candado de instalación que toma cada tool."""
+    """Registra los recursos del candado de ``mods/`` que toma cada tool."""
     from sky_claw.local import tools_installer
 
     tomados: list[str] = []
@@ -606,8 +607,7 @@ async def test_sin_candado_no_se_toca_nada(mo2: MO2Controller, raiz: pathlib.Pat
 
     resultado = json.loads(await _registry(mo2, guard, lock_manager=None).execute(tool, {"mod_name": "SkyUI"}))
 
-    assert resultado["success"] is False
-    assert resultado["message"]
+    assert resultado == {"success": False, "message": f"No se cambió nada. {SIN_CANDADO}"}
     assert guard.pedidos == []
     assert _foto(raiz) == antes
 
@@ -632,7 +632,7 @@ async def test_con_el_candado_y_el_guard_reales(mo2: MO2Controller, raiz: pathli
         ajeno = await candado.acquire_lock(recurso, "otra-instalacion")
         ocupado = json.loads(await registry.execute("uninstall_mod", {"mod_name": "SkyUI"}))
         assert ocupado["success"] is False
-        assert "otra instalación en curso" in ocupado["message"]
+        assert ocupado["message"] == f"No se cambió nada. {MODS_OCUPADOS}"
         assert (raiz / "mods" / "SkyUI").is_dir()
         assert _entradas(raiz) == []
 

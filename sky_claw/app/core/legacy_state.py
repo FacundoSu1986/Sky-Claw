@@ -36,7 +36,10 @@ Contrato de estado (vocabulario cerrado)
 ``AUSENTE``      no hay base en esa raíz (nada que inventariar).
 ``OK``           base legible y sin señales de trabajo en vuelo.
 ``PENDIENTE``    hay al menos una operación ``pending``/no terminal.
-``ILEGIBLE``     el archivo existe pero no se puede leer como base SQLite.
+``ILEGIBLE``     el archivo existe pero no se puede leer como base SQLite, o se
+                 lee pero no se puede afirmar qué contiene (p. ej. hay un
+                 ``*-wal.corrupted.*`` apartado al lado, o SQLite descartaría
+                 una parte de su ``-wal``).
 ``SIN_PERMISO``  existe pero el proceso no puede abrirlo.
 
 Sólo ``OK``/``AUSENTE`` permiten avanzar. El resto ⇒ HOLD (no mutar).
@@ -51,6 +54,7 @@ import os
 import pathlib
 import sqlite3
 import stat
+import struct
 import time
 import urllib.parse
 from dataclasses import dataclass, field
@@ -132,6 +136,21 @@ _TABLAS_JOURNAL: Final[tuple[str, ...]] = tuple(_CONTRATO_JOURNAL)
 #: lease vieja en un HOLD perpetuo.
 _TABLA_LOCKS: Final[str] = "resource_locks"
 _COLUMNA_VENCIMIENTO: Final[str] = "expires_at"
+
+#: Sufijo con el que el recovery anterior a H-1 apartaba el ``-wal`` ante cualquier
+#: error, y bytes del encabezado de un WAL: hasta ahí no hay ninguna transacción.
+_SUFIJO_WAL_APARTADO: Final[str] = "-wal.corrupted."
+_BYTES_ENCABEZADO_WAL: Final[int] = 32
+
+#: Formato del WAL (https://www.sqlite.org/fileformat2.html#the_write_ahead_log):
+#: bytes del encabezado de cada cuadro y firma del archivo, cuyo último bit dice el
+#: orden de bytes con el que se calcularon los checksums.
+_BYTES_ENCABEZADO_CUADRO: Final[int] = 24
+_FIRMA_WAL: Final[int] = 0x377F0682
+#: Cada vez que el WAL vuelve a empezar, su primera marca sube en uno: un resto lleva la de una
+#: generación anterior. Es una cota holgada; el contador del encabezado no sirve, porque es de
+#: cada conexión y con más de una queda por debajo de la edad real de los restos.
+_GENERACIONES_DE_RESTOS: Final[int] = 1 << 20
 
 
 @dataclass(frozen=True)
@@ -224,6 +243,86 @@ def _uri_solo_lectura(ruta: pathlib.Path, *, inmutable: bool) -> str:
     return "file://" + urllib.parse.quote(absoluta, safe="/:", errors="surrogateescape") + "?" + consulta
 
 
+class _WalDescartadoError(sqlite3.DatabaseError):
+    """Abrir la base dejaría afuera trabajo que está en su ``-wal``.
+
+    Es un ``sqlite3.DatabaseError`` para que cada lector del módulo la trate como lo que
+    es: una base que no se puede leer entera.
+    """
+
+
+def _suma_de_wal(datos: bytes, orden: str, previa: tuple[int, int] = (0, 0)) -> tuple[int, int]:
+    """Checksum acumulado del formato WAL sobre *datos* (múltiplo de 8 bytes)."""
+    a, b = previa
+    palabras = iter(struct.unpack(f"{orden}{len(datos) // 4}I", datos))
+    for par, impar in zip(palabras, palabras, strict=True):
+        a = (a + par + b) & 0xFFFFFFFF
+        b = (b + impar + a) & 0xFFFFFFFF
+    return a, b
+
+
+def _wal_se_lee_entero(ruta_wal: pathlib.Path) -> bool:
+    """¿SQLite llega hasta el último commit escrito en *ruta_wal*? Sólo lee el archivo.
+
+    SQLite lee cuadros mientras lleven las marcas del encabezado y siga la cadena de
+    checksums; en el primero que no cumple corta **sin avisar**. Acá se recorre la misma
+    cadena y se mira si después del corte queda un commit de esta generación del WAL.
+
+    No cuentan los restos de antes de un checkpoint (llevan la marca de una generación
+    anterior) ni una transacción sin confirmar (no tiene cuadro de commit). Límite: si el
+    daño borró o recortó justo el campo de commit del último cuadro, o le dejó la marca de
+    una generación anterior, no queda rastro de que se confirmó.
+    """
+    with ruta_wal.open("rb") as archivo:
+        encabezado = archivo.read(_BYTES_ENCABEZADO_WAL)
+        if not archivo.peek(1):
+            return True  # vacío o sólo el encabezado: no hay ninguna transacción
+        firma, _version, pagina = struct.unpack(">III", encabezado[:12])
+        orden = ">" if firma & 1 else "<"
+        suma = _suma_de_wal(encabezado[:24], orden)
+        if firma & ~1 != _FIRMA_WAL or struct.pack(">II", *suma) != encabezado[24:]:
+            return False  # SQLite ignora el archivo entero
+        marcas = encabezado[16:24]
+        generacion = int.from_bytes(marcas[:4], "big")
+        largo = _BYTES_ENCABEZADO_CUADRO + pagina
+        sqlite_sigue = True
+        while cuadro := archivo.read(largo):
+            marca = cuadro[8:12]
+            if len(marca) == 4:
+                edad = (generacion - int.from_bytes(marca, "big")) % (1 << 32)
+                es_resto = 0 < edad <= _GENERACIONES_DE_RESTOS
+            else:
+                es_resto = not sqlite_sigue  # recortado antes de la marca: sólo si ya venían restos
+            en_cadena = False
+            if len(cuadro) < largo:
+                sqlite_sigue = False  # SQLite no lee un cuadro recortado
+            elif sqlite_sigue:
+                suma = _suma_de_wal(cuadro[:8] + cuadro[_BYTES_ENCABEZADO_CUADRO:], orden, suma)
+                en_cadena = struct.pack(">II", *suma) == cuadro[16:24]
+                sqlite_sigue = en_cadena and cuadro[8:16] == marcas and any(cuadro[:4])
+            # ``en_cadena`` con otra marca: el checksum no la cubre, así que el cuadro es de
+            # esta generación y lo dañado es la marca; no es un resto.
+            es_commit = any(cuadro[4:8])
+            if not sqlite_sigue and es_commit and (en_cadena or not es_resto):
+                return False
+    return True
+
+
+def _exigir_wal_entero(ruta: pathlib.Path, ruta_wal: pathlib.Path) -> None:
+    """Lanza :class:`_WalDescartadoError` si abrir *ruta* perdería algo de su ``-wal``."""
+    if os.stat(ruta).st_size == 0:
+        # Con la base en 0 bytes SQLite BORRA el ``-wal`` al abrirla, aun en ``mode=ro``.
+        motivo = f"{ruta.name} está vacía (0 bytes) y abrirla borraría {ruta_wal.name}"
+    elif not _wal_se_lee_entero(ruta_wal):
+        motivo = f"{ruta_wal.name} está dañado y puede tener operaciones confirmadas que la base no tiene"
+    else:
+        return
+    raise _WalDescartadoError(
+        f"{motivo}; no lo borres ni abras la base con otro programa: "
+        "ver §2.2 de docs/operations/d01_cutover_base_de_coordinacion.md"
+    )
+
+
 def _abrir_solo_lectura(ruta: pathlib.Path) -> sqlite3.Connection:
     """Abre una base existente para LEER, sin modificar su contenido.
 
@@ -243,9 +342,16 @@ def _abrir_solo_lectura(ruta: pathlib.Path) -> sqlite3.Connection:
 
     ``mode=ro`` es deliberado en ambos casos: con el modo por defecto, abrir una
     ruta inexistente la CREARÍA, y este módulo no debe crear estado.
+
+    Es la única puerta de lectura del módulo (inventario, huella, integridad y backup):
+    por eso acá, y no en cada lector, se exige que SQLite pueda leer el ``-wal`` hasta el
+    último commit. Si no, lanza :class:`_WalDescartadoError` sin abrir nada.
     """
-    wal = ruta.with_name(ruta.name + "-wal")
-    return sqlite3.connect(_uri_solo_lectura(ruta, inmutable=not _presente(wal)), uri=True)
+    ruta_wal = ruta.with_name(ruta.name + "-wal")
+    hay_wal = _presente(ruta_wal)
+    if hay_wal:
+        _exigir_wal_entero(ruta, ruta_wal)
+    return sqlite3.connect(_uri_solo_lectura(ruta, inmutable=not hay_wal), uri=True)
 
 
 def _presente(ruta: pathlib.Path) -> bool:
@@ -398,9 +504,40 @@ def _indice_de_la_columna(cursor: sqlite3.Cursor) -> int | None:
     return None
 
 
+def _wal_apartados(ruta: pathlib.Path) -> list[str]:
+    """Nombres de los ``-wal`` de *ruta* que una versión anterior apartó con transacciones adentro.
+
+    Uno vacío o con sólo el encabezado no guarda nada y no cuenta: frenar el arranque
+    por él sería un bloqueo sin nada que rescatar. Sólo la carpeta inexistente es
+    ausencia: un apartado que no se puede medir propaga y el llamador bloquea.
+    """
+    try:
+        nombres = os.listdir(ruta.parent)
+    except FileNotFoundError:
+        return []
+    return sorted(
+        nombre
+        for nombre in nombres
+        if nombre.startswith(ruta.name + _SUFIJO_WAL_APARTADO)
+        and os.stat(ruta.with_name(nombre)).st_size > _BYTES_ENCABEZADO_WAL
+    )
+
+
 def inspeccionar_base(ruta: pathlib.Path) -> InformeDeBase:
     """Inspecciona UNA base sin modificarla. Nunca lanza: clasifica."""
     try:
+        apartados = _wal_apartados(ruta)
+        if apartados:
+            # La base puede abrir bien y no tener lo que se confirmó en ese WAL
+            # (incluida una TX pendiente): ``OK`` o ``AUSENTE`` serían falsos verdes.
+            return InformeDeBase(
+                ruta=ruta,
+                estado=ESTADO_ILEGIBLE,
+                detalle=(
+                    f"una versión anterior apartó trabajo en {', '.join(apartados)}; no lo borres: "
+                    "se rescata con §2.1 de docs/operations/d01_cutover_base_de_coordinacion.md"
+                ),
+            )
         if not _presente(ruta):
             # Un ``-wal`` huérfano (restauración incompleta) puede contener commits
             # que nadie compuso todavía: no es «no hay base».

@@ -577,6 +577,8 @@ def test_validador_de_etapas_previas_degrada_a_no_enumerable_ante_ambiguedad(ins
 #: como objeto a ``asyncio.to_thread`` (dos sitios) en vez de invocarla.
 CENSO_DE_LECTORES = {
     "sky_claw/local/assets/asset_scanner.py": 1,
+    # Diagnóstico de crashes (ADR 0021 §2.10): recorre las capas del perfil para decir qué mod entrega lo que nombra un log.
+    "sky_claw/local/crash_juego/correlacion.py": 1,
     # PR-C telemetría masterlist: enumera capas MO2 (overwrite > mods > Data) para verificar CRC32 de plugins sucios.
     "sky_claw/local/loot/masterlist_telemetry.py": 1,
     # #1139: ``rutas_del_log`` enumera las capas (mods habilitados) donde BodySlide puede dejar su log.
@@ -584,6 +586,8 @@ CENSO_DE_LECTORES = {
     "sky_claw/local/mo2/brokered_dyndolod.py": 2,
     # PR-B grass cache: el lector único del overlay de grass/ enumera las capas habilitadas.
     "sky_claw/local/mo2/grass_overlay.py": 1,
+    # Límite de plugins (#1243): las capas del perfil deciden de qué copia de cada plugin vale el flag light.
+    "sky_claw/local/mo2/plugin_sources.py": 1,
     "sky_claw/local/mo2/vfs_attestation.py": 1,
     "sky_claw/local/mo2/wb315_candidate_lab.py": 1,
     "sky_claw/local/native_parallax/diagnostico_perfil.py": 1,
@@ -611,6 +615,8 @@ CENSO_DE_LECTORES = {
 #: (reciben la tupla sin llamar al lector). Un consumidor nuevo rompe el ancla.
 CLASIFICACION_DE_CONSUMIDORES = {
     "sky_claw/local/assets/asset_scanner.py": "enumera_capas",
+    # Diagnóstico de crashes: enumera capas (overwrite, mods habilitados, juego); el log nombra archivos, no mods.
+    "sky_claw/local/crash_juego/correlacion.py": "enumera_capas",
     # PR-C telemetría masterlist: enumera capas (overwrite, mods habilitados, Data) para ubicar el .esp/.esm ganador.
     "sky_claw/local/loot/masterlist_telemetry.py": "enumera_capas",
     # #1139: enumera capas (mods habilitados) para declarar dónde puede caer ``Log_BS.txt``; no resuelve identidad.
@@ -619,6 +625,8 @@ CLASIFICACION_DE_CONSUMIDORES = {
     "sky_claw/local/mo2/ganadores.py": "exige_unico",
     # PR-B grass cache: enumera capas (mods habilitados y overwrite) para resolver el .cgid ganador por ruta.
     "sky_claw/local/mo2/grass_overlay.py": "enumera_capas",
+    # Límite de plugins (#1243): enumera capas (overwrite, mods habilitados, Data) para ubicar la copia que carga.
+    "sky_claw/local/mo2/plugin_sources.py": "enumera_capas",
     "sky_claw/local/mo2/mod_effectivity.py": "resuelve_indice",
     "sky_claw/local/mo2/vfs_attestation.py": "lee_y_resuelve_indice",
     "sky_claw/local/mo2/wb315_candidate_lab.py": "resuelve_indice",
@@ -994,7 +1002,8 @@ def test_censo_del_parser_canonico_de_capturas() -> None:
     """
     censo = {modulo: n for modulo, arbol in _arboles() if (n := _referencias(arbol, "parsear_modlist_bytes"))}
     assert censo == {
-        "sky_claw/local/mo2/vfs_attestation.py": 1,
+        # read_enabled_mods + PR-E capturar_modlist_bytes_seguro (valida captura link-safe contra perfiles ambiguos #852).
+        "sky_claw/local/mo2/vfs_attestation.py": 2,
         "sky_claw/local/mo2/grass_overlay.py": 1,
         "sky_claw/local/tools/stage_readiness.py": 1,
         "sky_claw/local/validators/etapas_previas_lods.py": 1,
@@ -1003,6 +1012,9 @@ def test_censo_del_parser_canonico_de_capturas() -> None:
         # PR-L grass cache: la reversión mira la captura PREVIA (bytes ya leídos) para saber si el mod de caché
         # estaba habilitado antes de la transición; identidad por `_coincidencias_de_mod`.
         "sky_claw/local/tools/grass_activacion.py": 1,
+        # PR-E grass cache: EvidenciaI2Autenticada.__post_init__ valida captura #852 y _gch_del_clon enumera
+        # mods habilitados desde modlist_bytes autenticado sin releer disco ni resolver identidad por grafía.
+        "sky_claw/local/mo2/grass_profile.py": 2,
         # WB315 comprueba los 65 proveedores y sus filas físicas sobre la misma captura.
         # El fixture mínimo conserva su única lectura por ruta y la resolución de identidad.
         "sky_claw/local/mo2/wb315_candidate_lab.py": 1,

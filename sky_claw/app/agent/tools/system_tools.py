@@ -21,9 +21,9 @@ from typing import Any
 
 from sky_claw.app.agent.tools.aprobacion_corridas import Aprobador
 from sky_claw.app.comandos import ordenar_loot
-from sky_claw.app.db.locks import LockAcquisitionError
 from sky_claw.app.security.hitl import Decision, new_hitl_request_id
 from sky_claw.app.security.sanitize import sanitize_for_prompt
+from sky_claw.local.mo2.candado_de_mods import SIN_CANDADO, CandadoDeModsError, candado_de_mods
 from sky_claw.local.mo2.grass_consumo import GCH_DLL_REL, GrassCacheHelperSinCacheError, contiene_grass_cache_helper
 from sky_claw.local.mo2.papelera import resumir
 from sky_claw.local.mo2.vfs import ModADesinstalar
@@ -286,7 +286,7 @@ async def install_mod_from_archive(
     selections: dict[str, list[str]] | None = None,
     *,
     profile: str,
-    lock_manager: Any | None = None,
+    lock_manager: Any | None,
 ) -> str:
     """Install a mod from archive into MO2 with mandatory HITL approval.
 
@@ -297,11 +297,9 @@ async def install_mod_from_archive(
     estructurado; el fallo parcial (archivos copiados pero modlist no
     actualizado) se reporta como fallo sin perder los campos estructurados.
 
-    Con ``lock_manager`` cableado (producción vía ``app_context``), todo el
-    flujo mutante (extracción+copia en ``mods/`` y ``modlist.txt``) corre bajo
-    el lock cross-process de la familia T-31 — el lock solo protege si TODOS
-    los mutadores participan. Sin lock (legacy/tests) el flujo corre directo,
-    igual que ``run_loot_sort`` sin lock_manager.
+    Todo el flujo mutante (extracción+copia en ``mods/`` y ``modlist.txt``)
+    corre bajo :func:`candado_de_mods` — el lock solo protege si TODOS los
+    mutadores participan, y LOOT también lo toma. Sin candado no se instala.
     """
     if hitl is None:
         return json.dumps({"success": False, "message": "HITL guard is not configured. Installation blocked."})
@@ -343,12 +341,8 @@ async def install_mod_from_archive(
         return json.dumps({"success": False, "message": "FOMOD installer is not configured."})
 
     mo2_mods_dir = mo2.mods_dir
-    if lock_manager is not None:
-        # API pública de la familia de instalación (T-31): el mismo recurso que
-        # los autoinstaladores de tools sobre mods/.
-        from sky_claw.local.tools_installer import bajo_lock_de_instalacion, install_lock_resource_id
-
-        async with bajo_lock_de_instalacion(lock_manager, install_lock_resource_id(mo2_mods_dir)):
+    try:
+        async with candado_de_mods(lock_manager, mo2_mods_dir):
             return await _instalar_con_contrato(
                 mo2,
                 fomod_installer,
@@ -357,7 +351,8 @@ async def install_mod_from_archive(
                 mo2_mods_dir,
                 profile,
             )
-    return await _instalar_con_contrato(mo2, fomod_installer, archive_path, selections, mo2_mods_dir, profile)
+    except CandadoDeModsError as exc:
+        return _sin_cambios(exc)
 
 
 async def _instalar_con_contrato(
@@ -568,13 +563,13 @@ async def analyze_esp_conflicts(
     return json.dumps(result)
 
 
-_SIN_CANDADO = "No hay candado de instalación configurado: no se tocó ningún mod."
-_CANDADO_OCUPADO = "Hay otra instalación en curso: esperá a que termine y volvé a pedirlo. No se tocó ningún mod."
+def _sin_cambios(exc: CandadoDeModsError | str) -> str:
+    """Respuesta de una tool que no pudo tomar el candado de mods: no llegó a tocar nada."""
+    return json.dumps({"success": False, "message": f"No se cambió nada. {exc}"})
 
 
-def _fallo_de_papelera(exc: Exception | str) -> str:
-    mensaje = _CANDADO_OCUPADO if isinstance(exc, LockAcquisitionError) else str(exc)
-    return json.dumps({"success": False, "message": sanitize_for_prompt(mensaje, max_length=512)})
+def _fallo_de_papelera(exc: Exception) -> str:
+    return json.dumps({"success": False, "message": sanitize_for_prompt(str(exc), max_length=512)})
 
 
 def _detalle_de_desinstalacion(mod: ModADesinstalar) -> str:
@@ -606,21 +601,21 @@ async def uninstall_mod(
 
     ``crear_aprobador_de(motivo, detalle)`` arma el aprobador: el texto depende del disco (qué
     perfiles lo usan, qué plugins trae), así que sale de la inspección y no de los argumentos del LLM.
-    El orden es el de la familia: precondiciones → aprobación → candado de instalación → mutación. Sin
-    ``lock_manager`` falla cerrado: el candado solo protege si TODOS los mutadores de ``mods/`` participan.
+    El orden es el de la familia: precondiciones → aprobación → candado → mutación. El candado es
+    :func:`candado_de_mods`, el que LOOT toma mientras ordena; sin ``lock_manager`` se rechaza antes de preguntar.
     """
     if lock_manager is None:
-        return _fallo_de_papelera(_SIN_CANDADO)
+        return _sin_cambios(SIN_CANDADO)
     try:
         mod = await mo2.inspeccionar_desinstalacion(mod_name)
         rechazo = await crear_aprobador_de(f"Desinstalar el mod '{mod.nombre}'", _detalle_de_desinstalacion(mod))()
         if rechazo is not None:
             return rechazo
 
-        from sky_claw.local.tools_installer import bajo_lock_de_instalacion, install_lock_resource_id
-
-        async with bajo_lock_de_instalacion(lock_manager, install_lock_resource_id(mo2.mods_dir)):
+        async with candado_de_mods(lock_manager, mo2.mods_dir):
             resultado = await mo2.desinstalar_mod(mod.nombre)
+    except CandadoDeModsError as exc:
+        return _sin_cambios(exc)
     except Exception as exc:  # frontera deliberada: JSON para el LLM, nunca propagar crudo
         logger.warning("No se desinstaló '%s': %s", mod_name, exc)
         return _fallo_de_papelera(exc)
@@ -656,15 +651,13 @@ async def restore_mod(mo2: Any, mod_name: str, *, lock_manager: Any | None) -> s
     Args are pre-validated by AsyncToolRegistry.execute() via RestoreModParams.
 
     No pide aprobación: no borra ni pisa nada (si ya hay un mod con ese nombre, se rechaza) y deja las
-    cosas como el operador las tenía. Toma el mismo candado de instalación que :func:`uninstall_mod`.
+    cosas como el operador las tenía. Toma el mismo candado que :func:`uninstall_mod`.
     """
-    if lock_manager is None:
-        return _fallo_de_papelera(_SIN_CANDADO)
     try:
-        from sky_claw.local.tools_installer import bajo_lock_de_instalacion, install_lock_resource_id
-
-        async with bajo_lock_de_instalacion(lock_manager, install_lock_resource_id(mo2.mods_dir)):
+        async with candado_de_mods(lock_manager, mo2.mods_dir):
             resultado = await mo2.restaurar_mod(mod_name)
+    except CandadoDeModsError as exc:
+        return _sin_cambios(exc)
     except Exception as exc:  # frontera deliberada: JSON para el LLM, nunca propagar crudo
         logger.warning("No se restauró '%s': %s", mod_name, exc)
         return _fallo_de_papelera(exc)
@@ -696,17 +689,19 @@ async def restore_mod(mo2: Any, mod_name: str, *, lock_manager: Any | None) -> s
     )
 
 
-async def toggle_mod(mo2: Any, mod_name: str, enable: bool, *, profile: str) -> str:
+async def toggle_mod(mo2: Any, mod_name: str, enable: bool, *, profile: str, lock_manager: Any | None) -> str:
     """Enable or disable an installed mod in the session's MO2 profile load order.
 
     Args are pre-validated by AsyncToolRegistry.execute() via ToggleModParams.
 
     ``profile`` es keyword-only y SIN default a propósito: el default silencioso ``"Default"`` hacía que
     estas tools editaran el perfil equivocado. El perfil sale de ``AsyncToolRegistry(mo2_profile=…)``; un
-    caller que no lo pase falla al invocar, no en producción.
+    caller que no lo pase falla al invocar, no en producción. ``lock_manager`` tampoco tiene default: el
+    cambio va bajo :func:`candado_de_mods`, el que LOOT toma mientras ordena.
     """
     try:
-        await mo2.toggle_mod_in_modlist(mod_name, profile, enable)
+        async with candado_de_mods(lock_manager, mo2.mods_dir):
+            await mo2.toggle_mod_in_modlist(mod_name, profile, enable)
         state_str = "enabled" if enable else "disabled"
         return json.dumps(
             {
@@ -715,6 +710,8 @@ async def toggle_mod(mo2: Any, mod_name: str, enable: bool, *, profile: str) -> 
                 "profile": profile,
             }
         )
+    except CandadoDeModsError as exc:
+        return _sin_cambios(exc)
     except Exception as exc:
         return json.dumps({"error": str(exc)})
 

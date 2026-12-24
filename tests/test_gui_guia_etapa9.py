@@ -23,7 +23,7 @@ from sky_claw.app.gui.controllers.ritual_runner import summarize_ritual_result
 from sky_claw.app.gui.state.reactive_store import ReactiveStore
 from sky_claw.app.gui.views.sections import guia_etapa9
 from sky_claw.app.gui.views.sections.guia_etapa9 import (
-    RECORDATORIO_DE_LA_PESTANA,
+    RECORDATORIO_DE_LA_VENTANA,
     vista_de_checklist,
     vista_de_fase,
 )
@@ -140,16 +140,16 @@ def test_sin_revisar_todavia_no_se_frena_porque_la_autoridad_es_el_servicio() ->
     assert vista["items"] == []
 
 
-def test_el_recordatorio_de_la_pestana_usa_el_plazo_real_del_watchdog() -> None:
+def test_el_recordatorio_de_la_ventana_usa_el_plazo_real_del_watchdog() -> None:
     """#2: una sola fuente para el plazo; si cambia la config, cambia el texto."""
-    assert f"{int(config_mod.GUI_EXIT_WATCHDOG_GRACE_SECONDS)} segundos" in RECORDATORIO_DE_LA_PESTANA
-    assert "pestaña abierta" in RECORDATORIO_DE_LA_PESTANA
+    assert f"{int(config_mod.GUI_EXIT_WATCHDOG_GRACE_SECONDS)} segundos" in RECORDATORIO_DE_LA_VENTANA
+    assert "ventana abierta" in RECORDATORIO_DE_LA_VENTANA
 
 
 def test_el_lanzador_avisa_el_plazo_real_de_la_primera_conexion() -> None:
     """#2: el .exe no tiene consola; el .bat es el único lugar donde se lee ANTES de que la GUI se cierre sola."""
     bat = (RAIZ / "SkyClawApp.bat").read_text(encoding="utf-8")
-    assert f"Si en {int(config_mod.GUI_EXIT_WATCHDOG_FIRST_CONNECT_SECONDS)} segundos no hay ninguna pestana" in bat
+    assert f"Si en {int(config_mod.GUI_EXIT_WATCHDOG_FIRST_CONNECT_SECONDS)} segundos no hay ninguna ventana" in bat
 
 
 def test_la_guia_no_es_un_aviso_con_cruz() -> None:

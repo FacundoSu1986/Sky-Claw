@@ -128,10 +128,16 @@ dev = [
     # (publicado 2026-11-05T18:51Z) y ese release agregó SIM102 para `elif` con
     # `if` anidado, reportando código PRE-EXISTENTE en clones.py:355/437. El gate
     # Lint pasó a fallar en cualquier rama nueva sin que nada del producto cambie.
-    # uv.lock ya fija 0.15.11; este pin alinea el install por pip con el lock.
+    # uv.lock ya fija 0.15.11; este pin alinea el install por pip con el lock. El hook
+    # `ruff-pre-commit` fija la misma versión. Ancla: tests/test_gates_version_fijada.py.
     "ruff==0.15.11",
     "pre-commit>=3.7,<5",
-    "mypy>=1.10",
+    # Pin EXACTO de mypy, por la misma razón que el de ruff: con `>=1.10`, CI (pip) resolvía 2.5.0 y
+    # uv.lock fijaba 1.20.2, y no reportan los mismos errores. Desde #1236 todo módulo fuera de la lista
+    # explícita de exentos se chequea con flags estrictos, así que un release nuevo podía poner el gate
+    # en rojo sin cambio de código. uv.lock y el hook `mirrors-mypy` de .pre-commit-config.yaml fijan
+    # la misma versión. Ancla: tests/test_gates_version_fijada.py.
+    "mypy==2.5.0",
     "types-aiofiles",
     "google-genai>=1.0,<2",
     # NP-M0 (research/native_parallax) importa numpy de forma directa y no estaba
@@ -293,9 +299,10 @@ exclude = [
 # OJO: `strict = true` en un override NO es per-module: mypy lo aplica a TODO el proyecto
 # (mypy/config_parser.py, rama `key == "strict"` → set_strict_flags() global). Por eso salir
 # de esta lista significa quedar bajo los flags estrictos, no bajo los de por defecto.
-# Medido el 2026-12-20 con --platform win32 y esta misma config: mypy 2.5.0 (lo que instala
-# CI con pip) da 425 errores en 77 módulos en py3.11 y py3.12; mypy 1.20.2 (uv.lock) suma
-# `sanitize`. La lista es la unión: 78. La lista solo se achica: arreglá un módulo y sacalo de
+# Medido el 2026-12-20 con --platform win32 y esta misma config: mypy 2.5.0 (la versión fijada
+# en el extra dev, uv.lock y pre-commit) da 425 errores en 77 módulos en py3.11 y py3.12. La
+# lista tenía 78 mientras CI y uv.lock usaban versiones distintas: `sanitize` solo fallaba con
+# mypy 1.20.2 y salió al fijar 2.5.0. La lista solo se achica: arreglá un módulo y sacalo de
 # acá y de tests/test_mypy_exencion_explicita.py (T-12).
 [[tool.mypy.overrides]]
 module = [
@@ -357,7 +364,6 @@ module = [
     "sky_claw.app.security.network_gateway",
     "sky_claw.app.security.path_validator",
     "sky_claw.app.security.purple_scanner",
-    "sky_claw.app.security.sanitize",
     "sky_claw.app_context",
     "sky_claw.config",
     "sky_claw.local.auto_detect",
@@ -482,6 +488,7 @@ module = [
     "sky_claw.local.tools.synthesis_fase1",  # PR-3f: orquestador de la Fase 1, nace estricto
     "sky_claw.local.tools.synthesis_presets",  # PR-3k: pins de tags/ramas dinámicos, nace estricto
     "sky_claw.local.tools.bodyslide_binarios",  # BodySlide Activación PR A: registro de binarios (D7), nace estricto
+    "sky_claw.local.tools.bodyslide_procesos",  # BodySlide Activación PR B: censo de procesos abiertos (D8), nace estricto
     "sky_claw.local.tools.bodyslide_service",  # BodySlide PR 2a: servicio compartido, nace estricto
     "sky_claw.local.tools.bodyslide_journal",  # BodySlide PR 2b: journal durable de la config, nace estricto
     "sky_claw.local.tools.bodyslide_operador",  # BodySlide PR 2c-2b: superficie del operador, nace estricto

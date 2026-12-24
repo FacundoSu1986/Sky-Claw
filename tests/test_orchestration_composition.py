@@ -365,43 +365,27 @@ def test_supervisor_conserva_identidad_de_la_composition(mo2_root, tmp_path) -> 
 # ---------------------------------------------------------------------------
 
 
-def _nombres_de_await_en_finally_de_start() -> list[str]:
-    """Nombres de métodos await en el finally del método start() de SupervisorAgent.
+def _pasos_del_cierre() -> list[str]:
+    """Los métodos que corre ``SupervisorAgent._correr_cierres()``, en su orden literal.
 
-    Retorna el orden exacto de las expresiones ``await self.<algo>`` dentro del
-    bloque ``finally`` de ``start()``, para anclar el invariante de shutdown.
+    Lee la tabla ``pasos`` del AST: cada fila es ``("nombre", self.<recurso>.<cierre>)``.
+    Que cada fila se ejecute de verdad, aunque falle o se cancele la anterior, lo
+    prueba `tests/test_supervisor_cierre_completo.py`.
     """
     ruta = pathlib.Path(inspect.getfile(SupervisorAgent))
     arbol = ast.parse(ruta.read_text(encoding="utf-8"))
-    for nodo in ast.walk(arbol):
-        if isinstance(nodo, ast.ClassDef) and nodo.name == "SupervisorAgent":
-            for miembro in nodo.body:
-                if isinstance(miembro, (ast.FunctionDef, ast.AsyncFunctionDef)) and miembro.name == "start":
-                    for sub in ast.walk(miembro):
-                        if isinstance(sub, ast.Try) and sub.finalbody:
-                            return _awaits_del_bloque(sub.finalbody)
-    raise AssertionError("No se encontró SupervisorAgent.start() → finally en el AST")
-
-
-def _awaits_del_bloque(stmts: list[ast.stmt]) -> list[str]:
-    """Extrae ``await x.y()`` del primer nivel de un bloque, en orden.
-
-    Maneja tanto ``self.db.close()`` (Attribute → Name) como
-    ``self._tool_dispatcher.drain()`` (Attribute → Attribute → Name).
-    """
-    orden: list[str] = []
-    for stmt in stmts:
-        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Await):
-            llamada = stmt.value.value
-            if isinstance(llamada, ast.Call) and isinstance(llamada.func, ast.Attribute):
-                metodo = llamada.func.attr
-                objetivo = llamada.func.value
-                if isinstance(objetivo, ast.Attribute):
-                    # self._tool_dispatcher.drain → "_tool_dispatcher.drain"
-                    orden.append(f"{objetivo.attr}.{metodo}")
-                elif isinstance(objetivo, ast.Name):
-                    orden.append(f"{objetivo.id}.{metodo}")
-    return orden
+    cierre = next(n for n in ast.walk(arbol) if isinstance(n, ast.AsyncFunctionDef) and n.name == "_correr_cierres")
+    tabla = next(
+        n.value
+        for n in ast.walk(cierre)
+        if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.target.id == "pasos"
+    )
+    assert isinstance(tabla, ast.Tuple)
+    pasos = []
+    for fila in tabla.elts:
+        assert isinstance(fila, ast.Tuple) and len(fila.elts) == 2
+        pasos.append(ast.unparse(fila.elts[1]))
+    return pasos
 
 
 def test_shutdown_order_invariante() -> None:
@@ -414,12 +398,12 @@ def test_shutdown_order_invariante() -> None:
     y de que journal y DB estén cerrados. Cierra sólo la coordinación que este
     grafo construyó; la inyectada la cierra su dueño (`AppContext`).
     """
-    orden = _nombres_de_await_en_finally_de_start()
+    orden = _pasos_del_cierre()
     assert orden == [
-        "_tool_dispatcher.drain",
-        "_event_bus.stop",
-        "_lock_manager.close",
-        "journal.close",
-        "db.close",
+        "self._tool_dispatcher.drain",
+        "self._event_bus.stop",
+        "self._lock_manager.close",
+        "self.journal.close",
+        "self.db.close",
         "self._cerrar_coordinacion_propia",
     ], f"El orden de shutdown cambió: {orden}"
