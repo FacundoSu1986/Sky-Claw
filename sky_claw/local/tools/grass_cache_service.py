@@ -1343,7 +1343,8 @@ class GrassCacheService:
                                 _capturar_snapshot_proveedores_excluidos,
                                 pm.mods_dir,
                                 pm.source_profile,
-                                evidencia_i2.mods_excluidos,
+                                # Los conflicting_mods se apagan antes de I-2: su evidencia no los nombra.
+                                (*params.conflicting_mods, *evidencia_i2.mods_excluidos),
                             ),
                             descripcion="snapshot_proveedores_excluidos",
                         )

@@ -2902,6 +2902,36 @@ async def test_integridad_post_corrida_de_p_invalida_y_persiste_hold(
     colab2["profile_manager"].create_clone_profile.assert_not_awaited()
 
 
+async def test_integridad_vigila_los_mods_apagados_por_conflicting_mods(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un mod de ``conflicting_mods`` se apaga antes de I-2 y no figura en su evidencia: igual hay que protegerlo."""
+    from sky_claw.local.tools.grass_cache_safety import ruta_hold_usvfs_incidente
+
+    journal = _journal_con_loot_completado()
+    service, colab = _servicio(tmp_path, journal=journal)
+    estado = tmp_path / "estado"
+    monkeypatch.setattr(GrassCacheService, "_raiz_de_estado", staticmethod(lambda: estado))
+    evidencia = colab["profile_manager"].excluir_proveedores_de_grass.return_value
+    assert "Pasto Ajeno" not in evidencia.mods_excluidos
+
+    cgid = tmp_path / "mo2" / "mods" / "Pasto Ajeno" / "grass" / "Tamrielx0000y0000.cgid"
+    cgid.parent.mkdir(parents=True)
+    cgid.write_bytes(b"INTACTO")
+
+    async def _run_borrando() -> GrassCacheRunResult:
+        cgid.unlink()
+        return _resultado_runner()
+
+    colab["runner"].run.side_effect = _run_borrando
+
+    resultado = await service.generate({**_PAYLOAD, "conflicting_mods": ["Pasto Ajeno"]})
+
+    assert resultado["success"] is False
+    assert resultado.get("certificado") is not True
+    assert "Pasto Ajeno" in ruta_hold_usvfs_incidente(estado).read_text(encoding="utf-8")
+
+
 async def test_falla_i2_loguea_incidente_antes_del_teardown(
     tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
 ) -> None:
