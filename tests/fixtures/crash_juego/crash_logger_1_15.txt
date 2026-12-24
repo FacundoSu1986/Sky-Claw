@@ -1,0 +1,84 @@
+Skyrim SSE v1.6.1170
+CrashLoggerSSE v1-15-0-0 Oct 12 2024 11:33:37
+
+Unhandled exception "EXCEPTION_ACCESS_VIOLATION" at 0x7FFA12345678 EjemploHUD.dll+0045678	mov rax, [rcx+0x10]
+
+SYSTEM SPECS:
+	OS: Microsoft Windows 10 Pro v10.0.19045
+	CPU: AuthenticAMD AMD Ryzen 5 5600X 6-Core Processor
+	GPU #1: Nvidia GA104 [GeForce RTX 3060 Ti]
+	GPU #2: Microsoft Basic Render Driver
+	PHYSICAL MEMORY: 13.60 GB/15.90 GB
+	GPU MEMORY: 3.90 GB/7.10 GB
+
+PROBABLE CALL STACK:
+	[ 0] 0x7FFA12345678         EjemploHUD.dll+0045678	mov rax, [rcx+0x10]
+	[ 1] 0x7FF7674B1F22           SkyrimSE.exe+05E1F22 -> 36553+0x12	test al, al
+	[ 2] 0x7FF7674B2000           SkyrimSE.exe+05E2000 -> 36554+0x0	mov rbx, rax
+	[ 3] 0x7FF7674B3000           SkyrimSE.exe+05E3000 -> 36555+0x0	mov rbx, rax
+	[ 4] 0x7FF7674B4000           SkyrimSE.exe+05E4000 -> 36556+0x0	mov rbx, rax
+	[ 5] 0x7FF7674B5000           SkyrimSE.exe+05E5000 -> 36557+0x0	mov rbx, rax
+	[ 6] 0x7FF7674B6000           SkyrimSE.exe+05E6000 -> 36558+0x0	mov rbx, rax
+	[ 7] 0x7FF7674B7000           SkyrimSE.exe+05E7000 -> 36559+0x0	mov rbx, rax
+	[ 8] 0x7FF7674B8000           SkyrimSE.exe+05E8000 -> 36560+0x0	mov rbx, rax
+	[ 9] 0x7FF7674B9000           SkyrimSE.exe+05E9000 -> 36561+0x0	mov rbx, rax
+	[10] 0x7FF9A0007344           KERNEL32.DLL+0017344
+	[11] 0x7FF9A10026B1              ntdll.dll+00526B1
+
+REGISTERS:
+	RAX 0x0                (size_t) [0]
+	RCX 0x0                (size_t) [0]
+	RDX 0x1E5A063C0E0      (BSFadeNode*)
+		Name: "skeleton.nif"
+		RTTIName: "BSFadeNode"
+		Flags: 0x0000000E
+		Checking User Data: 0x1E5A0700000
+			Object Reference:
+				File: "EjemploNPC.esp"
+				Modified by: Skyrim.esm -> EjemploNPC.esp
+				Flags: 0x00000009 kInitialized
+				Name: "Guardia de Ejemplo"
+				FormID: 0x0600ABCD
+				FormType: Character (62)
+	RIP 0x7FFA12345678     (void* -> EjemploHUD.dll+0045678)
+
+STACK:
+	[RSP+0   ] 0x7FF7674B1F22      (void* -> SkyrimSE.exe+05E1F22)
+	[RSP+8   ] 0x2A                (size_t) [42]
+	[RSP+10  ] 0x1E5A0800000       (char*) "data\\MESHES\\armor\\ejemplo\\casco_0.nif"
+	[RSP+18  ] 0x1E5A0900000       (BSLightingShaderProperty*)
+		RTTIName: "BSLightingShaderProperty"
+	[RSP+1F8 ] 0x1E5A063C0E0       (TESObjectREFR*)
+		Object Reference: None
+		FormID: 0x0005118F
+		FormType: Activator (24)
+	[RSP+200 ] 0x1E5A0A00000       (BSLightingShaderProperty*)
+		RTTIName: "BSLightingShaderProperty"
+
+MODULES:
+	SkyrimSE.exe                     0x7FF766ED0000
+	EjemploHUD.dll                   0x7FFA12300000
+	ntdll.dll                        0x7FF9A0FB0000
+
+SKSE PLUGINS:
+	CrashLogger.dll v1.15
+	EjemploHUD.dll v1.2.0.1
+	EngineFixes.dll v7.0.19
+	po3_SinVersion.dll
+
+PLUGINS:
+	Light: 2	Regular: 12	Total: 14
+	[ 0] Skyrim.esm
+	[ 1] Update.esm
+	[ 2] Dawnguard.esm
+	[ 3] HearthFires.esm
+	[ 4] Dragonborn.esm
+	[ 5] EjemploBase.esm
+	[ 6] EjemploNPC.esp
+	[ 7] Siete.esp
+	[ 8] Ocho.esp
+	[ 9] Nueve.esp
+	[ A] Diez - con espacios.esp
+	[ B] Parche de X.esp - Y.esp
+	[FE:  0] ccejemplo001-pesca.esl
+	[FE:  1] EjemploParche.esp

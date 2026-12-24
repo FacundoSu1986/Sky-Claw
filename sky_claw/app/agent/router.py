@@ -19,6 +19,7 @@ import aiosqlite
 import pydantic
 
 from sky_claw.app.agent.context_manager import ContextManager
+from sky_claw.app.agent.historial_valido import emparejar_herramientas
 from sky_claw.app.agent.plazo_de_aprobacion import (
     HERRAMIENTAS_CON_PREFLIGHT_DEL_BACKEND_EN_EL_ROUND,
     HERRAMIENTAS_QUE_CONSTRUYEN_EL_BASHED_PATCH_EN_EL_ROUND,
@@ -740,6 +741,10 @@ class LLMRouter:
                     messages = self._token_budget.summarize_older_messages(messages)
                     logger.info("TokenBudget: summarized older context")
 
+                # Último paso que toca ``messages`` antes de enviar: cualquier recorte de
+                # arriba (carga, ventana, presupuesto) pudo separar una llamada de su resultado.
+                messages = emparejar_herramientas(messages)
+
                 # Re-estimate after potential summarization/truncation
                 # Construir effective_system ANTES del circuit-breaker para incluir su
                 # costo en pre_call_tokens. Evita bypass del límite cuando system_prompt
@@ -806,6 +811,12 @@ class LLMRouter:
 
                 stop_reason = response_data.get("stop_reason", "end_turn")
                 content_blocks: list[dict[str, Any]] = response_data.get("content", [])
+
+                # Una llamada sin id se ejecuta igual (L-2): se le pone uno antes de guardarla
+                # para que su resultado se pueda emparejar y el modelo no la repita.
+                for block in content_blocks:
+                    if block.get("type") == "tool_use" and not block.get("id"):
+                        block["id"] = uuid.uuid4().hex
 
                 # ── FASE 1.5.3: Record token usage after LLM response ──────
                 response_tokens = self._token_budget.estimate_tokens(json.dumps(content_blocks, default=str))

@@ -25,12 +25,14 @@ import contextlib
 import json
 import os
 import pathlib
+import re
 import sqlite3
 import time
 
 import pytest
 
 from sky_claw.app.core import legacy_state
+from sky_claw.app.core.cutover_admission import CutoverNoAdmisibleError, evaluar_admision
 from sky_claw.app.db.journal import OperationJournal
 from sky_claw.app.db.locks import DistributedLockManager
 
@@ -1108,6 +1110,163 @@ def test_r7_wal_sin_base_no_es_ausente(tmp_path: pathlib.Path) -> None:
     journal = next(b for b in informe.bases if b.ruta.name == "journal.db")
     assert journal.estado == legacy_state.ESTADO_ILEGIBLE, journal
     assert informe.admisible is False
+
+
+def _journal_con_wal_apartado(raiz: pathlib.Path, contenido: bytes | None = None) -> pathlib.Path:
+    """``journal.db`` sin nada pendiente, con el ``-wal`` que tenía una TX pendiente ya apartado.
+
+    Reproduce lo que dejaba el recovery anterior a H-1: la base se lee bien y miente,
+    porque la TX pendiente quedó en ``journal.db-wal.corrupted.<ts>``.
+    """
+    ruta = _journal_con_transaccion(raiz, commit=True)
+    apartado = raiz / "journal.db-wal.corrupted.1700000000"
+    if contenido is None:
+        copia = raiz.parent / "copia.db"
+        copia.write_bytes(ruta.read_bytes())
+        escritor = sqlite3.connect(copia)
+        try:
+            escritor.execute("PRAGMA journal_mode=WAL")
+            escritor.execute("PRAGMA wal_autocheckpoint=0")
+            escritor.execute("INSERT INTO transactions (description, status) VALUES ('en wal', 'pending')")
+            escritor.commit()
+            contenido = copia.with_name("copia.db-wal").read_bytes()
+        finally:
+            escritor.close()
+    apartado.write_bytes(contenido)
+    return apartado
+
+
+@pytest.mark.parametrize("con_base", [True, False], ids=["base_legible", "base_ausente"])
+def test_h1_wal_apartado_por_el_recovery_viejo_bloquea(tmp_path: pathlib.Path, con_base: bool) -> None:
+    """Un ``*-wal.corrupted.*`` puede tener commits que la base no tiene: no es ``OK`` ni ``AUSENTE``.
+
+    Red pre-fix: el inventario daba ``OK`` y el cutover seguía sin la TX pendiente.
+    """
+    raiz = tmp_path / "raiz"
+    apartado = _journal_con_wal_apartado(raiz)
+    if not con_base:
+        (raiz / "journal.db").unlink()
+    antes = apartado.read_bytes()
+
+    admision = evaluar_admision((raiz,))
+
+    journal = next(b for b in admision.inventario.raices[0].bases if b.ruta.name == "journal.db")
+    assert journal.estado == legacy_state.ESTADO_ILEGIBLE, journal
+    with pytest.raises(CutoverNoAdmisibleError) as excinfo:
+        admision.exigir()
+    # El operador tiene que saber QUÉ archivo es y que no lo borre.
+    assert apartado.name in str(excinfo.value)
+    assert "no lo borres" in str(excinfo.value)
+    assert apartado.read_bytes() == antes, "el inventario no toca la evidencia"
+
+
+@pytest.mark.parametrize("tamano", [0, 32], ids=["vacio", "solo_encabezado"])
+def test_h1_wal_apartado_sin_transacciones_no_bloquea(tmp_path: pathlib.Path, tamano: int) -> None:
+    """Un WAL de hasta 32 bytes es a lo sumo el encabezado: no hay nada que rescatar ni por qué frenar."""
+    raiz = tmp_path / "raiz"
+    _journal_con_wal_apartado(raiz, b"\0" * tamano)
+    informe = legacy_state.inventariar_raiz(raiz)
+    assert informe.admisible is True, informe.bloqueos
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="sin symlinks")
+def test_h1_wal_apartado_que_no_se_puede_medir_bloquea(tmp_path: pathlib.Path) -> None:
+    """Un apartado que es un enlace roto no prueba que no haya nada que rescatar."""
+    raiz = tmp_path / "raiz"
+    _journal_con_transaccion(raiz, commit=True)
+    try:
+        (raiz / "journal.db-wal.corrupted.1700000000").symlink_to(tmp_path / "desmontado")
+    except OSError:
+        pytest.skip("sin permiso para crear symlinks")
+    estados = {b.ruta.name: b.estado for b in legacy_state.inventariar_raiz(raiz).bases}
+    assert estados["journal.db"] == legacy_state.ESTADO_ILEGIBLE
+
+
+def test_h1_el_wal_apartado_de_una_base_no_bloquea_a_la_otra(tmp_path: pathlib.Path) -> None:
+    """El veredicto es por base: ``locks.db`` no hereda el apartado de ``journal.db``."""
+    raiz = tmp_path / "raiz"
+    _journal_con_wal_apartado(raiz)
+    _locks_con_lease(raiz, ttl=-60.0)
+    estados = {b.ruta.name: b.estado for b in legacy_state.inventariar_raiz(raiz).bases}
+    assert estados == {"locks.db": legacy_state.ESTADO_OK, "journal.db": legacy_state.ESTADO_ILEGIBLE}
+
+
+def _wal_para_rescatar(carpeta: pathlib.Path, base: pathlib.Path, caso: str) -> bytes:
+    """``-wal`` real, con una TX pendiente como último commit, en el estado que pide *caso*."""
+    copia = carpeta / "origen.db"
+    copia.write_bytes(base.read_bytes())
+    alta = "INSERT INTO transactions (description, status) VALUES (?, ?)"
+    escritor = sqlite3.connect(copia, isolation_level=None)
+    try:
+        escritor.execute("PRAGMA journal_mode=WAL")
+        escritor.execute("PRAGMA wal_autocheckpoint=0")
+        if caso == "restos_de_antes":
+            # Un checkpoint completo hace que el commit siguiente reescriba el WAL desde el principio.
+            for n in range(20):
+                escritor.execute(alta, (f"ya en la base {n}", "committed"))
+            escritor.execute("PRAGMA wal_checkpoint(PASSIVE)")
+            base.write_bytes(copia.read_bytes())
+        escritor.execute(alta, ("primera", "committed"))
+        escritor.execute(alta, ("en wal", "pending"))
+        if caso == "cola_sin_confirmar":
+            escritor.execute("PRAGMA cache_size=1")
+            escritor.execute("BEGIN")
+            for n in range(300):
+                escritor.execute(alta, (f"nunca confirmada {n}" + "x" * 200, "pending"))
+        wal = bytearray(copia.with_name("origen.db-wal").read_bytes())
+    finally:
+        escritor.close()
+    if caso == "encabezado_danado":
+        wal[0] ^= 0xFF
+    elif caso == "marca_danada":
+        wal[16] ^= 0xFF
+    elif caso == "cuadro_danado":
+        wal[32 + 24 + 100] ^= 0xFF
+    return bytes(wal)
+
+
+@pytest.mark.parametrize(
+    ("caso", "entero"),
+    [
+        ("sano", True),
+        ("restos_de_antes", True),
+        ("cola_sin_confirmar", True),
+        ("encabezado_danado", False),
+        ("marca_danada", False),
+        ("cuadro_danado", False),
+    ],
+)
+def test_h1_el_guion_de_rescate_no_da_por_bueno_un_wal_descartado(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str], caso: str, entero: bool
+) -> None:
+    """Corre el guion de §2.1 tal como está escrito, sobre WAL reales.
+
+    SQLite descarta en silencio lo que no pasa el checksum: la copia queda íntegra y
+    el inventario dice ``OK`` sin la TX pendiente. El guion tiene que avisarlo, y no
+    puede frenar por cuadros que nunca fueron parte de un commit perdido.
+    """
+    raiz, copia = tmp_path / "raiz", tmp_path / "copia"
+    copia.mkdir()
+    base = _journal_con_transaccion(raiz, commit=True)
+    wal = _wal_para_rescatar(tmp_path, base, caso)
+    apartado = raiz / "journal.db-wal.corrupted.1700000000"
+    apartado.write_bytes(wal)
+    antes = base.read_bytes()
+
+    runbook = (_RAIZ_REPO / "docs/operations/d01_cutover_base_de_coordinacion.md").read_text(encoding="utf-8")
+    bloque = re.search(r"^### 2\.1 .*?^```python\n(.*?)^```", runbook, re.S | re.M)
+    assert bloque is not None
+    guion = bloque.group(1)
+    for marcador, ruta in (("<raíz>", raiz), ("<carpeta nueva y vacía>", copia)):
+        assert guion.count(marcador) == 1
+        guion = guion.replace(marcador, str(ruta))
+    exec(compile(guion, "runbook-2.1", "exec"), {})  # noqa: S102 — es el guion versionado del repo
+
+    salida = capsys.readouterr().out
+    assert "integridad: ok" in salida, "sin esto el caso no prueba nada: lo frenaría la integridad"
+    assert ("PENDIENTE" in salida) is entero, salida
+    assert f"recuperado entero: {entero}" in salida
+    assert (base.read_bytes(), apartado.read_bytes()) == (antes, wal), "el rescate no toca los originales"
 
 
 @pytest.mark.skipif(not hasattr(os, "symlink"), reason="sin symlinks")

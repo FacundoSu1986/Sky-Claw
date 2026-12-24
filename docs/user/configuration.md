@@ -28,7 +28,7 @@ extraído de esas secciones.
 |---|---|
 | Instalaciones | `mo2_root`, `skyrim_path`, `install_dir` |
 | Herramientas | `loot_exe`, `xedit_exe`, `pandora_exe`, `bodyslide_exe`, `wrye_bash_exe` |
-| LLM | `llm_provider`, `anthropic_model`, `deepseek_model`, `openai_model`, `ollama_model` |
+| LLM | `llm_provider`, `anthropic_model`, `deepseek_model`, `openai_model`, `ollama_model` (Ollama hoy no funciona: pendiente P6) |
 | Telegram | `telegram_chat_id` |
 | Estado | `first_run` |
 

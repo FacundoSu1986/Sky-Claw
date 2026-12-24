@@ -24,7 +24,11 @@ Propiedades del mecanismo, cada una con su ancla en ``tests/test_native_parallax
   su clave vigente (caché: no se tocan). Solo ``retirar_no_incluidas`` retira las de texturas que NO figuran en la
   entrada; una textura que figura pero falló o quedó en revisión conserva su salida anterior.
 - **Errores tipados, nunca ``except Exception``.** ``ERRORES_POR_ARCHIVO`` enumera lo que falla UNA ruta; cualquier otra
-  excepción es un bug y sube.
+  excepción es un bug y sube. Quedarse sin memoria está en la lista: cuánta hace falta depende del tamaño de CADA textura, así
+  que una 4096² que no entra no puede llevarse a las que sí.
+- **El lote dice cuándo empieza.** ``al_empezar`` se llama una sola vez, con la entrada y la raíz ya validadas y antes de calcular
+  nada. Es lo que permite que el informe de una corrida exista desde el principio (``cli.py``) sin que un pedido mal hecho pise el
+  de la anterior.
 
 Límites declarados:
 
@@ -172,7 +176,8 @@ class OrigenInvalidoError(LoteError):
 
 
 #: Lo que hace fallar UNA ruta sin frenar al lote. Todo lo demás es un bug y sube. ``OSError`` cubre la lectura del origen
-#: y la escritura del directorio de trabajo; ``SalidaGestionadaError`` cubre una procedencia que el exportador armó mal.
+#: y la escritura del directorio de trabajo; ``SalidaGestionadaError`` cubre una procedencia que el exportador armó mal;
+#: ``MemoryError`` (y la subclase privada de numpy) cubre la textura que no entra en la memoria de esta máquina.
 ERRORES_POR_ARCHIVO: Final[tuple[type[BaseException], ...]] = (
     NormalDecodeError,
     IntegracionError,
@@ -181,13 +186,27 @@ ERRORES_POR_ARCHIVO: Final[tuple[type[BaseException], ...]] = (
     SalidaGestionadaError,
     OrigenInvalidoError,
     OSError,
+    MemoryError,
 )
 
 #: Lo que corta la FASE DE ESCRITURA del lote entero (no una ruta): el candado perdido o que falla (``LockError``, incluido
-#: ``LockLeaseLostError``) y un fallo del disco que el escritor no absorbe (``OSError``). El lote lo declara (``SIN_CONFIRMAR`` +
-#: ``InformeDelLote.interrupcion``) en vez de dejarlo escapar sin informe. ``SalidaOcupadaError`` y ``SalidaNoEscribibleError`` NO
-#: están: son errores de uso que el escritor levanta sin haber tocado nada, y siguen subiendo.
-ERRORES_DE_LA_ESCRITURA: Final[tuple[type[BaseException], ...]] = (LockError, OSError)
+#: ``LockLeaseLostError``), un fallo del disco que el escritor no absorbe (``OSError``) y quedarse sin memoria (``MemoryError``). El
+#: lote lo declara (``SIN_CONFIRMAR`` + ``InformeDelLote.interrupcion``) en vez de dejarlo escapar sin informe. ``SalidaOcupadaError``
+#: y ``SalidaNoEscribibleError`` NO están: son errores de uso que el escritor levanta sin haber tocado nada, y siguen subiendo.
+ERRORES_DE_LA_ESCRITURA: Final[tuple[type[BaseException], ...]] = (LockError, OSError, MemoryError)
+
+
+def _texto_del_fallo(exc: BaseException) -> str:
+    """El fallo como lo lee el operador en el informe: ``Tipo: motivo``.
+
+    La falta de memoria se explica y dice qué hacer: ``str(MemoryError())`` es vacío, y el de numpy solo dice cuánto pidió.
+    """
+    if isinstance(exc, MemoryError):
+        return (
+            f"MemoryError: no alcanzó la memoria ({str(exc) or 'sin más detalle'}): "
+            "cerrá otros programas y volvé a correr el lote; si se repite, usá una copia de menor resolución de las texturas más grandes"
+        )
+    return f"{type(exc).__name__}: {exc}"
 
 
 # ---------------------------------------------------------------------------
@@ -517,6 +536,18 @@ def _medir(ruta: pathlib.Path, parametros: ParametrosDelLote, decisor: Decisor) 
     return _Medida(altura, integrada.algoritmo, antes, metricas, decisor(metricas), descripcion)
 
 
+def _intentar_medir(ruta: pathlib.Path, parametros: ParametrosDelLote, decisor: Decisor) -> _Medida | str:
+    """``_medir``, o el texto de por qué no se pudo si lo que falló es de ESTA textura.
+
+    El error se convierte en texto en el mismo hilo que lo sufrió, sin cruzar al bucle de eventos: su traceback retiene los arrays de
+    la textura (varios GiB en una 4096²), y la siguiente podría empezar a pedir memoria antes de que este hilo los suelte.
+    """
+    try:
+        return _medir(ruta, parametros, decisor)
+    except ERRORES_POR_ARCHIVO as exc:
+        return _texto_del_fallo(exc)
+
+
 def tiene_contenido(descripcion: Amplitud) -> bool:
     """``True`` si la altura se mueve lo bastante para valer la pena publicarla. Fail-closed: un valor no finito no tiene."""
     desviacion = descripcion.desviacion
@@ -583,13 +614,15 @@ async def _fase_de_calculo(
     encoder_visto: tuple[str, str] | None = None
     entorno = _entorno()
     texto_de_parametros = parametros_canonicos(parametros.a_parametros_de_procedencia())
+    medida: _Medida | str | None = None
     for indice, entrada in enumerate(normales):
         if progreso is not None:
             progreso(indice + 1, len(normales), entrada.ruta_de_origen)
-        try:
-            medida = await asyncio.to_thread(_medir, entrada.ruta_absoluta, parametros, decisor)
-        except ERRORES_POR_ARCHIVO as exc:
-            parciales.append(_Parcial(entrada, EstadoDeArchivo.NO_PROCESADA, f"{type(exc).__name__}: {exc}"))
+        # Suelta la altura de la anterior, haya terminado como haya terminado: si no, se suma al pico de memoria de esta.
+        medida = None
+        medida = await asyncio.to_thread(_intentar_medir, entrada.ruta_absoluta, parametros, decisor)
+        if isinstance(medida, str):
+            parciales.append(_Parcial(entrada, EstadoDeArchivo.NO_PROCESADA, medida))
             continue
         decision = medida.decision
         sin_contenido = not tiene_contenido(medida.amplitud)
@@ -634,7 +667,7 @@ async def _fase_de_calculo(
             )
         except ERRORES_POR_ARCHIVO as exc:
             parcial.estado = EstadoDeArchivo.NO_PROCESADA
-            parcial.detalle = f"{type(exc).__name__}: {exc}"
+            parcial.detalle = _texto_del_fallo(exc)
             parciales.append(parcial)
             continue
         encoder_visto = (exportado.texconv_version, exportado.texconv_sha256)
@@ -736,14 +769,17 @@ async def procesar_lote(
     decisor: Decisor = decidir,
     directorio_de_trabajo: pathlib.Path | None = None,
     progreso: Callable[[int, int, str], None] | None = None,
+    al_empezar: Callable[[], None] | None = None,
 ) -> InformeDelLote:
     """Procesa *normales* y deja el resultado en la salida gestionada *raiz_de_salida* (ver el docstring del módulo).
 
     ``exportador``: recibe la altura normalizada a [0, 1] y devuelve los bytes del ``*_p.dds`` con la identidad de lo que
     los produjo. ``decisor``: el gate (por defecto el vigente; los tests y NP-X0 inyectan otro). ``directorio_de_trabajo``:
     dónde crear el espacio privado de las salidas intermedias (por defecto el temporal del sistema); se borra siempre.
+    ``al_empezar``: se llama UNA vez, con la entrada y la raíz ya validadas y antes de calcular nada; si lanza, el lote no empieza y
+    la excepción sube.
 
-    Si la FASE DE ESCRITURA se corta por ``ERRORES_DE_LA_ESCRITURA`` (candado perdido, disco), no se lanza: el informe vuelve con
+    Si la FASE DE ESCRITURA se corta por ``ERRORES_DE_LA_ESCRITURA`` (candado perdido, disco, memoria), no se lanza: el informe vuelve con
     ``interrupcion`` y cada textura entregada al escritor como ``SIN_CONFIRMAR``, para que el operador tenga el censo de lo que
     quedó en duda en vez de un traceback.
 
@@ -757,6 +793,8 @@ async def procesar_lote(
     _exigir_entradas(lista)
     validar_raiz_de_salida(raiz_de_salida)  # una configuración mala se dice antes de gastar minutos y GiB por textura
     efectivos = parametros if parametros is not None else ParametrosDelLote()
+    if al_empezar is not None:
+        al_empezar()
     trabajo = pathlib.Path(tempfile.mkdtemp(prefix="skyclaw-parallax-", dir=directorio_de_trabajo))
     interrupcion: str | None = None
     try:
@@ -764,7 +802,7 @@ async def procesar_lote(
         try:
             otras = await _fase_de_escritura(parciales, lista, efectivos, raiz_de_salida, coordinacion)
         except ERRORES_DE_LA_ESCRITURA as exc:
-            interrupcion = f"{type(exc).__name__}: {exc}"
+            interrupcion = _texto_del_fallo(exc)
             otras = ()  # no se sabe qué hizo el escritor con las rutas ajenas a la entrada (un retiro pudo quedar a medias)
             _marcar_sin_confirmar(parciales, interrupcion)
     finally:

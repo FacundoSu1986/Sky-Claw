@@ -11,7 +11,8 @@ Sky-Claw es un plano de control local para modear Skyrim SE/AE con Mod Organizer
 una GUI. Además de descargar, instalar y ordenar mods, lanza las herramientas que
 generan el Bashed Patch, los LOD y las animaciones (Wrye Bash, DynDOLOD, Pandora). Por defecto, las descargas, la instalación de mods y los rituales de la
 GUI piden aprobación humana antes de ejecutarse, y también LOOT, Pandora y BodySlide
-cuando los pide el agente LLM (ver *Seguridad* más abajo). El LLM puede ser local (Ollama, sin API key) o por API.
+cuando los pide el agente LLM (ver *Seguridad* más abajo). El LLM es por API (Anthropic, OpenAI o DeepSeek). **Ollama (local, sin API key) todavía no
+funciona**: el gateway de red bloquea `localhost` (pendiente P6 en [`docs/pending_ooda_status.md`](docs/pending_ooda_status.md)).
 
 **Estado:** en desarrollo activo. Abajo está qué tiene evidencia hoy y qué no.
 
@@ -70,8 +71,8 @@ git clone https://github.com/FacundoSu1986/Sky-Claw.git && cd Sky-Claw && build.
 ```
 
 1. `build.bat` crea el entorno virtual `.venv\` e instala dependencias.
-2. `first_run.py` es un asistente: te pide proveedor de LLM (con Ollama no hace
-   falta API key), detecta las rutas de MO2 y Skyrim, y deja Nexus y Telegram
+2. `first_run.py` es un asistente: te pide proveedor de LLM (elegí uno por API key;
+   Ollama todavía no funciona, ver arriba), detecta las rutas de MO2 y Skyrim, y deja Nexus y Telegram
    como opcionales. Guarda todo en `~/.sky_claw/config.toml`.
 3. Abre la GUI. También existen `--mode cli` y `--mode telegram`.
 

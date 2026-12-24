@@ -3057,18 +3057,24 @@ class AppContext:
         except BaseException:
             raise
 
-    async def _start_all_inner(self) -> None:
+    async def _start_all_inner(self, al_completar_base: Callable[[], None] | None = None) -> None:
         # Estas llamadas públicas son parte del contrato observable. Al correr
         # desde el owner son reentrantes y no vuelven a tomar el lock.
         await self.start_minimal()
+        if al_completar_base is not None:
+            al_completar_base()
         await self.start_full()
 
-    async def start(self) -> None:
-        """Initialize all components."""
+    async def start(self, *, al_completar_base: Callable[[], None] | None = None) -> None:
+        """Initialize all components.
+
+        ``al_completar_base`` avisa que terminó :meth:`start_minimal`: la pantalla de carga de la GUI pasa de etapa.
+        """
+        operacion = functools.partial(self._start_all_inner, al_completar_base)
         if self._is_reentrant_startup():
-            await self._start_all_inner()
+            await operacion()
             return
-        await self._run_startup(self._start_all_inner, publishes_full=True)
+        await self._run_startup(operacion, publishes_full=True)
 
     async def _configurar_cofre(self, opciones: dict[str, str]) -> None:
         if not self._full_start_committed or self._stopping or self.config_path is None:
@@ -3559,10 +3565,10 @@ class AppContext:
         logger.info("CFG-01: Legacy JSON purged — single source of truth established")
 
 
-async def start_full(args) -> AppContext:
+async def start_full(args, *, al_completar_base: Callable[[], None] | None = None) -> AppContext:
     """Helper for NiceGUI to initialize the full stack."""
     ctx = AppContext(args)
-    await ctx.start()
+    await ctx.start(al_completar_base=al_completar_base)
     return ctx
 
 
