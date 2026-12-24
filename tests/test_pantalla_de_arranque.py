@@ -100,7 +100,9 @@ async def _varias_instancias_de_mo2(tmp_path: pathlib.Path, monkeypatch: pytest.
 
 
 async def _mo2_en_uso(tmp_path: pathlib.Path, _monkeypatch: pytest.MonkeyPatch) -> BaseException:
-    primero, segundo = (VfsExecutionBroker(instance_id="la-misma", state_dir=tmp_path) for _ in range(2))
+    # En una subcarpeta: desde py3.12, en Windows, ``tmp_path`` nace con un permiso explícito (OWNER RIGHTS) que el broker rechaza.
+    estado = tmp_path / "estado"
+    primero, segundo = (VfsExecutionBroker(instance_id="la-misma", state_dir=estado) for _ in range(2))
     await primero.start()
     try:
         with pytest.raises(VfsBrokerError) as falla:
