@@ -59,6 +59,7 @@ __all__ = [
     "ActivationSourceStatus",
     "PluginSources",
     "fuentes_de_plugins_del_entorno",
+    "modlist_junto_a",
     "contenido_cc_declarado",
     "resolve_plugin_sources",
 ]
@@ -120,10 +121,12 @@ class PluginSources:
 
     @property
     def dirs_para_flags(self) -> tuple[pathlib.Path, ...]:
-        """Dónde leer los flags de un plugin: las capas del perfil o, si no se conocen, ``plugin_dirs``.
+        """Dónde leer el header de un plugin: las capas del perfil o, si no se conocen, ``plugin_dirs``.
 
-        El fallback es de los sensores informativos (preflight, preview). Un gate que decide solo no lo
-        usa: una copia de un mod deshabilitado podría aprobarle una lista excedida (review Codex #1243).
+        Flags, masters y versión salen del mismo header, así que todos los sensores miran acá. El fallback
+        es de los sensores informativos (preflight, post-run, preview): sin saber qué copia gana, callar
+        taparía los problemas de los plugins que tienen una sola. Un gate que decide solo no lo usa: una
+        copia de un mod deshabilitado podría aprobarle una lista excedida (review Codex #1243).
         """
         return self.plugin_dirs if self.capas_del_perfil is None else self.capas_del_perfil
 
@@ -277,8 +280,8 @@ def resolve_plugin_sources(
         order_file: ``loadorder.txt`` del perfil (orden). ``None`` si no existe;
             el orden queda vacío y el efectivo se deriva con oficiales primero.
         modlist_file: ``modlist.txt`` del perfil. Sin pasarlo se busca al lado de
-            ``plugins_file`` / ``order_file``: MO2 guarda los tres juntos, y así
-            ningún caller puede olvidarse de cablearlo.
+            ``plugins_file`` / ``order_file``: MO2 guarda los tres juntos. Quien
+            los toma de otro lado (LOOT, de ``%LOCALAPPDATA%``) tiene que pasarlo.
 
     Returns:
         :class:`PluginSources` (tuplas vacías ante fuentes ausentes/ilegibles).
@@ -302,7 +305,7 @@ def resolve_plugin_sources(
         ordered_plugins=ordered,
         activation_source_status=activation_source_status,
         capas_del_perfil=_capas_del_perfil(
-            modlist_file if modlist_file is not None else _modlist_junto_a(plugins_file, order_file),
+            modlist_file if modlist_file is not None else modlist_junto_a(plugins_file, order_file),
             game_data_dir,
             mo2_mods_dir,
             mo2_overwrite_dir,
@@ -310,8 +313,8 @@ def resolve_plugin_sources(
     )
 
 
-def _modlist_junto_a(*archivos: pathlib.Path | None) -> pathlib.Path | None:
-    """``modlist.txt`` del perfil al que pertenecen *archivos*, o ``None`` (p. ej. ``%LOCALAPPDATA%``)."""
+def modlist_junto_a(*archivos: pathlib.Path | None) -> pathlib.Path | None:
+    """``modlist.txt`` al lado del primero de *archivos* que lo tenga, o ``None`` (p. ej. ``%LOCALAPPDATA%``)."""
     for archivo in archivos:
         if archivo is None:
             continue

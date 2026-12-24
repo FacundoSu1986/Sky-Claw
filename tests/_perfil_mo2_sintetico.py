@@ -73,29 +73,53 @@ class PerfilSintetico:
             "".join(f"{p}\n" for p in (*OFFICIAL_MASTERS, *plugins)), encoding="utf-8"
         )
 
-    def agregar_mod(self, nombre: str, plugins: tuple[str, ...], *, light: bool, habilitado: bool) -> None:
+    def agregar_mod(
+        self,
+        nombre: str,
+        plugins: tuple[str, ...],
+        *,
+        habilitado: bool,
+        light: bool = False,
+        masters: tuple[str, ...] | None = None,
+        form_version: int = 44,
+    ) -> None:
         """Suma una carpeta de mod con copias de *plugins*, con la prioridad MÁS ALTA de la lista.
 
         MO2 escribe ``modlist.txt`` de mayor a menor prioridad: la primera línea es la que gana.
+        *masters* y *form_version* van a :func:`escribir_plugin`.
         """
         carpeta = self.mods / nombre
         carpeta.mkdir()
         for plugin in plugins:
-            escribir_plugin(carpeta / plugin, light=light)
+            escribir_plugin(carpeta / plugin, light=light, masters=masters, form_version=form_version)
         modlist = self.dir_perfil / "modlist.txt"
         previo = modlist.read_text(encoding="utf-8")
         modlist.write_text(f"{'+' if habilitado else '-'}{nombre}\n{previo}", encoding="utf-8")
 
 
-def escribir_plugin(ruta: pathlib.Path, *, light: bool = False, master: bool = False) -> None:
-    """Plugin con header TES4 válido, los oficiales como masters y los flags pedidos."""
+def escribir_plugin(
+    ruta: pathlib.Path,
+    *,
+    light: bool = False,
+    master: bool = False,
+    masters: tuple[str, ...] | None = None,
+    form_version: int = 44,
+) -> None:
+    """Plugin con header TES4 válido y los flags pedidos.
+
+    Args:
+        masters: Los que declara. Sin pasarlos, los oficiales (o ninguno si es *master*).
+        form_version: 44 es Skyrim SE; 43, un plugin de LE sin portear.
+    """
+    if masters is None:
+        masters = () if master else OFFICIAL_MASTERS
     datos = b"HEDR" + struct.pack("<H", 12) + struct.pack("<fiI", 1.7, 0, 0x800)
-    for nombre in () if master else OFFICIAL_MASTERS:
+    for nombre in masters:
         zstring = nombre.encode("cp1252") + b"\x00"
         datos += b"MAST" + struct.pack("<H", len(zstring)) + zstring
         datos += b"DATA" + struct.pack("<H", 8) + b"\x00" * 8
     flags = (_FLAG_LIGHT if light else 0) | (_FLAG_MASTER if master else 0)
-    ruta.write_bytes(b"TES4" + struct.pack("<IIIIHH", len(datos), flags, 0, 0, 44, 0) + datos)
+    ruta.write_bytes(b"TES4" + struct.pack("<IIIIHH", len(datos), flags, 0, 0, form_version, 0) + datos)
 
 
 def crear_perfil(
