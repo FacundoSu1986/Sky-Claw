@@ -19,8 +19,10 @@ from sky_claw.aislamiento import aplicar_aislamiento, perfil_aislado
 from sky_claw.app.agent.providers import ProviderConfigError, create_provider
 from sky_claw.app.agent.router import LLMRouter
 from sky_claw.app.agent.tools_facade import AsyncToolRegistry
+from sky_claw.app.cofre import ConfiguracionCofreError, ControladorCofre
 from sky_claw.app.comms.golden_master_hitl import (
     CoordinadorTelegramGoldenMaster,
+    ObjetivoTransicionGoldenMaster,
     asegurar_coordinador_golden_master,
     resolver_objetivo_golden_master_desde_config,
 )
@@ -65,7 +67,7 @@ from sky_claw.app.security.prompt_armor import build_system_header
 from sky_claw.config import SEARCH_TIMEOUT_SECONDS, Config, SystemPaths
 from sky_claw.local.ai.patch_advisor_llm import LLMCallable
 from sky_claw.local.auto_detect import AutoDetector, juego_declarado_por_la_instancia_mo2_async, run_off_loop
-from sky_claw.local.local_config import escribir_campo
+from sky_claw.local.local_config import escribir_campo, persistir_campo_bloqueante
 from sky_claw.local.local_config import load as _load_legacy_json
 from sky_claw.local.mo2.brokered_dyndolod import (
     DYNDOLOD_BACKEND_STANDALONE,
@@ -84,12 +86,15 @@ from sky_claw.local.mo2.vfs_broker import VfsBrokerError, VfsExecutionBroker, vf
 from sky_claw.local.mo2.vfs_quarantine import como_liberar
 from sky_claw.local.tools.bodyslide_cableado import CableadoDeBodySlide
 from sky_claw.local.tools.dyndolod_workspace import construir_coordinacion_de_etapa9
+from sky_claw.local.tools.etapa6_testigos import almacen_por_defecto
 from sky_claw.local.tools.synthesis_cableado import (
     CableadoDeSynthesis,
     raiz_de_cache_de_synthesis,
     resolver_cableado_de_synthesis,
 )
+from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
 from sky_claw.local.tools_installer import LOOT_COMMON_PATHS, XEDIT_COMMON_PATHS, ToolsInstaller, scan_common_paths
+from sky_claw.rutas_db import ruta_derivada_de_db
 
 
 # Audit #190 / D-01: base de COORDINACIÓN compartida (locks.db y journal.db).
@@ -172,6 +177,54 @@ _SONDEO_DE_ADMISION_S = 0.1
 
 _T = TypeVar("_T")
 _CleanupCallback = Callable[[], Awaitable[None]]
+
+
+def normalizar_nombre_de_proveedor(nombre: str | None) -> str:
+    """Nombre canónico del proveedor LLM: sin espacios y en minúsculas.
+
+    Lo usan el arranque y el hot-reload: un TOML editado a mano con
+    ``" DeepSeek "`` no debe buscar otra key ni otro modelo que ``"deepseek"``
+    (review CodeRabbit #1234).
+    """
+    return (nombre or "").strip().lower()
+
+
+def proveedor_exige_api_key(nombre: str) -> bool:
+    """Único lugar que decide si un proveedor LLM necesita API key.
+
+    Ollama es local y no usa secreto; los proveedores en la nube sí. Lo consultan
+    el arranque, el hot-reload y ``_is_configured``: antes cada uno comparaba
+    contra ``"ollama"`` a mano y el arranque se lo olvidaba (review Codex #1234).
+    """
+    return normalizar_nombre_de_proveedor(nombre) != "ollama"
+
+
+def resolver_api_key_de_arranque(local_cfg: Any, provider_name: str) -> str:
+    """API key con la que arranca el proveedor elegido.
+
+    La específica del proveedor (``<proveedor>_api_key``) y, si está vacía, la
+    genérica ``llm_api_key``. Un proveedor que no exige key (Ollama) arranca con
+    ``""``; uno que la exige y no la tiene levanta ``ProviderConfigError``, y el
+    arranque deja el router sin proveedor (nunca cae a otro).
+    """
+    if not proveedor_exige_api_key(provider_name):
+        return ""
+    provider_key_name = f"{provider_name}_api_key"
+    api_key = getattr(local_cfg, provider_key_name, None)
+    if not api_key:
+        api_key = local_cfg.llm_api_key
+        if api_key:
+            logger.info(
+                "Using generic llm_api_key for provider '%s' (provider-specific key '%s' is empty).",
+                provider_name,
+                provider_key_name,
+            )
+    if not api_key:
+        raise ProviderConfigError(
+            f"No API key found for provider '{provider_name}'. "
+            f"Checked keyring keys: '{provider_key_name}' and 'llm_api_key'."
+        )
+    return str(api_key)
 
 
 def _es_mock_externo(valor: object) -> bool:
@@ -662,6 +715,7 @@ class AppContext:
         #: = se pidió brokered y no se pudo cumplir (falla cerrado, no degrada).
         #: Retiene el broker, así que vive y muere con él (ver `_close_vfs_broker`).
         self.dyndolod_spawn_strategy: BrokeredDynDOLODSpawnStrategy | VfsRequiredDynDOLODSpawnStrategy | None = None
+        self.wrye_bash_service: WryeBashPipelineService | None = None
         #: PR-4a (ADR 0019): cableado del backend de Synthesis de esta sesión (backend, broker,
         #: `instance_id`, Fase 1). Retiene el broker, así que vive y muere con él.
         self.synthesis_cableado: CableadoDeSynthesis | None = None
@@ -677,7 +731,8 @@ class AppContext:
         # persiste y se limpia al cerrar la generación de startup.
         self.telegram_hitl_registry = TelegramHITLMessageRegistry()
         self.golden_master_coordinator: CoordinadorTelegramGoldenMaster | None = None
-        self._golden_master_objetivo: Any = None
+        self._golden_master_objetivo: ObjetivoTransicionGoldenMaster | None = None
+        self.cofre: ControladorCofre | None = None
         self._cleanup_gm_registrado: CoordinadorTelegramGoldenMaster | None = None
         self.router: LLMRouter | None = None
         # F1 (auditoría Zero-Trust 2026-07-18): bóveda de credenciales para el
@@ -704,6 +759,8 @@ class AppContext:
         # MISMA instalación para que su PathResolutionService no vuelva a decidir
         # vía MO2_PATH/auto-detección (split-brain). None hasta que corra start_full.
         self.mo2_install_dir: pathlib.Path | None = None
+        # Selección de la sesión antes de validar. None deja que decida SKYRIM_PATH.
+        self.skyrim_install_dir: pathlib.Path | None = None
         # Perfil MO2 de la sesión (`--profile` / `MO2_PROFILE` / fallback), resuelto
         # por start_full. Se publica porque hay consumidores que NO se construyen
         # dentro de start_full y necesitan el mismo valor: el `SupervisorAgent` del
@@ -776,7 +833,7 @@ class AppContext:
         """
         if self.router is None:
             return False
-        provider = provider_name.strip().lower()
+        provider = normalizar_nombre_de_proveedor(provider_name)
 
         # Ollama no usa secreto: ni siquiera sondeamos keyring (que puede lanzar
         # en headless/Linux sin backend) — Codex #225. Para los cloud probamos
@@ -784,7 +841,7 @@ class AppContext:
         # que el arranque y el bridge): un provider recién elegido puede no tener
         # slot propio aún.
         key = api_key
-        if not key and provider != "ollama":
+        if not key and proveedor_exige_api_key(provider):
             key = (
                 leer_secreto_de_keyring(f"{provider}_api_key", logger=logger)
                 or leer_secreto_de_keyring("llm_api_key", logger=logger)
@@ -1081,11 +1138,13 @@ class AppContext:
         self.vfs_loot_runner = None
         self.loot_service = None
         self.dyndolod_spawn_strategy = None
+        self.wrye_bash_service = None
         self.synthesis_cableado = None
         self.bodyslide_cableado = None
         self.tool_registry = None
         self.install_dir = None
         self.mo2_install_dir = None
+        self.skyrim_install_dir = None
         self.mo2_profile = PERFIL_MO2_POR_DEFECTO
         self.router = None
         self.polling = None
@@ -1093,6 +1152,7 @@ class AppContext:
         self.golden_master_coordinator = None
         self._cleanup_gm_registrado = None
         self._golden_master_objetivo = None
+        self.cofre = None
         self.hitl = None
         self.sender = None
         self.operator_chat_id = None
@@ -1730,6 +1790,9 @@ class AppContext:
             )
 
             local_cfg = Config(config_path)
+            from sky_claw.app.modes.stage6_mode import validate_stage6_config
+
+            validate_stage6_config(local_cfg, config_path, self._args)
             # H-04: Eliminada mutación de os.environ. Los secretos se pasan explícitamente.
             active_profile = _resolve_mo2_profile(self._args)
 
@@ -1748,6 +1811,8 @@ class AppContext:
                     logger.info("Using mo2_root from config (exists): %s", mo2_root)
 
             if not mo2_root.exists():
+                if getattr(self._args, "mode", None) == "stage6":
+                    raise ValueError("la instancia Stage6 seleccionada desapareció; autodetección bloqueada")
                 detected_mo2 = await self._await_startup(AutoDetector.find_mo2())
                 if detected_mo2 is not None:
                     mo2_root = detected_mo2
@@ -1765,26 +1830,13 @@ class AppContext:
                     config_changed = True
                     logger.info("Zero-config: Skyrim detected at %s", detected_skyrim)
 
-            provider_name = self._args.provider if self._args.provider else local_cfg.llm_provider
+            provider_name = normalizar_nombre_de_proveedor(self._args.provider or local_cfg.llm_provider)
+            # Definida antes del try: si falta la key, el vault se provisiona más abajo con "".
+            api_key = ""
             try:
-                # Extraer llave dinámicamente sin tocar os.environ.
-                # Usamos keyring directamente para evitar el cortocircuito
-                # con cadenas vacías que enmascara fallos de credenciales.
-                provider_key_name = f"{provider_name}_api_key"
-                api_key = getattr(local_cfg, provider_key_name, None)
-                if not api_key:
-                    api_key = local_cfg.llm_api_key
-                    if api_key:
-                        logger.info(
-                            "Using generic llm_api_key for provider '%s' (provider-specific key '%s' is empty).",
-                            provider_name,
-                            provider_key_name,
-                        )
-                if not api_key:
-                    raise ProviderConfigError(
-                        f"No API key found for provider '{provider_name}'. "
-                        f"Checked keyring keys: '{provider_key_name}' and 'llm_api_key'."
-                    )
+                # Extraer llave dinámicamente sin tocar os.environ. Ollama no exige
+                # key (review Codex #1234); un cloud sin key levanta ProviderConfigError.
+                api_key = resolver_api_key_de_arranque(local_cfg, provider_name)
 
                 # Provider-scoped model: read THIS provider's configured model
                 # (never the global llm_model), so switching providers never
@@ -1802,11 +1854,11 @@ class AppContext:
                     actual_model,
                 )
             except ProviderConfigError as exc:
-                logger.warning("LLM provider config error: %s — falling back to Ollama", exc)
-                from sky_claw.app.agent.providers import OllamaProvider
-
-                # Honor the configured Ollama model even on the fallback path.
-                provider = OllamaProvider(model=getattr(local_cfg, "ollama_model", "") or "")
+                # Sin fallback a Ollama: el usuario no lo eligió y hoy está bloqueado
+                # por el gateway (P6). El router arranca sin proveedor, el chat avisa
+                # que falta la API key y el hot-swap lo recupera sin reiniciar.
+                logger.error("LLM provider config error: %s — el chat queda sin proveedor hasta configurarlo", exc)
+                provider = None
 
             nexus_key = local_cfg.nexus_api_key or ""
             bot_token = local_cfg.telegram_bot_token or ""
@@ -1865,9 +1917,15 @@ class AppContext:
                 path_validator=validator,
                 profile_name=active_profile,
                 mo2_install_dir=mo2_root,
+                skyrim_install_dir=skyrim_path,
             )
+            from sky_claw.app.orchestrator.plugin_limit_guard import PluginLimitGuard
+
             # Las raíces las deriva el resolver (una sola vez): la GUI pide las mismas al armar su dispatcher.
             raices_mo2 = path_service.raices_de_instancia_mo2(install_de_respaldo=mo2_root)
+            from sky_claw.app.modes.stage6_mode import validate_stage6_roots
+
+            validate_stage6_roots(raices_mo2, self._args)
 
             mo2 = MO2Controller(
                 install_root=raices_mo2.install_root,
@@ -2371,6 +2429,33 @@ class AppContext:
             )
             self._push_startup_cleanup(journal.close)
             await self._await_startup(journal.open())
+
+            # Todas las superficies reciben el mismo servicio y la misma coordinación.
+            from sky_claw.local.mo2.wrye_bash_binding import PreparedWryeBackend
+
+            headless_backend = None
+            if broker is not None and configured_game is not None:
+                headless_backend = PreparedWryeBackend(
+                    install_root=mo2.install_root,
+                    data_root=mo2.data_root,
+                    mods_dir=mo2.mods_dir,
+                    game_path=configured_game,
+                    selected_profile=active_profile,
+                    broker=broker,
+                    lock_manager=lock_manager,
+                    snapshot_manager=snapshot_manager,
+                    journal=journal,
+                    audit_case=getattr(self._args, "stage6_audit_case", "build"),
+                )
+            self.wrye_bash_service = WryeBashPipelineService(
+                path_resolver=path_service,
+                plugin_limit_guard=PluginLimitGuard(path_resolver=path_service).run,
+                testigo_store=almacen_por_defecto(),
+                stage6_options=getattr(local_cfg, "stage6", None),
+                headless_backend=headless_backend,
+                # Guard Stage 5→6 (#1169): lee el MISMO journal canónico del arranque.
+                journal=journal,
+            )
 
             # D2 (PR #493): reconciliar el handoff durable de deployment contra el
             # filesystem ANTES de que cualquier resume lo consulte. El orden del
@@ -2877,19 +2962,20 @@ class AppContext:
                 # GUI. Sin esto la etapa 6 asistida del agente LLM no puede ubicar el
                 # `plugins.txt` del perfil ni la superposición del artefacto.
                 path_resolver=path_service,
+                wrye_bash_service=self.wrye_bash_service,
             )
             # PR 4b2a (D-L): la GUI usa los MISMOS resolvedores de BodySlide que este registry.
             self.bodyslide_cableado = tool_registry.bodyslide_cableado
             self.tool_registry = tool_registry
 
-            history_db = str(self._args.db_path).replace(".db", "_history.db")
+            history_db = str(ruta_derivada_de_db(self._args.db_path, "_history"))
             mo2_profile_path = mo2.data_root / "profiles" / active_profile
 
             # F1: provisionar el vault (si SKYCLAW_VAULT_MASTER_KEY está seteada)
             # y cablearlo al router para habilitar el hot-swap Zero-Trust de
             # credenciales. Sin la env var, vault=None y el router se comporta
             # como hasta ahora (reload_provider → False).
-            vault_db = str(self._args.db_path).replace(".db", "_vault.db")
+            vault_db = str(ruta_derivada_de_db(self._args.db_path, "_vault"))
             credential_vault = await self._await_startup(
                 self._provision_credential_vault(provider_name, api_key or "", vault_db)
             )
@@ -2903,6 +2989,8 @@ class AppContext:
                 mo2_profile=str(mo2_profile_path),
                 gateway=self.network.gateway,
                 vault=credential_vault,
+                # Falta la API key → router sin proveedor (el chat lo avisa), nunca Ollama.
+                arrancar_sin_proveedor=True,
                 # Inyección y PII sobre el mensaje del usuario en vivo; sin el
                 # detector de rutas, que bloquearía respuestas con rutas de MO2.
                 guardrail=construir_guardrail_del_agente(),
@@ -2949,6 +3037,7 @@ class AppContext:
             # de start_full y debe recibir esta MISMA instalación para que su
             # PathResolutionService no re-decida vía MO2_PATH/auto-detección.
             self.mo2_install_dir = mo2_root
+            self.skyrim_install_dir = skyrim_path
             self.sender = sender
             self.operator_chat_id = operator_chat_id
             self._operator_chat_id_resuelto = True
@@ -2957,24 +3046,59 @@ class AppContext:
             self.tools_installer = tools_installer
             self.router = router
             self.polling = polling
+            self.cofre = ControladorCofre(
+                lambda: self._golden_master_objetivo,
+                lambda: self.golden_master_coordinator,
+                configurar=self._configurar_cofre,
+            )
             self._full_start_committed = True
             full_published = True
 
         except BaseException:
             raise
 
-    async def _start_all_inner(self) -> None:
+    async def _start_all_inner(self, al_completar_base: Callable[[], None] | None = None) -> None:
         # Estas llamadas públicas son parte del contrato observable. Al correr
         # desde el owner son reentrantes y no vuelven a tomar el lock.
         await self.start_minimal()
+        if al_completar_base is not None:
+            al_completar_base()
         await self.start_full()
 
-    async def start(self) -> None:
-        """Initialize all components."""
+    async def start(self, *, al_completar_base: Callable[[], None] | None = None) -> None:
+        """Initialize all components.
+
+        ``al_completar_base`` avisa que terminó :meth:`start_minimal`: la pantalla de carga de la GUI pasa de etapa.
+        """
+        operacion = functools.partial(self._start_all_inner, al_completar_base)
         if self._is_reentrant_startup():
-            await self._start_all_inner()
+            await operacion()
             return
-        await self._run_startup(self._start_all_inner, publishes_full=True)
+        await self._run_startup(operacion, publishes_full=True)
+
+    async def _configurar_cofre(self, opciones: dict[str, str]) -> None:
+        if not self._full_start_committed or self._stopping or self.config_path is None:
+            raise ConfiguracionCofreError("Esperá a que Sky-Claw termine de arrancar.")
+        config_path = self.config_path
+        config = await asyncio.to_thread(Config, config_path)
+        if config.as_dict.get("golden_master") or self._golden_master_objetivo is not None:
+            raise ConfiguracionCofreError("Ya hay ubicaciones guardadas para el cofre.")
+        datos = {"golden_master": opciones}
+        objetivo = resolver_objetivo_golden_master_desde_config(datos, config_path=config_path)
+        if objetivo is None:
+            raise ConfiguracionCofreError("No se pudo comprobar la configuración del cofre.")
+        origen = objetivo.outgoing_manual_runtime_root or objetivo.managed_source_root
+        if not config.skyrim_path or pathlib.Path(config.skyrim_path) != origen:
+            raise ConfiguracionCofreError("Elegí la instancia de MO2 que apunta al Skyrim configurado en Sky-Claw.")
+        await persistir_campo_bloqueante(config_path, "golden_master", opciones)
+        self._golden_master_objetivo = objetivo
+        if self.sender is not None:
+            await asegurar_coordinador_golden_master(
+                self,
+                sender=self.sender,
+                authorized_user_id=self.operator_chat_id,
+                local_cfg=datos,
+            )
 
     async def _cerrar_golden_master(self, coordinador: CoordinadorTelegramGoldenMaster) -> None:
         """Callback for AsyncExitStack: cierra el coordinador HITL de Golden Master."""
@@ -3441,10 +3565,10 @@ class AppContext:
         logger.info("CFG-01: Legacy JSON purged — single source of truth established")
 
 
-async def start_full(args) -> AppContext:
+async def start_full(args, *, al_completar_base: Callable[[], None] | None = None) -> AppContext:
     """Helper for NiceGUI to initialize the full stack."""
     ctx = AppContext(args)
-    await ctx.start()
+    await ctx.start(al_completar_base=al_completar_base)
     return ctx
 
 
@@ -3455,7 +3579,7 @@ def _is_configured(config_path: pathlib.Path) -> bool:
         if cfg._data.get("first_run", True):
             return False
         provider = cfg._data.get("llm_provider", "ollama")
-        if provider == "ollama":
+        if not proveedor_exige_api_key(provider):
             return True
         nombre_de_clave = f"{provider}_api_key"
     except Exception:

@@ -500,6 +500,7 @@ class Config:
             # BodySlide PR 4c-1 (D-N3): {grupo: {clave: outfit}}; mismo dueño y receta que los presets.
             "bodyslide_ganadores": {},
             "wrye_bash_exe": "",
+            "stage6": {"mode": "assisted"},
             "skyrim_path": "",
             # ADR 0011 §2.1 — raíz de trabajo externa del pipeline DynDOLOD/TexGen.
             # Vacía = DynDOLOD administrado NO CONFIGURADO: el resto de Sky-Claw
@@ -982,6 +983,11 @@ GUI_EXIT_WATCHDOG_GRACE_SECONDS: float = _umbral_env("SKY_CLAW_GUI_EXIT_GRACE_SE
 # Plazo para la PRIMERA conexión: cubre el arranque en frío del .exe + el
 # escaneo del antivirus + el lanzamiento del navegador, así que es generoso.
 GUI_EXIT_WATCHDOG_FIRST_CONNECT_SECONDS: float = _umbral_env("SKY_CLAW_GUI_EXIT_FIRST_CONNECT_SECONDS", 90.0)
+# Cuánto se espera a que la ventana propia pida la página antes de abrir el navegador por defecto.
+# A lo sumo la mitad del plazo de arriba: el respaldo tiene que llegar a conectarse antes de que el watchdog cierre.
+GUI_WINDOW_CONNECT_SECONDS: float = min(
+    _umbral_env("SKY_CLAW_GUI_WINDOW_CONNECT_SECONDS", 30.0), GUI_EXIT_WATCHDOG_FIRST_CONNECT_SECONDS / 2
+)
 
 
 def gui_sin_navegador() -> bool:

@@ -201,12 +201,15 @@ class TestAnclaDeRetornosDeChat:
 
     #: Únicas expresiones no literales que ``chat()`` devuelve. Las dos primeras son el texto del modelo, ya
     #: filtrado (ruta nativa y ruta XML) por ``_texto_para_mostrar``, que quita el razonamiento y después
-    #: recorta; ``loop_response`` es la respuesta fija del corte de bucle de herramientas.
+    #: recorta; ``loop_response`` es la respuesta fija del corte de bucle de herramientas;
+    #: ``MENSAJE_SIN_PROVEEDOR`` es una constante de texto fijo del módulo (no hay proveedor, así que
+    #: tampoco hay texto del modelo que filtrar).
     EXPRESIONES_CONGELADAS = frozenset(
         {
             "self._texto_para_mostrar(final_text)",
             "self._texto_para_mostrar(full_text)",
             "loop_response",
+            "MENSAJE_SIN_PROVEEDOR",
         }
     )
 

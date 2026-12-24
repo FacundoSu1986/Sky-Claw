@@ -219,7 +219,7 @@ def test_worker_sin_job_object_no_arranca_ni_abre_logs(tmp_path) -> None:
     run.assert_not_called()
 
 
-def test_worker_que_no_prueba_su_identidad_no_conecta_y_termina_a_sus_descendientes(tmp_path) -> None:
+def test_worker_que_no_prueba_su_identidad_no_conecta_ni_abre_logging(tmp_path) -> None:
     from sky_claw.local.mo2 import vfs_arranque, vfs_worker
 
     with (
@@ -227,20 +227,18 @@ def test_worker_que_no_prueba_su_identidad_no_conecta_y_termina_a_sus_descendien
         patch.object(vfs_worker, "setup_logging") as setup,
         patch.object(vfs_worker, "shutdown_logging", return_value=True) as shutdown,
         patch.object(vfs_worker, "verificar_identidad_del_job", side_effect=JobIdentityError("fuera del Job")),
-        patch.object(vfs_arranque, "terminar_descendientes_vivos", return_value=(41, 42)) as limpiar,
         patch.object(vfs_worker.asyncio, "run") as run,
     ):
         resultado = vfs_worker.worker_main(_argv_del_worker())
 
     assert resultado == 72
     run.assert_not_called()  # ni un socket al broker: no hay hello sin prueba
-    limpiar.assert_called_once_with()
     # H-02: sin prueba no se configura el logging (abre archivos y listeners), así que tampoco hay nada que cerrar.
     setup.assert_not_called()
     shutdown.assert_not_called()
 
 
-def test_si_la_limpieza_tambien_falla_el_worker_igual_sale_con_el_codigo_de_identidad(tmp_path, caplog) -> None:
+def test_worker_delega_terminacion_al_bridge_y_sale_con_codigo_de_identidad(tmp_path, caplog) -> None:
     from sky_claw.local.mo2 import vfs_arranque, vfs_worker
 
     with (
@@ -248,7 +246,6 @@ def test_si_la_limpieza_tambien_falla_el_worker_igual_sale_con_el_codigo_de_iden
         patch.object(vfs_worker, "setup_logging"),
         patch.object(vfs_worker, "shutdown_logging", return_value=True),
         patch.object(vfs_worker, "verificar_identidad_del_job", side_effect=JobIdentityError("fuera del Job")),
-        patch.object(vfs_arranque, "terminar_descendientes_vivos", side_effect=JobIdentityError("no murió el 13")),
         patch.object(vfs_worker.asyncio, "run") as run,
         caplog.at_level(logging.CRITICAL, logger="sky_claw.local.mo2.vfs_arranque"),
     ):
@@ -256,7 +253,7 @@ def test_si_la_limpieza_tambien_falla_el_worker_igual_sale_con_el_codigo_de_iden
 
     assert resultado == 72
     run.assert_not_called()
-    assert any(getattr(r, "event", "") == "vfs_worker_cleanup_failed" for r in caplog.records)
+    assert any(getattr(r, "event", "") == "vfs_worker_cleanup_delegated" for r in caplog.records)
 
 
 def test_el_logging_se_configura_solo_despues_de_verificar_el_job(tmp_path) -> None:

@@ -21,8 +21,6 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol, TypeAlias
 
-import psutil
-
 from sky_claw.app.security.links import link_kind
 from sky_claw.app.security.path_validator import PathValidator, PathViolationError, assert_safe_component
 from sky_claw.local.loot.cli import (
@@ -40,8 +38,8 @@ from sky_claw.local.loot.cli import (
 from sky_claw.local.mo2.vfs_arranque import abortar_por_identidad, nombre_de_log_del_worker
 from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, verify_vfs_attestation
 from sky_claw.local.mo2.vfs_contracts import (
-    ALLOWED_VFS_SESSION_TOOL_IDS,
     BODYSLIDE_EXECUTABLE_NAMES,
+    NGIO_BROKERED_UNAVAILABLE,
     SYNTHESIS_CLI_EXECUTABLE_NAMES,
     VFS_PROTOCOL_VERSION,
     VFS_TOOL_EXECUTABLE_NAMES,
@@ -58,11 +56,10 @@ from sky_claw.local.mo2.vfs_ipc import VfsFrameError, read_authenticated_message
 from sky_claw.local.mo2.vfs_job_identity import (
     JobIdentityError,
     PruebaDeJob,
-    proceso_atribuido_al_job,
     verificar_identidad_del_job,
 )
 from sky_claw.local.mo2.vfs_manifest import VfsWorkerManifest, read_worker_manifest
-from sky_claw.local.tools._process import kill_and_reap, run_capture
+from sky_claw.local.tools._process import _capturar_acotado
 from sky_claw.local.tools.patcher_pipeline import PatcherPipeline, PatcherPipelineError
 from sky_claw.local.tools.synthesis_runner import (
     SynthesisConfig,
@@ -793,7 +790,7 @@ async def _synthesis_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
             require_patcher_receipts=require_patcher_receipts,
             cli_executables=cli_executables,
         )
-        runner = SynthesisRunner(config)
+        runner = SynthesisRunner(config, process_capture=_capturar_synthesis_en_job)
         result = await runner.run_pipeline(
             patcher_ids,
             expected_settings_fingerprint=expected_settings_fp,
@@ -925,16 +922,15 @@ async def _bodyslide_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
       alta, y con la barrera alta se publica desde el staging);
     - *lo que se ejecuta es lo que se hasheó*: el exe se re-hashea por un handle que se retiene
       mientras corre (``retener_exe_verificado``, D7 mitad del worker);
-    - *el spawn es el del runner*: ``LanzadorStandalone`` (``run_capture`` con Job anidado), la
-      misma pieza que usa el camino standalone.
+    - *el spawn hereda el Job del worker*: ``_capturar_en_el_job_del_worker`` (sin Job anidado por PID ni
+      ``taskkill /PID``), igual que Synthesis. El camino standalone sigue usando ``LanzadorStandalone``.
     """
     from sky_claw.local.tools.bodyslide_headless import (
         HeadlessContractError,
         construir_argv,
         exigir_destino_canonico,
     )
-    from sky_claw.local.tools.bodyslide_lanzador import PedidoDeLanzamiento
-    from sky_claw.local.tools.bodyslide_runner import LanzadorStandalone
+    from sky_claw.local.tools.bodyslide_lanzador import PedidoDeLanzamiento, SalidaDelLanzamiento
     from sky_claw.local.tools.bodyslide_staging import StagingNoAdmitidoError, salida_de_corrida
     from sky_claw.local.tools.exe_retenido import ExeNoCoincideError, retener_exe_verificado
 
@@ -1015,7 +1011,17 @@ async def _bodyslide_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
     )
     try:
         with retener_exe_verificado(exe, exe_sha256) as sha_observado:
-            salida = await LanzadorStandalone().lanzar(pedido)
+            # El hijo hereda el Job del worker (sin PID): hermano de Synthesis, ancla test_vfs_worker_sin_pid.
+            stdout, stderr, return_code = await _capturar_en_el_job_del_worker(
+                list(pedido.argv),
+                herramienta="BodySlide",
+                timeout=pedido.timeout,
+                cwd=str(pedido.cwd),
+                env=dict(os.environ),
+                require_job=True,
+                max_output_bytes=_MAX_CAPTURA_BODYSLIDE_BYTES,
+            )
+            salida = SalidaDelLanzamiento(stdout=stdout, stderr=stderr, return_code=return_code)
     except ExeNoCoincideError as exc:
         return _bodyslide_failure_execution(kind="exe_mismatch", message=str(exc), outputs=())
     except TimeoutError:
@@ -1195,7 +1201,7 @@ def _switch_path(argv: tuple[str, ...], prefix: str) -> pathlib.Path:
 def _validate_session_launch(manifest: VfsWorkerManifest) -> tuple[pathlib.Path, tuple[str, ...], pathlib.Path]:
     """Revalida el contrato del GUI tool dentro del worker bajo USVFS."""
     job = manifest.job
-    if job.tool_id not in ALLOWED_VFS_SESSION_TOOL_IDS:
+    if job.tool_id not in VFS_TOOL_EXECUTABLE_NAMES:
         raise ValueError(f"tool_id de sesión no permitido: {job.tool_id!r}")
     payload = job.payload
     executable = _session_payload_path(payload, "executable")
@@ -1399,16 +1405,103 @@ def _liberar_pipes_del_hijo(proc: asyncio.subprocess.Process) -> None:
 
 
 async def _reap_sin_cancelables(proc: asyncio.subprocess.Process) -> None:
-    """``kill_and_reap`` blindado: completa el teardown aunque al caller lo cancelen."""
-    limpieza = asyncio.ensure_future(kill_and_reap(proc))
+    """Recoge el hijo directo por su objeto creador; el árbol pertenece al Job del bridge."""
+    limpieza = asyncio.ensure_future(_reap_del_hijo_propio(proc))
     cancelada = False
     while not limpieza.done():
         try:
             await asyncio.shield(limpieza)
         except asyncio.CancelledError:
             cancelada = True
+    limpieza.result()
     if cancelada:
         raise asyncio.CancelledError
+
+
+async def _reap_del_hijo_propio(proc: asyncio.subprocess.Process) -> None:
+    """CPython conserva el handle original en Windows; nunca se usa proc.pid como autoridad."""
+    try:
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+        # La espera no depende del EOF retenido por nietos. Un timeout sigue
+        # siendo fallo de terminalidad, aun cuando se libere el transporte.
+        await asyncio.wait_for(_esperar_salida_del_proceso_directo(proc), timeout=5.0)
+    finally:
+        _liberar_pipes_del_hijo(proc)
+    await asyncio.wait_for(proc.wait(), timeout=5.0)
+
+
+async def _capturar_synthesis_en_job(
+    args: list[str],
+    *,
+    timeout: float,
+    cwd: str | None,
+    env: Mapping[str, str],
+    require_job: bool,
+    max_output_bytes: int,
+) -> tuple[bytes, bytes, int]:
+    """Synthesis hereda el Job ya verificado de este worker, sin reasignar por PID."""
+    return await _capturar_en_el_job_del_worker(
+        args,
+        herramienta="Synthesis",
+        timeout=timeout,
+        cwd=cwd,
+        env=env,
+        require_job=require_job,
+        max_output_bytes=max_output_bytes,
+    )
+
+
+#: Cota de captura de BodySlide en el worker: su salida en batch es texto acotado; superarla falla cerrado.
+_MAX_CAPTURA_BODYSLIDE_BYTES = 16 * 1024 * 1024
+# El protocolo completo de xEdit se lee del log -R:; no aceptar una consola truncada.
+_MAX_CAPTURA_XEDIT_BYTES = 16 * 1024 * 1024
+
+
+async def _capturar_en_el_job_del_worker(
+    args: list[str],
+    *,
+    herramienta: str,
+    timeout: float,
+    cwd: str | None,
+    env: Mapping[str, str],
+    require_job: bool,
+    max_output_bytes: int,
+    on_process_started: Callable[[int], None] | None = None,
+) -> tuple[bytes, bytes, int]:
+    """El hijo hereda el Job ya verificado de ESTE worker: ni Job anidado por PID ni kill por PID.
+
+    Es la única forma de lanzar herramientas desde el worker brokered (ancla ``tests/test_vfs_worker_sin_pid.py``):
+    ``run_capture(require_job=True)`` asigna con ``OpenProcess(pid)`` y termina con ``taskkill /PID``.
+    """
+    if not require_job or not args or not pathlib.Path(args[0]).is_absolute():
+        raise ValueError(f"el CLI de {herramienta} necesita el Job del worker y una imagen absoluta")
+    if isinstance(max_output_bytes, bool) or max_output_bytes <= 0:
+        raise ValueError("max_output_bytes debe ser un entero positivo")
+    kwargs: dict[str, Any] = {"env": dict(env), "cwd": cwd}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = _CREATE_NO_WINDOW
+    proc = await asyncio.create_subprocess_exec(
+        *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, **kwargs
+    )
+    try:
+        if on_process_started is not None:
+            # El monitor sólo filtra las ventanas del hijo directo. La supervisión
+            # y la recolección siguen ligadas al Job y al proceso que acabamos de crear.
+            on_process_started(proc.pid)
+        stdout, stderr = await asyncio.wait_for(
+            _capturar_acotado(proc, input_bytes=None, max_output_bytes=max_output_bytes), timeout=timeout
+        )
+        if proc.returncode is None:
+            raise OSError(f"el hijo de {herramienta} no confirmó su salida")
+        return stdout, stderr, proc.returncode
+    finally:
+        try:
+            if proc.returncode is None:
+                await _reap_sin_cancelables(proc)
+        finally:
+            _liberar_pipes_del_hijo(proc)
 
 
 async def run_brokered_process(
@@ -1449,15 +1542,9 @@ async def run_brokered_process(
     ]
     try:
         await event_sink.emit(VfsToolStartedEvent(job_id=event_sink.job_id, tool_pid=proc.pid))
-        try:
-            # Secuencia explícita: drenajes concurrentes → terminación REAL del
-            # hijo directo → recién ahí la gracia del drenaje. El deadline del
-            # job (backstop del broker) sigue siendo el único reloj de vida.
-            await _esperar_salida_del_proceso_directo(proc)
-        except asyncio.CancelledError:
-            with contextlib.suppress(asyncio.CancelledError):
-                await _reap_sin_cancelables(proc)
-            raise
+        # La limpieza excepcional pertenece sólo al finally: si el reap falla
+        # no se inicia un segundo intento que duplique efectos o borre la causa.
+        await _esperar_salida_del_proceso_directo(proc)
         await _drenar_con_gracia(drenajes)
         exit_code = proc.returncode if proc.returncode is not None else -1
         await event_sink.emit(VfsToolExitEvent(job_id=event_sink.job_id, exit_code=exit_code))
@@ -1473,14 +1560,16 @@ async def run_brokered_process(
         for drenaje in drenajes:
             if not drenaje.done():
                 drenaje.cancel()
-        await asyncio.gather(*drenajes, return_exceptions=True)
-        if proc.returncode is None:
-            with contextlib.suppress(asyncio.CancelledError):
-                await _reap_sin_cancelables(proc)
-        # Si el drenaje se canceló por gracia (o por teardown), el transporte
-        # puede quedar abierto con la punta retenida por un descendiente: se
-        # libera explícitamente en vez de esperar al GC con un ResourceWarning.
-        _liberar_pipes_del_hijo(proc)
+        try:
+            if proc.returncode is None:
+                with contextlib.suppress(asyncio.CancelledError):
+                    await _reap_sin_cancelables(proc)
+        finally:
+            # Incluso un drenaje cancelado puede esperar el EOF en su finally.
+            # Primero terminar/recolectar y cerrar transporte, después esperarlo.
+            # Cerrar transporte no acredita terminalidad si el reap falló.
+            _liberar_pipes_del_hijo(proc)
+            await asyncio.gather(*drenajes, return_exceptions=True)
 
 
 #: Payload CERRADO de ``tool_id="xedit_grass"`` (PR-I Fase A solo lectura bajo USVFS).
@@ -1650,10 +1739,14 @@ async def _xedit_grass_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
         # cuelga hasta el timeout. Hermano de XEditRunner.run_script (mismo monitor).
         async with _script_lifecycle.MonitorDeScriptXEdit() as monitor:
             try:
-                stdout_b, stderr_b, return_code = await run_capture(
+                stdout_b, stderr_b, return_code = await _capturar_en_el_job_del_worker(
                     args,
                     timeout=timeout_s,
                     cwd=str(xedit_exe.parent),
+                    herramienta="xEdit",
+                    env=dict(os.environ),
+                    require_job=True,
+                    max_output_bytes=_MAX_CAPTURA_XEDIT_BYTES,
                     on_process_started=monitor.iniciar,
                 )
             except TimeoutError:
@@ -1729,28 +1822,6 @@ def _default_handlers() -> dict[str, VfsToolHandler]:
     }
 
 
-def _buscar_skyrim_en_job(game: pathlib.Path, desde: float, prueba: PruebaDeJob) -> psutil.Process | None:
-    candidatos = []
-    for proceso in psutil.process_iter(["name"]):
-        if (proceso.info["name"] or "").casefold() != "skyrimse.exe":
-            continue
-        try:
-            actual = psutil.Process(proceso.pid)
-            creado = actual.create_time()
-            if creado < desde or not proceso_atribuido_al_job(actual.pid, prueba):
-                continue
-            if pathlib.Path(actual.exe()).resolve(strict=True) != game:
-                raise ValueError("Skyrim en el Job no coincide con el ejecutable del manifiesto")
-            if not actual.is_running():
-                continue
-            candidatos.append(actual)
-        except psutil.NoSuchProcess:
-            continue
-    if len(candidatos) > 1:
-        raise ValueError("varios procesos Skyrim atribuibles al mismo Job")
-    return candidatos[0] if candidatos else None
-
-
 def _validar_flag_ngio(manifest: VfsWorkerManifest) -> None:
     # Imports perezosos: importar `sky_claw.config` en el arranque del worker
     # carga `platform` y dispara `cmd.exe /c ver` antes del launch_ack (ancla
@@ -1796,72 +1867,22 @@ def _validar_flag_ngio(manifest: VfsWorkerManifest) -> None:
         raise ValueError("el flag NGIO no conserva el contenido autorizado por el runner")
 
 
-async def _ngio_session_handler(
-    manifest: VfsWorkerManifest, event_sink: VfsWorkerEventSink, *, prueba: PruebaDeJob
-) -> VfsToolExecution:
-    if sys.platform != "win32":
-        raise ValueError("NGIO brokered requiere Windows")
-    raiz = manifest.virtual_data_dir.parent
-    loader = raiz / "skse64_loader.exe"
-    game = raiz / "SkyrimSE.exe"
-    if manifest.virtual_data_dir.name.casefold() != "data" or any(
-        not archivo.is_file() or link_kind(archivo) is not None or archivo.resolve() != archivo
-        for archivo in (loader, game)
-    ):
-        raise ValueError("el loader y Skyrim deben ser archivos físicos junto al Data atestado")
+async def _ngio_session_handler(manifest: VfsWorkerManifest, _event_sink: VfsWorkerEventSink) -> VfsToolExecution:
+    """Mantiene la admisión B4 y rechaza la ejecución sin atribución comprobable."""
     await asyncio.to_thread(_validar_flag_ngio, manifest)
-    desde = time.time()
-    # En el rig, redirigir los handles estándar provocó 0xc0000005 en SKSE
-    # antes de Skyrim. El Job conserva la supervisión sin esa redirección.
-    proceso_loader = await asyncio.create_subprocess_exec(
-        str(loader),
-        cwd=str(raiz),
-        creationflags=creationflags_sin_consola(),
-    )
-    try:
-        while True:
-            if proceso_loader.returncode not in (None, 0):
-                raise ValueError(f"SKSE loader terminó con código {proceso_loader.returncode}")
-            skyrim = await asyncio.to_thread(_buscar_skyrim_en_job, game, desde, prueba)
-            if skyrim is not None:
-                break
-            await asyncio.sleep(0.2)
-        await event_sink.emit(
-            VfsToolStartedEvent(job_id=event_sink.job_id, tool_pid=skyrim.pid, create_time=skyrim.create_time())
-        )
-        while True:
-            try:
-                codigo = await asyncio.to_thread(skyrim.wait, 0.2)
-                break
-            except psutil.TimeoutExpired:
-                continue
-        exit_code = -1 if codigo is None else codigo
-        await event_sink.emit(VfsToolExitEvent(job_id=event_sink.job_id, exit_code=exit_code))
-        return VfsToolExecution(
-            success=exit_code == 0,
-            message="" if exit_code == 0 else f"Skyrim terminó con código {exit_code}",
-            exit_code=exit_code,
-            stdout="",
-            stderr="",
-            outputs=(),
-            tool_result={"skyrim_pid": skyrim.pid, "skyrim_create_time": skyrim.create_time()},
-        )
-    finally:
-        if proceso_loader.returncode is None:
-            await _reap_sin_cancelables(proceso_loader)
-        # El broker conserva el cierre integral por worker_exit aun si el
-        # loader salió primero o se canceló la observación del juego.
+    raise ValueError(NGIO_BROKERED_UNAVAILABLE)
 
 
-def _default_session_handlers(prueba: PruebaDeJob | None = None) -> dict[str, VfsSessionToolHandler]:
-    """Handlers cerrados, con el launch NGIO ligado al Job autenticado."""
-    handlers: dict[str, VfsSessionToolHandler] = {
+def _default_session_handlers() -> dict[str, VfsSessionToolHandler]:
+    """Handlers cerrados, incluido el rechazo explícito de NGIO."""
+    from sky_claw.local.mo2.wrye_bash_handler import wrye_bash_session_handler
+
+    return {
         "texgen": _texgen_session_handler,
         "dyndolod": _dyndolod_session_handler,
+        "wrye_bash": wrye_bash_session_handler,
+        "ngio": _ngio_session_handler,
     }
-    if prueba is not None:
-        handlers["ngio"] = functools.partial(_ngio_session_handler, prueba=prueba)
-    return handlers
 
 
 def _grandchild_command(path: pathlib.Path, expected_sha256: str) -> list[str]:
@@ -1925,11 +1946,11 @@ async def _esperar_supervision(
     secret: bytes,
     job_id: str,
     timeout: float,
-) -> str:
+) -> tuple[bool, str | None]:
     """Espera la confirmación de supervisión del broker ANTES del nieto de la attestation y de la herramienta.
 
-    Devuelve ``"supervised"`` (el bridge asignó este worker al Job Object) o
-    ``"cancelled"`` (el job se canceló mientras esperaba; no se despacha nada). Todo
+    Devuelve si el bridge asignó este worker al Job Object, o el token de cancelación si se
+    abortó la espera sin despachar nada. Todo
     lo demás —plazo vencido, EOF, mensaje de otro job, tipo inesperado, versión
     incompatible— es un fallo CERRADO: ``VfsWorkerBootstrapError`` sin nieto ni herramienta.
     """
@@ -1949,9 +1970,9 @@ async def _esperar_supervision(
         raise VfsWorkerBootstrapError("la confirmación de supervisión corresponde a otro job: se rechaza")
     tipo = mensaje.get("type")
     if tipo == "supervised":
-        return "supervised"
+        return True, None
     if tipo == "cancel":
-        return "cancelled"
+        return False, _cancel_token(mensaje)
     raise VfsWorkerBootstrapError(f"mensaje no permitido mientras se esperaba la supervisión: {tipo!r}")
 
 
@@ -1960,14 +1981,20 @@ async def _wait_for_cancel(
     *,
     secret: bytes,
     job_id: str,
-) -> None:
-    while True:
-        message = await read_authenticated_message(reader, secret)
-        if message.get("protocol_version") != VFS_PROTOCOL_VERSION:
-            raise VfsWorkerBootstrapError("mensaje incompatible recibido por el worker")
-        if message.get("type") != "cancel" or message.get("job_id") != job_id:
-            raise VfsWorkerBootstrapError("mensaje no permitido recibido por el worker")
-        return
+) -> str | None:
+    message = await read_authenticated_message(reader, secret)
+    if message.get("protocol_version") != VFS_PROTOCOL_VERSION:
+        raise VfsWorkerBootstrapError("mensaje incompatible recibido por el worker")
+    if message.get("type") != "cancel" or message.get("job_id") != job_id:
+        raise VfsWorkerBootstrapError("mensaje no permitido recibido por el worker")
+    return _cancel_token(message)
+
+
+def _cancel_token(message: Mapping[str, object]) -> str | None:
+    token = message.get("cancel_token")
+    if token is not None and (not isinstance(token, str) or not token):
+        raise VfsWorkerBootstrapError("token de cancelación inválido")
+    return token
 
 
 async def run_worker_session(
@@ -2023,17 +2050,43 @@ async def run_worker_session(
         if ack.get("protocol_version") != VFS_PROTOCOL_VERSION or ack.get("type") != "hello_ack":
             raise VfsWorkerBootstrapError("el broker rechazó el hello del worker")
 
+        async def confirmar_cancelacion(token: str | None) -> None:
+            if token is None:
+                return  # Un broker anterior puede cancelar sin emitir esta prueba.
+            job_id = manifest.job.job_id
+            await write_authenticated_message(
+                writer,
+                {
+                    "protocol_version": VFS_PROTOCOL_VERSION,
+                    "type": "cancel_completed",
+                    "job_id": job_id,
+                    "cancel_token": token,
+                },
+                descriptor.secret,
+            )
+            # El broker debe haber recibido la prueba antes de que el bridge pueda ver la salida.
+            confirmation = await asyncio.wait_for(
+                read_authenticated_message(reader, descriptor.secret), timeout=_RESULT_ACK_TIMEOUT_SECONDS
+            )
+            if (
+                confirmation.get("protocol_version") != VFS_PROTOCOL_VERSION
+                or confirmation.get("type") != "cancel_completed_ack"
+                or confirmation.get("job_id") != job_id
+            ):
+                raise VfsWorkerBootstrapError("el broker no confirmó el recibo de cancelación")
+
         # FENCE DE SUPERVISIÓN. Hasta acá este proceso pudo haber nacido antes de que el
         # bridge lo asignara al Job Object; `execute_worker_manifest` crea el proceso
         # NIETO de la attestation y después la herramienta, así que nada de eso ocurre
         # sin la confirmación (autenticada y ligada a este job_id) del broker.
-        supervision = await _esperar_supervision(
+        supervised, cancel_token = await _esperar_supervision(
             reader,
             secret=descriptor.secret,
             job_id=manifest.job.job_id,
             timeout=supervision_timeout,
         )
-        if supervision == "cancelled":
+        if not supervised:
+            await confirmar_cancelacion(cancel_token)
             return None
 
         # Los eventos mid-job y el job_result comparten el socket: el write lock
@@ -2049,11 +2102,7 @@ async def run_worker_session(
             execute_worker_manifest(
                 manifest,
                 handlers=handlers,
-                session_handlers=(
-                    _default_session_handlers(job_identity)
-                    if session_handlers is None and manifest.job.tool_id == "ngio"
-                    else session_handlers
-                ),
+                session_handlers=session_handlers,
                 grandchild_probe=grandchild_probe,
                 event_sink=sink,
             )
@@ -2069,17 +2118,17 @@ async def run_worker_session(
             {execution_task, cancel_task},
             return_when=asyncio.FIRST_COMPLETED,
         )
-        if cancel_task in done:
+        if cancel_task in done and execution_task.cancel():
             error = cancel_task.exception()
-            if error is not None:
-                execution_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await execution_task
-                raise error
-            execution_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
+            try:
                 await execution_task
-            return None
+            except asyncio.CancelledError:
+                if error is not None:
+                    raise error from None
+                await confirmar_cancelacion(cancel_task.result())
+                return None
+            if error is not None:
+                raise error
 
         cancel_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -2136,11 +2185,9 @@ def worker_main(argv: list[str] | None = None) -> int:
         return run_probe_child(args.probe_path, args.probe_sha256)
     if args.descriptor is None or not args.job_id or not args.job_object:
         return 64
-    # IDENTIDAD DEL JOB, antes de abrir ningún socket Y antes de configurar el logging (auditoría independiente,
-    # H-02): el proceso que ejecuta Python puede ser un HIJO del que el bridge asignó (PyInstaller onefile) y haber
-    # nacido antes del assign. Si no puede demostrar que vive en el Job de ESTE launch, no habla con el broker, no
-    # crea nietos, no despacha nada y no abre archivos ni listeners de log. El aborto es el MISMO que usa el
-    # arranque liviano (``vfs_arranque``), que ya verificó antes de importar este módulo.
+    # El proceso que ejecuta Python puede ser hijo del bootloader. Comprueba su
+    # pertenencia al Job de este launch antes de abrir sockets, configurar logs o
+    # crear el nieto de la attestation. El arranque liviano usa el mismo control.
     try:
         prueba = verificar_identidad_del_job(args.job_object)
     except JobIdentityError as exc:

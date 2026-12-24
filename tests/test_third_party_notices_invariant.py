@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from tests._spec_datas import leer_datas_del_spec, materializar_datas_en_bundle
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_PATH = REPO_ROOT / "licenses" / "third_party" / "manifest.json"
@@ -20,6 +24,25 @@ FONTS_OFL_PATH = REPO_ROOT / "sky_claw" / "app" / "gui" / "assets" / "fonts" / "
 SPEC_PATH = REPO_ROOT / "sky_claw.spec"
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+#: Documentos que ``--export-licenses`` exige en todo paquete exportado (igualdad literal).
+#: ``LICENSE`` es el texto GPLv3 que §4/§6 obligan a entregar junto al ejecutable.
+_DOCUMENTOS_LEGALES_OBLIGATORIOS_ESPERADOS = frozenset(
+    {
+        "LICENSE",
+        "THIRD_PARTY_NOTICES.md",
+        "sky_claw/app/gui/assets/fonts/OFL.txt",
+    }
+)
+
+#: Entradas de ``datas`` de ``sky_claw.spec`` cuyo destino es ``sky_claw/legal`` (igualdad literal).
+_DATAS_LEGALES_ESPERADAS_SPEC = frozenset(
+    {
+        ("LICENSE", "sky_claw/legal"),
+        ("THIRD_PARTY_NOTICES.md", "sky_claw/legal"),
+        ("licenses/third_party", "sky_claw/legal/licenses/third_party"),
+    }
+)
 
 #: Expresiones compuestas exactas (AND/OR) verificadas por bytes primarios (L01-04 / L01-11).
 _EXPRESIONES_COMPUESTAS_EXACTAS: dict[str, str] = {
@@ -102,7 +125,7 @@ def validar_manifiesto_contra_inventario_efectivo(
 
 def test_manifiesto_terceros_tiene_esquema_y_hashes_validos() -> None:
     """Cada archivo listado en manifest.json existe, es ruta autorizada y coincide byte a byte en SHA-256."""
-    from sky_claw.__main__ import _validar_ruta_relativa_manifiesto
+    from sky_claw.__main__ import _DOCUMENTOS_LEGALES_OBLIGATORIOS, _validar_ruta_relativa_manifiesto
 
     manifiesto = _cargar_manifiesto()
     assert manifiesto["schema_version"] == 1
@@ -126,9 +149,9 @@ def test_manifiesto_terceros_tiene_esquema_y_hashes_validos() -> None:
         assert len(datos) == doc["bytes"], f"Tamaño distinto para {rel}"
         assert hashlib.sha256(datos).hexdigest() == doc["sha256"], f"Hash alterado para {rel}"
 
-    # Documentos obligatorios presentes
-    assert "THIRD_PARTY_NOTICES.md" in rutas_exactas
-    assert "sky_claw/app/gui/assets/fonts/OFL.txt" in rutas_exactas
+    # Documentos obligatorios presentes: se enumeran desde el contrato del export, no a mano.
+    faltantes_obligatorios = _DOCUMENTOS_LEGALES_OBLIGATORIOS - rutas_exactas
+    assert not faltantes_obligatorios, f"Obligatorios ausentes del manifiesto: {sorted(faltantes_obligatorios)}"
 
     # No debe haber archivos huérfanos bajo licenses/third_party/texts/
     textos_en_disco = {
@@ -141,6 +164,23 @@ def test_manifiesto_terceros_tiene_esquema_y_hashes_validos() -> None:
         f"Desajuste entre disco y manifiesto: extra={textos_en_disco - textos_en_manifiesto}, "
         f"faltantes={textos_en_manifiesto - textos_en_disco}"
     )
+
+
+def test_documentos_legales_obligatorios_del_export_congelados_por_igualdad() -> None:
+    """El export exige LICENSE, NOTICES y OFL: agregar o quitar uno obliga a actualizar esta ancla."""
+    from sky_claw.__main__ import _DOCUMENTOS_LEGALES_OBLIGATORIOS
+
+    assert _DOCUMENTOS_LEGALES_OBLIGATORIOS == _DOCUMENTOS_LEGALES_OBLIGATORIOS_ESPERADOS
+
+
+def test_license_del_manifiesto_es_el_license_gpl3_del_repo() -> None:
+    """El documento ``LICENSE`` que viaja y se exporta es exactamente el LICENSE GPLv3 de la raíz del repo."""
+    documentos = {doc["path"]: doc for doc in _cargar_manifiesto()["documents"]}
+    assert "LICENSE" in documentos, "manifest.json no lista LICENSE: el ejecutable saldría sin el texto GPLv3"
+    datos = (REPO_ROOT / "LICENSE").read_bytes().replace(b"\r\n", b"\n")
+    assert datos.startswith(b"                    GNU GENERAL PUBLIC LICENSE\n                       Version 3,")
+    assert documentos["LICENSE"]["sha256"] == hashlib.sha256(datos).hexdigest()
+    assert documentos["LICENSE"]["bytes"] == len(datos)
 
 
 def test_cobertura_efectiva_locks_expresiones_exactas_y_vendorizados() -> None:
@@ -270,10 +310,68 @@ def test_fuentes_ofl_txt_presente_con_cuatro_familias() -> None:
 
 
 def test_sky_claw_spec_empaqueta_avisos_y_licencias() -> None:
-    """sky_claw.spec incluye THIRD_PARTY_NOTICES.md y licenses/third_party en datas bajo sky_claw/legal."""
-    spec = SPEC_PATH.read_text(encoding="utf-8")
-    assert '("THIRD_PARTY_NOTICES.md", "sky_claw/legal")' in spec
-    assert '("licenses/third_party", "sky_claw/legal/licenses/third_party")' in spec
+    """Las datas del spec con destino sky_claw/legal son exactamente LICENSE, NOTICES y licenses/third_party."""
+    legales = {
+        (origen, destino)
+        for origen, destino in leer_datas_del_spec(SPEC_PATH)
+        if destino == "sky_claw/legal" or destino.startswith("sky_claw/legal/")
+    }
+    assert legales == _DATAS_LEGALES_ESPERADAS_SPEC
+
+
+def test_todo_documento_del_manifiesto_viaja_en_el_bundle_congelado(tmp_path: Path) -> None:
+    """Con las datas reales del spec copiadas como en sys._MEIPASS, el export sale íntegro y con el LICENSE GPLv3."""
+    from sky_claw.__main__ import exportar_licencias_terceros
+
+    bundle = tmp_path / "meipass"
+    materializar_datas_en_bundle(REPO_ROOT, leer_datas_del_spec(SPEC_PATH), bundle)
+    destino = tmp_path / "licencias_exportadas"
+
+    codigo = exportar_licencias_terceros(destino, origen_base=bundle)
+
+    assert codigo == 0
+    for doc in _cargar_manifiesto()["documents"]:
+        exportado = destino / doc["path"]
+        assert exportado.is_file(), f"Documento del manifiesto ausente del bundle congelado: {doc['path']}"
+        assert _sha256_archivo(exportado) == doc["sha256"]
+    licencia_repo = (REPO_ROOT / "LICENSE").read_bytes().replace(b"\r\n", b"\n")
+    assert (destino / "LICENSE").read_bytes() == licencia_repo
+
+
+def test_export_prefiere_sky_claw_legal_frente_a_documentos_ajenos_en_la_raiz(tmp_path: Path) -> None:
+    """En site-packages o _MEIPASS, un LICENSE/manifest/aviso ajeno en la raíz no desplaza a ``sky_claw/legal``.
+
+    Se enumeran todos los documentos que viajan bajo ``sky_claw/legal``: cada uno tiene un gemelo ajeno en
+    la raíz (el manifest ajeno ni siquiera es JSON). El OFL vive fuera de ``sky_claw/legal`` en el bundle
+    real, así que se resuelve por su ruta directa.
+    """
+    from sky_claw.__main__ import exportar_licencias_terceros
+
+    bundle = tmp_path / "site_packages"
+    legal = _crear_origen_minimo(bundle / "sky_claw" / "legal")
+    ofl_rel = Path("sky_claw/app/gui/assets/fonts/OFL.txt")
+    (bundle / ofl_rel).parent.mkdir(parents=True)
+    (legal / ofl_rel).rename(bundle / ofl_rel)
+    gemelos_ajenos = []
+    for archivo in sorted(p for p in legal.rglob("*") if p.is_file()):
+        ajeno = bundle / archivo.relative_to(legal)
+        ajeno.parent.mkdir(parents=True, exist_ok=True)
+        ajeno.write_bytes(b"contenido ajeno de otro paquete instalado\n")
+        gemelos_ajenos.append(archivo.relative_to(legal).as_posix())
+    assert set(gemelos_ajenos) == {
+        "LICENSE",
+        "THIRD_PARTY_NOTICES.md",
+        "licenses/third_party/manifest.json",
+        "licenses/third_party/texts/demo.txt",
+    }
+    destino = tmp_path / "salida"
+
+    codigo = exportar_licencias_terceros(destino, origen_base=bundle)
+
+    assert codigo == 0
+    for rel in gemelos_ajenos:
+        if rel != "licenses/third_party/manifest.json":
+            assert (destino / rel).read_bytes() == (legal / rel).read_bytes(), rel
 
 
 # ── 3. Exportación CLI --export-licenses y negativos L01-10 / L01-11 ─────────
@@ -284,6 +382,7 @@ def _crear_origen_minimo(base: Path, docs_extra: list[dict[str, Any]] | None = N
     (base / "licenses" / "third_party" / "texts").mkdir(parents=True, exist_ok=True)
     (base / "sky_claw" / "app" / "gui" / "assets" / "fonts").mkdir(parents=True, exist_ok=True)
     pares = [
+        ("LICENSE", b"GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\n"),
         ("THIRD_PARTY_NOTICES.md", b"# Notices\n"),
         ("sky_claw/app/gui/assets/fonts/OFL.txt", b"SIL OPEN FONT LICENSE Version 1.1\n"),
         ("licenses/third_party/texts/demo.txt", b"MIT License\n"),
@@ -309,6 +408,20 @@ def _crear_origen_minimo(base: Path, docs_extra: list[dict[str, Any]] | None = N
         json.dumps({"schema_version": 1, "documents": docs, "components": componentes}), encoding="utf-8"
     )
     return base
+
+
+def test_export_licenses_origen_minimo_sin_mutar_exporta_integro(tmp_path: Path) -> None:
+    """Control positivo: cada negativo de abajo difiere de este origen válido en una sola mutación."""
+    from sky_claw.__main__ import exportar_licencias_terceros
+
+    origen = _crear_origen_minimo(tmp_path / "origen")
+    destino = tmp_path / "salida"
+
+    codigo = exportar_licencias_terceros(destino, origen_base=origen)
+
+    assert codigo == 0
+    for obligatorio in sorted(_DOCUMENTOS_LEGALES_OBLIGATORIOS_ESPERADOS):
+        assert (destino / obligatorio).read_bytes() == (origen / obligatorio).read_bytes(), obligatorio
 
 
 def test_export_licenses_falla_si_falta_documento_referenciado_por_componente_lgpl(tmp_path: Path) -> None:
@@ -368,7 +481,8 @@ def test_export_licenses_exporta_paquete_integro_incluso_sin_stdout_ni_stderr(
         codigo = exportar_licencias_terceros(destino, origen_base=REPO_ROOT)
 
         assert codigo == 0
-        assert (destino / "THIRD_PARTY_NOTICES.md").is_file()
+        for obligatorio in sorted(_DOCUMENTOS_LEGALES_OBLIGATORIOS_ESPERADOS):
+            assert (destino / obligatorio).is_file(), f"Falta documento obligatorio exportado: {obligatorio}"
         assert (destino / "licenses" / "third_party" / "manifest.json").is_file()
         manifiesto = _cargar_manifiesto()
         for doc in manifiesto["documents"]:
@@ -452,14 +566,15 @@ def test_export_licenses_rechaza_colision_case_insensitive_windows(tmp_path: Pat
     assert not destino.exists()
 
 
-def test_export_licenses_falla_si_falta_documento_obligatorio_en_manifiesto(tmp_path: Path) -> None:
-    """L01-10 / L01-11 (#4): eliminar un documento obligatorio (OFL.txt) del manifiesto falla cerrado."""
+@pytest.mark.parametrize("obligatorio", sorted(_DOCUMENTOS_LEGALES_OBLIGATORIOS_ESPERADOS))
+def test_export_licenses_falla_si_falta_documento_obligatorio_en_manifiesto(tmp_path: Path, obligatorio: str) -> None:
+    """L01-10 / L01-11 (#4): quitar del manifiesto cualquier documento obligatorio (enumerados) falla cerrado."""
     from sky_claw.__main__ import exportar_licencias_terceros
 
     origen = _crear_origen_minimo(tmp_path / "origen")
     mp = origen / "licenses" / "third_party" / "manifest.json"
     m = json.loads(mp.read_text(encoding="utf-8"))
-    m["documents"] = [d for d in m["documents"] if d["path"] != "sky_claw/app/gui/assets/fonts/OFL.txt"]
+    m["documents"] = [d for d in m["documents"] if d["path"] != obligatorio]
     mp.write_text(json.dumps(m), encoding="utf-8")
     destino = tmp_path / "salida_incompleta"
 
@@ -1311,6 +1426,93 @@ def test_lic06_contrato_licencia_gpl3_coherente_en_repo() -> None:
     assert "PR-LIC-07" in notices_txt
 
 
+#: Afirmaciones de que la licencia PROPIA de Sky-Claw es MIT. Las menciones de terceros («texconv MIT»,
+#: «yyjson (MIT)», expresiones SPDX del manifiesto) no matchean.
+_AFIRMACION_MIT_PROPIA = re.compile(
+    r"sky[-_ ]?claw\W{0,3}(?:\(\W?MIT\b|es\s+MIT\b|is\s+MIT\b)"
+    r"|sky[-_ ]?claw[-_]MIT\b"
+    r"|\bproyecto\s+MIT\b"
+    r"|\bde\s+\W?MIT\W?\s+a\s+\W?GPL"
+    r"|SPDX-License-Identifier:\s*MIT\b",
+    re.IGNORECASE,
+)
+
+#: Únicas menciones admitidas (igualdad con multiplicidad): registros fechados de antes de PR-LIC-06 o
+#: que describen la migración. Una afirmación vigente nueva rompe el test, y corregir una de estas
+#: obliga a sacarla de la lista.
+_MENCIONES_MIT_PROPIAS_HISTORICAS = sorted(
+    [
+        ("CHANGELOG.md", "de `MIT` a `GPL"),
+        ("docs/adr/0013-clean-room-native-parallax.md", "Sky-Claw (MIT"),
+        ("docs/design/research/2026-09-21-native-parallax-battle/30_architect_b_hibrida.md", "Sky-Claw (MIT"),
+        ("docs/design/research/2026-09-21-native-parallax-battle/40_critica_cruzada.md", "proyecto MIT"),
+        ("docs/pending_ooda_status.md", "de `MIT` a `GPL"),
+        # Nombre de un ZIP ya entregado, en el informe fechado de ese RC.
+        ("docs/validation/2026-11-07_etapa6_wb_sidecar/18-release-candidate-report.md", "SkyClaw-MIT"),
+    ]
+)
+
+#: Fuera del barrido: los textos verbatim de terceros; las dos secciones en cuarentena de CLEAN_ROOM.md,
+#: que no se leen (un fallo citaría su contenido en el log); y este archivo, que contiene la lista.
+_EXCLUIDOS_DEL_BARRIDO_MIT = frozenset(
+    {
+        "docs/design/plans/2026-08-19-pre-lod-material-pipeline-v3.md",
+        "docs/design/research/2026-09-19-pre-lod-material-p0-evidence.md",
+        "tests/test_third_party_notices_invariant.py",
+    }
+)
+
+
+def test_ningun_archivo_trackeado_afirma_que_sky_claw_es_mit() -> None:
+    """Barre todos los archivos trackeados: la licencia propia es GPL, no MIT (residuos de PR-LIC-06).
+
+    Así quedaron ``tools_installer.py`` («Sky-Claw es MIT») y la guía de recombinación LGPL
+    («código fuente de Sky-Claw (`MIT`…»), que se distribuye dentro del paquete de cumplimiento.
+    """
+    if not (REPO_ROOT / ".git").exists():
+        pytest.skip("distribución sin .git: no hay árbol trackeado que barrer")
+    proc = subprocess.run(["git", "-C", str(REPO_ROOT), "ls-files", "-z"], capture_output=True, check=False, timeout=60)
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+    rutas = [r for r in proc.stdout.decode("utf-8").split("\0") if r]
+    assert len(rutas) > 1000, f"git ls-files devolvió un árbol sospechosamente chico: {len(rutas)}"
+
+    encontradas = sorted(
+        (rel, coincidencia.group(0))
+        for rel in rutas
+        if rel not in _EXCLUIDOS_DEL_BARRIDO_MIT
+        and not rel.startswith("licenses/third_party/texts/")
+        and (REPO_ROOT / rel).is_file()
+        for coincidencia in _AFIRMACION_MIT_PROPIA.finditer(
+            (REPO_ROOT / rel).read_bytes().decode("utf-8", errors="replace")
+        )
+    )
+
+    assert encontradas == _MENCIONES_MIT_PROPIAS_HISTORICAS
+
+
+def test_ningun_modulo_propio_se_presenta_como_mit() -> None:
+    """Ningún docstring de módulo trackeado se declara MIT: el código propio es GPL.
+
+    El barrido por nombre de arriba no ve «Este módulo es MIT» ni «Contrato MIT del export…», que fue como
+    entraron las etiquetas de WB315. El MIT de terceros va en sus avisos, no en la cabecera de un módulo propio.
+    """
+    if not (REPO_ROOT / ".git").exists():
+        pytest.skip("distribución sin .git: no hay árbol trackeado que barrer")
+    proc = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "ls-files", "-z", "*.py"], capture_output=True, check=True, timeout=60
+    )
+    modulos = [r for r in proc.stdout.decode("utf-8").split("\0") if r and (REPO_ROOT / r).is_file()]
+    assert len(modulos) > 1000, f"git ls-files devolvió un árbol sospechosamente chico: {len(modulos)}"
+
+    se_declaran_mit = []
+    for rel in modulos:
+        codigo = (REPO_ROOT / rel).read_text(encoding="utf-8-sig")
+        if "MIT" in codigo and re.search(r"\bMIT\b", ast.get_docstring(ast.parse(codigo)) or ""):
+            se_declaran_mit.append(rel)
+
+    assert se_declaran_mit == []
+
+
 _REGLA_AUTO_PARALLAX = REPO_ROOT / "sky_claw" / "local" / "assets" / "auto_parallax_regla.py"
 _ENLACE_AL_COMMIT_DE_AUTO_PARALLAX = re.compile(
     r"https://github\.com/doodlum/skyrim-auto-parallax/blob/(?P<commit>[0-9a-f]{40})/src/XSEPlugin\.cpp"
@@ -1337,3 +1539,209 @@ def test_auto_parallax_regla_fija_el_commit_del_original_sin_cambiar_licencia_ni
     assert enlaces, "la atribución debe enlazar src/XSEPlugin.cpp en un commit de 40 caracteres hex"
     assert len(set(enlaces)) == 1, f"la atribución nombra commits distintos: {sorted(set(enlaces))}"
     assert "copyright" not in "".join(cabecera).lower()
+
+
+# ── Geometría de íconos de terceros incrustada en la GUI (Lucide ISC / Feather MIT) ──
+
+ICONS_PATH = REPO_ROOT / "sky_claw" / "app" / "gui" / "icons.py"
+
+_TEXTO_LUCIDE = "licenses/third_party/texts/icons_lucide-static_0.565.0_LICENSE_668dcc528034.txt"
+_TEXTO_FEATHER = "licenses/third_party/texts/icons_feather-icons_4.29.2_LICENSE_308028e93fcf.txt"
+
+#: Componentes del manifiesto para la geometría SVG copiada de sets de íconos (igualdad literal del
+#: componente entero). No son ``vendored_frontend_asset``: no viajan como paquete sino como strings
+#: dentro del código propio, que va en el wheel, el sdist y ambos ``.exe``.
+_COMPONENTES_DE_ICONOS_ESPERADOS: dict[str, dict[str, Any]] = {
+    "icons:lucide": {
+        "component_id": "icons:lucide",
+        "name": "lucide-static",
+        "version": "0.565.0",
+        "type": "embedded_svg_icons",
+        "profiles": ["base", "native-parallax"],
+        "license_declared": "ISC",
+        # El LICENSE de Lucide deja las porciones derivadas de Feather bajo MIT y trae ese texto.
+        "license_concluded": "ISC AND MIT",
+        "source_obligation": "NO",
+        "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+        "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+        "remediation_phase": "LIC-AUDIT-2026-12",
+        "unresolved_questions": "",
+        "license_documents": [_TEXTO_LUCIDE],
+        "document_coverage": "FULL_TEXT_VERIFIED",
+    },
+    "icons:feather": {
+        "component_id": "icons:feather",
+        "name": "feather-icons",
+        "version": "4.29.2",
+        "type": "embedded_svg_icons",
+        "profiles": ["base", "native-parallax"],
+        "license_declared": "MIT",
+        "license_concluded": "MIT",
+        "source_obligation": "NO",
+        "evidence_status": "VERIFIED_PRIMARY_SOURCE",
+        "compliance_status": "REQUIRES_NOTICE_PACKAGING",
+        "remediation_phase": "LIC-AUDIT-2026-12",
+        "unresolved_questions": "",
+        "license_documents": [_TEXTO_FEATHER],
+        "document_coverage": "FULL_TEXT_VERIFIED",
+    },
+}
+
+#: Frases que distinguen el texto íntegro de cada licencia; el copyright va incluido porque ISC y MIT
+#: exigen conservar el aviso, no solo el permiso.
+_FRASES_DEL_TEXTO_DE_ICONOS: dict[str, tuple[str, ...]] = {
+    _TEXTO_LUCIDE: (
+        "ISC License",
+        "All other copyright (c) for Lucide are held by Lucide Contributors",
+        "The MIT License (MIT) (for portions derived from Feather)",
+        "Copyright (c) 2013-2026 Cole Bemis",
+    ),
+    _TEXTO_FEATHER: (
+        "The MIT License (MIT)",
+        "Copyright (c) 2013-2023 Cole Bemis",
+    ),
+}
+
+#: Constantes de ``icons.py`` cuyo valor es un SVG inline (igualdad literal), según su procedencia: las que
+#: copian geometría de Lucide (``lock`` y ``lock-open`` son, además, porciones de Feather) y los dibujos
+#: propios de la pantalla de arranque. La §8 del aviso nombra cada una del lado que le toca.
+_CONSTANTES_SVG_DE_TERCEROS = frozenset(
+    {"_ICON_ROCKET", "_ICON_SHIELD_CHECK", "_ICON_SWORDS", "_ICON_LOCK", "_ICON_UNLOCK"}
+)
+_CONSTANTES_SVG_PROPIAS = frozenset(
+    {"_ICON_ETAPA_LISTA", "_ICON_ETAPA_EN_CURSO", "_ICON_ETAPA_PENDIENTE", "_ICON_ALERTA"}
+)
+_INICIO_DE_LOS_DIBUJOS_PROPIOS = "The remaining inline SVGs are Sky-Claw's own drawings:"
+
+#: Sitios de SVG inline (``<svg`` crudo o ``%3Csvg`` dentro de un data URI) por archivo trackeado bajo
+#: ``sky_claw/``, que es lo que viaja en el wheel y en ambos ``.exe``. Igualdad literal: un SVG nuevo
+#: rompe el test hasta que se decide su procedencia. Si copia geometría de Lucide o Feather, se nombra
+#: en la §8 de THIRD_PARTY_NOTICES.md y su archivo entra en ``_ARCHIVOS_CON_GEOMETRIA_DE_TERCEROS``;
+#: si es un dibujo propio, alcanza con actualizar el conteo.
+_SITIOS_SVG_POR_ARCHIVO: dict[str, int] = {
+    # Las cinco constantes _ICON_* de Lucide / Feather y las cuatro propias de la pantalla de arranque.
+    "sky_claw/app/gui/icons.py": 9,
+    # Medallón rúnico de las tarjetas de ritual (propio).
+    "sky_claw/app/gui/ornaments.py": 1,
+    # Grano de ruido (feTurbulence) y los rombos del divisor en mask y -webkit-mask (propios).
+    "sky_claw/app/gui/styles.css": 3,
+    # Renderer de _NAV, lupa del buscador, engranaje y botón de enviar (Feather / Lucide); insignia del
+    # asistente y ornamento de esquina (propios).
+    "sky_claw/app/gui/views/forge_dashboard.py": 6,
+}
+
+#: Archivos con geometría copiada de Lucide o Feather (igualdad con los que nombran esos sets).
+_ARCHIVOS_CON_GEOMETRIA_DE_TERCEROS = frozenset(
+    {
+        "sky_claw/app/gui/icons.py",
+        "sky_claw/app/gui/views/forge_dashboard.py",
+    }
+)
+
+_SITIO_SVG = re.compile(rb"<svg\b|%3Csvg\b", re.IGNORECASE)
+_MENCION_DE_SET_DE_ICONOS = re.compile(rb"\b(?:lucide|feather)\b", re.IGNORECASE)
+
+
+def _seccion_de_iconos_de_notices() -> str:
+    texto = NOTICES_PATH.read_text(encoding="utf-8")
+    seccion = re.search(r"^## 8\. Embedded GUI Icon Geometry.*?(?=^## |\Z)", texto, re.MULTILINE | re.DOTALL)
+    assert seccion is not None, "THIRD_PARTY_NOTICES.md no tiene la §8 de geometría de íconos"
+    return seccion.group(0)
+
+
+def _contenido_de_archivos_trackeados(prefijo: str) -> dict[str, bytes]:
+    """Bytes de cada archivo trackeado bajo ``prefijo``: la enumeración sale de git, no de una lista."""
+    if not (REPO_ROOT / ".git").exists():
+        pytest.skip("distribución sin .git: no hay árbol trackeado que enumerar")
+    proc = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "ls-files", "-z", "--", prefijo],
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+    rutas = [r for r in proc.stdout.decode("utf-8").split("\0") if r]
+    assert len(rutas) > 100, f"git ls-files devolvió un árbol sospechosamente chico bajo {prefijo}: {len(rutas)}"
+    return {rel: (REPO_ROOT / rel).read_bytes() for rel in rutas if (REPO_ROOT / rel).is_file()}
+
+
+def test_geometria_de_lucide_y_feather_declarada_con_texto_integro_en_el_manifiesto() -> None:
+    """Los íconos copiados de Lucide (ISC) y Feather (MIT) tienen componente, texto íntegro y aviso."""
+    manifiesto = _cargar_manifiesto()
+    docs_por_ruta = {d["path"]: d for d in manifiesto["documents"]}
+    seccion = _seccion_de_iconos_de_notices()
+
+    iconos = {c["component_id"]: c for c in manifiesto["components"] if c["type"] == "embedded_svg_icons"}
+
+    assert iconos == _COMPONENTES_DE_ICONOS_ESPERADOS
+    for cid, comp in iconos.items():
+        for ruta in comp["license_documents"]:
+            assert docs_por_ruta[ruta]["referenced_by"] == [cid]
+            assert f"`{ruta}`" in seccion, f"la §8 no nombra el texto de {cid}: {ruta}"
+            texto = (REPO_ROOT / ruta).read_text(encoding="utf-8")
+            faltantes = [f for f in _FRASES_DEL_TEXTO_DE_ICONOS[ruta] if f not in texto]
+            assert not faltantes, f"{ruta} no es el texto íntegro esperado; faltan: {faltantes}"
+
+
+def test_constantes_svg_de_icons_py_congeladas_y_nombradas_en_notices() -> None:
+    """Toda constante de ``icons.py`` con un SVG está congelada y la §8 la nombra según su procedencia."""
+    arbol = ast.parse(ICONS_PATH.read_text(encoding="utf-8"))
+    constantes: set[str] = set()
+    for nodo in arbol.body:
+        if isinstance(nodo, ast.Assign):
+            destinos, valor = list(nodo.targets), nodo.value
+        elif isinstance(nodo, ast.AnnAssign) and nodo.value is not None:
+            destinos, valor = [nodo.target], nodo.value
+        else:
+            continue
+        literales = [n.value for n in ast.walk(valor) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+        if any(_SITIO_SVG.search(lit.encode("utf-8")) for lit in literales):
+            constantes.update(d.id for d in destinos if isinstance(d, ast.Name))
+
+    de_terceros, corte, propios = _seccion_de_iconos_de_notices().partition(_INICIO_DE_LOS_DIBUJOS_PROPIOS)
+
+    assert corte, "la §8 ya no separa los dibujos propios de la geometría de terceros"
+    assert constantes == _CONSTANTES_SVG_DE_TERCEROS | _CONSTANTES_SVG_PROPIAS
+    assert {c for c in constantes if f"`{c}`" in de_terceros} == _CONSTANTES_SVG_DE_TERCEROS
+    assert {c for c in constantes if f"`{c}`" in propios} == _CONSTANTES_SVG_PROPIAS
+
+
+def test_sitios_svg_de_lo_que_se_distribuye_enumerados_por_archivo() -> None:
+    """Cada SVG inline que viaja en el paquete está contado: uno nuevo obliga a declarar su procedencia."""
+    contenidos = _contenido_de_archivos_trackeados("sky_claw")
+
+    encontrados = {rel: len(_SITIO_SVG.findall(datos)) for rel, datos in contenidos.items()}
+
+    assert {rel: n for rel, n in encontrados.items() if n} == _SITIOS_SVG_POR_ARCHIVO
+
+
+def test_archivos_con_geometria_de_lucide_o_feather_nombrados_en_notices() -> None:
+    """Los archivos que nombran Lucide o Feather son exactamente los que la §8 del aviso atribuye."""
+    contenidos = _contenido_de_archivos_trackeados("sky_claw")
+    seccion = _seccion_de_iconos_de_notices()
+
+    mencionan = {rel for rel, datos in contenidos.items() if _MENCION_DE_SET_DE_ICONOS.search(datos)}
+
+    assert mencionan == _ARCHIVOS_CON_GEOMETRIA_DE_TERCEROS
+    assert _ARCHIVOS_CON_GEOMETRIA_DE_TERCEROS.issubset(_SITIOS_SVG_POR_ARCHIVO)
+    sin_aviso = sorted(rel for rel in _ARCHIVOS_CON_GEOMETRIA_DE_TERCEROS if f"`{rel}`" not in seccion)
+    assert not sin_aviso, f"archivos con geometría de terceros que la §8 no nombra: {sin_aviso}"
+
+
+def test_encabezado_de_notices_nombra_las_cuatro_superficies_de_distribucion() -> None:
+    """El encabezado dice dónde viaja la carga legal y que el «only» alcanza a toda distribución.
+
+    Antes solo nombraba ``SkyClawApp.exe``: ni el ejecutable ``native-parallax`` ni el wheel, que también
+    llevan ``sky_claw/legal/`` y la transcripción ``GPL-3.0-only``.
+    """
+    texto = NOTICES_PATH.read_text(encoding="utf-8")
+    encabezado = texto.split("\n## 1.", 1)[0]
+    oraciones = re.split(r"(?<=\.)\s+", encabezado)
+
+    oraciones_only = [o for o in oraciones if "**`GPL-3.0-only`**" in o]
+
+    for requerido in ("`sky_claw/legal/`", "`LICENSE`", "--export-licenses", "`SkyClawApp-native-parallax.exe`"):
+        assert requerido in encabezado, f"el encabezado no menciona {requerido}"
+    assert len(oraciones_only) == 1, f"se esperaba una sola oración con el «only»: {oraciones_only}"
+    for superficie in ("`SkyClawApp.exe`", "`SkyClawApp-native-parallax.exe`", "wheel", "sdist"):
+        assert superficie in oraciones_only[0], f"la oración del «only» no alcanza a {superficie}"

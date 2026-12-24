@@ -169,12 +169,15 @@ LANZADORES_ESPERADOS = {
     "sky_claw/app/agent/executor.py": 1,
     "sky_claw/app/core/vfs_orchestrator.py": 1,
     "sky_claw/app/security/file_permissions.py": 7,
-    # PR-586A + NGIO brokered + PR-I xEdit Fase A: `run_grandchild_probe`,
-    # `run_brokered_process`, `_ngio_session_handler` (lanza `skse64_loader.exe`
-    # sin flags CLI propios) y `_xedit_grass_handler` (reutiliza los mismos
-    # switches xEdit solo lectura ya verificados en `sky_claw/local/xedit/runner.py`:
-    # `-SSE`, `-autoload`, `-autoexit`, `-script:`, `-D:`, `-P:`, `-R:` — `xeInit.pas`).
-    "sky_claw/local/mo2/vfs_worker.py": 4,
+    # PR-586A: `run_grandchild_probe` (probe nieto de la attestation) + la
+    # primitive de sesión `run_brokered_process`, que spawnea el proceso que un
+    # handler ALLOWLISTED declara en el payload firmado (no flags propios de
+    # ninguna herramienta acá: el argv lo construye el daemon y este módulo solo
+    # lo ejecuta). Synthesis, BodySlide y xEdit Fase A comparten el tercer
+    # lanzador: ejecutan el argv validado y heredan el Job del worker.
+    "sky_claw/local/mo2/vfs_worker.py": 3,
+    # Stage 6 arranca la copia admitida de MO2 con sólo ModOrganizer.exe como argv.
+    "sky_claw/local/mo2/wb315_candidate_lab.py": 1,
     "sky_claw/local/tools/_process.py": 3,
     # T5-v2.1: el ejecutor del gate UIA lanza el HELPER de observación (mismo
     # intérprete, módulo propio) para poder matar y reapear una llamada COM
@@ -220,6 +223,8 @@ LANZADORES_ESPERADOS = {
     # ni en PROCEDENCIA_DE_FLAGS.
     "sky_claw/local/native_parallax/research/run_exp_m5.py": 1,
     # Lanzadores de herramienta: cada uno debe tener entrada en PROCEDENCIA_DE_FLAGS.
+    # Edge o Chrome en modo aplicación: la ventana donde se ve la GUI.
+    "sky_claw/app/gui/ventana.py": 1,
     "sky_claw/local/loot/cli.py": 1,
     # M1: `local/loot/version.py` ya no lanza `LOOT.exe --version` (tomaba el mutex
     # global de LOOT); lee el VERSIONINFO del PE (`binary_version`).
@@ -249,6 +254,7 @@ LANZADORES_ESPERADOS = {
 #: (`vfs_worker.py`) o spawnear para un tercero (`pandora_runner.py`).
 LANZADORES_DE_HERRAMIENTA = frozenset(
     {
+        "sky_claw/app/gui/ventana.py",
         "sky_claw/local/loot/cli.py",
         "sky_claw/local/mo2/vfs.py",
         "sky_claw/local/tools/bodyslide_runner.py",
@@ -273,6 +279,12 @@ LANZADORES_DE_HERRAMIENTA = frozenset(
 #: cita verificable. Lo único que resolvió las disputas fue leer el parser de cada
 #: herramienta. Un runner sin procedencia es un runner que nadie verificó.
 PROCEDENCIA_DE_FLAGS = {
+    "sky_claw/app/gui/ventana.py": (
+        "Chromium — cada interruptor buscado en los binarios oficiales de Edge 159.0.4402.72 y Chrome for Testing "
+        "159.0.8154.112 (Linux, 2026-12-22). Están en los dos salvo --no-default-browser-check (sólo Chrome) y la "
+        "feature msForceBrowserSignIn (sólo Edge): cada uno recibe la suya. EJECUTADO con ese Edge: abre sin "
+        "bienvenida y recuerda tamaño y posición. Pendiente en Windows"
+    ),
     "sky_claw/local/loot/cli.py": "loot/loot — src/gui/qt/main.cpp (opciones Qt declaradas)",
     "sky_claw/local/tools/bodyslide_runner.py": (
         "ousnius/BodySlide-and-Outfit-Studio — src/bodyslide/BodySlideApp.cpp::OnCmdLineParsed "
@@ -695,7 +707,10 @@ async def test_bodyslide_construye_el_vector_verificado(tmp_path: pathlib.Path) 
     salida = tmp_path / "BodySlide_Output" / "CBBE Body"
     salida.mkdir(parents=True)
 
-    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", run_capture):
+    with (
+        patch("sky_claw.local.tools.bodyslide_journal.identidad_de_maquina", return_value="maquina-de-prueba"),
+        patch("sky_claw.local.tools.bodyslide_runner.run_capture", run_capture),
+    ):
         await runner.run_batch(
             "CBBE Body",
             str(salida),
@@ -737,7 +752,10 @@ async def test_bodyslide_omite_preset_y_tri_cuando_no_se_piden(tmp_path: pathlib
     salida = tmp_path / "BodySlide_Output" / "CBBE Body"
     salida.mkdir(parents=True)
 
-    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", run_capture):
+    with (
+        patch("sky_claw.local.tools.bodyslide_journal.identidad_de_maquina", return_value="maquina-de-prueba"),
+        patch("sky_claw.local.tools.bodyslide_runner.run_capture", run_capture),
+    ):
         await runner.run_batch("CBBE Body", str(salida), build_morphs=False)
 
     argv = run_capture.await_args.args[0]

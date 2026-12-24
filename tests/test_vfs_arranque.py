@@ -96,14 +96,12 @@ def test_si_la_verificacion_falla_no_se_llama_al_worker_y_se_sale_con_72(tmp_pat
     with (
         patch.object(vfs_arranque, "directorio_de_logs", return_value=tmp_path),
         patch.object(vfs_arranque, "verificar_identidad_del_job", side_effect=JobIdentityError("fuera del Job")),
-        patch.object(vfs_arranque, "terminar_descendientes_vivos", return_value=(41, 42)) as limpiar,
         patch.object(vfs_worker, "worker_main") as worker,
     ):
         codigo = vfs_arranque.arrancar_worker("--vfs-worker", _argv())
 
     assert codigo == 72 == vfs_arranque.EXIT_IDENTIDAD_DEL_JOB
     worker.assert_not_called()
-    limpiar.assert_called_once_with()
 
 
 def test_la_ultima_aparicion_de_job_object_manda_igual_que_en_el_parser_del_worker() -> None:
@@ -212,7 +210,6 @@ def test_un_flag_desconocido_no_se_delega_en_silencio() -> None:
 def test_la_falla_de_identidad_deja_registro_en_el_log_del_job(tmp_path: pathlib.Path) -> None:
     with (
         patch.object(vfs_arranque, "directorio_de_logs", return_value=tmp_path),
-        patch.object(vfs_arranque, "terminar_descendientes_vivos", return_value=(41,)),
     ):
         codigo = vfs_arranque.abortar_por_identidad("job-xyz", JobIdentityError("fuera del Job"))
 
@@ -220,23 +217,23 @@ def test_la_falla_de_identidad_deja_registro_en_el_log_del_job(tmp_path: pathlib
     contenido = (tmp_path / "workers" / "vfs-worker-job-xyz.log").read_text(encoding="utf-8")
     assert "vfs_worker_job_identity_failed" in contenido
     assert "fuera del Job" in contenido
-    assert "[41]" in contenido  # los descendientes terminados también quedan registrados
+    assert "vfs_worker_cleanup_delegated" in contenido
+    assert "bridge dueño del Job" in contenido
 
 
-def test_si_la_limpieza_tambien_falla_sale_con_72_y_registra_critical(
+def test_la_terminacion_se_delega_sin_afirmar_terminalidad_y_registra_critical(
     tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     with (
         patch.object(vfs_arranque, "directorio_de_logs", return_value=tmp_path),
-        patch.object(vfs_arranque, "terminar_descendientes_vivos", side_effect=JobIdentityError("no murió el 13")),
         caplog.at_level(logging.CRITICAL, logger="sky_claw.local.mo2.vfs_arranque"),
     ):
         codigo = vfs_arranque.abortar_por_identidad("job-xyz", JobIdentityError("fuera del Job"))
 
     assert codigo == 72
-    assert any(getattr(r, "event", "") == "vfs_worker_cleanup_failed" for r in caplog.records)
+    assert any(getattr(r, "event", "") == "vfs_worker_cleanup_delegated" for r in caplog.records)
     contenido = (tmp_path / "workers" / "vfs-worker-job-xyz.log").read_text(encoding="utf-8")
-    assert "no murió el 13" in contenido
+    assert "no autoriza mutaciones por PID" in contenido
 
 
 def test_si_el_directorio_de_logs_no_se_puede_escribir_igual_se_sale_con_72(tmp_path: pathlib.Path) -> None:
@@ -245,7 +242,6 @@ def test_si_el_directorio_de_logs_no_se_puede_escribir_igual_se_sale_con_72(tmp_
     archivo_en_lugar_de_directorio.write_text("x", encoding="utf-8")
     with (
         patch.object(vfs_arranque, "directorio_de_logs", return_value=archivo_en_lugar_de_directorio),
-        patch.object(vfs_arranque, "terminar_descendientes_vivos", return_value=()),
     ):
         codigo = vfs_arranque.abortar_por_identidad("job-xyz", JobIdentityError("fuera del Job"))
 
@@ -255,7 +251,6 @@ def test_si_el_directorio_de_logs_no_se_puede_escribir_igual_se_sale_con_72(tmp_
 def test_sin_job_id_el_registro_va_solo_a_stderr_y_no_inventa_un_archivo(tmp_path: pathlib.Path) -> None:
     with (
         patch.object(vfs_arranque, "directorio_de_logs", return_value=tmp_path),
-        patch.object(vfs_arranque, "terminar_descendientes_vivos", return_value=()),
     ):
         codigo = vfs_arranque.abortar_por_identidad(None, JobIdentityError("fuera del Job"))
 
@@ -392,11 +387,11 @@ def test_el_conjunto_liviano_tiene_los_imports_congelados() -> None:
             "re",
             "secrets",
             "sys",
+            # Proveedor dual: la espera acotada a la asignación por handle (sólo stdlib; ya estaba en main).
             "time",
             "collections.abc",
             "dataclasses",
             "typing",
-            "psutil",
         }
     )
 

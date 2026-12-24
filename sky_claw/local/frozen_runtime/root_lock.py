@@ -997,3 +997,15 @@ def participant_lock(
         timeout=timeout,
         reclaim_orphaned=reclaim_orphaned,
     )
+
+
+def soltar_lock_de_un_proceso_muerto(root: pathlib.Path | str) -> None:
+    """Reclama y suelta el lock que dejó tomado un proceso muerto; en cualquier otro caso no hace nada.
+
+    Un cierre brusco durante una copia o un sellado lo deja huérfano, y desde ahí todo mutador falla cerrado. Es
+    ``LOCK_STALE`` del ADR 0012: la adquisición prueba que el dueño murió (pid + ``create_time``) antes de reclamar.
+    Se llama solo con una acción que el propietario ya aprobó y después de diagnosticar el estado durable.
+    """
+    if inspect_frozen_runtime_root_lock(root).disposition is LockDisposition.ORPHANED:
+        with participant_lock(root, reclaim_orphaned=True) as handle:
+            handle.assert_owned()

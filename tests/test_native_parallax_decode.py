@@ -97,21 +97,40 @@ def _png(tmp_path: Path, pixeles: np.ndarray, nombre: str = "n.png") -> Path:
     return ruta
 
 
+def _trozo(tipo: bytes, datos: bytes) -> bytes:
+    """Un trozo (*chunk*) de PNG con su largo y su CRC correctos: lo que se prueba es el contenido, no la envoltura."""
+    return struct.pack(">I", len(datos)) + tipo + datos + struct.pack(">I", zlib.crc32(tipo + datos) & 0xFFFFFFFF)
+
+
 def _png_16_bits(tmp_path: Path, tipo_de_color: int) -> Path:
     """PNG de 16 bits por canal armado a mano (Pillow no escribe RGB de 16 bits): ``2`` = RGB, ``6`` = RGBA."""
-
-    def trozo(tipo: bytes, datos: bytes) -> bytes:
-        return struct.pack(">I", len(datos)) + tipo + datos + struct.pack(">I", zlib.crc32(tipo + datos) & 0xFFFFFFFF)
-
     canales = {2: 3, 6: 4}[tipo_de_color]
     fila = b"\x00" + b"\x80\x00" * (canales * 2)
     contenido = (
         b"\x89PNG\r\n\x1a\n"
-        + trozo(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 16, tipo_de_color, 0, 0, 0))
-        + trozo(b"IDAT", zlib.compress(fila * 2))
-        + trozo(b"IEND", b"")
+        + _trozo(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 16, tipo_de_color, 0, 0, 0))
+        + _trozo(b"IDAT", zlib.compress(fila * 2))
+        + _trozo(b"IEND", b"")
     )
     return _escribir(tmp_path, "n16.png", contenido)
+
+
+def _png_con_un_agregado(*, entre: bytes = b"", despues: bytes = b"") -> bytes:
+    """PNG RGB de 8x8 sano, con *entre* metido en el medio de los píxeles o *despues* entre los píxeles y el final.
+
+    Pillow lee la cabecera al abrir y todo lo que sigue al primer ``IDAT`` recién en ``load()``: un daño ahí no lo ve ``Image.open``.
+    """
+    lado = 8
+    datos = zlib.compress((b"\x00" + b"\x80\x80\xff" * lado) * lado)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _trozo(b"IHDR", struct.pack(">IIBBBBB", lado, lado, 8, 2, 0, 0, 0))
+        + _trozo(b"IDAT", datos[:5])
+        + entre
+        + _trozo(b"IDAT", datos[5:])
+        + despues
+        + _trozo(b"IEND", b"")
+    )
 
 
 def _dds_clasico(flags: int, bits: int, masc_r: int, masc_g: int, masc_b: int, masc_a: int, payload: bytes) -> bytes:
@@ -396,6 +415,62 @@ def test_png_corrupto_en_los_datos_da_error_tipado(tmp_path: Path) -> None:
 
     with pytest.raises(ArchivoNormalInvalidoError):
         NormalDecoder().decode(ruta)
+
+
+def test_el_png_de_las_pruebas_de_dano_esta_sano_sin_el_agregado(tmp_path: Path) -> None:
+    """El control de los dos casos que siguen: sin el agregado el mismo PNG se lee, así que lo que falla es el daño."""
+    ruta = _escribir(tmp_path, "muro_n.dds", _png_con_un_agregado())
+
+    assert NormalDecoder().decode(ruta).normal.shape == (8, 8, 3)
+
+
+@pytest.mark.parametrize(
+    "contenido",
+    [
+        _png_con_un_agregado(entre=b"\x00\x00\x00\x04????basura.."),
+        _png_con_un_agregado(despues=_trozo(b"iCCP", b"")),
+    ],
+    ids=["bloque-ilegible-entre-los-pixeles", "perfil-de-color-vacio-despues-de-los-pixeles"],
+)
+def test_un_png_danado_despues_de_la_cabecera_da_error_tipado(tmp_path: Path, contenido: bytes) -> None:
+    """Pillow abre el archivo (la cabecera está sana) y al leer los píxeles lanza ``SyntaxError`` o ``IndexError``, que no son
+    ``OSError``: antes escapaban del decodificador y una sola textura dañada tumbaba el lote entero. El nombre termina en
+    ``.dds`` a propósito: Pillow mira el contenido, y así llega un PNG renombrado desde un mod."""
+    ruta = _escribir(tmp_path, "muro_n.dds", contenido)
+
+    with pytest.raises(ArchivoNormalInvalidoError, match=r"muro_n\.dds: no se pudo leer como imagen"):
+        NormalDecoder().decode(ruta)
+
+
+@pytest.mark.filterwarnings(
+    "ignore:Invalid APNG"
+)  # lo dice Pillow de los trozos de animación rotos: es lo que se prueba
+def test_ningun_trozo_danado_de_un_png_escapa_sin_tipar(tmp_path: Path) -> None:
+    """Enumera la familia y no dos ejemplos: TODOS los trozos que el lector de Pillow interpreta (se le preguntan a él, así que
+    uno nuevo entra solo), con largos y rellenos que no corresponden, en las dos posiciones que ``Image.open`` no mira.
+    Si una versión de Pillow deja escapar otro tipo de error, este test lo nombra."""
+    from PIL.PngImagePlugin import PngStream
+
+    tipos = sorted(nombre.removeprefix("chunk_").encode() for nombre in dir(PngStream) if nombre.startswith("chunk_"))
+    assert {b"IDAT", b"IHDR", b"iCCP", b"tRNS"} <= set(tipos)  # la introspección encontró el lector de verdad
+    escapan: set[tuple[bytes, str, str]] = set()
+    for tipo in tipos:
+        for largo in (0, 1, 2, 3, 4, 6, 7, 8, 9, 13, 26, 31, 32, 33):
+            for relleno in (b"\x00", b"\xff", b"a\x00\x01"):
+                trozo = _trozo(tipo, (relleno * largo)[:largo])
+                for posicion, contenido in (
+                    ("entre", _png_con_un_agregado(entre=trozo)),
+                    ("despues", _png_con_un_agregado(despues=trozo)),
+                ):
+                    ruta = _escribir(tmp_path, "muro_n.dds", contenido)
+                    try:
+                        NormalDecoder().decode(ruta)
+                    except NormalDecodeError:
+                        continue  # falló tipado: es lo que el lote sabe contener
+                    except Exception as exc:
+                        escapan.add((tipo, posicion, type(exc).__name__))
+
+    assert escapan == set()
 
 
 def test_value_error_de_pillow_se_traduce_a_error_tipado(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

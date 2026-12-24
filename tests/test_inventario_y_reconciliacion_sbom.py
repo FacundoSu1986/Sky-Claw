@@ -20,6 +20,9 @@ import pytest
 
 from scripts import inventario_ejecutable as inv
 from scripts import reconciliar_sbom as rec
+from tests._spec_datas import leer_datas_del_spec, ruta_en_bundle
+
+_RAIZ_REPO = Path(__file__).resolve().parent.parent
 
 # ---------------------------------------------------------------------------
 # Helpers sintéticos para construir un CArchive + PYZ + base_library.zip válidos
@@ -181,8 +184,13 @@ def _exe_completo_limpio(
     incluir_pendientes_sbom07: bool = False,
     incluir_mo2_bridge: bool = True,
     incluir_pe_version_cpython: bool = True,
+    omitir_prefijo_spec: str | None = None,
 ) -> Path:
-    """Construye un EXE sintético con CArchive + PYZ + base_library.zip + datas de sky_claw.spec."""
+    """Construye un EXE sintético con CArchive + PYZ + base_library.zip + datas de sky_claw.spec.
+
+    ``omitir_prefijo_spec`` quita del CArchive toda entrada cubierta por ese prefijo de datas, para
+    simular un build al que le faltó una entrada de ``datas``.
+    """
     pyz_modulos: dict[str, tuple[int, bytes]] = {
         "sky_claw": (1, b"pyc-skyclaw"),
         "pydantic": (1, b"pyc-pydantic"),
@@ -217,11 +225,19 @@ def _exe_completo_limpio(
         ("sky_claw/local/xedit/scripts/list_all_conflicts.pas", b"unit x;", "x", True),
         ("sky_claw/local/tools/synthesis_shim_fuentes/Program.cs", b"class P{}", "x", True),
         ("sky_claw/app/gui/assets/fonts/cinzel-test.woff2", b"wOF2-bytes", "x", True),
+        # Carga legal (GPLv3 §4/§6): LICENSE, avisos y manifest viajan bajo sky_claw/legal.
+        ("sky_claw/legal/LICENSE", b"GNU GENERAL PUBLIC LICENSE", "x", True),
+        ("sky_claw/legal/THIRD_PARTY_NOTICES.md", b"# Notices", "x", True),
+        ("sky_claw/legal/licenses/third_party/manifest.json", b"{}", "x", True),
     ]
     if incluir_mo2_bridge:
         entradas.append(("sky_claw/local/mo2/plugin_bundle/skyclaw_bridge/protocol.py", b"x=1", "x", True))
     if incluir_pendientes_sbom07:
         entradas.append(("sky_claw/app/gui/assets/dragon_hero_bg.jpg", b"\xff\xd8\xff-dragon", "x", False))
+    if omitir_prefijo_spec is not None:
+        entradas = [
+            e for e in entradas if not (e[0] == omitir_prefijo_spec or e[0].startswith(omitir_prefijo_spec + "/"))
+        ]
 
     return _construir_carchive_exe(tmp_path / "SkyClawApp.exe", entradas)
 
@@ -733,13 +749,61 @@ def test_fallo_al_escribir_inventario_en_destino_invalido_falla_cerrado(tmp_path
 
 
 def test_ancla_datas_de_sky_claw_spec_cubiertos_por_clasificador() -> None:
-    # Arrange — verifica coherencia con sky_claw.spec real del repo (incluyendo synthesis_shim_fuentes de main)
-    spec_texto = Path("sky_claw.spec").read_text(encoding="utf-8")
+    """Cada entrada de ``datas`` del spec real tiene su prefijo esperado, y ninguno sobra (igualdad, no muestreo).
+
+    El prefijo es la ruta que la entrada ocupa en el bundle: un directorio queda bajo su destino y un
+    archivo como ``destino/<nombre>``. Así una data nueva (p. ej. ``LICENSE`` en ``sky_claw/legal``) que no
+    sume su prefijo deja de pasar ``--check-spec-datas`` en silencio y rompe este test.
+    """
+    # Arrange — sky_claw.spec real del repo, leído por AST
+    derivados = [
+        ruta_en_bundle(_RAIZ_REPO, origen, destino)
+        for origen, destino in leer_datas_del_spec(_RAIZ_REPO / "sky_claw.spec")
+    ]
 
     # Act & Assert
-    for prefijo in inv.PREFIJOS_DATAS_ESPERADOS_SPEC:
-        assert prefijo in spec_texto, f"El prefijo esperado '{prefijo}' no aparece en sky_claw.spec"
-    assert "sky_claw/local/tools/synthesis_shim_fuentes" in inv.PREFIJOS_DATAS_ESPERADOS_SPEC
+    assert len(inv.PREFIJOS_DATAS_ESPERADOS_SPEC) == len(set(inv.PREFIJOS_DATAS_ESPERADOS_SPEC))
+    assert set(inv.PREFIJOS_DATAS_ESPERADOS_SPEC) == set(derivados)
+    assert {"sky_claw/legal/LICENSE", "sky_claw/legal/THIRD_PARTY_NOTICES.md"} <= set(inv.PREFIJOS_DATAS_ESPERADOS_SPEC)
+
+
+def _reconciliar_con_datas_del_spec(exe: Path) -> dict[str, Any]:
+    inventario = inv.inventariar_ejecutable(exe)
+    inventario["exe"]["python_version_binary"] = "3.11.9"
+    _, reporte, _ = rec.reconciliar(
+        inventario,
+        _entorno_limpio(),
+        lock_versiones={"pydantic": "2.12.5", "orjson": "3.11.8"},
+        spec_datas_esperados=inv.PREFIJOS_DATAS_ESPERADOS_SPEC,
+        build_python_version="3.11.9",
+        creado_en="2026-11-26T18:00:00Z",
+    )
+    return reporte
+
+
+def test_check_spec_datas_acepta_exe_con_todas_las_datas_incluida_la_carga_legal(tmp_path: Path) -> None:
+    # Arrange — control positivo de los negativos enumerados de abajo
+    exe = _exe_completo_limpio(tmp_path)
+
+    # Act
+    reporte = _reconciliar_con_datas_del_spec(exe)
+
+    # Assert
+    assert reporte["missing_spec_datas"] == []
+    assert not any(b.startswith("missing_spec_datas=") for b in reporte["blockers"])
+
+
+@pytest.mark.parametrize("prefijo", inv.PREFIJOS_DATAS_ESPERADOS_SPEC)
+def test_check_spec_datas_bloquea_exe_al_que_le_falta_cualquier_data_del_spec(tmp_path: Path, prefijo: str) -> None:
+    # Arrange — un build sin esa entrada de datas (p. ej. sin sky_claw/legal/LICENSE)
+    exe = _exe_completo_limpio(tmp_path, omitir_prefijo_spec=prefijo)
+
+    # Act
+    reporte = _reconciliar_con_datas_del_spec(exe)
+
+    # Assert — bloqueo técnico (no jurídico): frena el job build de CI y la release
+    assert reporte["missing_spec_datas"] == [prefijo]
+    assert "missing_spec_datas=1" in reporte["blockers"]
 
 
 # ---------------------------------------------------------------------------
@@ -2118,7 +2182,7 @@ def test_lic05_emblema_draconato_declarado_por_el_propietario_pasa_gate_sbom(tmp
     inventario["exe"]["python_version_binary"] = "3.11.9"
 
     # Act
-    _sbom, reporte, codigo = rec.reconciliar(
+    sbom, reporte, codigo = rec.reconciliar(
         inventario,
         _entorno_limpio(),
         build_python_version="3.11.9",
@@ -2131,6 +2195,13 @@ def test_lic05_emblema_draconato_declarado_por_el_propietario_pasa_gate_sbom(tmp
         "OWNER_DECLARED_AI_ORIGIN"
     )
     assert not any("emblema_draconato" in b for b in reporte["blockers"]), reporte["blockers"]
+    assert codigo == 0, reporte
+    assert rec.validar_spdx_23(sbom) == []
+    emblema = next(p for p in sbom["packages"] if p["name"] == "sky_claw/app/gui/assets/emblema_draconato.webp")
+    assert "Grok Imagine" not in emblema["comment"]
+    assert "owner-generated" in emblema["comment"]
+    assert "OWNER_DECLARED_AI_ORIGIN" in emblema["comment"]
+    assert emblema["licenseDeclared"] == emblema["licenseConcluded"] == "NOASSERTION"
 
 
 def test_todo_activo_grafico_del_gui_tiene_origen_declarado() -> None:
@@ -2152,6 +2223,7 @@ def test_todo_activo_grafico_del_gui_tiene_origen_declarado() -> None:
     assert graficos == {
         "sky_claw/app/gui/assets/dragon_hero_bg.jpg",
         "sky_claw/app/gui/assets/emblema_draconato.webp",
+        "sky_claw/app/gui/assets/sky_claw.ico",
     }
     assert graficos == set(inv._ACTIVOS_IA_DECLARADOS_PROPIETARIO)
     for ruta in graficos:

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from sky_claw.app.orchestrator.tool_strategies.base import ResultadoAntesDeAprobarError
 from sky_claw.local.tools.grass_cache_service import GenerateGrassCacheParams
 
 if TYPE_CHECKING:
@@ -32,6 +33,11 @@ class GenerateGrassCacheStrategy:
     def validate_for_approval(self, payload_dict: dict[str, Any]) -> None:
         """Levanta si el payload es inválido — sin prompt HITL en vano."""
         self._parse_params(payload_dict)
+
+    async def prepare_for_approval(self, payload_dict: dict[str, Any]) -> None:
+        rechazo = self.service.rechazo_de_generacion()
+        if rechazo is not None:
+            raise ResultadoAntesDeAprobarError(rechazo)
 
     def describe_for_approval(self, payload_dict: dict[str, Any]) -> str:
         """Resumen operador-legible de lo que se aprueba (sin claves sensibles)."""

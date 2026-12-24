@@ -20,8 +20,8 @@ from nicegui import ui
 from sky_claw.config import GUI_EXIT_WATCHDOG_GRACE_SECONDS
 
 #: #2 del Anexo A: la GUI se apagaba sola sin que el operador supiera por qué. El plazo sale de la config (una fuente).
-RECORDATORIO_DE_LA_PESTANA = (
-    "Dejá esta pestaña abierta durante toda la corrida: si la cerrás, Sky-Claw se apaga solo a los "
+RECORDATORIO_DE_LA_VENTANA = (
+    "Dejá esta ventana abierta durante toda la corrida: si la cerrás, Sky-Claw se apaga solo a los "
     f"{int(GUI_EXIT_WATCHDOG_GRACE_SECONDS)} segundos."
 )
 
@@ -172,7 +172,7 @@ def crear_guia_de_la_tarjeta(
             "<div style=\"font-family:'Cinzel',serif; font-size:11px; letter-spacing:.12em; color:#c8a86a;\">"
             "ANTES DE ARRANCAR</div>"
             f"<div style=\"font-family:'EB Garamond',serif; font-size:12px; line-height:1.35; color:#a39a85;\">"
-            f"{html.escape(RECORDATORIO_DE_LA_PESTANA)}</div>"
+            f"{html.escape(RECORDATORIO_DE_LA_VENTANA)}</div>"
         )
         if vista["error"]:
             ui.html(

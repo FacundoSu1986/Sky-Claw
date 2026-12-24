@@ -60,6 +60,7 @@ from sky_claw.app.gui.state import get_store
 from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 
 from .sections import create_preflight_panel
+from .sections.cofre import crear_tarjeta_cofre
 from .sections.guia_etapa9 import crear_guia_de_la_tarjeta, html_del_paso
 
 # Stash for the HITL respond callback so the module-level modal refreshable can
@@ -536,6 +537,11 @@ def render_forge_dashboard(
                 if active_section in ("Dashboard", "Panel"):
                     _hero(active, conflicts, callbacks)
                     _stats(active, pending, conflicts, storage)
+                    crear_tarjeta_cofre(
+                        _cb(callbacks, "on_cofre_estado"),
+                        _cb(callbacks, "on_cofre_accion"),
+                        _cb(callbacks, "on_cofre_configurar"),
+                    )
                     _rituales(callbacks)
                     with ui.element("div").style(
                         "display:grid; grid-template-columns:repeat(auto-fit,minmax(440px,1fr)); gap:22px;"

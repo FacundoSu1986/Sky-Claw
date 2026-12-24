@@ -28,6 +28,7 @@ from sky_claw.app.core.db_lifecycle import (
     BUSY_TIMEOUT_POR_DEFECTO_MS,
     DatabaseConnectionQuarantinedError,
     DatabaseLifecycleShuttingDownError,
+    DatabaseWalRecoveryError,
     convertir_a_wal,
 )
 from sky_claw.app.core.vida_de_proceso import identidad_del_proceso_actual, proceso_dueno_sigue_vivo
@@ -909,9 +910,10 @@ class JournalRollbackError(JournalError):
 #
 # Enunciado como propiedad del mecanismo, no como lista a recordar: el cleanup
 # absorbe **todo rechazo de admisión del lifecycle**, y hoy
-# ``lifecycle.transaction().__aenter__`` rechaza por exactamente dos motivos —
-# shutdown (``_admit``) y cuarentena (``_resolve_connection``). Un tercer motivo
-# que se agregue allá entra ACÁ, en un solo lugar, y por eso cubre de una vez a
+# ``lifecycle.transaction().__aenter__`` rechaza por exactamente tres motivos —
+# shutdown (``_admit``), cuarentena (``_resolve_connection``) y recovery del WAL
+# fallido (``_recover_orphaned_wal``, al reabrir). Un cuarto motivo que se
+# agregue allá entra ACÁ, en un solo lugar, y por eso cubre de una vez a
 # los dos sitios de cleanup del journal en vez de arreglar uno y dejar al gemelo.
 # Esa desalineación es justo lo que produjo este bug: #475 enumeró el único
 # rechazo que existía y #483 agregó el segundo sin tocar la enumeración.
@@ -930,6 +932,7 @@ _FALLOS_DE_CLEANUP_ABSORBIBLES: tuple[type[BaseException], ...] = (
     sqlite3.Error,
     DatabaseLifecycleShuttingDownError,
     DatabaseConnectionQuarantinedError,
+    DatabaseWalRecoveryError,
 )
 
 
@@ -1922,8 +1925,8 @@ class OperationJournal:
     ) -> int:
         """Marca ROLLED_BACK las transacciones PENDING más viejas que el umbral.
 
-        Una fila PENDING que sobrevive de una sesión anterior es una transacción
-        huérfana (crash o excepción sin rollback): nunca va a confirmarse.
+        El namespace wb315-native- conserva PENDING: ni la antigüedad ni un
+        reinicio acreditan terminalidad ni recuperación física del sidecar.
 
         F-001 (patch 0006): la conversión PENDING→ROLLED_BACK y el INSERT del
         receipt durable de CADA ID barrido ocurren en el MISMO boundary
@@ -1964,6 +1967,7 @@ class OperationJournal:
             UPDATE transactions
             SET status = ?, rolled_back_at = datetime('now')
             WHERE transaction_id = ? AND status = ? AND created_at < datetime('now', ?)
+              AND description NOT LIKE 'wb315-native-%'
             RETURNING transaction_id
         """
 

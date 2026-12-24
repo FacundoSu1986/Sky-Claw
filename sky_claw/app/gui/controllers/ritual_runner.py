@@ -692,13 +692,16 @@ def modo_de_interaccion_o_defecto(valor: object) -> str:
     return MODO_DE_INTERACCION_POR_DEFECTO
 
 
-def payload_de_generar(tool_key: str, modo: object) -> dict[str, Any] | None:
+def payload_de_generar(tool_key: str, modo: object, *, solo_masterlist_local: bool = False) -> dict[str, Any] | None:
     """Payload del botón «Generar» de ``tool_key``: lleva el modo elegido, EXPLÍCITO, si el ritual lo admite.
 
+    En LOOT, la opción local viaja en el mismo pedido que se presenta para aprobación.
     ``None`` para los demás rituales conserva el contrato histórico (payload vacío, defaults del servicio). Para los que
     admiten modo, el asistido también viaja explícito: es lo que el servicio ya asumía por omisión, pero así el payload
     dice lo que el operador eligió y no lo que se infiere de una ausencia.
     """
+    if tool_key == "loot" and solo_masterlist_local:
+        return {"update_masterlist": False}
     if tool_key not in RITUALES_CON_MODO_DE_INTERACCION:
         return None
     return {"interaction_mode": modo_de_interaccion_o_defecto(modo)}
@@ -1184,6 +1187,13 @@ def _accion_etapa6_asistida(result: dict[str, Any]) -> dict[str, Any] | None:
     """
     if not es_etapa_pendiente(result):
         return None
+    if result.get("stage6_mode") == "headless_experimental" and result.get("build_success") is True:
+        return {
+            "tool_key": "wrye_bash",
+            "label": "Verificar parche inactivo",
+            "detail": f"Perfil {result.get('profile', '')}: activación independiente requerida",
+            "payload": {"fase": FASE_VERIFICAR},
+        }
     payload: dict[str, Any] = {"fase": FASE_VERIFICAR}
     testigo = _testigo_utilizable(result.get("testigo_previo"))
     if testigo is not None:
@@ -1619,7 +1629,7 @@ async def run_diagnostico_parallax(
         if tab_id is None:
             store.set(
                 STORE_KEY_RITUAL_FEEDBACK,
-                {"text": "No pude identificar la pestaña: recargá la página y probá de nuevo.", "type": "warning"},
+                {"text": "No pude identificar esta ventana: recargala con F5 y probá de nuevo.", "type": "warning"},
             )
             return
         if entrada_anterior and entrada_anterior.get("evaluando"):
@@ -1672,7 +1682,7 @@ async def run_diagnostico_parallax(
         # Sin identidad de pestaña no hay slot al que publicar: se avisa en vez de dejar el resultado huérfano.
         store.set(
             STORE_KEY_RITUAL_FEEDBACK,
-            {"text": "No pude identificar la pestaña: recargá la página y probá de nuevo.", "type": "warning"},
+            {"text": "No pude identificar esta ventana: recargala con F5 y probá de nuevo.", "type": "warning"},
         )
         return
     actual = diagnostico_parallax_de(store, tab_id)
@@ -1813,7 +1823,7 @@ def _precondiciones_de_lanzamiento(supervisor: Any, store: ReactiveStore, tab_id
         _aviso(store, "El daemon todavía no está listo. Probá de nuevo en un momento.", "negative")
         return False
     if tab_id is None:
-        _aviso(store, "No pude identificar la pestaña: recargá la página y probá de nuevo.", "warning")
+        _aviso(store, "No pude identificar esta ventana: recargala con F5 y probá de nuevo.", "warning")
         return False
     return True
 

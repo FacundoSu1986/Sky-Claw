@@ -663,6 +663,11 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
     .sc-cta-forja .sc-btn--gold::after {
         transition: none !important;
     }
+    /* Carga (§17): el tramo en curso queda en un tono propio, distinto del hecho y del pendiente. */
+    .sc-arranque-tramo--actual {
+        animation: none !important;
+        background: #8f7a45 !important;
+    }
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════════════
@@ -918,4 +923,154 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
     border-color: rgba(216, 88, 78, 0.55);
     background: rgba(216, 88, 78, 0.08);
     --sc-btn-filo: rgba(216, 88, 78, 0.55);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════════════
+    17. PANTALLA DE ARRANQUE — carga y «no pudo abrirse» (views/sections/arranque.py)
+    Gris piedra: superficies sobrias, letra del sistema para leer y Cinzel sólo en el título.
+    Todo el texto cae sobre el tramo oscuro del velo, así el contraste no depende del dragón.
+    ═══════════════════════════════════════════════════════════════════════════════════ */
+
+.sc-arranque {
+    --sc-margen: clamp(24px, 5.6vw, 80px);
+    position: relative;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 100vh;
+    padding: 56px var(--sc-margen);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 28px;
+    background:
+        linear-gradient(90deg, rgba(14, 15, 16, 0.97) 0%, rgba(14, 15, 16, 0.9) max(36%, 520px), rgba(14, 15, 16, 0.3) max(68%, 980px), rgba(14, 15, 16, 0.12) 100%),
+        #0e0f10 url("/assets/dragon_hero_bg.jpg") 74% 40% / cover no-repeat;
+    color: #ece7db;
+    font: 16px/1.4 "Segoe UI", "Open Sans", system-ui, sans-serif;
+}
+.sc-arranque p { margin: 0; }
+.sc-arranque-emblema { order: -1; }
+.sc-arranque-oculto {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+.sc-arranque-titulo {
+    margin: 0;
+    font-size: clamp(32px, 3.4vw, 46px);
+    font-weight: 700;
+    line-height: 1.1;
+    color: #f3e3b5;
+    text-wrap: balance;
+}
+.sc-arranque-titulo--marca {
+    font-size: clamp(44px, 6vw, 76px);
+    line-height: 1;
+}
+
+.sc-arranque-etapas {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    font-size: 17px;
+}
+.sc-arranque-etapa {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    color: #c9c3b4;
+}
+.sc-arranque-etapa--lista { color: #8fcb9e; }
+.sc-arranque-etapa--actual { color: #f0b56b; font-weight: 600; }
+.sc-arranque-tramos {
+    display: flex;
+    gap: 6px;
+    width: 100%;
+    max-width: 420px;
+    margin-bottom: 68px; /* lugar para la frase del pie */
+}
+.sc-arranque-tramo {
+    flex: 1;
+    height: 4px;
+    background: #383b3f;
+}
+.sc-arranque-tramo--lista { background: #d8b45f; }
+.sc-arranque-tramo--actual {
+    background: #d8b45f;
+    animation: scPulse 1.6s ease-in-out infinite;
+}
+.sc-arranque .sc-arranque-frase {
+    position: absolute;
+    left: var(--sc-margen);
+    right: var(--sc-margen);
+    bottom: 48px;
+    max-width: 560px;
+    font: italic 20px/1.4 var(--sky-font-family);
+    color: #d9d3c5;
+    text-wrap: balance;
+}
+
+.sc-arranque-causa,
+.sc-arranque-pasos {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: 100%;
+    max-width: 560px;
+}
+.sc-arranque-causa p {
+    display: flex;
+    gap: 10px;
+    font-size: 18px;
+    color: #f2a79e;
+    overflow-wrap: anywhere;
+}
+.sc-arranque-causa svg { flex: none; margin-top: 2px; }
+.sc-arranque-caja {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    padding: 14px 16px;
+    border: 1px solid #53575d;
+    border-radius: 4px;
+    background: #161719;
+    font-family: var(--sky-font-mono);
+    font-size: 14px;
+    overflow-wrap: anywhere;
+    user-select: all;
+}
+.sc-arranque-botones {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+.sc-arranque-aviso {
+    max-width: 560px;
+    color: #f0b56b;
+}
+.sc-arranque .sc-btn {
+    min-height: 46px;
+    padding: 0 24px;
+    font: 600 15px/1.2 "Segoe UI", "Open Sans", system-ui, sans-serif;
+    letter-spacing: normal;
+    clip-path: none;
+}
+.sc-arranque .sc-btn::before { content: none; }
+.sc-arranque .sc-btn:hover { filter: none; }
+.sc-arranque .sc-btn:focus-visible { box-shadow: none; } /* sin recorte alcanza con el anillo global */
+.sc-arranque .sc-btn--gold { color: #16120a; background: #d8b45f; border-color: #d8b45f; }
+.sc-arranque .sc-btn--gold:hover { background: #eacb82; border-color: #eacb82; }
+.sc-arranque .sc-btn--ghost { color: #f6f1e4; background: #303337; border-color: #53575d; }
+.sc-arranque .sc-btn--ghost:hover { background: #3d4146; border-color: #6e737a; }
+
+/* Ventana baja: con la explicación en pantalla, el emblema deja lugar a los botones. */
+@media (max-height: 820px) {
+    .sc-arranque { padding-top: 32px; padding-bottom: 32px; }
+    .sc-arranque-botones ~ .sc-arranque-emblema { display: none; }
 }

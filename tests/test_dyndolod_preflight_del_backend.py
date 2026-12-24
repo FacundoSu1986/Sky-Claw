@@ -824,6 +824,9 @@ _ASK_FUERA_DE_LA_ETAPA_9 = {
     # cuenta la función que arma el aprobador y la que pregunta.
     ("sky_claw/app/agent/tools/aprobacion_corridas.py", "crear_aprobador"),
     ("sky_claw/app/agent/tools/aprobacion_corridas.py", "crear_aprobador._aprobar"),
+    # Build headless de la etapa 6 (ADR 0020): Wrye Bash, no DynDOLOD.
+    ("sky_claw/app/comandos/construir_bashed_patch.py", "aprobador_de_la_gui"),
+    ("sky_claw/app/comandos/construir_bashed_patch.py", "aprobador_de_la_gui.aprobar"),
     # BodySlide PR 4a: confirmar el preset elegido para un grupo escribe la config; no lanza ningún proceso.
     ("sky_claw/app/agent/tools/bodyslide_tools.py", "guardar_preset_bodyslide"),
     # BodySlide PR 4c-2: confirmar el ganador de una clave escribe la config; no lanza ningún proceso.

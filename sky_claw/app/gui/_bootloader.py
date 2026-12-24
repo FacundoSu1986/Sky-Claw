@@ -11,10 +11,16 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from sky_claw.app.core.cutover_admission import evaluar_admision
-from sky_claw.app.gui import sky_claw_gui
+from sky_claw.app.gui import sky_claw_gui, ventana
+from sky_claw.app.gui.controllers.arranque_controller import (
+    EtapaDeArranque,
+    PuertoNoDisponibleError,
+    publicar_etapa,
+    publicar_falla,
+)
 from sky_claw.app.gui.gui_event_adapter import EventType, SkyClawEvent
 from sky_claw.app.gui.gui_event_adapter import event_bus as gui_event_bus
-from sky_claw.app.gui.sky_claw_gui import get_state, set_runtime_context, setup_app
+from sky_claw.app.gui.sky_claw_gui import get_state, set_app_context, set_runtime_context, setup_app
 from sky_claw.app.gui.state import ReactiveStore, get_store
 from sky_claw.app.gui.views.forge_dashboard import (
     STORE_KEY_CPU,
@@ -27,13 +33,14 @@ from sky_claw.app_context import AppContext, _resolve_config_path_static, start_
 from sky_claw.config import (
     GUI_EXIT_WATCHDOG_FIRST_CONNECT_SECONDS,
     GUI_EXIT_WATCHDOG_GRACE_SECONDS,
+    GUI_WINDOW_CONNECT_SECONDS,
 )
 from sky_claw.local.auto_detect import run_off_loop
 from sky_claw.local.discovery.registry import (
     build_snapshot_tool_env,
     build_tool_path_cfg_keys,
 )
-from sky_claw.logging_config import correlation_id_var, install_loop_exception_handler
+from sky_claw.logging_config import correlation_id_var, default_log_dir, install_loop_exception_handler
 
 logger = logging.getLogger("sky_claw")
 
@@ -46,6 +53,10 @@ _GUI_CHAT_TIMEOUT_SECONDS: float = 30.0
 # reconnect legítimo tarda más de la cuenta.
 _EXIT_WATCHDOG_GRACE_SECONDS: float = GUI_EXIT_WATCHDOG_GRACE_SECONDS
 _EXIT_WATCHDOG_FIRST_CONNECT_SECONDS: float = GUI_EXIT_WATCHDOG_FIRST_CONNECT_SECONDS
+_VENTANA_CONEXION_SECONDS: float = GUI_WINDOW_CONNECT_SECONDS
+
+#: Puerto local del chat (``/api/chat`` y ``/ws/ui``).
+_PUERTO_API = 8765
 
 
 def _make_telemetry_store_bridge(store: ReactiveStore):
@@ -181,25 +192,17 @@ def _build_environment_scanner(ctx: AppContext):
     return EnvironmentScanner(skyrim_path=skyrim_path, tool_paths=tool_paths, mo2_path=mo2_path)
 
 
-# Map EnvironmentScanner snapshot fields → the env vars the supervisor's
-# PathResolutionService reads (it is env-only by design). Mirrors the resolver's
-# exact names, including the existing ``DYNDLOD_EXE`` spelling.
+# Variables del resolver para las herramientas descubiertas, incluida ``DYNDLOD_EXE``.
 _SNAPSHOT_TOOL_ENV: dict[str, str] = build_snapshot_tool_env()
 
 
 def _hydrate_tool_env_from_snapshot(snapshot) -> None:
-    """Export the scan's resolved tool paths into ``os.environ`` for the dispatcher.
+    """Completa las rutas que el dispatcher consulta en el entorno.
 
-    The Rituales dispatch through the supervisor, whose ``PathResolutionService``
-    resolves Skyrim/LOOT/Wrye Bash/DynDOLOD **only** from ``os.environ`` — nothing
-    hydrates those from the wizard/TOML config. Without this bridge a Ritual marked
-    "Disponible" (from a config/auto-detected path) would dispatch and then fail
-    with a missing-path error (Codex P1 on #211). The ``EnvironmentScanner`` already
-    resolved these exes, so seed the env from the same source of truth.
-
-    Uses ``setdefault`` so an explicit operator-set env var always wins, and only
-    non-secret tool paths are written (H-04 removed ``os.environ`` mutation for
-    *secrets*, not for tool locations).
+    El resolver usa el entorno para las herramientas y para Skyrim y MO2
+    cuando el contexto no eligió una instalación. Así un ritual disponible
+    por escaneo puede encontrar su ejecutable (#211). ``setdefault`` conserva
+    los valores previos del operador. Solo se publican rutas, nunca secretos.
     """
     if snapshot is None:
         return
@@ -367,8 +370,9 @@ class ExitWatchdog:
     - ``sky_claw.spec`` compila con ``console=False`` (subsystem
       ``WINDOWS_GUI``): sin consola adjunta no existe ``CTRL_CLOSE_EVENT``, así
       que ``SetConsoleCtrlHandler`` no tiene a qué engancharse.
-    - ``ui.run`` corre con ``show=True`` y SIN ``native=True``: abre el
-      navegador del sistema, y cerrar esa pestaña no le manda nada al proceso.
+    - la GUI se ve en un navegador (``ventana.py``: Edge o Chrome sin pestañas,
+      o el navegador por defecto), que es otro proceso: cerrar su ventana no le
+      manda nada a éste.
 
     Sin este watchdog ``app.on_shutdown`` nunca corre en el ``.exe``: el
     proceso queda vivo reteniendo 8080/8765 y el arranque siguiente falla con
@@ -397,7 +401,7 @@ class ExitWatchdog:
     def iniciar(self, *, plazo_primera_conexion: float) -> None:
         """Arma el plazo para la PRIMERA conexión.
 
-        Si el usuario cierra el navegador mientras la página todavía carga —
+        Si el usuario cierra la ventana mientras la página todavía carga —
         antes de que complete el handshake de Socket.IO— nunca hubo socket, así
         que nunca hay ``on_disconnect`` y sin esto no se programaría NADA: el
         proceso quedaría vivo para siempre con 8080/8765 tomados. El plazo es
@@ -512,6 +516,16 @@ async def _teardown_runtime(runtime: Mapping[str, Any]) -> None:
             logger.exception("Paso de apagado '%s' falló; se continúa con los siguientes", nombre)
 
 
+async def _abrir_api(runner) -> None:
+    """Escucha en :data:`_PUERTO_API`. Tomado por otro programa o reservado por Windows es la misma falla."""
+    from aiohttp import web as aiohttp_web
+
+    try:
+        await aiohttp_web.TCPSite(runner, "127.0.0.1", _PUERTO_API).start()
+    except OSError as exc:
+        raise PuertoNoDisponibleError(f"no se pudo escuchar en 127.0.0.1:{_PUERTO_API}") from exc
+
+
 def run_nicegui(
     args,
     *,
@@ -527,8 +541,16 @@ def run_nicegui(
     ``app.shutdown()``. Default ``False`` a propósito — el modo web es un
     SERVIDOR y no puede morirse porque se fue el último navegador; solo el
     modo GUI (el .exe de escritorio) lo activa.
+
+    ``show`` abre la ventana de Sky-Claw (:mod:`sky_claw.app.gui.ventana`) cuando
+    el servidor ya atiende. Si el puerto está ocupado no se arma una segunda
+    sesión: competiría por la base con la primera antes de morir por el puerto.
     """
-    from nicegui import app, ui
+    from nicegui import Client, app, ui
+
+    if show and not ventana.puerto_libre(port):
+        ventana.atender_puerto_ocupado(port)
+        return
 
     config_path = _resolve_config_path_static(args)
 
@@ -544,8 +566,12 @@ def run_nicegui(
         # para que las excepciones async no manejadas fluyan por el pipeline
         # JSON + redacción en vez del stderr por defecto de asyncio.
         install_loop_exception_handler()
-        ctx = await start_full(args)
+        ctx = await start_full(
+            args, al_completar_base=lambda: publicar_etapa(get_store(), EtapaDeArranque.HERRAMIENTAS)
+        )
         _runtime["ctx"] = ctx
+        set_app_context(ctx)
+        publicar_etapa(get_store(), EtapaDeArranque.ASISTENTE)
 
         # D-01 R7: la admisión del cutover inventaría bases y snapshots (I/O que
         # puede colgarse). Se evalúa FUERA del event loop de NiceGUI y se le
@@ -572,6 +598,7 @@ def run_nicegui(
             # podía leer la metadata de una instancia distinta a la del sandbox
             # (split-brain instalación-seleccionada != instalación-usada).
             mo2_install_dir=ctx.mo2_install_dir,
+            skyrim_install_dir=ctx.skyrim_install_dir,
             # C2: compartir el único NetworkGateway del AppContext (misma caché DNS
             # pinning + reglas de egress que el router/tools), sin duplicar política.
             gateway=ctx.network.gateway,
@@ -591,6 +618,7 @@ def run_nicegui(
             # comparten la GUI (dispatcher) y el agente remoto (`generate_lods`),
             # así que una sola inyección cubre las dos superficies.
             dyndolod_spawn_strategy=ctx.dyndolod_spawn_strategy,
+            stage6_service=getattr(ctx, "wrye_bash_service", None),
             # PR-4a (ADR 0019): el MISMO cableado de Synthesis que `AppContext` resolvió del
             # config (backend, broker, `instance_id`, Fase 1). `standalone` por defecto.
             synthesis_cableado=ctx.synthesis_cableado,
@@ -651,7 +679,7 @@ def run_nicegui(
         ctx._track_task(_run_environment_scan(_build_environment_scanner(ctx), store), name="gui-env-scan")
 
         # aiohttp sub-server for /api/chat + /ws/ui (GUI↔daemon chat).
-        # Runs on 8765 so external scripts and AgentCommunicationClient
+        # Runs on _PUERTO_API so external scripts and AgentCommunicationClient
         # can reach the chat endpoint without conflicting with NiceGUI.
         from aiohttp import web as aiohttp_web
 
@@ -667,19 +695,24 @@ def run_nicegui(
         aiohttp_app = web_app_inst.create_app()
         runner = aiohttp_web.AppRunner(aiohttp_app)
         await runner.setup()
-        site = aiohttp_web.TCPSite(runner, "127.0.0.1", 8765)
-        await site.start()
+        await _abrir_api(runner)
         _runtime["aiohttp_runner"] = runner
-        logger.info("aiohttp API server started on 127.0.0.1:8765 (/api/chat)")
+        logger.info("aiohttp API server started on 127.0.0.1:%d (/api/chat)", _PUERTO_API)
 
         set_runtime_context(app_context=ctx, config_path=config_path, supervisor=supervisor)
         logger.info("Sky-Claw Daemon Core initialised; runtime context published.")
 
-    app.on_startup(_bootstrap)
+    async def _arrancar() -> None:
+        try:
+            await _bootstrap()
+        except Exception as exc:
+            # NiceGUI registra la excepción y sigue sirviendo la página, que quedaría esperando para siempre.
+            publicar_falla(get_store(), exc, config=config_path, registros=default_log_dir())
+            raise
+
+    app.on_startup(_arrancar)
 
     if exit_on_last_client:
-        from nicegui import Client
-
         watchdog = ExitWatchdog(
             grace_seconds=_EXIT_WATCHDOG_GRACE_SECONDS,
             contar_clientes=lambda: contar_clientes_con_socket_vivo(Client.instances),
@@ -712,4 +745,33 @@ def run_nicegui(
 
     app.on_shutdown(_shutdown)
 
-    ui.run(title=title, dark=True, show=show, reload=False, port=port, host="127.0.0.1")
+    if show:
+        from nicegui.server import Server
+
+        async def _abrir_ventana() -> None:
+            await ventana.abrir_al_arrancar(
+                port,
+                servidor_listo=lambda: Server.instance.started,
+                # Pedir la página ya crea un cliente: no hace falta esperar al socket.
+                alguien_llego=lambda: bool(Client.instances),
+                espera=_VENTANA_CONEXION_SECONDS,
+            )
+
+        app.on_startup(_abrir_ventana)
+
+        def _cerrarse_con_sky_claw(cliente: Client) -> None:
+            cliente.run_javascript(ventana.JS_CERRARSE_CON_SKY_CLAW)
+
+        app.on_connect(_cerrarse_con_sky_claw)
+
+    # ``show=False``: la ventana la abre ``ventana.py``, no NiceGUI.
+    ui.run(
+        title=title,
+        favicon=sky_claw_gui.RUTA_ICONO,
+        dark=True,
+        language="es",
+        show=False,
+        reload=False,
+        port=port,
+        host="127.0.0.1",
+    )

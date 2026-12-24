@@ -583,6 +583,7 @@ def test_m4_todo_sitio_productivo_del_servicio_pasa_el_guard_m04() -> None:
     assert modulos == {
         "sky_claw/app/agent/tools/system_tools.py",
         "sky_claw/app/orchestrator/orchestration_composition.py",
+        "sky_claw/app_context.py",
     }, f"cambió el conjunto de sitios productivos: {sorted(modulos)}"
 
     sin_guard = [

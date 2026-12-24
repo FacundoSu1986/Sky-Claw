@@ -138,9 +138,10 @@ async def test_con_staging_el_runner_escribe_en_el_staging_y_siembra_su_ruta(tmp
     staging = _staging(tmp_path)
 
     # Act
-    resultado = await runner.run_batch(
-        "CBBE", str(staging.salida), manifest=_MANIFIESTO, preset="Zeroed", preset_verified=True, staging=staging
-    )
+    with patch("sky_claw.local.tools.bodyslide_journal.identidad_de_maquina", return_value="maquina-de-prueba"):
+        resultado = await runner.run_batch(
+            "CBBE", str(staging.salida), manifest=_MANIFIESTO, preset="Zeroed", preset_verified=True, staging=staging
+        )
 
     # Assert
     assert resultado.estado == "SUCCESS", resultado.message
@@ -199,7 +200,10 @@ async def test_sin_staging_el_destino_legacy_no_cambia(tmp_path: pathlib.Path) -
     assert legacy is not None
     legacy.mkdir(parents=True)
 
-    resultado = await runner.run_batch("CBBE", str(legacy), manifest=_MANIFIESTO, preset="Zeroed", preset_verified=True)
+    with patch("sky_claw.local.tools.bodyslide_journal.identidad_de_maquina", return_value="maquina-de-prueba"):
+        resultado = await runner.run_batch(
+            "CBBE", str(legacy), manifest=_MANIFIESTO, preset="Zeroed", preset_verified=True
+        )
 
     assert resultado.estado == "SUCCESS", resultado.message
     (pedido,) = lanzador.pedidos
@@ -274,7 +278,7 @@ async def test_el_worker_acepta_el_staging_que_deriva_el_mismo(tmp_path: pathlib
     esperado = salida_de_corrida(rutas["mods"], RUN_ID)
     falso = _RunCaptureFalso()
 
-    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", falso):
+    with patch("sky_claw.local.mo2.vfs_worker._capturar_en_el_job_del_worker", falso):
         ejecucion = await _bodyslide_handler(_manifiesto(rutas, target=esperado))
 
     assert ejecucion.success is True, ejecucion.message
@@ -313,7 +317,7 @@ async def test_el_worker_no_lanza_un_destino_que_no_derivo(tmp_path: pathlib.Pat
     assert objetivo is not None
     falso = _RunCaptureFalso()
 
-    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", falso):
+    with patch("sky_claw.local.mo2.vfs_worker._capturar_en_el_job_del_worker", falso):
         ejecucion = await _bodyslide_handler(_manifiesto(rutas, target=objetivo))
 
     assert ejecucion.success is False
@@ -335,7 +339,7 @@ async def test_el_worker_no_lanza_si_el_staging_atraviesa_un_enlace(tmp_path: pa
     falso = _RunCaptureFalso()
 
     with (
-        patch("sky_claw.local.tools.bodyslide_runner.run_capture", falso),
+        patch("sky_claw.local.mo2.vfs_worker._capturar_en_el_job_del_worker", falso),
         pytest.raises(ValueError, match="enlace|link"),
     ):
         await _bodyslide_handler(_manifiesto(rutas, target=salida_de_corrida(rutas["mods"], RUN_ID)))
@@ -348,7 +352,7 @@ async def test_el_worker_rechaza_un_run_id_mal_formado(tmp_path: pathlib.Path, r
     rutas = _escenario(tmp_path)
     falso = _RunCaptureFalso()
 
-    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", falso), pytest.raises(ValueError):
+    with patch("sky_claw.local.mo2.vfs_worker._capturar_en_el_job_del_worker", falso), pytest.raises(ValueError):
         await _bodyslide_handler(_manifiesto(rutas, target=salida_de_corrida(rutas["mods"], RUN_ID), run_id=run_id))
 
     assert falso.llamadas == []

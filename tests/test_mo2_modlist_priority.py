@@ -377,9 +377,15 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # habilitado de mayor prioridad puede proveer `grass/` ni los INIs de consumo. Lo resuelve con el parser
         # canónico `parsear_modlist_bytes` sobre las líneas que recibe (no lee el archivo por su cuenta).
         "sky_claw/local/mo2/grass_consumo.py",
+        # Límite de plugins (#1243): `_capas_del_perfil` lee el perfil con `read_enabled_mods` y ordena las capas de
+        # MAYOR a menor prioridad para saber de qué copia de cada plugin vale el flag light. Interpreta la
+        # prioridad ⇒ Family A; es solo lectura.
+        "sky_claw/local/mo2/plugin_sources.py",
     },
     # Family B: Writers (mutadores autorizados de modlist.txt)
     "FAMILY_B_WRITERS": {
+        # Opt-in VM-only: crea un perfil sintético nuevo; no interpreta prioridad.
+        "sky_claw/local/mo2/wb315_candidate_lab.py",
         "sky_claw/local/mo2/vfs.py",
         "sky_claw/local/mo2/grass_profile.py",
         "sky_claw/app/agent/tools/system_tools.py",
@@ -399,6 +405,9 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         "sky_claw/local/mo2/vfs_attestation.py",
         "sky_claw/local/mo2/profile_sandbox.py",
         "sky_claw/app/orchestrator/watcher_daemon.py",
+        # Límite de plugins (#1243): el preview nombra el `modlist.txt` del perfil y se lo pasa a `plugin_sources`,
+        # que es quien interpreta la prioridad; acá no se lee.
+        "sky_claw/app/orchestrator/preview/chain_preview_service.py",
         "sky_claw/local/discovery/scanner.py",
         "sky_claw/app/core/path_resolver.py",
         # #661: guard de etapas previas. Nombra el `modlist.txt` del perfil y se lo pasa a
@@ -412,6 +421,9 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # testigo durable de la etapa 6. Detecta que el archivo CAMBIÓ, pero no parsea ni interpreta la prioridad
         # (no usa `read_enabled_mods`); por eso es Family C y no A. Es solo lectura.
         "sky_claw/local/tools/wrye_bash_asistida.py",
+        # El control de vigencia de LOOT compara los bytes de modlist.txt sin interpretar prioridades.
+        # Su única escritura de conciliación corresponde a loadorder.txt.
+        "sky_claw/local/tools/loot_perfil.py",
         # PR-2b3 (ADR 0019 §2.3): diff de activación de Synthesis en SOLO LECTURA. Usa `read_enabled_mods` sólo
         # para saber si `+Sky-Claw Synthesis Output` está habilitado (más `-Nombre` para distinguir deshabilitado
         # de ausente); no interpreta la prioridad. Ninguna primitiva de escritura (ancla en test_synthesis_activacion).

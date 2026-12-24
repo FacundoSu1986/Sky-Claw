@@ -11,7 +11,8 @@ Sky-Claw es un plano de control local para modear Skyrim SE/AE con Mod Organizer
 una GUI. Además de descargar, instalar y ordenar mods, lanza las herramientas que
 generan el Bashed Patch, los LOD y las animaciones (Wrye Bash, DynDOLOD, Pandora). Por defecto, las descargas, la instalación de mods y los rituales de la
 GUI piden aprobación humana antes de ejecutarse, y también LOOT, Pandora y BodySlide
-cuando los pide el agente LLM (ver *Seguridad* más abajo). El LLM puede ser local (Ollama, sin API key) o por API.
+cuando los pide el agente LLM (ver *Seguridad* más abajo). El LLM es por API (Anthropic, OpenAI o DeepSeek). **Ollama (local, sin API key) todavía no
+funciona**: el gateway de red bloquea `localhost` (pendiente P6 en [`docs/pending_ooda_status.md`](docs/pending_ooda_status.md)).
 
 **Estado:** en desarrollo activo. Abajo está qué tiene evidencia hoy y qué no.
 
@@ -36,7 +37,8 @@ contra un juego y un MO2 reales figura aparte, como *rig real*.
 | Auditoría y admisión de plugins con el xEdit Bridge (con HITL) | ✅ CI · 🟡 rig real | [`test_xedit_bridge_service.py`](tests/test_xedit_bridge_service.py), [`test_xedit_bridge_superficies.py`](tests/test_xedit_bridge_superficies.py); [aceptación real con SSEEdit 4.1.5f](docs/validation/2026-11-17_xedit_bridge_aceptacion_real_post_955.md), con limitaciones |
 | Armar cuerpos con BodySlide (preset por grupo, publicación al mod de salida) | ✅ CI · 🟡 rig real | [`test_bodyslide_servicio_publicacion.py`](tests/test_bodyslide_servicio_publicacion.py), [`test_bodyslide_selector_ganador_gui.py`](tests/test_bodyslide_selector_ganador_gui.py); rigs reales [N1](docs/validation/2026-12-06_bodyslide_rig_n1/ADDENDUM_2026-12-09.md) y [4c](docs/validation/2026-12-12_bodyslide_rig_4c/RESULTADOS.md) en PASS. **Apagado en producción** hasta el PR de Activación: hoy la GUI y el agente solo guardan la elección y no construyen |
 | Ejecutar tools dentro del VFS de MO2 (USVFS) | ✅ CI · 🟡 rig real | [`test_vfs_broker.py`](tests/test_vfs_broker.py); [validación en rig real](docs/operations/real_rig_validation.md) parcial |
-| Mantener la versión de Skyrim que elegiste aunque Steam actualice (*Frozen Runtime* / Golden Master): MO2 lanza SKSE y el juego desde una copia propia, independiente de Steam | ✅ CI · 🟡 rig real | `tests/test_frozen_runtime_*.py`; [certificación P7](docs/validation/golden_master_final_certification.md) (`GOLDEN_MASTER_CERTIFIED`, 2026-11-28): Steam actualizó `SkyrimSE.exe` 1.6.1170 → 1.7.104 y la copia quedó byte-idéntica y siguió arrancando desde MO2. La copia se prepara con el [runbook P7](docs/operations/p7_golden_master_runbook.md) y la transición se aprueba por Telegram: todavía no es un botón de la GUI. Sin garantía ante corte de energía |
+| Mantener la versión de Skyrim que elegiste aunque Steam actualice (*Frozen Runtime* / Golden Master): MO2 lanza SKSE y el juego desde una copia propia, independiente de Steam | ✅ CI · 🟡 rig real | `tests/test_frozen_runtime_*.py`; [certificación P7](docs/validation/golden_master_final_certification.md) (`GOLDEN_MASTER_CERTIFIED`, 2026-11-28): Steam actualizó `SkyrimSE.exe` 1.6.1170 → 1.7.104 y la copia quedó byte-idéntica y siguió arrancando desde MO2. El procedimiento operativo está en el [runbook P7](docs/operations/p7_golden_master_runbook.md). Sin garantía ante corte de energía |
+| **Guardar en el cofre** desde el Panel (T-32) | ✅ Tests automatizados · 🟡 rig real pendiente | La tarjeta guía la preparación de una copia de Skyrim con SKSE y muestra la versión guardada, la ruta de MO2 y la versión de Steam. Cada paso se autoriza en el chat privado del propietario. Sellar una copia preparada requiere una sola aprobación. [Uso en la GUI](docs/user/gui.md#guardar-skyrim-en-el-cofre) |
 | Allowlist de red (`NetworkGateway`) | ✅ CI | [`test_network_gateway.py`](tests/test_network_gateway.py) |
 | GUI, CLI y Telegram | ✅ CI | [`test_cli_modes.py`](tests/test_cli_modes.py), [`test_telegram.py`](tests/test_telegram.py), `tests/test_gui_*.py` |
 | Proveedores LLM (Anthropic, OpenAI, DeepSeek, Ollama) | ✅ CI, sin APIs reales | [`test_providers.py`](tests/test_providers.py), [`test_router.py`](tests/test_router.py) |
@@ -69,8 +71,8 @@ git clone https://github.com/FacundoSu1986/Sky-Claw.git && cd Sky-Claw && build.
 ```
 
 1. `build.bat` crea el entorno virtual `.venv\` e instala dependencias.
-2. `first_run.py` es un asistente: te pide proveedor de LLM (con Ollama no hace
-   falta API key), detecta las rutas de MO2 y Skyrim, y deja Nexus y Telegram
+2. `first_run.py` es un asistente: te pide proveedor de LLM (elegí uno por API key;
+   Ollama todavía no funciona, ver arriba), detecta las rutas de MO2 y Skyrim, y deja Nexus y Telegram
    como opcionales. Guarda todo en `~/.sky_claw/config.toml`.
 3. Abre la GUI. También existen `--mode cli` y `--mode telegram`.
 

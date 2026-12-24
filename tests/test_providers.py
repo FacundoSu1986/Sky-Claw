@@ -747,14 +747,11 @@ class TestCreateProvider:
         provider = create_provider(provider_name="deepseek", api_key="ds-auto")
         assert isinstance(provider, DeepSeekProvider)
 
-    def test_fallback_to_ollama(self) -> None:
-        with patch.dict(os.environ, {}, clear=True):
-            env = os.environ.copy()
-            env.pop("ANTHROPIC_API_KEY", None)
-            env.pop("DEEPSEEK_API_KEY", None)
-            with patch.dict(os.environ, env, clear=True):
-                provider = create_provider()
-                assert isinstance(provider, OllamaProvider)
+    def test_sin_nombre_ni_key_no_cae_a_ollama(self) -> None:
+        # Antes caía a Ollama en silencio; hoy Ollama está bloqueado por el gateway
+        # (P6) y el usuario no lo eligió. Ver tests/test_sin_fallback_a_ollama.py.
+        with patch.dict(os.environ, {}, clear=True), pytest.raises(ProviderConfigError):
+            create_provider()
 
 
 # ------------------------------------------------------------------
@@ -788,8 +785,10 @@ class TestModelHonoring:
     def test_implicit_fallback_paths_thread_model(self) -> None:
         # No provider_name: explicit api_key → Anthropic fallback must honor model.
         assert create_provider(api_key="k", model="claude-z").model == "claude-z"
-        # No provider_name, no api_key → Ollama fallback must honor model too.
-        assert create_provider(model="llama-z").model == "llama-z"
+        # Sin provider_name ni api_key ya no hay fallback a Ollama (P6): falla con un
+        # error de configuración (ver tests/test_sin_fallback_a_ollama.py).
+        with pytest.raises(ProviderConfigError):
+            create_provider(model="llama-z")
 
     @pytest.mark.asyncio
     async def test_anthropic_uses_instance_model_in_request(self) -> None:

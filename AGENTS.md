@@ -27,10 +27,15 @@ Gestión de mods de Skyrim SE/AE vía Mod Organizer 2 (LOOT, xEdit, DynDOLOD…)
   `ruff check sky_claw/ scripts/ tests/` **y**
   `ruff format --check sky_claw/ scripts/ tests/`.
   `mypy sky_claw/ scripts/` corre bloqueante **pero no cubre todo**: `pyproject.toml`
-  tiene `ignore_errors = true` para ~30 módulos, incluidos `sky_claw.app.gui.*`,
-  `sky_claw.app.web.*` y `sky_claw.local.tools.*`. Lo mismo `BLE001` de ruff,
-  exento en todo `sky_claw/app/**`. Antes de confiar en que un gate te cubre,
-  verificá que tu archivo no esté en la lista de exentos — si lo está, ese
+  tiene `ignore_errors = true` para una **lista explícita** de módulos que todavía
+  tienen errores. No usa comodines, así que un módulo nuevo nace chequeado, y con los
+  flags estrictos: `strict = true` en un override se aplica a todo el proyecto. La lista
+  solo se achica (ancla: `tests/test_mypy_exencion_explicita.py`). La versión de mypy
+  está fijada con `==` y es la misma en el extra `dev`, `uv.lock` y el hook de
+  pre-commit: para subirla se cambian los tres juntos (ancla:
+  `tests/test_mypy_version_fijada.py`). `BLE001` de ruff,
+  en cambio, sigue exento en todo `sky_claw/app/**`. Antes de confiar en que un gate te
+  cubre, verificá que tu archivo no esté en la lista de exentos — si lo está, ese
   código sale a producción sin type-check.
 - Una rama + un PR por cambio; no commitear directo a `main`. El revisor
   automático (`qodo-merge-adversarial.yml`) corre **solo** en `pull_request`:
@@ -273,7 +278,8 @@ tocar el área.
   únicamente de su fallback. Anclas: `tests/test_tool_result.py` y
   `tests/test_tool_result_contract.py`.
 - **Capa del agente LLM.** Lock-only, **sin middleware HITL general** (#217). `run_loot_sort`,
-  `run_pandora` y `run_bodyslide` piden aprobación propia vía `crear_aprobador`; «Modo local»
+  `run_pandora`, `run_bodyslide` y el build headless de `generate_bashed_patch` (no su vía
+  asistida) piden aprobación propia vía `crear_aprobador`; «Modo local»
   solo las libera en el turno del chat de la GUI que lo trae, y el único que lo arma es
   `/ws/ui`. Anclas: `tests/test_aprobacion_corridas_agente.py` y
   `tests/test_modo_local_del_pedido.py`.
