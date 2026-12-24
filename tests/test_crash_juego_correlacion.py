@@ -273,18 +273,36 @@ def _no_dejar_abrir(monkeypatch: pytest.MonkeyPatch, cerrada: pathlib.Path) -> N
 def test_un_mod_que_no_se_pudo_revisar_no_pasa_por_un_no(
     instancia: _Instancia, monkeypatch: pytest.MonkeyPatch, cerrada: str
 ) -> None:
-    """Solo importa si le ganaría al que se encontró: el de más abajo no cambia la respuesta."""
     for nombre in ("Cerrado", "HUD"):
         instancia.mod(nombre, _DLL)
+    instancia.modlist("+Cerrado", "+HUD")
     _no_dejar_abrir(monkeypatch, instancia.carpetas.mods / "Cerrado" / cerrada)
 
-    instancia.modlist("+Cerrado", "+HUD")
     assert instancia.vista().ubicar_modulo("EjemploHUD.dll") == Ubicacion(
         proveedores=(_mod("HUD"),), sin_revisar=(_mod("Cerrado"),), apagados=()
     )
 
-    instancia.modlist("+HUD", "+Cerrado")
-    assert instancia.vista().ubicar_modulo("EjemploHUD.dll") == _lo_tiene(_mod("HUD"))
+
+@pytest.mark.parametrize("cerrada", range(5), ids=["overwrite", "primer_mod", "del_medio", "ultimo_mod", "juego"])
+def test_lo_que_no_se_pudo_revisar_se_informa_este_donde_este(
+    instancia: _Instancia, monkeypatch: pytest.MonkeyPatch, cerrada: int
+) -> None:
+    """Debajo del que gana también importa: si el usuario apaga ese mod, puede ser el que siga."""
+    carpetas = instancia.carpetas
+    capas = [
+        (_OVERWRITE, carpetas.overwrite),
+        *((_mod(nombre), carpetas.mods / nombre) for nombre in ("Uno", "Dos", "Tres")),
+        (_JUEGO, carpetas.juego / "Data"),
+    ]
+    for _, raiz in capas:
+        instancia.poner(raiz, _DLL)
+    instancia.modlist("+Uno", "+Dos", "+Tres")
+    sin_abrir, raiz_cerrada = capas.pop(cerrada)
+    _no_dejar_abrir(monkeypatch, raiz_cerrada / "SKSE")
+
+    assert instancia.vista().ubicar_modulo("EjemploHUD.dll") == Ubicacion(
+        proveedores=tuple(proveedor for proveedor, _ in capas), sin_revisar=(sin_abrir,)
+    )
 
 
 @pytest.mark.parametrize(

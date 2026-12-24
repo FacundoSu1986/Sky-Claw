@@ -4,7 +4,7 @@ El log nombra DLL, plugins y archivos; el usuario instala mods. Tres propiedades
 
 - *El texto del log no arma rutas*: solo elige entre los nombres que ya están en el disco. Uno armado a propósito, como
   ``..\\..\\x.dll``, no encuentra nada.
-- *«No lo tiene» no es «no lo pude mirar»*: un mod que no se pudo revisar, y que le ganaría al hallado, se informa aparte.
+- *«No lo tiene» no es «no lo pude mirar»*: un mod que no se pudo revisar se informa aparte.
 - Los enlaces no se siguen.
 
 Quién está activado y con qué prioridad lo dicen ``read_enabled_mods`` y ``read_enabled_plugins``, que ya usa el resto del repo.
@@ -71,9 +71,9 @@ class Proveedor:
 class Ubicacion:
     """Quién tiene un archivo."""
 
-    #: El primero es el que usa el juego. Los demás están tapados, en orden, y puede faltar alguno que no se pudo revisar.
+    #: El primero es el que usa el juego. Los demás están tapados: si se apaga el primero, sigue el segundo.
     proveedores: tuple[Proveedor, ...]
-    #: No se pudieron revisar y, si lo tuvieran, le ganarían al primero.
+    #: No se pudieron revisar. Si alguno también lo tiene, va entre los ``proveedores`` según su prioridad.
     sin_revisar: tuple[Proveedor, ...] = ()
     #: Mods que lo tienen y están desactivados. Solo se buscan si no lo tiene nadie más.
     apagados: tuple[str, ...] = ()
@@ -179,7 +179,7 @@ class VistaDelPerfil:
             lo_tiene = self._tiene(raiz, partes)
             if lo_tiene:
                 proveedores.append(proveedor)
-            elif lo_tiene is None and not proveedores:
+            elif lo_tiene is None:
                 sin_revisar.append(proveedor)
         # Si no lo tiene ninguno activado, el que lo tenga está apagado.
         apagados = () if proveedores else tuple(mod for mod, raiz in self._mods if self._tiene(raiz, partes))

@@ -151,7 +151,7 @@ siguiente.
 - **El texto del log no arma rutas.** Solo elige entre nombres que ya están en el disco, así que un nombre con `..` o
   con una carpeta no lleva a ningún lado.
 - **«No lo tiene» no es «no lo pude mirar».** Un enlace, una carpeta que Windows no deja abrir o una `overwrite` que no
-  está donde debería se informan aparte, si lo que tuvieran ahí le ganaría a lo encontrado.
+  está donde debería se informan aparte, estén donde estén: también pueden ser los que sigan cuando se apague el primero.
 - **Un pedazo de ruta no se busca.** `skeleton.nif` está en cientos de mods.
 - **Un mod apagado se nombra** solo si no lo tiene nadie más. Suele ser el que el usuario ya apagó después del crash.
 
