@@ -58,6 +58,8 @@ def resolver(mo: Path, data: Path, *, entregado: str | None = None, perfil: str 
         for ruta, huella in inventory(origen, include_directories=False).items():
             if any(parte.lower().endswith(".mohidden") for parte in ruta.split("/")):
                 continue
+            if origen != data and ruta.lower() == "meta.ini":
+                continue
             clave = ruta.lower()
             if clave in capa or clave == PATCH_NAME.lower() or not ruta:
                 raise ValueError("entrada ambigua o parche anterior en la vista")
