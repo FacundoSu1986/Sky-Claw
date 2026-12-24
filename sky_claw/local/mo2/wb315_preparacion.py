@@ -296,7 +296,18 @@ def _carpetas(raiz: Path) -> tuple[str, ...]:
     return tuple(sorted(nombres.values()))
 
 
+def _usa_catalogo_legado() -> bool:
+    """True solo en modo legado G57 o en pruebas sin binario congelado.
+
+    Un kit independiente (G58 / usuario) nunca lee ni lista ``_BASE/origenes``
+    ni ``DESTINOS_PREPARADOS`` aunque existan en el disco.
+    """
+    return _kit_dir() in (None, _BASE / "kit")
+
+
 def _origenes_base() -> tuple[str, ...]:
+    if not _usa_catalogo_legado():
+        return ()
     raiz = _BASE / "origenes"
     if not os.path.lexists(raiz) or not portable.regular(raiz).is_dir():
         return ()
@@ -334,9 +345,10 @@ def perfiles(origen: str) -> tuple[str, ...]:
 def destinos() -> tuple[str, ...]:
     _sesion()
     nombres: dict[str, str] = {}
-    for i, nombre in enumerate(DESTINOS):
-        if i < len(puente.DESTINOS_PREPARADOS) and os.path.lexists(puente.DESTINOS_PREPARADOS[i]):
-            nombres[unicodedata.normalize("NFC", nombre).lower()] = nombre
+    if _usa_catalogo_legado():
+        for i, nombre in enumerate(DESTINOS):
+            if i < len(puente.DESTINOS_PREPARADOS) and os.path.lexists(puente.DESTINOS_PREPARADOS[i]):
+                nombres[unicodedata.normalize("NFC", nombre).lower()] = nombre
     for nombre in _leer_catalogo()["destinos"]:
         clave = unicodedata.normalize("NFC", nombre).lower()
         if clave in nombres and nombres[clave] != nombre:
@@ -346,7 +358,7 @@ def destinos() -> tuple[str, ...]:
 
 
 def _padre(destino: str) -> Path:
-    if destino in DESTINOS:
+    if _usa_catalogo_legado() and destino in DESTINOS:
         padre = puente.DESTINOS_PREPARADOS[DESTINOS.index(destino)]
     else:
         registrados = _leer_catalogo()["destinos"]

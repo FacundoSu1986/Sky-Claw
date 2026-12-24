@@ -339,3 +339,23 @@ def test_configurar_escribe_loot_local_only_en_stage6(tmp_path: Path) -> None:
     cfg = (raiz / "controller/home/.sky_claw/config.toml").read_text(encoding="utf-8")
     assert "loot_local_only = true" in cfg
     assert "[stage6]" in cfg
+
+
+def test_kit_independiente_ignora_origenes_y_destinos_legado(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    legado = tmp_path / "g57"
+    (legado / "origenes/BosqueLegado").mkdir(parents=True)
+    (legado / "rigs").mkdir(parents=True)
+    (legado / "reconstrucciones").mkdir(parents=True)
+    kit_nuevo = tmp_path / "g58/kit"
+    kit_nuevo.mkdir(parents=True)
+    home = tmp_path / "g58/home"
+    home.mkdir(parents=True)
+    monkeypatch.setattr(prep, "_BASE", legado)
+    monkeypatch.setattr(puente, "DESTINOS_PREPARADOS", (legado / "rigs", legado / "reconstrucciones"))
+    monkeypatch.setattr(prep, "_kit_dir", lambda: kit_nuevo)
+    monkeypatch.setenv("HOME", str(home))
+    assert prep.disponible()
+    assert prep.origenes() == ()
+    assert prep.destinos() == ()
+    with pytest.raises(ValueError, match="no admitido"):
+        prep._padre("Principal")
