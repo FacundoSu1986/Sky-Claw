@@ -50,8 +50,8 @@ async def test_el_timeout_no_publica_el_token(
     with caplog.at_level(logging.DEBUG), pytest.raises(NetworkGatewayTimeoutError) as error:
         await gateway.request("GET", _URL_BOT, sesion)
 
-    assert "api.telegram.org" in str(error.value)
-    assert _TOKEN not in str(error.value)
+    esperado = "La petición a https://api.telegram.org/bot[REDACTED]/getUpdates excedió el tiempo límite."
+    assert str(error.value) == esperado
     assert _TOKEN not in caplog.text
 
 
