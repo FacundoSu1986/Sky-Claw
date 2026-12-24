@@ -30,6 +30,7 @@ from sky_claw.app.gui.controllers.ritual_runner import (
 )
 from sky_claw.app.gui.state.reactive_store import ReactiveStore
 from sky_claw.local.tools_installer import InstallVerification, ToolInstallError
+from tests._candado_libre import GestorQueConcede
 
 
 @dataclass
@@ -129,6 +130,7 @@ class _FakeAppContext:
         self.config_path = config_path
         self.mo2 = mo2 if mo2 is not None else _FakeMO2()
         self.mo2_profile = mo2_profile
+        self.lock_manager = GestorQueConcede()
 
 
 # ── Ritual → installer mapping ──────────────────────────────────────────────────
@@ -598,6 +600,7 @@ async def test_install_community_shaders_persiste_mods_en_config(tmp_path: pathl
 
     await run_ritual_install("community_shaders", app_context=ctx, store=store)
 
+    assert ctx.mo2.activated == [("Address Library for SKSE Plugins", "Default")]
     persistido = tomllib.loads(config_path.read_text(encoding="utf-8"))
     assert persistido["community_shaders_mods"] == ["Address Library for SKSE Plugins"]
     # La config que ya existía sobrevive: persistir un campo no es reescribir todo.
@@ -842,8 +845,9 @@ async def test_install_community_shaders_usa_custom_mods_dir_con_trampas(tmp_pat
 
     await run_ritual_install("community_shaders", app_context=ctx, store=store)
 
-    # 1. GUI instala en MODS (custom_mods), NO en install/mods ni data/mods
+    # 1. GUI instala en MODS (custom_mods), NO en install/mods ni data/mods, y lo activa
     assert installer.calls == [("ensure_community_shaders", custom_mods, "sess")]
+    assert store.get("ritual_feedback")["type"] == "positive", store.get("ritual_feedback")["text"]
 
     # Simular que el instalador dejó el mod en custom_mods
     cs_skse = cs_mod_dir / "SKSE" / "Plugins"
