@@ -9,6 +9,8 @@
 > `sky_claw/app/gui/controllers/ritual_runner.py`.
 >
 > **Última verificación:** 2026-08-09 sobre `origin/main` `67eaeec5` más este cambio.
+> «El Panel de un vistazo» y «Estados de una tarjeta»: 2026-12-24 sobre `origin/main`
+> `7c97a186` más este cambio.
 
 ## Arranque
 
@@ -41,6 +43,25 @@ los 15 segundos.
 
 La disponibilidad de un ritual deriva del escaneo real; no se debe interpretar
 una tarjeta visible como prueba de que el ejecutable o el perfil sean válidos.
+
+## El Panel de un vistazo
+
+**Estado de la Forja** resume cómo está tu lista. El fuego acompaña al texto, no lo
+reemplaza:
+
+| Lo que dice | Cuándo | Lo que se ve |
+|---|---|---|
+| `ESTABLE` | Sin conflictos | Brasas quietas |
+| `VIGILANTE` | Entre 1 y 4 conflictos | Fuego bajo |
+| `EN DISPUTA` | 5 conflictos o más | Fuego rojo, más alto |
+| `En la fragua: LOOT` | Mientras corre un ritual o una instalación | Fuego entero, con el nombre de la herramienta |
+
+Si en tu sistema pediste menos movimiento, el fuego queda quieto.
+
+**Antes de arrancar DynDOLOD** aparece debajo de los rituales cuando DynDOLOD está
+instalado. Tocá «Revisar» y te dice qué está listo, qué falta y cómo arreglarlo. Si algo
+falta, el botón de la tarjeta queda frenado hasta que lo resuelvas. Durante la corrida, el
+paso actual se lee arriba de los rituales.
 
 ## Guardar Skyrim en el cofre
 
@@ -133,6 +154,9 @@ cableado real: nunca promete una acción que no tenga a dónde ir.
 
 `Instalado` es el caso de un componente que carga el juego, no Sky-Claw: no hay nada que
 ejecutar. No debe leerse como un fallo.
+
+Mientras algo corre, su tarjeta se pone al rojo y dice `EJECUTANDO…` o `INSTALANDO…`; las
+demás no se pueden lanzar hasta que termine. Las herramientas sin instalar se ven en gris.
 
 ## Instalación desde una tarjeta
 

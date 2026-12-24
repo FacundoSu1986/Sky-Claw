@@ -181,7 +181,7 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
 /* Acción de tarjeta de ritual bloqueada por el single-flight: mismo lenguaje que
    .sc-btn:disabled (gris por filter, sin arrastrar el texto con opacity). El
    !important del cursor le gana al cursor:pointer inline del botón. */
-.sc-ritual-btn:disabled { cursor: not-allowed !important; filter: grayscale(0.6) brightness(0.65); }
+.sc-ritual-btn:disabled { cursor: not-allowed !important; filter: grayscale(0.6); }
 
 /* Header en ventanas angostas: título + buscador + clúster derecho no entran
    por debajo de ~1240px y el avatar quedaba recortado. El HUD GPU·CPU es
@@ -298,16 +298,17 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
 .sc-btn:active { transform: translateY(1px); }
 
 /* Deshabilitado: un botón que no responde no debe sugerir interacción. El mismo
-   mecanismo filter del hover, llevado a gris apagado — atenúa la receta sin
-   arrastrar el texto con opacity — y sin animaciones. NiceGUI aplica
+   mecanismo filter del hover, llevado a gris y sin animaciones. Sin brightness:
+   Quasar ya le pone opacity .6 a todo [disabled] desde su capa !important, y las dos
+   atenuaciones juntas dejaban ilegible el rótulo (que a veces dice qué falta). NiceGUI aplica
    .props("disabled") como atributo HTML disabled del <button> nativo, así que
    :disabled es el selector real; :hover/:disabled explícitos porque :hover sí
    aplica sobre elementos deshabilitados y pisaría el gris con el brightness. */
 .sc-btn:disabled {
     cursor: not-allowed;
-    filter: grayscale(0.6) brightness(0.65);
+    filter: grayscale(0.6);
 }
-.sc-btn:disabled:hover { filter: grayscale(0.6) brightness(0.65); }
+.sc-btn:disabled:hover { filter: grayscale(0.6); }
 .sc-btn:disabled:active { transform: none; }
 
 /* CTA — oro fundido, tinta oscura */
@@ -377,15 +378,15 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
    geometría y conserva inline el shimmer, ya enumerado como animación inline
    con marcador .sc-deco para reduced-motion. */
 .sc-bar--estable {
-    background: linear-gradient(90deg, #8a6c38, #ecd9a8);
+    background: linear-gradient(90deg, #8a6c38, #ecd9a8, #8a6c38);
     box-shadow: 0 0 10px rgba(200, 168, 106, 0.45);
 }
 .sc-bar--vigilante {
-    background: linear-gradient(90deg, #96602c, #e0a13c);
+    background: linear-gradient(90deg, #96602c, #e0a13c, #96602c);
     box-shadow: 0 0 10px rgba(224, 161, 60, 0.5);
 }
 .sc-bar--disputa {
-    background: linear-gradient(90deg, #6e2420, #d8584e);
+    background: linear-gradient(90deg, #6e2420, #d8584e, #6e2420);
     box-shadow: 0 0 10px rgba(216, 88, 78, 0.55);
 }
 
@@ -663,6 +664,11 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
     .sc-cta-forja .sc-btn--gold::after {
         transition: none !important;
     }
+    /* La luz del canto (§16) y el calor de la fragua (§18): el estado nuevo se ve de golpe. */
+    .sc-card,
+    .sc-fragua {
+        transition: none !important;
+    }
     /* Carga (§17): el tramo en curso queda en un tono propio, distinto del hecho y del pendiente. */
     .sc-arranque-tramo--actual {
         animation: none !important;
@@ -671,40 +677,95 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════════════
-    16. ORNAMENTOS DE LA FORJA DEL DRACONATO — placas biseladas, filos y divisores
-    Dirección de arte «Forja Biselada» (base) + piezas del «Grimorio» (medallón de
-    rituales, CTA en hoja). Sólo CSS y SVG en data-URI: nada de red, nada de terceros.
+    16. ORNAMENTOS DE LA FORJA DEL DRACONATO — placas de metal, emblemas y pergamino
+    Dirección de arte «Metal vivo»: cada pieza tiene un solo borde, con espesor y luz.
+    Sólo CSS y SVG en data-URI: nada de red, nada de terceros.
     Reglas de la casa:
-    · El bisel se dibuja en ::before (filo + relleno + grano) y ::after (marco interior
-      que COPIA el bisel, no un outline recto), recortados con clip-path. El host NO se
-      recorta: el foco de sus controles y el drop-shadow siguen la silueta.
+    · Un tono por tarjeta: --sc-tono tiñe el canto, el medallón y el emblema. Nadie más
+      repite el color.
+    · La placa se dibuja en ::before (el canto) y ::after (el cuerpo), recortados con
+      clip-path. El host NO se recorta: el foco de sus controles y el drop-shadow siguen la
+      silueta.
     · Un clip-path recortaría el outline global de foco, así que los botones biselados
       llevan un anillo de foco INTERIOR (box-shadow inset).
-    · Sin keyframes nuevos: la familia de movimiento está congelada (§15). El
-      brillo del CTA es una transición iniciada por el usuario y §15 la apaga.
+    · Sin keyframes nuevos: la familia de movimiento está congelada (§15). El hover que gira
+      la luz del canto y el brillo del CTA son transiciones iniciadas por el usuario.
     · Nunca filter sobre .sc-shell, sc-scroll ni la pila de avisos: crearía un containing
       block para sus hijos position:fixed.
     Anclas: tests/test_gui_ornamentos.py y tests/test_gui_theme_contracts.py.
     ═══════════════════════════════════════════════════════════════════════════════════ */
 
+/* Texturas propias, dibujadas con semilla fija para que se repitan sin costura: vetas del
+   hierro, vitela y bordes rasgados del pergamino (norte, sur, oeste, este), la trenza de dos
+   cabos, las brasas y las tres cortinas de fuego (se usan de máscara: el color lo pone la regla). */
 :root {
-    --sc-grano: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='g' x='0' y='0'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .95  0 0 0 0 .88  0 0 0 0 .74  0 0 0 .085 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url%28%23g%29'/%3E%3C/svg%3E");
+    --sc-cepillado: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='160' viewBox='0 0 400 160'%3E%3Cfilter id='c' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.004 .72' numOctaves='2' seed='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 .95  0 0 0 0 .84  0 0 0 .3 -.1'/%3E%3C/filter%3E%3Crect width='400' height='160' filter='url(%23c)'/%3E%3C/svg%3E");
+    --sc-fibra: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='240' viewBox='0 0 360 240'%3E%3Cfilter id='f' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.009 .013' numOctaves='5' seed='8' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .95  0 0 0 0 .74  0 0 0 0 .44  .3 0 0 0 -.055' result='m'/%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.55 .7' numOctaves='2' seed='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .05  0 0 0 0 .03  0 0 0 0 .01  0 .5 0 0 -.17'/%3E%3CfeMerge%3E%3CfeMergeNode in='m'/%3E%3CfeMergeNode/%3E%3C/feMerge%3E%3C/filter%3E%3Crect width='360' height='240' filter='url(%23f)'/%3E%3C/svg%3E");
+    --sc-rasgado-n: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='364' height='11' viewBox='0 0 364 11'%3E%3Cpath d='M0 11.6L0.0 4.2L8.5 4.7L13.7 6.5L19.6 4.2L28.4 7.7L35.9 10.1L41.3 2.9L47.7 4.5L55.5 5.0L64.5 5.8L70.8 2.4L75.8 3.4L83.2 2.4L89.7 5.9L96.6 5.3L106.0 2.2L111.0 6.7L119.2 6.6L125.8 5.1L132.0 5.0L140.7 2.7L145.8 2.1L154.5 4.5L159.8 2.3L167.7 2.9L174.1 7.7L181.3 10.1L190.5 4.2L197.0 4.1L202.4 6.1L211.2 4.5L216.1 7.7L223.7 10.1L232.1 5.2L238.5 4.2L243.7 3.3L253.6 6.8L258.1 6.8L265.2 6.0L273.9 5.4L279.5 3.5L286.3 3.1L292.6 3.4L299.7 2.3L308.3 5.7L314.2 3.9L322.3 6.1L328.6 3.9L335.9 6.6L344.5 6.1L349.9 2.0L357.2 3.0L364.0 4.2L364 11.6Z'/%3E%3C/svg%3E");
+    --sc-rasgado-s: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='329' height='11' viewBox='0 0 329 11'%3E%3Cpath d='M0 -.6L0.0 4.5L6.6 4.4L13.3 4.7L20.4 8.6L28.9 6.2L35.2 7.0L41.2 6.5L47.7 3.3L56.9 0.9L63.7 6.9L71.1 8.0L76.2 6.8L84.1 8.9L92.3 8.6L98.3 5.6L106.4 7.0L110.9 6.5L120.5 5.5L124.6 7.3L132.7 8.7L138.5 5.2L148.0 6.2L154.6 3.3L162.5 0.9L169.0 4.3L176.4 7.3L182.1 5.3L190.6 7.2L196.8 6.3L202.5 5.8L211.5 7.5L216.6 8.6L223.0 6.7L229.6 5.5L237.9 6.2L244.0 6.9L253.4 5.9L260.4 8.1L265.1 3.3L271.7 0.9L280.1 5.1L285.9 8.1L294.1 8.5L302.0 8.5L307.2 8.8L314.7 7.7L323.3 6.2L329.0 4.5L329 -.6Z'/%3E%3C/svg%3E");
+    --sc-rasgado-o: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='238' viewBox='0 0 7 238'%3E%3Cpath d='M7.6 0L1.3 0.0L4.9 7.8L6.4 15.2L4.9 21.5L6.4 27.1L1.6 35.9L2.0 42.7L3.6 48.0L1.7 56.5L3.5 62.1L3.3 68.5L1.7 76.5L2.9 83.5L2.6 90.7L2.5 98.5L4.3 106.1L1.5 113.5L1.3 120.5L4.2 127.6L2.5 133.9L1.9 139.4L2.3 146.0L2.4 154.4L4.2 161.1L1.9 168.6L1.9 173.7L3.1 181.0L2.9 190.3L4.2 196.3L3.8 203.6L2.4 208.7L1.9 216.7L3.8 225.3L4.3 231.5L1.3 238.0L7.6 238Z'/%3E%3C/svg%3E");
+    --sc-rasgado-e: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='7' height='259' viewBox='0 0 7 259'%3E%3Cpath d='M-.6 0L4.7 0.0L4.4 6.1L4.3 14.8L4.7 21.9L4.2 28.3L4.5 35.6L5.6 41.3L4.5 49.9L5.7 55.2L5.4 63.2L4.9 69.2L2.8 77.1L4.3 82.5L4.1 90.4L2.9 98.9L2.1 104.2L0.6 112.7L5.0 120.0L4.1 126.3L4.6 133.4L2.8 139.1L5.6 147.0L2.1 155.5L0.6 162.6L3.9 168.2L4.0 174.8L3.4 183.5L5.0 189.2L3.2 197.0L2.9 201.7L5.6 209.3L4.7 218.0L4.6 224.1L4.6 231.9L4.1 237.8L5.0 246.3L3.7 250.5L4.7 259.0L-.6 259Z'/%3E%3C/svg%3E");
+    --sc-trenza: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='12' viewBox='0 0 24 12'%3E%3Cpath d='M-1.00 2.43L0.21 2.31L1.41 2.55L2.62 3.14L3.83 4.01L5.04 5.08L6.24 6.24L7.45 7.37L8.66 8.37L9.86 9.14L11.07 9.59L12.28 9.69L13.49 9.42L14.69 8.82L15.90 7.93M20.10 4.07L20.45 3.79L20.80 3.52L21.15 3.28L21.50 3.06L21.85 2.87L22.20 2.70L22.55 2.56L22.90 2.45L23.25 2.37L23.60 2.32L23.95 2.30L24.30 2.31L24.65 2.35L25.00 2.43M-1.00 9.57L-0.65 9.65L-0.30 9.69L0.05 9.70L0.40 9.68L0.75 9.63L1.10 9.55L1.45 9.44L1.80 9.30L2.15 9.13L2.50 8.94L2.85 8.72L3.20 8.48L3.55 8.21L3.90 7.93M8.10 4.07L9.31 3.18L10.51 2.58L11.72 2.31L12.93 2.41L14.14 2.86L15.34 3.63L16.55 4.63L17.76 5.76L18.96 6.92L20.17 7.99L21.38 8.86L22.59 9.45L23.79 9.69L25.00 9.57' fill='none' stroke='%23000' stroke-width='1.7'/%3E%3C/svg%3E");
+    --sc-carbones: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='22' viewBox='0 0 220 22'%3E%3Cpath d='M-0.7 12.7L-5.9 13.9L-10.1 10.8L-7.4 7.0L-2.3 6.5L1.4 9.2Z' fill='%233a1c0f'/%3E%3Cpath d='M-7.4 7.5L-2.3 7.0L1.4 9.7' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M219.3 12.7L214.1 13.9L209.9 10.8L212.6 7.0L217.7 6.5L221.4 9.2Z' fill='%233a1c0f'/%3E%3Cpath d='M212.6 7.5L217.7 7.0L221.4 9.7' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M11.5 11.4L7.0 13.2L2.2 12.3L1.3 7.9L3.6 4.2L8.5 3.4L11.5 6.9Z' fill='%232b140b'/%3E%3Cpath d='M3.6 4.7L8.5 3.9L11.5 7.4' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M231.5 11.4L227.0 13.2L222.2 12.3L221.3 7.9L223.6 4.2L228.5 3.4L231.5 6.9Z' fill='%232b140b'/%3E%3Cpath d='M223.6 4.7L228.5 3.9L231.5 7.4' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M22.7 10.8L20.1 13.8L16.1 14.1L12.5 12.0L13.1 8.1L16.9 5.9L21.1 7.2Z' fill='%2345220f'/%3E%3Cpath d='M13.1 8.6L16.9 6.4L21.1 7.7' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M32.8 10.4L30.4 14.1L25.6 13.3L22.6 10.4L23.4 6.3L27.7 4.7L32.1 6.4Z' fill='%2345220f'/%3E%3Cpath d='M23.4 6.8L27.7 5.2L32.1 6.9' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M43.6 13.6L39.3 15.3L36.3 12.2L35.5 8.5L38.7 5.5L43.4 6.2L45.1 10.0Z' fill='%232b140b'/%3E%3Cpath d='M35.5 9.0L38.7 6.0L43.4 6.7' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M56.8 12.5L52.2 14.5L46.8 14.3L44.3 10.6L46.3 6.4L52.2 5.5L56.1 8.5Z' fill='%232b140b'/%3E%3Cpath d='M46.3 6.9L52.2 6.0L56.1 9.0' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M69.2 11.6L64.6 14.3L59.4 12.1L59.8 6.4L64.6 3.0L69.5 6.3Z' fill='%233a1c0f'/%3E%3Cpath d='M59.8 6.9L64.6 3.5L69.5 6.8' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M81.6 14.0L76.3 16.1L71.5 13.8L70.3 9.5L73.4 6.1L78.3 5.8L82.3 8.9Z' fill='%233a1c0f'/%3E%3Cpath d='M73.4 6.6L78.3 6.3L82.3 9.4' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M94.5 9.9L90.8 11.9L86.3 11.7L82.2 9.8L82.2 6.2L86.3 3.9L91.3 4.0L94.4 6.6Z' fill='%2345220f'/%3E%3Cpath d='M82.2 6.7L86.3 4.4L91.3 4.5' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M107.4 8.6L105.8 11.5L102.0 12.5L98.1 11.3L97.1 8.2L98.8 5.4L102.5 4.2L106.1 5.6Z' fill='%232b140b'/%3E%3Cpath d='M98.8 5.9L102.5 4.7L106.1 6.1' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M117.6 12.4L113.4 13.2L110.3 10.9L109.7 7.5L112.8 4.6L117.2 5.8L119.0 9.0Z' fill='%233a1c0f'/%3E%3Cpath d='M109.7 8.0L112.8 5.1L117.2 6.3' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M128.3 12.2L124.9 15.1L120.1 13.6L117.6 10.4L119.7 6.7L125.0 6.0L128.4 8.7Z' fill='%2345220f'/%3E%3Cpath d='M119.7 7.2L125.0 6.5L128.4 9.2' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M141.8 10.4L138.3 13.2L132.5 12.8L129.2 9.7L131.1 6.1L136.6 4.5L141.8 6.6Z' fill='%233a1c0f'/%3E%3Cpath d='M131.1 6.6L136.6 5.0L141.8 7.1' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M156.0 10.0L153.1 12.7L148.4 13.4L144.5 11.1L143.2 7.2L146.4 3.7L152.1 3.8L156.9 6.0Z' fill='%232b140b'/%3E%3Cpath d='M146.4 4.2L152.1 4.3L156.9 6.5' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M171.0 10.0L167.8 13.1L162.5 12.5L160.5 9.3L160.9 5.6L165.9 4.7L170.4 6.3Z' fill='%2345220f'/%3E%3Cpath d='M160.9 6.1L165.9 5.2L170.4 6.8' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M181.8 10.7L177.7 13.1L172.5 13.3L170.1 9.0L172.4 4.9L177.3 3.3L180.8 6.4Z' fill='%233a1c0f'/%3E%3Cpath d='M172.4 5.4L177.3 3.8L180.8 6.9' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M191.7 12.8L187.8 14.7L183.2 13.9L182.6 10.3L184.4 7.2L188.7 7.2L192.4 9.1Z' fill='%2345220f'/%3E%3Cpath d='M184.4 7.7L188.7 7.7L192.4 9.6' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M202.1 12.8L197.5 14.5L193.1 12.3L192.4 7.8L195.6 4.1L200.8 4.8L203.9 8.5Z' fill='%233a1c0f'/%3E%3Cpath d='M192.4 8.3L195.6 4.6L200.8 5.3' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M215.1 13.6L210.1 14.9L205.6 13.9L202.6 10.7L203.5 6.3L208.3 4.2L213.5 5.5L216.4 9.2Z' fill='%233a1c0f'/%3E%3Cpath d='M203.5 6.8L208.3 4.7L213.5 6.0' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M227.0 12.6L222.4 14.8L217.2 13.3L215.5 8.7L219.4 5.7L224.1 5.3L227.1 8.4Z' fill='%233a1c0f'/%3E%3Cpath d='M219.4 6.2L224.1 5.8L227.1 8.9' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M7.0 12.6L2.4 14.8L-2.8 13.3L-4.5 8.7L-0.6 5.7L4.1 5.3L7.1 8.4Z' fill='%233a1c0f'/%3E%3Cpath d='M-0.6 6.2L4.1 5.8L7.1 8.9' fill='none' stroke='%23ff8a3a' stroke-opacity='0.7' stroke-width='.9'/%3E%3Cpath d='M8.8 19.9L4.7 23.5L-0.7 23.5L-4.9 21.0L-6.0 16.6L-2.9 12.6L2.8 12.3L6.8 15.3Z' fill='%23150a06'/%3E%3Cpath d='M-2.9 13.1L2.8 12.8L6.8 15.8' fill='none' stroke='%23ff8a3a' stroke-opacity='0.38' stroke-width='.9'/%3E%3Cpath d='M228.8 19.9L224.7 23.5L219.3 23.5L215.1 21.0L214.0 16.6L217.1 12.6L222.8 12.3L226.8 15.3Z' fill='%23150a06'/%3E%3Cpath d='M217.1 13.1L222.8 12.8L226.8 15.8' fill='none' stroke='%23ff8a3a' stroke-opacity='0.38' stroke-width='.9'/%3E%3Cpath d='M22.3 20.3L16.2 21.6L10.0 19.9L9.7 15.8L14.0 12.8L20.6 13.3L25.4 16.4Z' fill='%231c0e08'/%3E%3Cpath d='M9.7 16.3L14.0 13.3L20.6 13.8' fill='none' stroke='%23ff8a3a' stroke-opacity='0.38' stroke-width='.9'/%3E%3Cpath d='M40.5 18.7L37.7 22.8L32.4 23.1L29.9 18.6L30.0 13.4L35.2 12.0L40.0 13.6Z' fill='%231c0e08'/%3E%3Cpath d='M30.0 13.9L35.2 12.5L40.0 14.1' fill='none' stroke='%23ff8a3a' stroke-opacity='0.38' stroke-width='.9'/%3E%3Cpath d='M52.3 18.1L48.8 21.5L43.1 21.1L39.8 17.2L41.3 12.5L47.1 11.2L52.2 13.5Z' fill='%23251209'/%3E%3Cpath d='M41.3 13.0L47.1 11.7L52.2 14.0' fill='none' stroke='%23ff8a3a' stroke-opacity='0.38' stroke-width='.9'/%3E%3Cpath d='M65.8 18.3L63.1 24.3L57.4 22.7L54.3 17.2L57.8 11.4L64.0 12.0Z' fill='%23150a06'/%3E%3Cpath d='M54.3 17.7L57.8 11.9L64.0 12.5' fill='none' stroke='%23ff8a3a' stroke-opacity='0.38' stroke-width='.9'/%3E%3Cpath d='M77.6 20.4L74.1 22.3L69.3 22.4L66.8 19.3L68.0 16.0L71.2 13.1L76.2 14.0L79.4 17.0Z' fill='%231c0e08'/%3E%3Cpath d='M68.0 16.5L71.2 13.6L76.2 14.5' fill='none' stroke='%23ff8a3a' stroke-opacity='0.38' stroke-width='.9'/%3E%3Cpath d='M91.8 17.7L87.1 21.4L81.4 18.9L80.6 14.4L84.9 11.0L90.4 13.0Z' fill='%231c0e08'/%3E%3Cpath d='M80.6 14.9L84.9 11.5L90.4 13.5' fill='none' stroke='%23ff8a3a' stroke-opacity='0.38' stroke-width='.9'/%3E%3Cpath d='M104.9 20.2L100.9 22.8L95.5 22.0L93.8 18.1L95.6 14.1L101.5 13.0L104.8 16.5Z' fill='%231c0e08'/%3E%3Cpath d='M95.6 14.6L101.5 13.5L104.8 17.0' fill='none' stroke='%23ff8a3a' stroke-opacity='0.38' stroke-width='.9'/%3E%3Cpath d='M120.9 17.4L117.7 20.5L112.6 21.7L107.2 20.3L106.2 16.5L108.5 13.3L113.8 11.9L119.3 13.5Z' fill='%23251209'/%3E%3Cpath d='M108.5 13.8L113.8 12.4L119.3 14.0' fill='none' stroke='%23ff8a3a' stroke-opacity='0.38' stroke-width='.9'/%3E%3Cpath d='M132.5 21.0L125.4 21.1L119.3 18.7L118.7 13.3L125.0 10.3L131.3 11.8L135.4 15.9Z' fill='%23251209'/%3E%3Cpath d='M118.7 13.8L125.0 10.8L131.3 12.3' fill='none' stroke='%23ff8a3a' stroke-opacity='0.38' stroke-width='.9'/%3E%3Cpath d='M151.7 16.5L148.9 20.1L143.0 20.5L138.0 18.2L138.4 14.0L143.2 10.8L149.5 12.7Z' fill='%231c0e08'/%3E%3Cpath d='M138.4 14.5L143.2 11.3L149.5 13.2' fill='none' stroke='%23ff8a3a' stroke-opacity='0.38' stroke-width='.9'/%3E%3Cpath d='M167.6 15.9L165.9 19.6L161.1 20.4L156.3 19.2L155.7 15.3L156.9 11.4L161.9 10.9L166.5 12.1Z' fill='%23251209'/%3E%3Cpath d='M156.9 11.9L161.9 11.4L166.5 12.6' fill='none' stroke='%23ff8a3a' stroke-opacity='0.38' stroke-width='.9'/%3E%3Cpath d='M179.0 20.1L173.9 22.6L168.8 20.5L167.3 16.6L169.7 12.5L175.5 13.1L179.9 15.7Z' fill='%23150a06'/%3E%3Cpath d='M169.7 13.0L175.5 13.6L179.9 16.2' fill='none' stroke='%23ff8a3a' stroke-opacity='0.38' stroke-width='.9'/%3E%3Cpath d='M192.7 20.5L187.0 22.3L181.1 22.0L177.7 18.3L178.2 13.5L183.7 10.8L190.2 11.7L193.5 15.8Z' fill='%23150a06'/%3E%3Cpath d='M178.2 14.0L183.7 11.3L190.2 12.2' fill='none' stroke='%23ff8a3a' stroke-opacity='0.38' stroke-width='.9'/%3E%3Cpath d='M209.5 18.6L203.1 20.4L197.0 19.1L195.7 15.2L198.9 12.0L205.0 11.0L209.1 14.2Z' fill='%23251209'/%3E%3Cpath d='M198.9 12.5L205.0 11.5L209.1 14.7' fill='none' stroke='%23ff8a3a' stroke-opacity='0.38' stroke-width='.9'/%3E%3Cpath d='M221.7 20.4L214.9 23.3L209.3 19.0L210.8 13.6L217.5 11.4L224.1 14.8Z' fill='%231c0e08'/%3E%3Cpath d='M210.8 14.1L217.5 11.9L224.1 15.3' fill='none' stroke='%23ff8a3a' stroke-opacity='0.38' stroke-width='.9'/%3E%3Cpath d='M1.7 20.4L-5.1 23.3L-10.7 19.0L-9.2 13.6L-2.5 11.4L4.1 14.8Z' fill='%231c0e08'/%3E%3Cpath d='M-9.2 14.1L-2.5 11.9L4.1 15.3' fill='none' stroke='%23ff8a3a' stroke-opacity='0.38' stroke-width='.9'/%3E%3C/svg%3E");
+    --sc-fuego-a: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='211' height='36' viewBox='0 0 211 36'%3E%3Cpath d='M0 37V28.8H211V37Z'/%3E%3Cpath d='M73.1 3.4C72.3 9.9 66.2 15.9 66.2 26.3C66.2 34.6 70.2 39.0 74.7 39.0C79.9 39.0 83.4 34.8 83.2 27.9C83.0 22.1 79.2 19.9 79.7 13.2C77.1 15.6 76.1 18.3 76.4 20.8C73.5 16.3 72.6 9.9 73.1 3.4ZM88.1 19.5C89.5 23.8 97.6 26.6 96.2 32.5C95.2 36.6 92.1 39.0 87.6 39.0C82.6 39.0 78.9 36.4 79.2 32.8C79.4 30.0 83.1 29.0 83.4 26.0C85.7 26.9 86.4 28.0 86.2 29.4C89.1 26.8 89.3 23.2 88.1 19.5ZM155.0 19.3C153.1 23.2 145.9 25.7 144.9 31.2C144.2 35.9 147.9 39.0 152.8 39.0C158.0 39.0 161.5 36.3 160.7 32.1C160.1 28.3 154.5 24.8 155.0 19.3ZM-7.6 2.3C-9.8 9.7 -17.7 14.2 -18.8 24.6C-19.6 33.3 -15.5 39.0 -10.1 39.0C-4.4 39.0 -0.6 34.0 -1.4 26.2C-2.1 19.1 -8.2 12.6 -7.6 2.3ZM203.4 2.3C201.2 9.7 193.3 14.2 192.2 24.6C191.4 33.3 195.5 39.0 200.9 39.0C206.6 39.0 210.4 34.0 209.6 26.2C208.9 19.1 202.8 12.6 203.4 2.3ZM169.7 3.8C169.4 4.9 168.4 5.6 168.2 7.2C168.1 8.5 168.7 9.4 169.4 9.4C170.1 9.4 170.6 8.6 170.5 7.4C170.4 6.4 169.6 5.4 169.7 3.8ZM103.6 5.6C103.4 6.5 102.5 7.1 102.4 8.5C102.3 9.6 102.7 10.4 103.3 10.4C104.0 10.4 104.4 9.7 104.3 8.7C104.2 7.8 103.5 6.9 103.6 5.6ZM200.7 0.2C200.3 1.6 199.1 2.4 198.9 4.4C198.8 6.0 199.4 7.1 200.3 7.1C201.2 7.1 201.8 6.1 201.7 4.7C201.6 3.3 200.6 2.1 200.7 0.2ZM175.3 0.1C175.0 1.5 173.7 2.4 173.5 4.4C173.4 6.1 174.1 7.2 174.9 7.2C175.9 7.2 176.5 6.2 176.4 4.7C176.2 3.3 175.3 2.1 175.3 0.1ZM81.1 4.6C80.9 5.5 80.0 6.1 79.9 7.4C79.8 8.5 80.3 9.2 80.9 9.2C81.5 9.2 81.9 8.6 81.8 7.6C81.7 6.7 81.1 5.9 81.1 4.6Z'/%3E%3Cpath d='M7.0 2.2C9.2 9.5 17.1 14.1 18.2 24.5C19.1 33.2 14.9 39.0 9.5 39.0C3.7 39.0 -0.1 33.9 0.7 26.1C1.4 19.0 7.5 12.5 7.0 2.2ZM218.0 2.2C220.2 9.5 228.1 14.1 229.2 24.5C230.1 33.2 225.9 39.0 220.5 39.0C214.7 39.0 210.9 33.9 211.7 26.1C212.4 19.0 218.5 12.5 218.0 2.2ZM25.0 13.6C25.7 18.2 32.2 22.5 32.2 30.0C32.2 35.8 28.0 39.0 23.2 39.0C17.7 39.0 14.0 36.0 14.2 31.1C14.5 26.9 18.5 25.4 18.0 20.6C20.7 22.3 21.7 24.2 21.5 26.0C24.5 22.8 25.5 18.2 25.0 13.6ZM40.0 13.1C38.7 18.8 31.5 22.5 32.8 30.4C33.6 35.8 36.4 39.0 40.4 39.0C44.9 39.0 48.3 35.6 48.0 30.7C47.8 27.0 44.5 25.7 44.3 21.7C42.1 23.0 41.5 24.4 41.7 26.2C39.2 22.8 38.9 18.0 40.0 13.1ZM53.8 17.6C55.5 21.9 61.4 24.5 62.2 30.6C62.8 35.7 59.7 39.0 55.7 39.0C51.4 39.0 48.6 36.1 49.2 31.5C49.7 27.4 54.2 23.6 53.8 17.6ZM105.2 5.0C107.0 11.8 113.4 16.1 114.3 25.6C114.9 33.7 111.6 39.0 107.2 39.0C102.5 39.0 99.4 34.3 100.1 27.1C100.6 20.5 105.6 14.6 105.2 5.0ZM122.0 14.2C122.8 18.7 129.5 22.9 129.5 30.2C129.5 35.9 125.1 39.0 120.2 39.0C114.5 39.0 110.6 36.1 110.9 31.2C111.1 27.2 115.3 25.7 114.8 21.0C117.6 22.7 118.7 24.6 118.4 26.3C121.5 23.2 122.5 18.7 122.0 14.2ZM137.6 4.1C135.9 11.7 126.2 16.7 127.9 27.4C129.1 34.6 132.8 39.0 138.1 39.0C144.1 39.0 148.6 34.4 148.2 27.9C147.9 22.9 143.5 21.1 143.2 15.7C140.4 17.4 139.6 19.4 139.8 21.8C136.4 17.2 136.2 10.6 137.6 4.1ZM170.6 4.0C171.4 10.4 177.8 16.3 177.8 26.5C177.8 34.6 173.6 39.0 168.9 39.0C163.5 39.0 159.8 34.8 160.0 28.1C160.3 22.4 164.2 20.2 163.7 13.7C166.4 16.1 167.4 18.7 167.2 21.1C170.1 16.7 171.1 10.4 170.6 4.0ZM187.7 18.6C186.4 23.1 179.1 26.0 180.4 32.2C181.3 36.5 184.0 39.0 188.1 39.0C192.6 39.0 196.0 36.3 195.7 32.5C195.5 29.6 192.2 28.5 191.9 25.4C189.8 26.4 189.2 27.5 189.4 28.9C186.8 26.3 186.6 22.4 187.7 18.6Z'/%3E%3C/svg%3E");
+    --sc-fuego-b: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='173' height='30' viewBox='0 0 173 30'%3E%3Cpath d='M0 31V24.0H173V31Z'/%3E%3Cpath d='M23.6 14.7C21.8 18.3 15.3 20.6 14.4 25.8C13.7 30.1 17.1 33.0 21.6 33.0C26.3 33.0 29.4 30.5 28.7 26.6C28.2 23.0 23.1 19.8 23.6 14.7ZM65.0 17.0C63.4 20.2 57.3 22.2 56.4 26.7C55.8 30.5 59.0 33.0 63.2 33.0C67.6 33.0 70.5 30.8 69.9 27.4C69.4 24.3 64.6 21.5 65.0 17.0ZM93.0 11.5C94.3 16.2 101.6 19.3 100.4 25.9C99.5 30.3 96.7 33.0 92.6 33.0C88.1 33.0 84.6 30.2 84.9 26.1C85.2 23.1 88.5 22.0 88.7 18.6C90.9 19.7 91.5 20.9 91.3 22.4C93.9 19.6 94.1 15.5 93.0 11.5ZM135.7 2.1C137.1 8.9 144.9 13.3 143.5 22.8C142.6 29.1 139.6 33.0 135.3 33.0C130.5 33.0 126.8 28.9 127.1 23.2C127.4 18.7 130.9 17.2 131.1 12.4C133.4 13.9 134.1 15.6 133.9 17.8C136.7 13.7 136.9 7.9 135.7 2.1ZM-9.9 1.7C-10.5 7.4 -15.9 12.7 -15.9 21.9C-15.9 29.1 -12.4 33.0 -8.5 33.0C-3.9 33.0 -0.8 29.3 -1.0 23.2C-1.2 18.1 -4.5 16.2 -4.1 10.3C-6.4 12.5 -7.2 14.8 -7.0 17.0C-9.5 13.1 -10.3 7.4 -9.9 1.7ZM163.1 1.7C162.5 7.4 157.1 12.7 157.1 21.9C157.1 29.1 160.6 33.0 164.5 33.0C169.1 33.0 172.2 29.3 172.0 23.2C171.8 18.1 168.5 16.2 168.9 10.3C166.6 12.5 165.8 14.8 166.0 17.0C163.5 13.1 162.7 7.4 163.1 1.7ZM66.4 2.4C66.1 3.7 64.9 4.6 64.7 6.5C64.6 8.1 65.2 9.1 66.0 9.1C66.9 9.1 67.5 8.2 67.4 6.8C67.3 5.5 66.3 4.3 66.4 2.4ZM115.7 0.8C115.5 1.8 114.5 2.5 114.4 4.0C114.3 5.2 114.8 6.1 115.4 6.1C116.1 6.1 116.6 5.3 116.5 4.2C116.4 3.2 115.7 2.3 115.7 0.8ZM67.7 3.4C67.3 4.8 66.0 5.7 65.8 7.7C65.7 9.4 66.4 10.5 67.3 10.5C68.2 10.5 68.8 9.5 68.7 8.0C68.6 6.6 67.6 5.4 67.7 3.4Z'/%3E%3Cpath d='M7.4 2.5C6.0 9.2 -2.1 13.6 -0.7 22.9C0.3 29.2 3.4 33.0 7.9 33.0C12.9 33.0 16.7 29.0 16.3 23.3C16.1 18.9 12.4 17.4 12.1 12.6C9.8 14.1 9.1 15.9 9.3 18.0C6.5 14.0 6.2 8.2 7.4 2.5ZM180.4 2.5C179.0 9.2 170.9 13.6 172.3 22.9C173.3 29.2 176.4 33.0 180.9 33.0C185.9 33.0 189.7 29.0 189.3 23.3C189.1 18.9 185.4 17.4 185.1 12.6C182.8 14.1 182.1 15.9 182.3 18.0C179.5 14.0 179.2 8.2 180.4 2.5ZM37.9 1.5C38.6 7.2 44.8 12.5 44.8 21.8C44.8 29.1 40.8 33.0 36.3 33.0C31.1 33.0 27.5 29.3 27.8 23.2C28.0 18.0 31.8 16.1 31.3 10.2C33.9 12.3 34.9 14.7 34.6 16.8C37.5 12.9 38.4 7.2 37.9 1.5ZM49.4 10.4C48.2 15.3 41.3 18.6 42.5 25.5C43.3 30.2 45.9 33.0 49.8 33.0C54.1 33.0 57.3 30.0 57.0 25.8C56.8 22.5 53.7 21.4 53.5 17.9C51.4 19.0 50.8 20.3 51.0 21.8C48.6 18.8 48.4 14.6 49.4 10.4ZM79.4 1.5C80.1 7.2 86.5 12.5 86.5 21.8C86.5 29.1 82.3 33.0 77.6 33.0C72.2 33.0 68.5 29.3 68.7 23.2C69.0 18.1 72.9 16.1 72.4 10.2C75.2 12.3 76.1 14.7 75.9 16.9C78.9 12.9 79.9 7.2 79.4 1.5ZM105.9 0.3C107.6 6.8 113.7 10.9 114.6 20.1C115.2 27.9 112.0 33.0 107.8 33.0C103.4 33.0 100.4 28.5 101.1 21.5C101.6 15.2 106.3 9.5 105.9 0.3ZM124.3 13.5C125.0 17.0 130.8 20.3 130.8 26.1C130.8 30.6 127.0 33.0 122.8 33.0C117.9 33.0 114.6 30.7 114.8 26.9C115.0 23.7 118.6 22.5 118.1 18.9C120.6 20.2 121.4 21.7 121.2 23.0C123.9 20.6 124.8 17.0 124.3 13.5ZM150.0 12.6C151.6 16.7 157.5 19.2 158.3 25.0C158.9 29.8 155.9 33.0 151.8 33.0C147.5 33.0 144.7 30.2 145.3 25.9C145.8 21.9 150.4 18.3 150.0 12.6Z'/%3E%3C/svg%3E");
+    --sc-fuego-c: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='139' height='20' viewBox='0 0 139 20'%3E%3Cpath d='M0 21V16.0H139V21Z'/%3E%3Cpath d='M6.6 2.7C7.7 7.1 14.2 10.0 13.0 16.3C12.3 20.5 9.8 23.0 6.2 23.0C2.3 23.0 -0.8 20.3 -0.5 16.5C-0.3 13.6 2.6 12.6 2.8 9.4C4.7 10.4 5.3 11.6 5.1 13.0C7.4 10.3 7.6 6.5 6.6 2.7ZM145.6 2.7C146.7 7.1 153.2 10.0 152.0 16.3C151.3 20.5 148.8 23.0 145.2 23.0C141.3 23.0 138.2 20.3 138.5 16.5C138.7 13.6 141.6 12.6 141.8 9.4C143.7 10.4 144.3 11.6 144.1 13.0C146.4 10.3 146.6 6.5 145.6 2.7ZM26.3 9.2C25.8 11.7 21.9 14.0 21.9 18.1C21.9 21.3 24.5 23.0 27.3 23.0C30.7 23.0 33.0 21.4 32.8 18.7C32.7 16.4 30.2 15.6 30.5 13.0C28.9 13.9 28.3 15.0 28.4 15.9C26.6 14.2 26.0 11.7 26.3 9.2ZM53.5 7.2C52.1 10.3 47.0 12.3 46.3 16.8C45.8 20.5 48.4 23.0 51.9 23.0C55.6 23.0 58.1 20.8 57.6 17.5C57.1 14.4 53.2 11.6 53.5 7.2ZM62.1 8.6C61.7 11.2 57.9 13.7 57.9 17.9C57.9 21.2 60.4 23.0 63.2 23.0C66.3 23.0 68.5 21.3 68.4 18.5C68.2 16.2 65.9 15.3 66.2 12.6C64.6 13.6 64.0 14.7 64.2 15.6C62.4 13.8 61.8 11.2 62.1 8.6ZM96.6 1.7C96.1 5.6 91.3 9.2 91.3 15.4C91.3 20.3 94.4 23.0 97.9 23.0C102.0 23.0 104.8 20.5 104.6 16.4C104.4 12.9 101.5 11.6 101.8 7.6C99.8 9.1 99.1 10.6 99.2 12.1C97.0 9.5 96.3 5.6 96.6 1.7Z'/%3E%3Cpath d='M15.6 7.6C17.1 10.6 22.5 12.6 23.3 16.9C23.8 20.6 21.0 23.0 17.3 23.0C13.4 23.0 10.7 20.9 11.3 17.6C11.8 14.6 16.0 11.9 15.6 7.6ZM39.0 0.2C37.9 5.2 31.7 8.5 32.8 15.5C33.5 20.2 35.9 23.0 39.4 23.0C43.3 23.0 46.2 20.0 45.9 15.7C45.7 12.5 42.9 11.3 42.7 7.8C40.9 8.9 40.3 10.2 40.5 11.7C38.3 8.8 38.1 4.5 39.0 0.2ZM76.3 1.0C75.2 5.8 68.6 9.0 69.8 15.7C70.6 20.2 73.1 23.0 76.7 23.0C80.7 23.0 83.8 20.1 83.5 16.0C83.3 12.8 80.4 11.7 80.2 8.3C78.2 9.4 77.7 10.6 77.9 12.1C75.6 9.2 75.4 5.1 76.3 1.0ZM84.1 10.9C85.5 13.3 90.4 14.8 91.1 18.2C91.6 21.1 89.1 23.0 85.7 23.0C82.1 23.0 79.7 21.3 80.2 18.7C80.6 16.4 84.5 14.3 84.1 10.9ZM109.6 10.9C108.6 13.5 103.1 15.3 104.0 19.0C104.7 21.5 106.8 23.0 109.9 23.0C113.4 23.0 116.0 21.4 115.8 19.1C115.6 17.4 113.1 16.8 112.9 14.9C111.3 15.5 110.8 16.2 110.9 17.0C109.0 15.4 108.8 13.1 109.6 10.9ZM120.7 3.0C122.0 7.0 126.9 9.5 127.5 15.1C128.0 19.9 125.5 23.0 122.2 23.0C118.7 23.0 116.4 20.2 116.9 16.0C117.3 12.1 121.0 8.6 120.7 3.0ZM-3.6 11.0C-3.2 13.2 0.9 15.2 0.9 18.7C0.9 21.5 -1.8 23.0 -4.7 23.0C-8.2 23.0 -10.5 21.6 -10.4 19.3C-10.2 17.3 -7.7 16.6 -8.0 14.3C-6.3 15.1 -5.7 16.0 -5.8 16.9C-3.9 15.4 -3.3 13.2 -3.6 11.0ZM135.4 11.0C135.8 13.2 139.9 15.2 139.9 18.7C139.9 21.5 137.2 23.0 134.3 23.0C130.8 23.0 128.5 21.6 128.6 19.3C128.8 17.3 131.3 16.6 131.0 14.3C132.7 15.1 133.3 16.0 133.2 16.9C135.1 15.4 135.7 13.2 135.4 11.0Z'/%3E%3C/svg%3E");
 }
 
-/* Animable en hover (la tarjeta de ritual lo trae inline según su estado). */
-@property --sc-filo {
+/* De dónde le llega la luz al canto; el hover la gira. */
+@property --sc-luz {
+    syntax: '<angle>';
+    inherits: true;
+    initial-value: -38deg;
+}
+
+/* El metal de la tarjeta. Sin declarar es oro. */
+@property --sc-tono {
     syntax: '<color>';
     inherits: true;
-    initial-value: rgba(200, 168, 106, 0.3);
+    initial-value: #c8a86a;
+}
+
+/* El canto: metal torneado del tono de la pieza. Se declara en la pieza y no en la raíz porque
+   allá tomaría el tono de la raíz. */
+.sc-placa,
+.sc-insignia,
+.sc-medallon {
+    --sc-canto: conic-gradient(
+        from var(--sc-luz),
+        color-mix(in oklab, var(--sc-tono) 52%, #fff6dc) 0deg,
+        color-mix(in oklab, var(--sc-tono) 78%, #2a1c0f) 34deg,
+        color-mix(in oklab, var(--sc-tono) 34%, #15100a) 84deg,
+        color-mix(in oklab, var(--sc-tono) 20%, #120d08) 150deg,
+        color-mix(in oklab, var(--sc-tono) 60%, #2a1c0f) 206deg,
+        color-mix(in oklab, var(--sc-tono) 26%, #15100a) 252deg,
+        color-mix(in oklab, var(--sc-tono) 40%, #15100a) 312deg,
+        color-mix(in oklab, var(--sc-tono) 52%, #fff6dc) 360deg
+    );
+}
+
+/* Silueta de esquinas cortadas a 45°, de lado --sc-corte. */
+.sc-placa::before,
+.sc-placa::after,
+.sc-fragua::before,
+.sc-fragua::after,
+.sc-hero::before,
+.sc-hero-fondo {
+    clip-path: polygon(var(--sc-corte) 0, calc(100% - var(--sc-corte)) 0, 100% var(--sc-corte), 100% calc(100% - var(--sc-corte)), calc(100% - var(--sc-corte)) 100%, var(--sc-corte) 100%, 0 calc(100% - var(--sc-corte)), 0 var(--sc-corte));
 }
 
 .sc-placa {
     position: relative;
     isolation: isolate;
-    --sc-bisel: 9px;
-    --sc-filete: rgba(200, 168, 106, 0.15);
-    --sc-fondo: linear-gradient(168deg, rgba(30, 22, 14, 0.94), rgba(14, 10, 7, 0.96));
-    filter: drop-shadow(0 14px 14px rgba(0, 0, 0, 0.5));
+    --sc-bisel: 12px;
+    --sc-grosor: 1.6px;
+    --sc-brillo: linear-gradient(180deg, rgba(255, 240, 208, 0.1), rgba(255, 240, 208, 0.025) 12px, transparent 34px);
+    --sc-fondo:
+        var(--sc-brillo),
+        linear-gradient(152deg, rgba(34, 29, 24, 0.25), rgba(25, 21, 17, 0.78) 44%, rgba(17, 14, 11, 0.97) 88%),
+        var(--sc-cepillado) 0 0 / 400px 160px,
+        linear-gradient(166deg, #2f2922, #1a1612 60%, #120f0c);
+    filter: drop-shadow(0 12px 13px rgba(0, 0, 0, 0.5));
 }
 .sc-placa::before,
 .sc-placa::after {
@@ -713,79 +774,107 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
     pointer-events: none;
 }
 .sc-placa::before {
+    --sc-corte: var(--sc-bisel);
     inset: 0;
     z-index: -2;
-    border: 1px solid var(--sc-filo);
-    clip-path: polygon(var(--sc-bisel) 0, calc(100% - var(--sc-bisel)) 0, 100% var(--sc-bisel), 100% calc(100% - var(--sc-bisel)), calc(100% - var(--sc-bisel)) 100%, var(--sc-bisel) 100%, 0 calc(100% - var(--sc-bisel)), 0 var(--sc-bisel));
-    background:
-        linear-gradient(to bottom right, transparent 50%, var(--sc-filo) 50%, var(--sc-filo) calc(50% + 1px), transparent calc(50% + 1px)) 0 0 / var(--sc-bisel) var(--sc-bisel) no-repeat border-box,
-        linear-gradient(to bottom left, transparent 50%, var(--sc-filo) 50%, var(--sc-filo) calc(50% + 1px), transparent calc(50% + 1px)) 100% 0 / var(--sc-bisel) var(--sc-bisel) no-repeat border-box,
-        linear-gradient(to bottom right, transparent calc(50% - 1px), var(--sc-filo) calc(50% - 1px), var(--sc-filo) 50%, transparent 50%) 100% 100% / var(--sc-bisel) var(--sc-bisel) no-repeat border-box,
-        linear-gradient(to bottom left, transparent calc(50% - 1px), var(--sc-filo) calc(50% - 1px), var(--sc-filo) 50%, transparent 50%) 0 100% / var(--sc-bisel) var(--sc-bisel) no-repeat border-box,
-        var(--sc-grano) 0 0 / 160px 160px,
-        var(--sc-fondo) border-box;
+    background: var(--sc-canto);
 }
+/* El cuerpo va embutido: un corte a 45° se acorta 2 − √2 veces el espesor. */
 .sc-placa::after {
-    inset: 6px;
+    --sc-corte: calc(var(--sc-bisel) - 0.586 * var(--sc-grosor));
+    inset: var(--sc-grosor);
     z-index: -1;
-    --sc-bisel-int: calc(var(--sc-bisel) - 3.5px);
-    border: 1px solid var(--sc-filete);
-    clip-path: polygon(var(--sc-bisel-int) 0, calc(100% - var(--sc-bisel-int)) 0, 100% var(--sc-bisel-int), 100% calc(100% - var(--sc-bisel-int)), calc(100% - var(--sc-bisel-int)) 100%, var(--sc-bisel-int) 100%, 0 calc(100% - var(--sc-bisel-int)), 0 var(--sc-bisel-int));
-    background: linear-gradient(to bottom right, transparent 50%, var(--sc-filete) 50%, var(--sc-filete) calc(50% + 1px), transparent calc(50% + 1px)) 0 0 / var(--sc-bisel-int) var(--sc-bisel-int) no-repeat border-box,
-        linear-gradient(to bottom left, transparent 50%, var(--sc-filete) 50%, var(--sc-filete) calc(50% + 1px), transparent calc(50% + 1px)) 100% 0 / var(--sc-bisel-int) var(--sc-bisel-int) no-repeat border-box,
-        linear-gradient(to bottom right, transparent calc(50% - 1px), var(--sc-filete) calc(50% - 1px), var(--sc-filete) 50%, transparent 50%) 100% 100% / var(--sc-bisel-int) var(--sc-bisel-int) no-repeat border-box,
-        linear-gradient(to bottom left, transparent calc(50% - 1px), var(--sc-filete) calc(50% - 1px), var(--sc-filete) 50%, transparent 50%) 0 100% / var(--sc-bisel-int) var(--sc-bisel-int) no-repeat border-box;
-}
-.sc-placa--kpi {
-    --sc-fondo: linear-gradient(162deg, rgba(26, 32, 40, 0.9), rgba(11, 14, 19, 0.94));
-    --sc-filo: rgba(200, 168, 106, 0.26);
+    background: var(--sc-fondo);
 }
 .sc-placa--modal {
-    --sc-bisel: 12px;
-    --sc-filo: rgba(200, 168, 106, 0.42);
-    --sc-fondo: linear-gradient(168deg, rgba(26, 32, 40, 0.98), rgba(11, 14, 19, 0.99));
+    --sc-fondo: var(--sc-brillo), linear-gradient(168deg, rgba(26, 32, 40, 0.98), rgba(11, 14, 19, 0.99));
     filter: drop-shadow(0 26px 30px rgba(0, 0, 0, 0.7));
 }
-/* Recorte biselado para decoración que desborda (la runa grande de fondo del KPI). */
-.sc-placa-recorte {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-    pointer-events: none;
-    clip-path: polygon(var(--sc-bisel) 0, calc(100% - var(--sc-bisel)) 0, 100% var(--sc-bisel), 100% calc(100% - var(--sc-bisel)), calc(100% - var(--sc-bisel)) 100%, var(--sc-bisel) 100%, 0 calc(100% - var(--sc-bisel)), 0 var(--sc-bisel));
-}
 
-/* Tarjeta de ritual: el hover ilumina el filo (gana al --sc-filo inline del estado) y la levanta. */
+/* Tarjeta que responde al puntero: la luz recorre el canto y la placa se levanta. */
 .sc-card {
-    transition: transform 0.25s ease, filter 0.25s ease, --sc-filo 0.25s ease;
+    transition: transform 0.28s ease, filter 0.28s ease, --sc-luz 0.75s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 .sc-card:hover {
+    --sc-luz: 112deg;
     transform: translateY(-2px);
-    --sc-filo: rgba(236, 217, 168, 0.6) !important;
-    filter: drop-shadow(0 18px 16px rgba(0, 0, 0, 0.6)) drop-shadow(0 0 9px rgba(200, 168, 106, 0.25));
+    filter: drop-shadow(0 18px 16px rgba(0, 0, 0, 0.6)) drop-shadow(0 0 10px color-mix(in srgb, var(--sc-tono) 30%, transparent));
 }
 
-/* Insignia octogonal de los KPIs: el filo es el tono de la placa. */
-.sc-kpi-insignia {
+/* Emblemas (ornaments.EMBLEMAS): el dibujo nombra la tinta y acá se la deriva del tono de la
+   tarjeta. Cambiar --sc-tono alcanza para enfriarlo o ponerlo al rojo. */
+.sc-emblema {
+    display: block;
+    overflow: visible;
+    pointer-events: none;
+    --sc-tinta-l: color-mix(in oklab, var(--sc-tono) 58%, #fff4d6);
+    --sc-tinta-m: var(--sc-tono);
+    --sc-tinta-s: color-mix(in oklab, var(--sc-tono) 46%, #160d07);
+    --sc-tinta-n: #0d0805;
+    --sc-tinta-b: #ff9d3c;
+    --sc-tinta-w: #ffe9b0;
+}
+.sc-emblema .l { fill: var(--sc-tinta-l); }
+.sc-emblema .m { fill: var(--sc-tinta-m); }
+.sc-emblema .s { fill: var(--sc-tinta-s); }
+.sc-emblema .n { fill: var(--sc-tinta-n); }
+.sc-emblema .b { fill: var(--sc-tinta-b); }
+.sc-emblema .w { fill: var(--sc-tinta-w); }
+.sc-emblema .tl { fill: none; stroke: var(--sc-tinta-l); }
+.sc-emblema .tm { fill: none; stroke: var(--sc-tinta-m); }
+.sc-emblema .ts { fill: none; stroke: var(--sc-tinta-s); }
+.sc-emblema .tn { fill: none; stroke: var(--sc-tinta-n); }
+.sc-emblema .tb { fill: none; stroke: var(--sc-tinta-b); }
+.sc-emblema .cn { stroke: var(--sc-tinta-n); }
+.sc-emblema .h { fill: none; stroke: var(--sc-tinta-n); stroke-width: 0.6; opacity: 0.75; }
+
+/* Engastes del emblema: medallón redondo (rituales, cofre) e insignia octogonal (KPIs). */
+.sc-medallon,
+.sc-insignia {
     position: relative;
-    width: 42px;
-    height: 42px;
-    flex-shrink: 0;
     display: grid;
     place-items: center;
-    background: var(--sc-tono);
-    clip-path: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%);
-    filter: drop-shadow(0 0 6px var(--sc-tono));
+    flex-shrink: 0;
+    pointer-events: none;
 }
-.sc-kpi-insignia::before {
+.sc-medallon::before,
+.sc-medallon::after,
+.sc-insignia::before,
+.sc-insignia::after {
     content: "";
     position: absolute;
-    inset: 1.2px;
-    background: linear-gradient(140deg, #3a2c1c, #1c140d);
+    inset: 0;
+}
+.sc-medallon::before,
+.sc-insignia::before {
+    background: var(--sc-canto);
+}
+.sc-medallon::before,
+.sc-medallon::after {
+    border-radius: 50%;
+}
+.sc-medallon::after {
+    inset: 3px;
+    background: radial-gradient(circle at 50% 24%, #090705, #17110b 58%, color-mix(in oklab, var(--sc-tono) 24%, #17110b));
+    box-shadow: inset 0 3px 6px rgba(0, 0, 0, 0.8), inset 0 0 0 1px rgba(0, 0, 0, 0.7);
+}
+.sc-insignia {
+    width: 82px;
+    height: 82px;
+    filter: drop-shadow(0 0 9px color-mix(in srgb, var(--sc-tono) 34%, transparent));
+}
+.sc-insignia::before,
+.sc-insignia::after {
     clip-path: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%);
 }
-.sc-kpi-insignia > span {
+.sc-insignia::after {
+    inset: 2.4px;
+    background: radial-gradient(90% 90% at 50% 18%, #0c0907, #1a130d 60%, color-mix(in oklab, var(--sc-tono) 22%, #17110b));
+}
+.sc-medallon .sc-emblema,
+.sc-insignia .sc-emblema {
     position: relative;
+    z-index: 1;
 }
 
 /* Divisor de cabecera: rombo lleno + rombo hueco + filete que se desvanece, en el color
@@ -887,25 +976,98 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
 .sc-cta-forja .sc-btn:disabled::after {
     display: none;
 }
-/* La runa ᚦ del CTA en su engaste romboidal. */
-.sc-cta-runa {
-    position: relative;
-    display: inline-grid;
-    place-items: center;
-    width: 26px;
-    height: 26px;
-    font-family: var(--sky-font-runic);
-    font-size: 16px;
-    font-weight: 400;
+/* El martillo del CTA: tinta oscura sobre el oro. */
+.sc-cta-forja .sc-emblema {
+    --sc-tinta-l: #6b4d22;
+    --sc-tinta-m: #3d2a12;
+    --sc-tinta-s: #1c130a;
+    --sc-tinta-n: #c8a86a;
+    --sc-tinta-b: #8a3a0c;
+    --sc-tinta-w: #f7e3b0;
 }
-.sc-cta-runa::before {
+
+/* Pergamino ahumado, con bordes rasgados: es la superficie de lo que se lee (la guía de DynDOLOD y
+   la cita del pie), nunca de una lista larga. La máscara rasga los cuatro lados y el clip-path
+   muerde las esquinas, que una máscara de cuatro tiras no alcanza. */
+.sc-pergamino {
+    position: relative;
+    isolation: isolate;
+    color: #f4ead1;
+    filter: drop-shadow(0 0 0.8px rgba(226, 190, 128, 0.85)) drop-shadow(0 12px 14px rgba(0, 0, 0, 0.55));
+}
+.sc-pergamino::before {
     content: "";
     position: absolute;
-    inset: 4px;
-    transform: rotate(45deg);
-    border: 1.2px solid rgba(28, 19, 10, 0.7);
-    background: rgba(28, 19, 10, 0.1);
-    box-shadow: 0 0 0 2px rgba(255, 240, 200, 0.25);
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+        radial-gradient(40% 96% at 9% 0, rgba(236, 190, 116, 0.15), transparent 74%),
+        radial-gradient(26% 70% at 96% 92%, rgba(12, 6, 2, 0.55), transparent 78%),
+        radial-gradient(12% 40% at 63% 4%, rgba(12, 6, 2, 0.3), transparent 78%),
+        var(--sc-fibra) 0 0 / 360px 240px,
+        linear-gradient(174deg, #33251a, #281c12 48%, #1f150d);
+    box-shadow: inset 0 0 38px rgba(10, 5, 1, 0.72);
+    --sc-hoja:
+        var(--sc-rasgado-n) 0 0 / 364px 11px repeat-x,
+        var(--sc-rasgado-s) 0 100% / 329px 11px repeat-x,
+        var(--sc-rasgado-o) 0 0 / 7px 238px repeat-y,
+        var(--sc-rasgado-e) 100% 0 / 7px 259px repeat-y,
+        linear-gradient(#000 0 0) 50% 50% / calc(100% - 13px) calc(100% - 21px) no-repeat;
+    -webkit-mask: var(--sc-hoja);
+    mask: var(--sc-hoja);
+    clip-path: polygon(15px 0, calc(100% - 20px) 0, calc(100% - 8px) 8px, 100% 23px, 100% calc(100% - 17px), calc(100% - 10px) calc(100% - 9px), calc(100% - 22px) 100%, 18px 100%, 9px calc(100% - 10px), 0 calc(100% - 20px), 0 19px, 7px 9px);
+}
+
+/* Algo frena la corrida (cuarentena): el filo de la hoja va en rojo. */
+.sc-pergamino--alerta {
+    filter: drop-shadow(0 0 0.8px rgba(236, 112, 92, 0.95)) drop-shadow(0 12px 14px rgba(0, 0, 0, 0.55));
+}
+
+/* Filacteria: cinta de pergamino con las puntas dobladas por detrás. */
+.sc-filacteria {
+    position: relative;
+    isolation: isolate;
+    width: fit-content;
+    max-width: 100%;
+    margin: 36px auto 0;
+    padding: 10px 58px 11px;
+    font-size: 15px;
+    font-style: italic;
+    text-align: center;
+    color: #ecdcb6;
+    filter: drop-shadow(0 0 0.7px rgba(226, 190, 128, 0.9)) drop-shadow(0 7px 8px rgba(0, 0, 0, 0.5));
+}
+.sc-filacteria::before,
+.sc-filacteria::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+}
+.sc-filacteria::before {
+    inset: 0 30px;
+    z-index: -1;
+    background:
+        linear-gradient(180deg, rgba(255, 226, 170, 0.1), transparent 30%, rgba(10, 5, 1, 0.35)),
+        var(--sc-fibra) 0 0 / 360px 240px,
+        #35271a;
+    clip-path: polygon(0 0, 100% 0, calc(100% - 3px) 50%, 100% 100%, 0 100%, 3px 50%);
+}
+.sc-filacteria::after {
+    inset: 7px 0 -7px;
+    z-index: -2;
+    background: linear-gradient(90deg, #2c2014, #1a120b 38px, transparent 0 calc(100% - 38px), #1a120b 0, #2c2014);
+    clip-path: polygon(0 0, 100% 0, calc(100% - 12px) 50%, 100% 100%, 0 100%, 12px 50%);
+}
+
+/* Trenza de dos cabos: separa la identidad de la navegación en el sidebar. */
+.sc-trenza {
+    height: 12px;
+    margin: 14px 18px 4px;
+    opacity: 0.75;
+    background: linear-gradient(90deg, transparent, #c8a86a 22%, #c8a86a 78%, transparent);
+    -webkit-mask: var(--sc-trenza) 50% 50% / 24px 12px repeat-x;
+    mask: var(--sc-trenza) 50% 50% / 24px 12px repeat-x;
 }
 
 /* Pie del sidebar: divisor con rombo + «Cerrar Sky-Claw». El carmesí sólo aparece en
@@ -1073,4 +1235,687 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
 @media (max-height: 820px) {
     .sc-arranque { padding-top: 32px; padding-bottom: 32px; }
     .sc-arranque-botones ~ .sc-arranque-emblema { display: none; }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════════════
+    18. PANEL DEL DRACONATO — hero, fragua, KPIs, cofre, rituales, guía y paneles
+    Las piezas de la sección «Panel» (views/forge_dashboard.py). El metal, los emblemas y el
+    pergamino salen de §16; acá va sólo lo propio de cada tarjeta.
+    ═══════════════════════════════════════════════════════════════════════════════════ */
+
+/* El ancho que importa es el del tablero y no el de la ventana (el sidebar no se achica). Es un
+   envoltorio aparte de .sc-scroll: la pila de avisos también usa esa clase y es position:fixed. */
+.sc-tablero {
+    container: sc-tablero / inline-size;
+}
+
+/* ── Hero ── El corte de las esquinas va sólo en lo que está quieto: el canto y la escena que lo tapa.
+   Recortar la sección obligaba a componerla entera, con máscara, en cada cuadro de la aurora y del
+   fuego: el trabajo gráfico se duplicaba. */
+.sc-hero {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    display: flex;
+    align-items: flex-end;
+    min-height: 250px;
+    margin-bottom: 20px;
+    padding: 28px 36px;
+}
+.sc-hero::before {
+    --sc-corte: 18px;
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(112deg, #e6cd97, #8d7143 14%, #3a2b18 38%, #2a2013 60%, #8a6d3f 84%, #cbad70);
+}
+.sc-hero-fondo {
+    --sc-corte: 17.1px;
+    position: absolute;
+    inset: 1.5px;
+    background:
+        linear-gradient(0deg, rgba(7, 9, 12, 0.96) 2%, transparent 44%),
+        linear-gradient(92deg, rgba(8, 10, 14, 0.86) 0%, rgba(8, 10, 14, 0.8) 36%, rgba(8, 10, 14, 0.3) 64%, rgba(10, 12, 16, 0.58) 100%),
+        #0a0c10 url("/assets/dragon_hero_bg.jpg") center 32% / cover no-repeat;
+}
+/* La aurora y las ascuas: ninguna llega a las esquinas cortadas. */
+.sc-hero-vivo {
+    position: absolute;
+    inset: 1.5px;
+    overflow: hidden;
+    pointer-events: none;
+}
+.sc-hero-aurora {
+    position: absolute;
+    left: -10%;
+    right: -10%;
+    top: -46%;
+    height: 80%;
+    pointer-events: none;
+    background: radial-gradient(60% 100% at 50% 100%, rgba(70, 180, 150, 0.3), transparent 70%);
+    filter: blur(26px);
+}
+.sc-hero-ascua {
+    position: absolute;
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    pointer-events: none;
+    background: #ffb347;
+    box-shadow: 0 0 7px #ff9d00;
+}
+.sc-hero-texto {
+    position: relative;
+    width: min(748px, 100%);
+}
+.sc-hero-cejilla {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 8px;
+    font: 400 14px/1 var(--sky-font-runic);
+    letter-spacing: 0.42em;
+    color: #ecd9a8;
+    opacity: 0.85;
+}
+.sc-hero-cejilla::before {
+    content: "";
+    width: 34px;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, #c8a86a);
+}
+.sc-hero h1 {
+    margin: 0;
+    font-size: clamp(28px, 4.2cqi, 42px);
+    font-weight: 900;
+    line-height: 1.05;
+    letter-spacing: 0.03em;
+    background: linear-gradient(178deg, #f7ecce 8%, #e3c98f 48%, #a47f48 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    filter: drop-shadow(0 3px 14px rgba(0, 0, 0, 0.7));
+}
+.sc-hero p {
+    max-width: 520px;
+    margin: 10px 0 18px;
+    font-size: 16px;
+    line-height: 1.5;
+    text-wrap: balance;
+    color: #d8cfba;
+}
+.sc-hero p b {
+    font-weight: 600;
+    color: #ecd9a8;
+}
+.sc-hero-acciones {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 20px 22px;
+}
+
+/* ── La fragua: cartel «ESTADO DE LA FORJA» ──
+   Dos ejes que no se pisan: el COLOR dice la salud (estable / vigilante / en disputa) y el CALOR
+   (--sc-calor, de 0 a 1) dice la actividad. El calor vive en el cartel y no en la raíz: un cambio
+   recalcula este nodo y no la página. Las animaciones (scPulse, scEmber, scShimmer) van inline con su
+   clase marcadora de §15; con movimiento reducido las llamas quedan quietas y las chispas se apagan. */
+@property --sc-calor {
+    syntax: '<number>';
+    inherits: true;
+    initial-value: 0.3;
+}
+.sc-fragua {
+    --sc-bisel: 10px;
+    --sc-metal: #e6c98c;
+    --sc-integridad: calc(100% * var(--sc-fraccion));
+    position: relative;
+    isolation: isolate;
+    flex: 1 1 400px;
+    min-width: min(290px, 100%);
+    max-width: 432px;
+    padding: 13px 18px 12px;
+    transition: --sc-calor 1.1s cubic-bezier(0.3, 0.1, 0.2, 1);
+}
+.sc-fragua--estable { --sc-calor: 0.3; }
+.sc-fragua--vigilante { --sc-calor: 0.58; --sc-metal: #f0a93c; }
+.sc-fragua--disputa { --sc-calor: 0.74; --sc-metal: #ee6a55; }
+.sc-fragua--trabajando { --sc-calor: 1; }
+/* El cartel se vuelve a pintar cuando arranca un trabajo: así el fuego sube en vez de aparecer. */
+@starting-style {
+    .sc-fragua--trabajando { --sc-calor: 0.4; }
+}
+.sc-fragua::before,
+.sc-fragua::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+}
+.sc-fragua::before {
+    --sc-corte: var(--sc-bisel);
+    inset: 0;
+    z-index: -3;
+    background:
+        linear-gradient(0deg, color-mix(in oklab, var(--sc-metal) calc(20% + 70% * var(--sc-calor)), #2a1c10), transparent 62%),
+        linear-gradient(100deg, #8d7143, #4a3820 30%, #2b2114 60%, #6a5230);
+}
+.sc-fragua::after {
+    --sc-corte: calc(var(--sc-bisel) - 0.8px);
+    inset: 1.4px;
+    z-index: -2;
+    background:
+        radial-gradient(120% 78% at 50% 104%, rgba(255, 106, 20, calc(0.42 * var(--sc-calor))), rgba(255, 90, 10, calc(0.1 * var(--sc-calor))) 52%, transparent 74%),
+        linear-gradient(180deg, rgba(16, 14, 13, 0.93), rgba(9, 7, 6, 0.96));
+}
+.sc-fragua-cab {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    font: 400 11px/14px var(--sky-font-display);
+    white-space: nowrap;
+}
+.sc-fragua-titulo {
+    letter-spacing: 0.16em;
+    color: #cbbf9f;
+}
+.sc-fragua-sello {
+    font-weight: 600;
+    letter-spacing: 0.1em;
+}
+
+/* El hogar: 24 px libres para el fuego y, abajo, la barra apoyada en las brasas. */
+.sc-hogar {
+    position: relative;
+    height: 53px;
+    margin: 0 -4px;
+}
+.sc-hogar > * {
+    position: absolute;
+    pointer-events: none;
+}
+/* Lo que la fragua ilumina de la escena, por detrás del cartel. Nace después de la esquina cortada del
+   hero y se desvanece hacia ella. */
+.sc-hogar::before {
+    content: "";
+    position: absolute;
+    left: -32px;
+    right: -400px;
+    bottom: -246px;
+    z-index: -4;
+    height: 320px;
+    pointer-events: none;
+    background: radial-gradient(520px 160px at calc(50% - 184px) 50%, rgba(255, 104, 18, calc(0.05 + 0.24 * var(--sc-calor))), transparent);
+    -webkit-mask: linear-gradient(90deg, transparent, #000 70px);
+    mask: linear-gradient(90deg, transparent, #000 70px);
+}
+.sc-brasas {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 17px;
+    background:
+        var(--sc-carbones) 0 100% / 176px 17.6px repeat-x,
+        radial-gradient(16% 90% at 12% 62%, #ffd27a, transparent 75%),
+        radial-gradient(12% 80% at 31% 58%, #ffb347, transparent 75%),
+        radial-gradient(18% 95% at 52% 60%, #ffcf70, transparent 75%),
+        radial-gradient(11% 80% at 71% 56%, #ffb347, transparent 75%),
+        radial-gradient(15% 95% at 88% 60%, #ffd98a, transparent 75%),
+        linear-gradient(180deg, #f0761e, #a83410 60%, #4a1408);
+    -webkit-mask: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent);
+    mask: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent);
+    filter: brightness(calc(0.5 + 0.85 * var(--sc-calor))) saturate(calc(0.75 + 0.4 * var(--sc-calor)));
+}
+.sc-fulgor {
+    left: -60px;
+    right: -60px;
+    bottom: -38px;
+    height: 116px;
+    background:
+        radial-gradient(58px 52px at calc(64px + (100% - 128px) * var(--sc-fraccion)) 50%, rgba(255, 158, 48, 0.6), rgba(255, 140, 30, 0.18) 50%, transparent 100%),
+        radial-gradient(calc(50% - 40px) 46px at 50% 54%, rgba(255, 92, 14, 0.55), rgba(255, 92, 14, 0.2) 55%, transparent 100%);
+    opacity: calc(0.14 + 0.86 * var(--sc-calor));
+}
+
+/* La barra es un hierro sobre el fuego: el tramo caliente es el dato (color y glow, en .sc-bar--*). */
+.sc-hierro {
+    left: 4px;
+    right: 4px;
+    bottom: 11px;
+    height: 10px;
+}
+.sc-hierro-riel {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 0 100%);
+    background: linear-gradient(180deg, #55514b, #2c2926 38%, #181513);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+/* La ola de calor va hacia la punta. scShimmer corre un 360 %: con este ancho, una vuelta empalma con
+   la siguiente (con otro, un borde duro barre la barra). */
+.sc-hierro-tramo {
+    position: relative;
+    width: var(--sc-integridad);
+    height: 100%;
+    background-size: calc(360% / 4.6) 100%;
+}
+.sc-hierro-tramo::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(255, 250, 230, 0.55), rgba(255, 240, 200, 0.06) 34%, transparent 52%, rgba(40, 8, 0, 0.45));
+}
+.sc-hierro-punta {
+    position: absolute;
+    left: var(--sc-integridad);
+    top: 50%;
+    width: 76px;
+    height: 30px;
+    margin: -15px 0 0 -40px;
+    background:
+        radial-gradient(9px 5px at 39px 50%, #fffbe6, rgba(255, 236, 170, 0.9) 45%, transparent 100%),
+        radial-gradient(34px 13px at 36px 50%, rgba(255, 176, 60, 0.95), rgba(255, 110, 20, 0.3) 52%, transparent 100%);
+    opacity: calc(0.35 + 0.65 * var(--sc-calor));
+}
+
+/* Fuego: tres cortinas (fondo, cuerpo y corazón) que asoman por detrás de la barra; el calor decide
+   cuánto suben. El tramo frío no arde: la máscara lo apaga después de la punta. */
+.sc-fuego {
+    --sc-altura: clamp(0, (var(--sc-calor) - 0.3) * 1.43, 1);
+    --sc-tramo: linear-gradient(90deg, transparent 0, #000 8%, #000 calc(var(--sc-integridad) - 7%), transparent calc(var(--sc-integridad) + 5%));
+    left: 2px;
+    right: 2px;
+    bottom: 19px;
+    height: 38px;
+    overflow: hidden;
+    opacity: calc(var(--sc-altura) * 4);
+    -webkit-mask: var(--sc-tramo);
+    mask: var(--sc-tramo);
+}
+.sc-fuego > i {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    translate: 0 calc((1 - var(--sc-altura)) * 74%);
+    height: var(--sc-alto);
+    background: linear-gradient(0deg, var(--sc-llama));
+    -webkit-mask: var(--sc-lengua) repeat-x;
+    mask: var(--sc-lengua) repeat-x;
+}
+.sc-fuego > i:nth-child(1) {
+    --sc-alto: 36px;
+    --sc-llama: #a8330a 6%, #dd561a 40%, #f58e34 78%, #ffb75a;
+    --sc-lengua: var(--sc-fuego-a) 0 100% / 211px 36px;
+}
+.sc-fuego > i:nth-child(2) {
+    --sc-alto: 28px;
+    --sc-llama: #ee6d20 4%, #ff9d35 44%, #ffc963 88%;
+    --sc-lengua: var(--sc-fuego-b) -41px 100% / 162px 28px;
+}
+.sc-fuego > i:nth-child(3) {
+    --sc-alto: 17px;
+    --sc-llama: #ffb347, #ffe092 60%, #fff4d0;
+    --sc-lengua: var(--sc-fuego-c) -12px 100% / 118px 17px;
+}
+.sc-fragua--disputa .sc-fuego > i:nth-child(1) { --sc-llama: #7c150c 10%, #b9301c 46%, #e2603c 84%; }
+.sc-fragua--disputa .sc-fuego > i:nth-child(2) { --sc-llama: #b9301c 6%, #ea5f38 46%, #ff9a66 84%; }
+.sc-fragua--disputa .sc-fuego > i:nth-child(3) { --sc-llama: #ff8a50, #ffc79a 70%, #ffe6cc; }
+
+/* Chispas: trazos finos que salen de la punta. Cada una gira y se achica por su cuenta (rotate y
+   scale), que se suman al recorrido de scEmber en vez de pisarlo. */
+.sc-chispas {
+    left: calc(4px + (100% - 8px) * var(--sc-fraccion));
+    bottom: 16px;
+    width: 0;
+    height: 0;
+}
+.sc-chispas > b {
+    position: absolute;
+    left: -1px;
+    bottom: 0;
+    border-radius: 2px;
+    background: linear-gradient(180deg, #fff6d8, #ffb84d 45%, rgba(255, 90, 10, 0));
+    opacity: 0;
+}
+/* La tarea en curso usa el hueco del medio: el cartel no cambia de alto y la página no salta. */
+.sc-fragua-cifras {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 7px;
+    font: 400 11px/14px var(--sky-font-mono);
+    white-space: nowrap;
+    color: #b9ae94;
+}
+.sc-fragua-tarea {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: #ffd9a0;
+}
+.sc-fragua-tarea b {
+    font-weight: 400;
+    color: #ff9d3c;
+}
+
+/* ── KPIs ── */
+.sc-kpis {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+    margin-bottom: 26px;
+}
+.sc-kpi {
+    --sc-fondo:
+        var(--sc-brillo),
+        linear-gradient(152deg, rgba(38, 44, 52, 0.25), rgba(26, 31, 37, 0.78) 44%, rgba(16, 19, 23, 0.97) 88%),
+        var(--sc-cepillado) 0 0 / 400px 160px,
+        linear-gradient(166deg, #2d343d, #181c22 60%, #101317);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 116px;
+    padding: 15px 14px 15px 20px;
+}
+.sc-kpi-rotulo {
+    font: 500 11.5px/1.2 var(--sky-font-display);
+    letter-spacing: 0.08em;
+    color: #bdb39b;
+}
+.sc-kpi-cifra {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    margin: 9px 0 8px;
+    font: 600 37px/1 var(--sky-font-mono);
+    letter-spacing: -0.02em;
+    color: #f4eddb;
+}
+.sc-kpi-cifra small {
+    font-size: 13px;
+    font-weight: 400;
+    letter-spacing: 0;
+    color: #a69d88;
+}
+.sc-kpi-bajada {
+    font-size: 13px;
+    line-height: 1.2;
+    color: #a69d88;
+}
+
+/* ── Cofre ── Medallón, qué es y qué versión guarda; el formulario y los botones van debajo. */
+.sc-cofre {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1.25fr) minmax(0, 1fr);
+    align-items: center;
+    column-gap: 26px;
+    margin-bottom: 28px;
+    padding: 18px 26px 18px 20px;
+}
+.sc-cofre-datos {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: baseline;
+    gap: 5px 18px;
+    padding-left: 26px;
+    border-left: 1px solid rgba(200, 168, 106, 0.2);
+}
+.sc-cofre-resto {
+    grid-column: 2 / -1;
+}
+.sc-cofre-resto > :not(:empty) {
+    margin-top: 12px;
+}
+
+/* ── Rituales ── */
+/* Hasta cuatro por fila, alineadas con los KPIs: con más, en una pantalla ancha quedaban 6 + 2. */
+.sc-rituales {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(max(232px, (100% - 48px) / 4), 1fr));
+    gap: 16px;
+}
+.sc-ritual {
+    display: flex;
+    flex-direction: column;
+    padding: 16px 18px 15px;
+}
+.sc-ritual-cab {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 11px;
+}
+.sc-ritual-tecnica {
+    margin-top: 3px;
+    padding: 3px 9px;
+    font: 400 10.5px/1.4 var(--sky-font-mono);
+    white-space: nowrap;
+    color: #bcae8d;
+    border: 1px solid rgba(200, 168, 106, 0.24);
+    border-radius: 99px;
+    background: rgba(0, 0, 0, 0.3);
+}
+.sc-ritual-titulo {
+    font: 600 15px/1.2 var(--sky-font-display);
+    letter-spacing: 0.03em;
+    color: #f0e4c8;
+}
+.sc-ritual-bajada {
+    flex: 1;
+    margin: 6px 0 13px;
+    font-size: 13.5px;
+    line-height: 1.38;
+    color: #b3a992;
+}
+/* Selector de modo y acción de resume: entre la descripción y el pie. */
+.sc-ritual-extra {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 7px;
+    margin: -4px 0 11px;
+}
+.sc-ritual-extra .sc-toggle .q-btn {
+    padding: 3px 11px;
+    font-size: 11.5px;
+    letter-spacing: 0.04em;
+}
+.sc-ritual-pie {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 10px;
+}
+.sc-ritual-btn {
+    margin-left: auto;
+}
+.sc-ritual-estado {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font: 400 11px/1.3 var(--sky-font-mono);
+}
+.sc-ritual-estado > span:first-child {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+    box-shadow: 0 0 6px currentColor;
+}
+/* Sin instalar es hierro frío: el mismo dibujo, sin brasa. Corriendo está al rojo. */
+.sc-ritual--frio {
+    --sc-tono: #837b6d;
+}
+.sc-ritual--frio .sc-emblema {
+    --sc-tinta-b: #a19a8c;
+    --sc-tinta-w: #cfc9bc;
+}
+.sc-ritual--al-rojo {
+    --sc-tono: #f58a35;
+    --sc-fondo:
+        radial-gradient(110% 64% at 50% 108%, rgba(255, 100, 16, 0.42), transparent 72%),
+        var(--sc-brillo),
+        linear-gradient(166deg, #2b2119, #1b140f 52%, #130d09);
+    filter: drop-shadow(0 12px 13px rgba(0, 0, 0, 0.5)) drop-shadow(0 0 16px rgba(255, 110, 20, 0.38));
+}
+.sc-ritual--al-rojo .sc-emblema {
+    --sc-tinta-l: #ffe2a6;
+    --sc-tinta-m: #ff9d43;
+    --sc-tinta-s: #a2360f;
+    --sc-tinta-b: #fff1c4;
+    --sc-tinta-w: #fff;
+}
+
+/* ── Guía de DynDOLOD ── «Antes de arrancar», sobre pergamino y a lo ancho del tablero. */
+.sc-guia {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.05fr);
+    align-items: start;
+    gap: 0 28px;
+    margin-top: 20px;
+    padding: 24px 34px 24px 30px;
+}
+.sc-guia .sc-emblema {
+    --sc-tono: #d3a660;
+    --sc-tinta-s: #8d6b3c;
+    --sc-tinta-n: #1b120a;
+}
+.sc-guia-titulo {
+    font: 700 13px/1.3 var(--sky-font-display);
+    letter-spacing: 0.14em;
+    color: #f3d596;
+}
+.sc-guia-texto {
+    margin-top: 5px;
+    font-size: 15.5px;
+    line-height: 1.45;
+}
+.sc-guia-nota {
+    font-size: 14px;
+    line-height: 1.45;
+    color: #dfcfac;
+}
+.sc-guia-estado {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    align-self: stretch;
+    justify-content: center;
+    gap: 12px;
+    padding-left: 28px;
+    border-left: 1px solid rgba(226, 190, 128, 0.28);
+}
+
+/* Revisada: los renglones ocupan el ancho en columnas. Al costado dejaban medio pergamino vacío. */
+.sc-guia--revisada {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+}
+.sc-guia--revisada > .sc-guia-estado {
+    grid-column: 1 / -1;
+    margin-top: 14px;
+    padding: 16px 0 0;
+    border-left: 0;
+    border-top: 1px solid rgba(226, 190, 128, 0.28);
+}
+.sc-guia-lista {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+    gap: 14px 30px;
+    align-self: stretch;
+}
+
+/* Lo que pasa ahora con la corrida: arriba de la grilla, porque es lo primero que se busca. */
+.sc-guia-viva {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 18px;
+    padding: 20px 28px 22px;
+}
+
+/* ── Orden de carga y Asistente ── Sin drop-shadow: adentro scrollea una lista y se escribe. */
+.sc-dos {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 22px;
+    margin-top: 30px;
+}
+.sc-panel {
+    --sc-fondo: var(--sc-brillo), linear-gradient(166deg, #1f1b17, #15120f 46%, #100d0b);
+    display: flex;
+    flex-direction: column;
+    filter: none;
+}
+.sc-panel--frio {
+    --sc-fondo: var(--sc-brillo), linear-gradient(166deg, #1f242b, #161a1f 46%, #0f1216);
+}
+.sc-panel-cab {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 15px 20px;
+    border-bottom: 1px solid rgba(200, 168, 106, 0.18);
+}
+/* El cuervo del Asistente en su ranura. */
+.sc-ranura {
+    display: grid;
+    place-items: center;
+    width: 46px;
+    height: 46px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 30%, #0c0907, #2a1e12);
+    box-shadow: 0 0 0 1.6px #c8a86a, 0 0 12px rgba(200, 168, 106, 0.35);
+}
+
+/* ── Anchos chicos ── */
+/* Ventana de 1280 a 1366: los cuatro KPIs siguen en fila, con lugar para «312.4 GB». */
+@container sc-tablero (min-width: 901px) and (max-width: 1060px) {
+    .sc-kpis { gap: 12px; }
+    .sc-kpi { gap: 8px; padding: 15px 12px 15px 16px; }
+    .sc-kpi-cifra { font-size: 31px; }
+    .sc-kpi .sc-insignia { width: 66px; height: 66px; }
+    .sc-kpi .sc-emblema { width: 44px; height: 44px; }
+}
+@container sc-tablero (max-width: 900px) {
+    .sc-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .sc-dos { grid-template-columns: minmax(0, 1fr); }
+    .sc-cofre { grid-template-columns: auto minmax(0, 1fr); }
+    .sc-cofre-datos,
+    .sc-cofre-resto { grid-column: 1 / -1; }
+    .sc-cofre-datos {
+        margin-top: 12px;
+        padding: 10px 0 0;
+        border-left: 0;
+        border-top: 1px solid rgba(200, 168, 106, 0.2);
+    }
+    .sc-guia { grid-template-columns: auto minmax(0, 1fr); }
+    .sc-guia-estado {
+        grid-column: 1 / -1;
+        margin-top: 14px;
+        padding: 14px 0 0;
+        border-left: 0;
+        border-top: 1px solid rgba(226, 190, 128, 0.28);
+    }
+}
+@container sc-tablero (max-width: 520px) {
+    .sc-kpis { grid-template-columns: minmax(0, 1fr); }
+    .sc-hero { padding: 22px 18px; }
+    .sc-fragua { padding-inline: 14px; }
+    .sc-fragua-cab { gap: 8px; }
+    .sc-fragua-titulo { letter-spacing: 0.05em; }
+    .sc-fragua-sello { letter-spacing: 0.03em; }
+    .sc-cofre { grid-template-columns: minmax(0, 1fr); }
+    .sc-guia { grid-template-columns: minmax(0, 1fr); padding: 22px 24px; }
+    .sc-guia .sc-emblema { display: none; }
 }
