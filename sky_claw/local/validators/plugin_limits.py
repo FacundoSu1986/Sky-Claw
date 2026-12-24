@@ -86,12 +86,22 @@ class PluginLimitsChecker:
     def __init__(self, *, plugin_dirs: Sequence[pathlib.Path]) -> None:
         self._plugin_dirs = tuple(plugin_dirs)
 
-    def check(self, enabled_plugins: Sequence[str]) -> LoadOrderLimits:
-        """Clasifica cada plugin habilitado y agrega los conteos + issues."""
+    def check(self, enabled_plugins: Sequence[str], *, contar_ausentes: bool = False) -> LoadOrderLimits:
+        """Clasifica cada plugin habilitado y agrega los conteos + issues.
+
+        Args:
+            enabled_plugins: Nombres de los plugins que cargan.
+            contar_ausentes: Qué hacer con un plugin que no está en ``plugin_dirs``. ``False`` (preflight)
+                lo saltea: el sensor de masters ya lo reporta. ``True`` (gates sin ese sensor al lado) lo
+                cuenta **por extensión**, solo a él: no haberlo encontrado no prueba que no ocupe slot —las
+                carpetas resueltas pueden estar incompletas— y subcontar dejaría pasar un exceso real
+                (review Codex #267).
+        """
         available = self._index_available()
         full = 0
         light = 0
         unreadable = 0
+        ausentes = 0
         seen: set[str] = set()
 
         for plugin_name in enabled_plugins:
@@ -104,18 +114,27 @@ class PluginLimitsChecker:
             seen.add(key)
             path = available.get(key)
             if path is None:
-                # Ausente en disco: no consume slot (el sensor de masters ya lo
-                # reporta como plugin_not_found).
-                continue
-            is_light = self._is_light(plugin_name, path)
-            if is_light is None:
-                unreadable += 1
-                is_light = plugin_name.lower().endswith(".esl")  # fallback por extensión
+                if not contar_ausentes:
+                    # Ausente en disco: no consume slot (el sensor de masters ya lo
+                    # reporta como plugin_not_found).
+                    continue
+                ausentes += 1
+                is_light: bool | None = plugin_name.lower().endswith(".esl")
+            else:
+                is_light = self._is_light(plugin_name, path)
+                if is_light is None:
+                    unreadable += 1
+                    is_light = plugin_name.lower().endswith(".esl")  # fallback por extensión
             if is_light:
                 light += 1
             else:
                 full += 1
 
+        if ausentes:
+            logger.warning(
+                "%d plugin(s) activos sin archivo en las carpetas resueltas: se cuentan por extensión (aproximado).",
+                ausentes,
+            )
         issues = self._build_issues(full, light, unreadable)
         if issues:
             logger.warning(

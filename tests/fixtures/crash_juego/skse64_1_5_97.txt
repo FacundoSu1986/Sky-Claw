@@ -1,0 +1,9 @@
+SKSE64 runtime: initialize (version = 2.0.20 01050610 01DB595AC3889B00, os = 6.2 (9200))
+imagebase = 00007FF6CB460000
+plugin directory = D:\Juegos\Skyrim Special Edition\Data\SKSE\Plugins\
+checking plugin D:\Juegos\Skyrim Special Edition\Data\SKSE\Plugins\\EngineFixes.dll
+plugin D:\Juegos\Skyrim Special Edition\Data\SKSE\Plugins\\EngineFixes.dll (00000001 Engine Fixes 05000000) loaded correctly
+checking plugin D:\Juegos\Skyrim Special Edition\Data\SKSE\Plugins\\SoloParaAE.dll
+plugin D:\Juegos\Skyrim Special Edition\Data\SKSE\Plugins\\SoloParaAE.dll (00000001 Solo Para AE 01000000) reported as incompatible during query
+couldn't load plugin D:\Juegos\Skyrim Special Edition\Data\SKSE\Plugins\\jcontainers.dll (Error 193)
+init complete
