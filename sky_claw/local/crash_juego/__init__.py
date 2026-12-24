@@ -5,6 +5,7 @@ Trainwreck, .NET Script Framework y SKSE.
 
 - ``lectura``: encuentra y lee los archivos; es la entrada del paquete.
 - ``formatos`` y ``skse_log``: del texto a datos, sin tocar el disco.
+- ``correlacion``: de qué mod de MO2 es cada cosa que nombra el log.
 - ``modelos``: qué se puede afirmar y por qué motivos no.
 
 **Diagnosticar no puede modificar nada**, porque ningún módulo de este paquete puede escribir: lo congela

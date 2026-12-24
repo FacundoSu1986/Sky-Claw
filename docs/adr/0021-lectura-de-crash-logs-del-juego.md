@@ -2,9 +2,10 @@
 
 **Fecha:** 2026-12-23
 **Estado:** Aceptada el 2026-12-23 por el operador en sesión («Si autorizo», sobre el diseño de la tool de
-diagnóstico de crashes y su PR-1). Está implementada la lectura (`sky_claw/local/crash_juego/`). La
-correlación con MO2, las tools y la remediación van en PRs aparte.
+diagnóstico de crashes y su PR-1). Están implementadas la lectura y la correlación con MO2
+(`sky_claw/local/crash_juego/`). Las tools y la remediación van en PRs aparte.
 **Enmienda (2026-12-24):** logs dañados (issue #1261). Cambian §2.1, §2.2, §2.3, §2.6 y lo que queda sin confirmar.
+**Enmienda (2026-12-24):** correlación con MO2. Agrega §2.10 y dos límites.
 **Base:** `origin/main` `981acf5f`.
 **Rama:** `claude/optimistic-fermi-58rn08`
 
@@ -140,6 +141,32 @@ La carpeta se va a resolver por la identidad que da Windows (`app/security/known
 nombre a mano. Ese permiso vale solo para leer logs: no cambia la política de `DYNDLOD_INI_DIR`, que sigue
 exigiendo una carpeta declarada por el operador.
 
+### 2.10 De qué mod es cada cosa
+
+El log nombra DLL, plugins y archivos; el usuario instala mods. Se responde mirando el disco con la prioridad de MO2:
+`overwrite`, los mods activados de mayor a menor y la carpeta del juego. Quién está activado lo dicen los lectores que
+ya usa el resto del repo. Además del que gana se informan los que tapa: si se apaga el primero, el juego pasa a usar el
+siguiente.
+
+- **El texto del log no arma rutas.** Solo elige entre nombres que ya están en el disco, así que un nombre con `..` o
+  con una carpeta no lleva a ningún lado.
+- **«No lo tiene» no es «no lo pude mirar».** Un enlace, una carpeta que Windows no deja abrir o una `overwrite` que no
+  está donde debería se informan aparte, estén donde estén: también pueden ser los que sigan cuando se apague el primero.
+- **Un pedazo de ruta no se busca.** `skeleton.nif` está en cientos de mods.
+- **Un mod apagado se nombra** solo si no lo tiene nadie más. Suele ser el que el usuario ya apagó después del crash.
+
+De qué plugin es un objeto lo dice el FormID, con la numeración del propio log y no con la del perfil, que pudo cambiar.
+Los que empiezan con `FF` se crearon durante la partida y no son de ninguno.
+
+También se comparan los plugins del log con los que el juego cargaría ahora, que son los activados que están en el disco.
+Si difieren, el perfil cambió, es otro o al log le faltan renglones.
+
+- `plugins.txt` solo no alcanza: si un mod se apaga desde afuera de MO2, su plugin sigue figurando como activado.
+- Los masters oficiales y los que declara `Skyrim.ccc` cuentan como activados aunque MO2 no los escriba ahí. Los demás
+  que estén en la carpeta del juego, no: que estén no quiere decir que se carguen.
+- Si no se pudo mirar en todos lados, no se dice que falte ninguno.
+- Si el log no tiene ninguno, el juego se cerró al arrancar, antes de cargarlos, y no hay con qué comparar.
+
 ## 3. Evidencia de los formatos
 
 Las formas salen de logs que usuarios publicaron. No se leyó el código de ningún logger: esto es lo que se ve en
@@ -191,4 +218,6 @@ Dos o tres logs reales del operador alcanzan para cerrarlo.
   `formato_desconocido`. `skse64.log` de VR sí se reconoce, para poder decirlo.
 - «Crash Log SE» tiene otro formato y no está soportado.
 - Los cierres sin excepción (congelamientos, cargas infinitas) no dejan crash log.
+- Lo que está dentro de un `.bsa` no se atribuye a ningún mod: solo se miran archivos sueltos.
+- El log guarda los nombres en el idioma de Windows. Un plugin con acentos en el nombre puede no encontrarse.
 - Falta probarlo en una PC con Windows, MO2 y logs reales.

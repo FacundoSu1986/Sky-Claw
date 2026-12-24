@@ -577,6 +577,8 @@ def test_validador_de_etapas_previas_degrada_a_no_enumerable_ante_ambiguedad(ins
 #: como objeto a ``asyncio.to_thread`` (dos sitios) en vez de invocarla.
 CENSO_DE_LECTORES = {
     "sky_claw/local/assets/asset_scanner.py": 1,
+    # Diagnóstico de crashes (ADR 0021 §2.10): recorre las capas del perfil para decir qué mod entrega lo que nombra un log.
+    "sky_claw/local/crash_juego/correlacion.py": 1,
     # PR-C telemetría masterlist: enumera capas MO2 (overwrite > mods > Data) para verificar CRC32 de plugins sucios.
     "sky_claw/local/loot/masterlist_telemetry.py": 1,
     # #1139: ``rutas_del_log`` enumera las capas (mods habilitados) donde BodySlide puede dejar su log.
@@ -613,6 +615,8 @@ CENSO_DE_LECTORES = {
 #: (reciben la tupla sin llamar al lector). Un consumidor nuevo rompe el ancla.
 CLASIFICACION_DE_CONSUMIDORES = {
     "sky_claw/local/assets/asset_scanner.py": "enumera_capas",
+    # Diagnóstico de crashes: enumera capas (overwrite, mods habilitados, juego); el log nombra archivos, no mods.
+    "sky_claw/local/crash_juego/correlacion.py": "enumera_capas",
     # PR-C telemetría masterlist: enumera capas (overwrite, mods habilitados, Data) para ubicar el .esp/.esm ganador.
     "sky_claw/local/loot/masterlist_telemetry.py": "enumera_capas",
     # #1139: enumera capas (mods habilitados) para declarar dónde puede caer ``Log_BS.txt``; no resuelve identidad.

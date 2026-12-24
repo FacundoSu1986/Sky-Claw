@@ -381,6 +381,9 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # MAYOR a menor prioridad para saber de qué copia de cada plugin vale el flag light. Interpreta la
         # prioridad ⇒ Family A; es solo lectura.
         "sky_claw/local/mo2/plugin_sources.py",
+        # Diagnóstico de crashes (ADR 0021 §2.10): `VistaDelPerfil` lee el perfil con `read_enabled_mods` y recorre
+        # las capas de MAYOR a menor prioridad para decir qué mod entrega lo que nombra un crash log. Solo lectura.
+        "sky_claw/local/crash_juego/correlacion.py",
     },
     # Family B: Writers (mutadores autorizados de modlist.txt)
     "FAMILY_B_WRITERS": {
