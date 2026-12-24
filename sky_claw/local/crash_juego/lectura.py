@@ -15,6 +15,7 @@ import pathlib
 import re
 import stat
 from dataclasses import dataclass
+from itertools import islice
 from typing import Final
 
 from sky_claw.app.security.links import link_kind_and_identity_or_raise, same_file_identity
@@ -33,7 +34,7 @@ __all__ = [
 
 #: Un crash log real pesa de cientos de KB a unos pocos MB.
 TOPE_DE_BYTES: Final = 16 * 1024 * 1024
-#: Aparte del tope de bytes: 16 MB de saltos de línea serían 16 millones de textos en memoria.
+#: Aparte del tope de bytes: 16 MB de saltos de línea serían 16 millones de textos en memoria. Cuentan también los tramos de nulos.
 TOPE_DE_LINEAS: Final = 250_000
 TOPE_DE_LARGO_DE_LINEA: Final = 4_096
 #: Cuántos crash logs se devuelven: alcanza para ver si el mismo crash se repite.
@@ -45,6 +46,7 @@ _BYTES_DE_CABECERA: Final = 64 * 1024
 
 _EXTENSIONES: Final = (".log", ".txt")
 _NULOS_SEGUIDOS: Final = re.compile("\0+")
+_SEPARADORES: Final = re.compile(rb"\n|\0+")
 
 
 class LogNoLeidoError(Exception):
@@ -120,7 +122,7 @@ def leer_texto_de_log(ruta: pathlib.Path) -> TextoDeLog:
     """El log entero, partido en las mismas líneas que numera un editor."""
     datos, info = _leer_bytes(ruta, TOPE_DE_BYTES + 1)
     # Antes de decir que está vacío: de lo que pasa el tope no se leyó nada.
-    if len(datos) > TOPE_DE_BYTES or datos.count(b"\n") >= TOPE_DE_LINEAS:
+    if len(datos) > TOPE_DE_BYTES or _pasa_el_tope_de_lineas(datos):
         raise LogNoLeidoError(
             MotivoInconcluso.DEMASIADO_GRANDE, "El archivo es demasiado grande para ser un log del juego."
         )
@@ -144,6 +146,11 @@ def _tiene_cabecera_de_crash(ruta: pathlib.Path) -> bool:
     except LogNoLeidoError:
         return False
     return parece_crash_log(_partir_en_lineas(datos))
+
+
+def _pasa_el_tope_de_lineas(datos: bytes) -> bool:
+    # Deja de contar al llegar: contar todos los de un archivo armado a propósito ya sería lento.
+    return next(islice(_SEPARADORES.finditer(datos), TOPE_DE_LINEAS - 1, None), None) is not None
 
 
 def _partir_en_lineas(datos: bytes) -> list[str]:

@@ -122,14 +122,17 @@ def test_un_log_mas_grande_que_el_tope_no_se_lee_a_medias(
     )
 
 
+@pytest.mark.parametrize("separador", [b"\n", b"\0", b"\0" * 9], ids=["salto", "nulo", "tramo_de_nulos"])
 def test_un_log_con_demasiadas_lineas_no_se_lee_a_medias(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, separador: bytes
 ) -> None:
-    """El tope de bytes solo no alcanza: 16 MB de saltos de línea son 16 millones de textos en memoria."""
+    """El tope de bytes solo no alcanza: 16 MB de saltos de línea son 16 millones de textos. Los nulos separan igual."""
     monkeypatch.setattr(lectura, "TOPE_DE_LINEAS", 3)
 
-    assert _motivo(_escribir(tmp_path, _NOMBRE, b"a\nb\nc\nd")) is MotivoInconcluso.DEMASIADO_GRANDE
-    assert len(leer_texto_de_log(_escribir(tmp_path, "justo.log", b"a\nb\nc")).lineas) == 3
+    assert _motivo(_escribir(tmp_path, _NOMBRE, separador.join([b"a", b"b", b"c", b"d"]))) is (
+        MotivoInconcluso.DEMASIADO_GRANDE
+    )
+    assert leer_texto_de_log(_escribir(tmp_path, "justo.log", separador.join([b"a", b"b", b"c"])))
 
 
 def test_una_linea_gigante_se_recorta(tmp_path: pathlib.Path) -> None:

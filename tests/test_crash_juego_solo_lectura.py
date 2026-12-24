@@ -37,6 +37,7 @@ _IMPORTS = {
         "__future__",
         "dataclasses",
         "hashlib",
+        "itertools",
         "os",
         "pathlib",
         "re",
