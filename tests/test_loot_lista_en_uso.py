@@ -215,11 +215,15 @@ def test_standalone_juzga_la_lista_del_host_que_loot_va_a_leer(armar: Callable[.
     assert fuentes.ordered_plugins == (VIEJO,)
 
 
+@pytest.mark.parametrize("queda_el_orden", [False, True])
 def test_standalone_sin_lista_en_el_host_cae_al_perfil(
-    armar: Callable[..., PerfilSintetico], host: pathlib.Path
+    armar: Callable[..., PerfilSintetico], host: pathlib.Path, queda_el_orden: bool
 ) -> None:
+    """Un ``loadorder.txt`` suelto en el host no alcanza: no dice qué está activo."""
     perfil = armar()
     (host / "plugins.txt").unlink()
+    if queda_el_orden:
+        (host / "loadorder.txt").write_text(f"{VIEJO}\n", encoding="utf-8")
 
     assert _fuentes(_servicio(perfil, loot_runner=MagicMock()))().explicit_enabled_plugins == perfil.plugins
 
@@ -359,6 +363,7 @@ async def test_se_juzga_el_perfil_de_la_corrida_y_no_el_de_la_sesion(
     assert [issue["plugin"] for issue in otro["post_run"]["header_issues"]] == ["Con43.esp"]
     assert roto["outcome"] == "fail" and "NoInstalado.esm" in str(roto["preflight"])
     assert runner.corridas == ["Otro"]
+    assert loot_service._PERFIL_DE_LA_CORRIDA.get() is None  # no le queda puesto al que venga después
 
 
 async def test_un_perfil_pedido_sin_revisar_en_la_primera_corrida_se_revisa_igual(
