@@ -5,8 +5,9 @@
 
 repos:
   # Ruff: lint + format (replaces flake8, isort, black)
+  # Misma versión que el extra `dev` y uv.lock (ancla: tests/test_gates_version_fijada.py).
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.11.2
+    rev: v0.15.11
     hooks:
       - id: ruff
         args: [--fix, --exit-non-zero-on-fix]
@@ -17,6 +18,7 @@ repos:
         exclude: ^\.agents/
 
   # Mypy: static type checking (runs on sky_claw/ only)
+  # Misma versión que el extra `dev` y uv.lock (ancla: tests/test_gates_version_fijada.py).
   - repo: https://github.com/pre-commit/mirrors-mypy
     rev: v2.5.0
     hooks:
