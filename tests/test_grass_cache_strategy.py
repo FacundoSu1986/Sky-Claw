@@ -229,3 +229,41 @@ async def test_p1_execute_no_reinterpreta_el_veredicto() -> None:
     assert resultado is veredicto
     assert resultado["certificado"] is False
     assert resultado["verdict"] == "completed_unverified"
+
+
+def test_describe_for_approval_con_broker_es_honesto_y_sin_broker_advierte() -> None:
+    # Con VFS Broker configurado y ack=False: no afirma que I-2 ya esté verificada; explica la exigencia previa al lanzamiento.
+    servicio_broker = MagicMock()
+    servicio_broker.tiene_vfs_broker = True
+    strategy_broker = GenerateGrassCacheStrategy(service=servicio_broker)
+    texto_broker = strategy_broker.describe_for_approval(dict(_PAYLOAD))
+    assert "I-2" in texto_broker
+    assert "exigirá" in texto_broker
+    assert "ya verificada" not in texto_broker.lower()
+
+    # REBUILD con broker y ack=False: mantiene aviso destructivo + nota honesta sobre verificación previa al lanzamiento.
+    texto_rebuild_broker = strategy_broker.describe_for_approval(
+        {**_PAYLOAD, "mode": "rebuild", "rebuild_approval": "REBUILD"}
+    )
+    assert "borra" in texto_rebuild_broker.lower()
+    assert "I-2" in texto_rebuild_broker
+    assert "exigirá" in texto_rebuild_broker
+    assert "ya verificada" not in texto_rebuild_broker.lower()
+
+    # Sin broker: mantiene el aviso explícito de cobertura USVFS sin demostrar.
+    servicio_sin_broker = MagicMock()
+    servicio_sin_broker.tiene_vfs_broker = False
+    strategy_sin_broker = GenerateGrassCacheStrategy(service=servicio_sin_broker)
+    texto_sin_broker = strategy_sin_broker.describe_for_approval(dict(_PAYLOAD))
+    assert "cobertura USVFS sin demostrar" in texto_sin_broker
+
+    # Con ack=True incluso con broker: mantiene el aviso de riesgo aceptado.
+    texto_ack = strategy_broker.describe_for_approval({**_PAYLOAD, "ack_usvfs_no_verificado": True})
+    assert "ack_usvfs_no_verificado=True" in texto_ack
+    assert "NO cubre" in texto_ack
+
+    # En REBUILD con broker: conserva siempre el aviso destructivo obligatorio.
+    texto_rebuild = strategy_broker.describe_for_approval(
+        {**_PAYLOAD, "mode": "rebuild", "rebuild_approval": "REBUILD"}
+    )
+    assert "desde cero" in texto_rebuild and "borra" in texto_rebuild.lower()
