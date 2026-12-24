@@ -266,7 +266,11 @@ def test_solo_la_tarjeta_lee_la_autoridad_sin_verificar_el_contenido():
 @pytest.mark.parametrize(
     ("falla", "estado", "texto"),
     [
-        (cofre_preparacion.CopiaInterrumpidaError((Path("D:/Cofre/a medias"),)), "Copia interrumpida", "a medias"),
+        (
+            cofre_preparacion.CopiaInterrumpidaError((Path("D:/Cofre/a medias"),)),
+            "Copia interrumpida",
+            str(Path("D:/Cofre/a medias")),
+        ),
         (cofre_preparacion.CopiaEnCursoError("copiando"), "Copiando Skyrim", "No cierres Sky-Claw"),
     ],
 )

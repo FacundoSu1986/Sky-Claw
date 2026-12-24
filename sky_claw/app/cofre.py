@@ -24,7 +24,7 @@ from sky_claw.local.frozen_runtime.autorizacion_hitl_transicion import (
     derivar_evidencia_transicion,
     diagnosticar_estado_durable,
 )
-from sky_claw.local.frozen_runtime.binder_preflight import BinderTransitionPolicy
+from sky_claw.local.frozen_runtime.binder_preflight import BinderTransitionPolicy, _contiene_alias_83
 from sky_claw.local.frozen_runtime.clones import cargar_runtime_clone_record, verificar_runtime_clone
 from sky_claw.local.frozen_runtime.discovery import discover_managed_source
 from sky_claw.local.frozen_runtime.effective_runtime import (
@@ -34,6 +34,7 @@ from sky_claw.local.frozen_runtime.effective_runtime import (
     probe_mo2_instance_identity,
 )
 from sky_claw.local.frozen_runtime.errors import FrozenRuntimeError, RuntimeSetupError
+from sky_claw.local.frozen_runtime.independence import descripcion_de_enlace
 from sky_claw.local.frozen_runtime.provisioning import verificar_runtime_setup
 from sky_claw.local.frozen_runtime.storage_models import GenerationVerificationState, RuntimeCloneLifecycle
 from sky_claw.local.runtime_vault.runtime_observation import RuntimeObservationError, observe_runtime_identity_from_root
@@ -123,6 +124,8 @@ def _opciones_del_cofre(
     )
     if any(not ruta.is_absolute() or not ruta.is_dir() for ruta in (copia, cofre, arranque, steam, mo2)):
         raise ConfiguracionCofreError("Elegí carpetas existentes con su ruta completa.")
+    if any(map(_contiene_alias_83, (copia, cofre, arranque, steam, mo2))):
+        raise ConfiguracionCofreError("Escribí las carpetas con su nombre completo, sin abreviaturas como «CARPET~1».")
     if any(cofre.iterdir()) or any(arranque.iterdir()) or cofre == arranque:
         raise ConfiguracionCofreError("Elegí dos carpetas vacías y distintas para guardar el cofre y arrancar Skyrim.")
     if discover_managed_source(explicit_root=steam).source is None:
@@ -146,8 +149,23 @@ def _opciones_del_cofre(
             "Esa carpeta no es la instancia global que MO2 tiene activa. Abrí esa instancia en MO2, cerralo y volvé a "
             "intentarlo. Por ahora el cofre no admite un MO2 portable."
         )
-    if origen == copia.resolve():
-        raise ConfiguracionCofreError("Indicá una copia de Skyrim con SKSE distinta de la carpeta que usa MO2.")
+    # Se guarda la ruta tal como está en MO2, y así la va a mirar el sellado.
+    if (
+        _contiene_alias_83(ruta_mo2)
+        or descripcion_de_enlace(Path(ruta_mo2)) is not None
+        or not (origen / "SkyrimSE.exe").is_file()
+    ):
+        raise ConfiguracionCofreError(
+            "La carpeta del Skyrim que usa MO2 tiene que ser la real, con su nombre completo y su SkyrimSE.exe. "
+            "Corregila en los ajustes de MO2 y volvé a intentarlo."
+        )
+    if any(
+        origen.is_relative_to(otra) or otra.is_relative_to(origen)
+        for otra in (ruta.resolve() for ruta in (copia, cofre, arranque, mo2))
+    ):
+        raise ConfiguracionCofreError(
+            "Elegí carpetas separadas del Skyrim que usa MO2: ni la misma, ni una dentro de la otra."
+        )
 
     opciones = {
         "storage_root": str(cofre / "versiones"),
@@ -238,6 +256,17 @@ def _steam_avanzo(version_steam: str | None, version_cofre: str | None) -> bool 
     return steam > cofre if steam >= cofre else None
 
 
+def _falta_escribir_rutas(objetivo: ObjetivoTransicionGoldenMaster, ruta_mo2: str | None) -> bool:
+    """¿MO2 o Sky-Claw siguen apuntando al Skyrim anterior? Completar no escribe esas rutas: solo las revalida."""
+    anterior = objetivo.outgoing_manual_runtime_root
+    if anterior is None:
+        return False
+    return any(
+        ruta is not None and os.path.normcase(os.path.normpath(ruta)) == os.path.normcase(os.path.normpath(anterior))
+        for ruta in (ruta_mo2, _leer_skyrim_path_persistido(objetivo.config_path))
+    )
+
+
 def _estado_en_disco(
     objetivo: ObjetivoTransicionGoldenMaster,
     preparacion: CofrePreparacion | None,
@@ -248,6 +277,15 @@ def _estado_en_disco(
     diagnostico = diagnosticar_estado_durable(objetivo.storage_root)
     match diagnostico.estado:
         case EstadoDurable.PENDIENTE_RECUPERABLE:
+            if _falta_escribir_rutas(objetivo, ruta):
+                return replace(
+                    estado,
+                    estado="Sellado interrumpido",
+                    detalle=(
+                        "El sellado se cortó antes de cambiar desde dónde arranca Skyrim y no se puede completar desde "
+                        "acá. Seguí la sección 12.6 del procedimiento P7, en la documentación de Sky-Claw."
+                    ),
+                )
             acciones = ("completar",) if diagnostico.transicion_en_curso else ()
             return replace(
                 estado,

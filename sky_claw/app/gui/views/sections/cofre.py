@@ -160,7 +160,7 @@ def crear_tarjeta_cofre(
             ui.label("Guardar en el cofre").props("role=heading aria-level=2").style(
                 "font-family:'Cinzel',serif; font-weight:700; font-size:18px; color:#ecd9a8;"
             )
-            ui.label("Steam puede actualizar Skyrim. MO2 sigue usando la versión del cofre").style(
+            ui.label("Steam puede actualizar Skyrim. Con el cofre sellado, MO2 sigue usando la versión guardada").style(
                 "color:#d7c9ac; font-size:16px;"
             )
         with ui.column().classes("gap-0").props("role=status"):

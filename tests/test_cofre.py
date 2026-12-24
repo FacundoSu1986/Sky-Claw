@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -121,6 +122,7 @@ async def test_configurar_cofre_solo_guarda_rutas_admitidas_y_no_provisiona(tarj
     ruta_mo2 = carpetas["carpeta_steam"] if origen == "steam" else tmp_path / "juego-manual"
     if origen == "manual":
         ruta_mo2.mkdir()
+        (ruta_mo2 / "SkyrimSE.exe").write_bytes(b"")
     ini.write_text(f"[General]\ngamePath={ruta_mo2.as_posix()}\n", encoding="utf-8")
     monkeypatch.setattr(cofre, "discover_managed_source", lambda **kwargs: SimpleNamespace(source=True))
     _identidad_mo2(monkeypatch, Mo2InstanceIdentityState.ACTIVE_GLOBAL)
@@ -164,6 +166,7 @@ async def test_configurar_rechaza_el_mo2_que_el_sellado_no_admitiria(tmp_path, m
         carpetas[campo].mkdir()
     juego = tmp_path / "juego-manual"
     juego.mkdir()
+    (juego / "SkyrimSE.exe").write_bytes(b"")
     (carpetas["instancia_mo2"] / "modorganizer.ini").write_text(
         f"[General]\ngamePath={juego.as_posix()}\n", encoding="utf-8"
     )
@@ -184,6 +187,59 @@ async def test_configurar_rechaza_el_mo2_que_el_sellado_no_admitiria(tmp_path, m
 
     guardar.assert_not_awaited()
     assert "instancia global" in mensaje
+
+
+@pytest.mark.parametrize("defecto", ["alias", "enlace", "sin-juego", "contiene-arranque"])
+async def test_configurar_rechaza_un_skyrim_de_mo2_que_el_sellado_no_admitiria(tmp_path, monkeypatch, defecto):
+    """El sellado mira la ruta tal como está escrita en MO2, no la que resulta de resolverla."""
+    juego = tmp_path / ("JUEGO~1" if defecto == "alias" else "juego-manual")
+    juego.mkdir()
+    if defecto != "sin-juego":
+        (juego / "SkyrimSE.exe").write_bytes(b"")
+    carpetas = {}
+    for campo in ("copia_skyrim", "carpeta_cofre", "carpeta_arranque", "carpeta_steam", "instancia_mo2"):
+        carpetas[campo] = (
+            juego if defecto == "contiene-arranque" and campo == "carpeta_arranque" else tmp_path
+        ) / campo
+        carpetas[campo].mkdir()
+    if defecto == "enlace":
+        monkeypatch.setattr(
+            cofre, "descripcion_de_enlace", lambda ruta: "junction" if ruta == juego else None, raising=False
+        )
+    (carpetas["instancia_mo2"] / "modorganizer.ini").write_text(
+        f"[General]\ngamePath={juego.as_posix()}\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(cofre, "discover_managed_source", lambda **kwargs: SimpleNamespace(source=True))
+    monkeypatch.setattr(
+        cofre, "resolver_preparacion_cofre", lambda objetivo: SimpleNamespace(validar_configuracion=Mock())
+    )
+    _identidad_mo2(monkeypatch, Mo2InstanceIdentityState.ACTIVE_GLOBAL)
+    guardar = AsyncMock()
+    controlador = cofre.ControladorCofre(lambda: None, lambda: None, configurar=guardar)
+
+    mensaje = await controlador.configurar(**{campo: str(ruta) for campo, ruta in carpetas.items()})
+
+    guardar.assert_not_awaited()
+    assert "Skyrim que usa MO2" in mensaje
+
+
+@pytest.mark.parametrize(
+    ("ini", "config", "se_ofrece"),
+    [("viejo", "viejo", False), ("nuevo", "viejo", False), ("viejo", "nuevo", False), ("nuevo", "nuevo", True)],
+)
+async def test_completar_solo_se_ofrece_si_ya_se_escribieron_las_rutas(tarjeta, tmp_path, ini, config, se_ofrece):
+    """El motor no escribe las rutas que faltan: con alguna en el origen, completar siempre falla."""
+    objetivo, telegram, diagnostico, _ = tarjeta
+    objetivo = replace(objetivo, outgoing_manual_runtime_root=Path("E:/viejo"))
+    diagnostico.estado = EstadoDurable.PENDIENTE_RECUPERABLE
+    (tmp_path / "modorganizer.ini").write_text(f"[General]\ngamePath=E:/{ini}\n", encoding="utf-8")
+    objetivo.config_path.write_text(f'skyrim_path = "E:/{config}"\n', encoding="utf-8")
+
+    visual = await cofre.ControladorCofre(lambda: objetivo, lambda: telegram, lambda: None).estado()
+
+    assert visual.estado == "Sellado interrumpido"
+    assert visual.acciones == (("completar",) if se_ofrece else ())
+    assert ("12.6" in visual.detalle) is not se_ofrece
 
 
 async def test_un_registro_cortado_muestra_que_archivo_apartar(tarjeta, tmp_path):

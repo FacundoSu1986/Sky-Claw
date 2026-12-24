@@ -95,7 +95,9 @@ async def test_la_tarjeta_muestra_el_cofre_la_ruta_y_el_cambio_de_steam(ui_cofre
 
     textos = " ".join(etiqueta.text for etiqueta in etiquetas)
     assert "Guardar en el cofre" in textos
-    assert "Steam puede actualizar Skyrim. MO2 sigue usando la versión del cofre" in textos
+    assert "Con el cofre sellado, MO2 sigue usando" in textos
+    # Fijo en todos los estados: no puede afirmar desde dónde arranca MO2 ahora.
+    assert "Skyrim. MO2 sigue usando" not in textos
     assert "Cofre sellado" in textos
     assert "1.6.1170" in textos
     assert "G:/Cofre/Skyrim" in textos
