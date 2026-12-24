@@ -793,7 +793,7 @@ EXPLICACION_POR_RESOLUCION: Mapping[ResolucionProtocoloReadiness, Explicacion] =
         ),
         ResolucionProtocoloReadiness.CANAL_NO_DISPONIBLE: _explicacion(
             "Sky-Claw no pudo mostrarte la ventana de aprobación.",
-            "Dejá abierta la pestaña de Sky-Claw durante toda la corrida y volvé a correr.",
+            "Dejá abierta la ventana de Sky-Claw durante toda la corrida y volvé a correr.",
         ),
         ResolucionProtocoloReadiness.PROCESO_TERMINO: _explicacion(
             "Se cerró {herramienta} antes de que aprobaras.",

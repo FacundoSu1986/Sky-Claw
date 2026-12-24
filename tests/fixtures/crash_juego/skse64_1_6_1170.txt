@@ -1,0 +1,19 @@
+SKSE64 runtime: initialize (version = 2.2.6 01064920 01DC7B1627B5E000, os = 6.2 (9200))
+imagebase = 00007FF603BA0000
+reloc mgr imagebase = 00007FF603BA0000
+config path = D:\Juegos\Skyrim Special Edition\Data\SKSE\skse.ini
+plugin directory = D:\Juegos\Skyrim Special Edition\Data\SKSE\Plugins\
+checking plugin EjemploHUD.dll
+checking plugin msdia140.dll
+plugin msdia140.dll (00000000  00000000) no version data 0 (handle 0)
+checking plugin MotorViejo.dll
+plugin MotorViejo.dll (00000001 Motor Viejo 01000000) disabled, incompatible with current version of the game 0 (handle 0)
+checking plugin NoAbre.dll
+plugin NoAbre.dll (00000000  00000000) couldn't load plugin 0000007E (handle 0)
+loading plugin "Ejemplo HUD (para (todos)) v2"
+plugin EjemploHUD.dll (00000001 Ejemplo HUD (para (todos)) v2 01020010) loaded correctly (handle 1)
+loading plugin "CastingBar"
+plugin CastingBar.dll (00000001 CastingBar 03000000) disabled, fatal error occurred while loading plugin 0 (handle 2)
+dispatch message (0) to plugin listeners
+init complete
+hooked dinput

@@ -1,0 +1,60 @@
+Unhandled native exception occurred at 0x7FF6CC1CDDDA (SkyrimSE.exe+D6DDDA) on thread 13880!
+
+FrameworkName: NetScriptFramework
+FrameworkVersion: 15
+FrameworkArchitecture: x64
+GameLibrary: SkyrimSE
+GameLibraryVersion: 18
+ApplicationName: SkyrimSE.exe
+ApplicationVersion: 1.5.97.0
+VersionInfo: Successfully loaded
+Time: 07 Feb 2024 12:07:26.823
+
+Possible relevant objects (4)
+{
+  [   0]    PlayerCharacter(FormId: 00000014, BaseForm: TESNPC(Name: `Prisionera`, FormId: 00000007, File: `EjemploNPC.esp <- Skyrim.esm`))
+  [   0]    TESObjectSTAT(FormId: FE001F3E, File: `EjemploParche.esp`)
+  [   3]    BSFadeNode(Name: `skeleton.nif`)
+  [  12]    PlayerCharacter(FormId: 00000014, BaseForm: TESNPC(Name: `Prisionera`, FormId: 00000007, File: `EjemploNPC.esp <- Skyrim.esm`))
+}
+
+Probable callstack
+{
+  [0]   0x7FF6CC1CDDDA     (SkyrimSE.exe+D6DDDA)     BSLightingShaderMaterialBase::LoadTextures_D6DDA0+3A
+  [1]   0x7FF6CC1CE000     (SkyrimSE.exe+D6E000)
+  [2]   0x7FF9A0007344     (KERNEL32.DLL+17344)
+}
+
+Registers
+{
+  AX:         0x0                  (0)
+  SI:         0x1E5A063C0E0        PlayerCharacter(FormId: 00000014, BaseForm: null)
+}
+
+Stack
+{
+  [SP+0]      0x7FF6CC1CE000       (SkyrimSE.exe+D6E000)
+  [SP+58]     0x1E5A0800000        (char*) "textures\armor\ejemplo\casco.dds"
+}
+
+Modules
+{
+  SkyrimSE.exe:                    0x7FF6CB460000
+  NetScriptFramework.Runtime.dll:  0x7FFA00000000
+}
+
+Plugins (1)
+{
+  NetScriptFramework.SkyrimSE.dll
+}
+
+Game plugins (7)
+{
+  [00]      Skyrim.esm
+  [01]      Update.esm
+  [02]      Dawnguard.esm
+  [03]      EjemploNPC.esp
+  [04]      Cuatro.esp
+  [FE 000]  ccejemplo001-pesca.esl
+  [FE 001]  EjemploParche.esp
+}
