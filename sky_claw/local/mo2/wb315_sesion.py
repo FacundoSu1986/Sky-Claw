@@ -30,14 +30,26 @@ _CREATE_NEW_PROCESS_GROUP = 0x00000200
 _CREATE_NO_WINDOW = 0x08000000
 _VARS_SISTEMA = (
     "SYSTEMROOT",
-    "COMSPEC",
     "WINDIR",
-    "PATH",
+    "COMSPEC",
     "PATHEXT",
-    "SYSTEMDRIVE",
+    "COMPUTERNAME",
+    "OS",
     "NUMBER_OF_PROCESSORS",
     "PROCESSOR_ARCHITECTURE",
-    "OS",
+    "PROCESSOR_IDENTIFIER",
+    "SYSTEMDRIVE",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "COMMONPROGRAMFILES",
+    "COMMONPROGRAMFILES(X86)",
+    "ALLUSERSPROFILE",
+    "PROGRAMDATA",
+    "PUBLIC",
+    "LANG",
+    "USERNAME",
+    "USERDOMAIN",
 )
 
 
@@ -153,6 +165,11 @@ def entorno_sesion_aislada(
         valor = os.environ.get(clave)
         if valor:
             env[clave] = valor
+    sys_root = env.get("SYSTEMROOT") or os.environ.get("SYSTEMROOT") or ""
+    if sys_root:
+        env["PATH"] = os.pathsep.join((str(Path(sys_root) / "System32"), sys_root))
+    elif os.environ.get("PATH"):
+        env["PATH"] = os.environ["PATH"]
     ctl = verificado.controller
     home = ctl / "home"
     temp = ctl / "temp"
@@ -170,6 +187,7 @@ def entorno_sesion_aislada(
             "SKYCLAW_ISOLATED": "1",
             "PYTHON_KEYRING_BACKEND": "keyring.backends.fail.Keyring",
             "MO2_PATH": str(verificado.mo2_root),
+            "MO2_MODS_PATH": str(verificado.mo2_root / "mods"),
             "SKYRIM_PATH": str(verificado.skyrim_path),
             "LOOT_EXE": str(verificado.loot_exe),
         }

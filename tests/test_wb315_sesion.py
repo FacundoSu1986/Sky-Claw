@@ -71,10 +71,17 @@ def test_entorno_aislado_no_filtra_credenciales_y_arma_wait_pid(
     monkeypatch.setattr(vista_stock, "validar", lambda r, m, j: ident)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "secreto-que-no-debe-pasar")
     monkeypatch.setenv("SKY_CLAW_GUI_NO_BROWSER", "1")
+    monkeypatch.setenv("USERNAME", "OperadorTest")
+    monkeypatch.setenv("USERDOMAIN", "DOMINIO")
+    monkeypatch.setenv("SYSTEMROOT", r"C:\Windows")
 
     datos = sesion.verificar_copia_lanzable(raiz)
     env = sesion.entorno_sesion_aislada(raiz, datos=datos)
     assert "ANTHROPIC_API_KEY" not in env
+    assert env["USERNAME"] == "OperadorTest"
+    assert env["USERDOMAIN"] == "DOMINIO"
+    assert r"System32" in env["PATH"]
+    assert env["MO2_MODS_PATH"] == str(raiz / f"instances/{ident}/mo2/mods")
     assert env["SKYCLAW_ISOLATED"] == "1"
     assert env["PYTHON_KEYRING_BACKEND"] == "keyring.backends.fail.Keyring"
     assert env["SKY_CLAW_GUI_NO_BROWSER"] == "1"
