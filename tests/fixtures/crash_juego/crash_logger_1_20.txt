@@ -1,0 +1,62 @@
+CRASH TIME: 2026-02-27 12:07:45
+Skyrim SSE v1.6.1170
+CrashLoggerSSE v1-20-1-0 Feb 10 2026 05:12:44
+
+Unhandled exception "EXCEPTION_ACCESS_VIOLATION" at 0x7FF6040BE253 SkyrimSE.exe+051E253	cmp qword ptr [rcx+0x10], 0x00
+
+Exception Flags: 0x00000000 (Continuable)
+Number of Parameters: 2
+Exception Thread ID: 19852
+Parameter[0]: 0x000000000000
+Parameter[1]: 0x000000000010
+
+SYSTEM SPECS:
+	OS: Microsoft Windows 11 Home v10.0.26100
+	CPU: GenuineIntel 12th Gen Intel(R) Core(TM) i7-12700K
+	GPU #1: Nvidia AD104 [GeForce RTX 4070 SUPER]
+	PHYSICAL MEMORY: 16.14 GB/31.75 GB
+	GPU MEMORY: 6.79/10.97 GB
+
+PROBABLE CALL STACK:
+	[ 0][P] 0x7FF6040BE253           SkyrimSE.exe+051E253 -> 32101+0x13	cmp qword ptr [rcx+0x10], 0x00
+	[ 1][S] 0x7FFB20011111          OtroMod.dll+0011111
+
+POSSIBLE RELEVANT OBJECTS:
+	RCX: (TESObjectREFR*) [0x00107D6F] (Ejemplo - Frescos ESL patch.esp)
+	RSI: (PlayerCharacter*) [0x00000014]
+	RBX: (TESObjectSTAT*) [0xFE000812] (Ejemplo - Frescos ESL patch.esp)
+	RSP+50: (BSResource::`anonymous namespace'::LooseFileStream*)
+	RSP+428: (TESObjectCELL*) [0xFF000EDA]
+
+REGISTERS:
+	RCX 0x1E5A063C0E0      (TESObjectREFR*)
+		File: "Ejemplo - Frescos ESL patch.esp"
+		FormID: 0x00107D6F
+		FormType: Reference (61)
+	RSI 0x1E5A0C00000      (PlayerCharacter*)
+		Object Reference:
+			File: "Skyrim.esm"
+			Name: "Prisionera"
+			FormID: 0x00000014
+			FormType: Character (62)
+
+STACK:
+	[RSP+428 ] 0x1E5A0B00000       (TESObjectCELL*)
+		FormID: 0xFF000EDA
+		FormType: Cell (60)
+
+MODULES:
+	SkyrimSE.exe                     0x7FF603BA0000
+
+SKSE PLUGINS:
+	CrashLogger.dll v1.20.1
+	OtroMod.dll v2.0
+
+PLUGINS:
+	Light: 1	Regular: 5	Total: 6
+	[ 0] Skyrim.esm
+	[ 1] Update.esm
+	[ 2] Dawnguard.esm
+	[ 3] HearthFires.esm
+	[ 4] Dragonborn.esm
+	[FE:  0] Ejemplo - Frescos ESL patch.esp
