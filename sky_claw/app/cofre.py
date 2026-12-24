@@ -202,16 +202,17 @@ def _version_steam(objetivo: ObjetivoTransicionGoldenMaster) -> str | None:
 
 
 def _version_copia(objetivo: ObjetivoTransicionGoldenMaster, identificador: str) -> str | None:
-    """Versión de una copia terminada que conserva el ejecutable y el SKSE que se verificaron.
+    """Versión de una copia terminada, o ``None`` si todavía no terminó de armarse.
 
-    No relee el resto del juego: la tarjeta la consulta cada vez que se dibuja el Panel.
+    Lanza ``RuntimeSetupError`` si perdió el ejecutable o el SKSE que se verificaron. No relee el
+    resto del juego: la tarjeta la consulta cada vez que se dibuja el Panel.
     """
     registro = cargar_runtime_clone_record(objetivo.storage_root, identificador)
     if registro is None or registro.lifecycle is not RuntimeCloneLifecycle.PROVISIONED:
         return None
     setup = verificar_runtime_setup(Path(registro.root_path))
     if setup.setup_id != registro.verified_runtime_setup_id:
-        return None
+        raise RuntimeSetupError("La copia para jugar no conserva el ejecutable o el SKSE que se verificaron.")
     return setup.runtime_identity.game_version or None
 
 
@@ -318,7 +319,19 @@ def _estado_en_disco(
             detalle="No selles ni uses esta copia hasta revisarla.",
             revision=f"La revisión del {revision.momento} encontró archivos distintos de los guardados.",
         )
-    version_guardada = _version_copia(objetivo, deseado.clone_id) if deseado.clone_id else None
+    try:
+        version_guardada = _version_copia(objetivo, deseado.clone_id) if deseado.clone_id else None
+        version_candidata = (
+            _version_copia(objetivo, objetivo.clone_id) if deseado.clone_id != objetivo.clone_id else None
+        )
+    except RuntimeSetupError:
+        logger.info("La copia para jugar no conserva su ejecutable o su SKSE", exc_info=True)
+        return replace(
+            estado,
+            estado=_COPIA_CON_CAMBIOS,
+            acciones=("verificar",),
+            detalle="La copia para jugar no conserva su ejecutable o su SKSE. No la selles ni la uses hasta revisarla.",
+        )
     if deseado.clone_id and version_guardada:
         ruta_configurada = _leer_skyrim_path_persistido(objetivo.config_path)
         efectivo = assess_effective_runtime(
@@ -343,18 +356,16 @@ def _estado_en_disco(
             detalle="" if sellado else "Revisá desde dónde arranca Skyrim en MO2.",
         )
 
-    if deseado.clone_id != objetivo.clone_id:
-        version_candidata = _version_copia(objetivo, objetivo.clone_id)
-        if version_candidata:
-            return replace(
-                estado,
-                estado=estado.estado if version_guardada else "Cofre listo para sellar",
-                version_cofre=version_guardada or version_candidata,
-                steam_actualizado=_steam_avanzo(estado.version_steam, version_guardada or version_candidata),
-                acciones=(*(estado.acciones or ("verificar",)), "sellar"),
-                revision=estado.revision or _texto_revision(revision, objetivo.clone_id),
-                detalle=f"Skyrim {version_candidata} está listo. Sellá el cofre para que MO2 arranque desde ahí.",
-            )
+    if version_candidata:
+        return replace(
+            estado,
+            estado=estado.estado if version_guardada else "Cofre listo para sellar",
+            version_cofre=version_guardada or version_candidata,
+            steam_actualizado=_steam_avanzo(estado.version_steam, version_guardada or version_candidata),
+            acciones=(*(estado.acciones or ("verificar",)), "sellar"),
+            revision=estado.revision or _texto_revision(revision, objetivo.clone_id),
+            detalle=f"Skyrim {version_candidata} está listo. Sellá el cofre para que MO2 arranque desde ahí.",
+        )
 
     from sky_claw.local.frozen_runtime.cofre_preparacion import (
         CopiaEnCursoError,
@@ -434,7 +445,11 @@ class ControladorCofre:
                 puede_configurar=self._guardar_configuracion is not None,
             )
         try:
-            estado = await asyncio.to_thread(_estado_en_disco, objetivo, self._preparacion(), self._revision)
+            while True:
+                revision = self._revision
+                estado = await asyncio.to_thread(_estado_en_disco, objetivo, self._preparacion(), revision)
+                if self._revision is revision:
+                    break  # Si una revisión terminó durante la lectura, lo leído ya no vale.
         except (FrozenRuntimeError, OSError):
             logger.info("No se pudo comprobar el estado del cofre", exc_info=True)
             return EstadoCofre("El cofre necesita revisión", detalle="No se pudo comprobar la copia en disco.")

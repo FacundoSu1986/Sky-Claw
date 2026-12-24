@@ -286,3 +286,55 @@ async def test_la_tarjeta_distingue_una_copia_cortada_de_una_en_curso(armado, mo
     assert visual.estado == estado
     assert texto in visual.detalle
     assert "preparar" not in visual.acciones
+
+
+async def test_una_consulta_que_se_cruza_con_una_revision_no_muestra_el_resultado_viejo(armado, monkeypatch):
+    controlador = armado.controlador
+    archivo = _archivo_guardado(armado)
+    archivo.chmod(0o644)
+    archivo.write_bytes(archivo.read_bytes()[::-1])
+    leer = cofre._estado_en_disco
+    leido, seguir = threading.Event(), threading.Event()
+
+    def leer_y_demorar_la_primera(*args):
+        estado = leer(*args)
+        if not leido.is_set():
+            leido.set()
+            assert seguir.wait(10)
+        return estado
+
+    monkeypatch.setattr(cofre, "_estado_en_disco", leer_y_demorar_la_primera)
+    consulta = asyncio.create_task(controlador.estado())
+    try:
+        assert await asyncio.to_thread(leido.wait, 10)
+        assert "distintos" in await controlador.solicitar("verificar")
+    finally:
+        seguir.set()
+
+    visual = await consulta
+    assert visual.estado == "La copia necesita revisión"
+    assert visual.acciones == ("verificar",)
+
+
+@pytest.mark.parametrize("sellado", [False, True])
+@pytest.mark.parametrize("falla", ["sin_lanzador", "otro_skse"])
+async def test_una_copia_para_jugar_danada_se_puede_verificar_y_no_sellar(armado, monkeypatch, sellado, falla):
+    if sellado:
+        _sellar(armado)
+    controlador = armado.controlador
+    lanzador = Path(_registro(armado).root_path) / "skse64_loader.exe"
+    original = lanzador.read_bytes()
+    lanzador.chmod(0o644)
+    if falla == "sin_lanzador":
+        lanzador.unlink()
+    else:
+        lanzador.write_bytes(original + b"x")
+
+    visual = await controlador.estado()
+    assert visual.estado == "La copia necesita revisión"
+    assert visual.acciones == ("verificar",)
+    assert "distintos" in await controlador.solicitar("verificar")
+
+    lanzador.write_bytes(original)
+    assert "intacto" in await controlador.solicitar("verificar")
+    assert (await controlador.estado()).version_cofre

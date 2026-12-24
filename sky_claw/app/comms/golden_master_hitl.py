@@ -1115,6 +1115,8 @@ class CoordinadorTelegramGoldenMaster:
         while self._tareas_activas:
             pendientes = list(self._tareas_activas)
             await asyncio.gather(*pendientes, return_exceptions=True)
+            # Desde 3.12, gather() de tareas ya terminadas no suspende: sin ceder, su discard no corre y esto gira siempre.
+            await asyncio.sleep(0)
         await self._drenar_entregas_en_vuelo(cancelar=False)
 
     async def cerrar(self) -> None:

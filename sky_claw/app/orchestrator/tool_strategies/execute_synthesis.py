@@ -98,6 +98,8 @@ class ExecuteSynthesisPipelineStrategy:
         """
         while self._resoluciones_pendientes:
             await asyncio.gather(*list(self._resoluciones_pendientes), return_exceptions=True)
+            # Desde 3.12, gather() de tareas ya terminadas no suspende: sin ceder, su discard no corre y esto gira siempre.
+            await asyncio.sleep(0)
 
     async def _resolver_staged_tras_cancelacion(
         self,
