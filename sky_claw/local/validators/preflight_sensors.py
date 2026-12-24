@@ -127,7 +127,7 @@ def build_modlist_sensors(
 
     def _limits() -> LoadOrderLimits:
         sources = sources_resolver()
-        return PluginLimitsChecker(plugin_dirs=sources.plugin_dirs).check(sources.effective_enabled_plugins)
+        return PluginLimitsChecker(plugin_dirs=sources.dirs_para_flags).check(sources.effective_enabled_plugins)
 
     return _masters, _limits
 

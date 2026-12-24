@@ -369,7 +369,7 @@ class TestLimitesConFlagsReales:
         analyzer.validate_load_order_limit = MagicMock(return_value=None)
 
         svc = self._service(tmp_path, resolver, analyzer)
-        avisos = await svc._plugin_limit_warnings(["A.esp"])
+        avisos = await svc._plugin_limit_warnings(["A.esp"], modlist_file=None)
 
         assert avisos == []
         kwargs = analyzer.validate_load_order_limit.call_args.kwargs
@@ -394,7 +394,7 @@ class TestLimitesConFlagsReales:
         analyzer.validate_load_order_limit = MagicMock(return_value=None)
 
         svc = self._service(tmp_path, resolver, analyzer)
-        await svc._plugin_limit_warnings(["A.esp"])
+        await svc._plugin_limit_warnings(["A.esp"], modlist_file=None)
 
         dirs = {d.name for d in analyzer.validate_load_order_limit.call_args.kwargs["plugin_dirs"]}
         assert "ModDetectado" in dirs  # se leyó del MO2 auto-detectado
@@ -408,7 +408,7 @@ class TestLimitesConFlagsReales:
         analyzer.validate_load_order_limit = MagicMock(return_value=None)
 
         svc = self._service(tmp_path, resolver, analyzer)
-        await svc._plugin_limit_warnings(["A.esp"])
+        await svc._plugin_limit_warnings(["A.esp"], modlist_file=None)
 
         assert analyzer.validate_load_order_limit.call_args.kwargs["plugin_dirs"] is None
 
@@ -437,7 +437,7 @@ class TestLimitesConFlagsReales:
             conflict_analyzer=analyzer,
         )
 
-        dirs = svc._plugin_dirs()
+        dirs = svc._fuentes_de_plugins().plugin_dirs
         nombres = {d.name for d in dirs}
         assert "Data" in nombres  # dentro del sandbox: OK
         assert "ModX" not in nombres  # fuera: descartado
