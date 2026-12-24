@@ -96,6 +96,14 @@ def _foto_de_perfiles(raiz: pathlib.Path) -> dict[str, bytes]:
     return _foto(raiz / "profiles")
 
 
+def _foto_de_perfiles_reescritos(raiz: pathlib.Path) -> dict[str, bytes]:
+    """La foto sin el fin de línea de la plataforma: el embudo escribe CRLF en Windows, igual que MO2, y el fixture LF.
+
+    Solo para perfiles que se REESCRIBEN. Que uno no se tocó se prueba con ``_foto_de_perfiles``, byte a byte.
+    """
+    return {ruta: datos.replace(b"\r\n", b"\n") for ruta, datos in _foto_de_perfiles(raiz).items()}
+
+
 def _entradas(raiz: pathlib.Path) -> list[pathlib.Path]:
     base = raiz / ".skyclaw" / "papelera" / "mods"
     return sorted(base.iterdir()) if base.is_dir() else []
@@ -315,7 +323,7 @@ async def test_deshacer_deja_todo_como_estaba(mo2: MO2Controller, raiz: pathlib.
     resultado = await mo2.restaurar_mod("skyui")
 
     assert _foto(raiz / "mods") == mods
-    assert {k: v.replace(b"\r\n", b"\n") for k, v in _foto_de_perfiles(raiz).items()} == perfiles
+    assert _foto_de_perfiles_reescritos(raiz) == perfiles
     assert resultado.nombre == "SkyUI"
     assert sorted(resultado.perfiles) == ["Default", "Otro"]
     assert _entradas(raiz) == [], "la entrada restaurada sale de la papelera"
@@ -555,7 +563,7 @@ async def test_restaurar_apaga_grass_cache_helper_en_un_perfil_que_lo_seguia_nom
 
     resultado = await mo2.restaurar_mod("SkyUI")
 
-    assert _foto_de_perfiles(raiz) == {
+    assert _foto_de_perfiles_reescritos(raiz) == {
         "Default/modlist.txt": MODLIST_DEFAULT.replace("+SkyUI", "-SkyUI").encode(),
         "Otro/modlist.txt": MODLIST_OTRO.encode(),
         "SinElMod/modlist.txt": b"+USSEP\n-skyui\n",
@@ -744,7 +752,7 @@ async def test_una_restauracion_incompleta_se_termina_pidiendola_de_nuevo(
     default_no_se_deja_escribir.clear()
     segunda = json.loads(await registry.execute("restore_mod", {"mod_name": "SkyUI"}))
     assert (segunda["success"], segunda["message"]) == (True, "")
-    assert _foto_de_perfiles(raiz) == antes
+    assert _foto_de_perfiles_reescritos(raiz) == antes
     assert _entradas(raiz) == []
 
 
