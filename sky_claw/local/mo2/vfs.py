@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
     from sky_claw.app.security.path_validator import PathValidator
 
-from sky_claw.app.security.links import link_kind_or_raise_with_retry, rmtree_link_aware
+from sky_claw.app.security.links import iter_archivos_propios, link_kind_or_raise_with_retry, rmtree_link_aware
 from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
 from sky_claw.local.mo2 import papelera
 from sky_claw.local.mo2.grass_consumo import (
@@ -925,10 +925,11 @@ class MO2Controller:
         perfiles = self._perfiles_con_el_mod(carpeta.name)
         try:
             datos = carpeta.stat()
-            plugins = sorted(
-                (p.name, (del_plugin := p.lstat()).st_size, del_plugin.st_mtime_ns)
-                for p in carpeta.iterdir()
-                if p.suffix.lower() in {".esp", ".esm", ".esl"}
+            plugins = sorted(p for p in carpeta.iterdir() if p.suffix.lower() in {".esp", ".esm", ".esl"})
+            huella = tuple(
+                (archivo.name, del_archivo.st_size, del_archivo.st_mtime_ns)
+                for plugin in plugins
+                for archivo, del_archivo in iter_archivos_propios(plugin)
             )
         except OSError as exc:
             raise PapeleraError(f"No pude leer el mod '{carpeta.name}', así que no cambié nada: {exc}") from exc
@@ -937,8 +938,8 @@ class MO2Controller:
             nombre=carpeta.name,
             activo_en=tuple(e.perfil for e in entradas if e.linea.startswith("+")),
             deshabilitado_en=tuple(e.perfil for e in entradas if e.linea.startswith("-")),
-            plugins=tuple(nombre for nombre, _, _ in plugins),
-            huella_de_plugins=tuple(plugins),
+            plugins=tuple(p.name for p in plugins),
+            huella_de_plugins=huella,
             identidad=(datos.st_dev, datos.st_ino),
             mo2_abierto=_PROCESO_DE_MO2 in abiertos,
         )
