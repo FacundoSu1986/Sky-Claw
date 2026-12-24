@@ -1,6 +1,6 @@
 # BodySlide — plan de Activación
 
-Fecha: 2026-12-16. Base: `origin/main` `0964584d`. Estado: **propuesta, sin implementar**.
+Fecha: 2026-12-16. Base: `origin/main` `0964584d`. Estado: **PR A (#1217) y PR B hechos y dormidos; falta PR C**.
 Antecedentes: [brief de PR 2](2026-11-23-bodyslide-pr2-concepts-brief.md) (D3, D7, D8, C5, §9),
 [brief de 4c](2026-12-09-bodyslide-pr4c-brief.md) y la fila de BodySlide en
 [`pending_ooda_status.md`](../../pending_ooda_status.md).
@@ -103,3 +103,32 @@ Además queda sin medir en el rig si MO2 acepta como «overwrite personalizado»
 perfil: hoy solo se exige que la carpeta exista y sea propia.
 
 La rama quedaba atrás de `main` (que avanza solo): se sincroniza con merge antes de mergear.
+
+## 7. PR B, tal como quedó (2026-12-22)
+
+| Protección | Dónde | Qué ve el usuario |
+|---|---|---|
+| BodySlide u Outfit Studio abierto antes de construir | `BodySlideRunner.run_batch`, último gate antes de sembrar | Qué programa cerrar; no se cambió nada (`PRECONDITION_FAILED`) |
+| Abierto al terminar | el mismo lugar, después de la terminalidad | El resultado no se usa y la config se restaura (`CONCURRENT_MODIFICATION`) |
+| No se puede leer la lista de procesos | ídem | No construye, o no lo da por bueno (`PRECONDITION_FAILED` / `EVIDENCE_INCOMPLETE`) |
+| MO2 cerrado a mitad | `vfs_broker._esperar_resultado`, común a `submit` y a las sesiones | `HOLD_TERMINALITY_UNKNOWN` a los ~30 s y no a los 600 s |
+
+El corte usa la gracia que ya tenía el broker (`_BRIDGE_LOSS_FENCE_GRACE_SECONDS`, 30 s): una desconexión que
+vuelve antes no interrumpe el build. `TOOLS_QUE_CORTAN_SIN_BRIDGE` lo limita a `bodyslide` y un test recorre
+las demás herramientas.
+
+**Límites que quedan para PR C o para el propietario (🟡):**
+
+- Un BodySlide que se abre **y se cierra** durante la construcción no aparece en ninguno de los dos censos. D8
+  pedía además comparar `Config.xml` con la siembra al terminar. No se hizo: BodySlide puede reescribir ese
+  archivo por su cuenta y no está medido, así que la comparación podría rechazar corridas buenas. Conviene
+  medirlo en el rig.
+- Otro BodySlide abierto pudo leer la config sembrada y guardarla al cerrarse, después de la restauración. El
+  censo avisa, no lo impide.
+- La restauración del arranque (`recuperar_todos`) y `confirm-terminal` del operador no miran el censo: siguen
+  exigiendo sus propias pruebas.
+- Siguen en pie los tres diferidos del §6. El de la identidad del rig con `SKYCLAW_ISOLATED=1` bloquea el rig
+  de PR C. Recomendación: identidad inyectada por variable de entorno, leída **solo** con el perfil aislado;
+  así ningún acceso a la máquina real queda exento y el usuario final no nota nada.
+
+**No verificado:** Windows con MO2 y BodySlide reales. El proceso de A9 es un sustituto real con ese nombre.

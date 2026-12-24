@@ -180,6 +180,8 @@ class SandboxPromotionFlow:
         """
         while self._cleanup_tasks:
             await asyncio.gather(*list(self._cleanup_tasks), return_exceptions=True)
+            # Desde 3.12, gather() de tareas ya terminadas no suspende: sin ceder, su discard no corre y esto gira siempre.
+            await asyncio.sleep(0)
         if self._promote_task is None:
             return "no_aplicada"
         (resultado,) = await asyncio.gather(self._promote_task, return_exceptions=True)

@@ -1602,11 +1602,16 @@ _FRASES_DEL_TEXTO_DE_ICONOS: dict[str, tuple[str, ...]] = {
     ),
 }
 
-#: Constantes de ``icons.py`` cuyo valor es un SVG inline (igualdad literal). Todas copian geometría de
-#: Lucide (``lock`` y ``lock-open`` son, además, porciones de Feather) y se nombran en la §8 del aviso.
-_CONSTANTES_SVG_DE_ICONS_PY = frozenset(
+#: Constantes de ``icons.py`` cuyo valor es un SVG inline (igualdad literal), según su procedencia: las que
+#: copian geometría de Lucide (``lock`` y ``lock-open`` son, además, porciones de Feather) y los dibujos
+#: propios de la pantalla de arranque. La §8 del aviso nombra cada una del lado que le toca.
+_CONSTANTES_SVG_DE_TERCEROS = frozenset(
     {"_ICON_ROCKET", "_ICON_SHIELD_CHECK", "_ICON_SWORDS", "_ICON_LOCK", "_ICON_UNLOCK"}
 )
+_CONSTANTES_SVG_PROPIAS = frozenset(
+    {"_ICON_ETAPA_LISTA", "_ICON_ETAPA_EN_CURSO", "_ICON_ETAPA_PENDIENTE", "_ICON_ALERTA"}
+)
+_INICIO_DE_LOS_DIBUJOS_PROPIOS = "The remaining inline SVGs are Sky-Claw's own drawings:"
 
 #: Sitios de SVG inline (``<svg`` crudo o ``%3Csvg`` dentro de un data URI) por archivo trackeado bajo
 #: ``sky_claw/``, que es lo que viaja en el wheel y en ambos ``.exe``. Igualdad literal: un SVG nuevo
@@ -1614,8 +1619,8 @@ _CONSTANTES_SVG_DE_ICONS_PY = frozenset(
 #: en la §8 de THIRD_PARTY_NOTICES.md y su archivo entra en ``_ARCHIVOS_CON_GEOMETRIA_DE_TERCEROS``;
 #: si es un dibujo propio, alcanza con actualizar el conteo.
 _SITIOS_SVG_POR_ARCHIVO: dict[str, int] = {
-    # Las cinco constantes _ICON_* (Lucide / Feather).
-    "sky_claw/app/gui/icons.py": 5,
+    # Las cinco constantes _ICON_* de Lucide / Feather y las cuatro propias de la pantalla de arranque.
+    "sky_claw/app/gui/icons.py": 9,
     # Medallón rúnico de las tarjetas de ritual (propio).
     "sky_claw/app/gui/ornaments.py": 1,
     # Grano de ruido (feTurbulence) y los rombos del divisor en mask y -webkit-mask (propios).
@@ -1679,7 +1684,7 @@ def test_geometria_de_lucide_y_feather_declarada_con_texto_integro_en_el_manifie
 
 
 def test_constantes_svg_de_icons_py_congeladas_y_nombradas_en_notices() -> None:
-    """Toda constante de ``icons.py`` con un SVG está congelada y la §8 del aviso la nombra."""
+    """Toda constante de ``icons.py`` con un SVG está congelada y la §8 la nombra según su procedencia."""
     arbol = ast.parse(ICONS_PATH.read_text(encoding="utf-8"))
     constantes: set[str] = set()
     for nodo in arbol.body:
@@ -1693,11 +1698,12 @@ def test_constantes_svg_de_icons_py_congeladas_y_nombradas_en_notices() -> None:
         if any(_SITIO_SVG.search(lit.encode("utf-8")) for lit in literales):
             constantes.update(d.id for d in destinos if isinstance(d, ast.Name))
 
-    seccion = _seccion_de_iconos_de_notices()
+    de_terceros, corte, propios = _seccion_de_iconos_de_notices().partition(_INICIO_DE_LOS_DIBUJOS_PROPIOS)
 
-    assert constantes == _CONSTANTES_SVG_DE_ICONS_PY
-    sin_aviso = sorted(c for c in constantes if f"`{c}`" not in seccion)
-    assert not sin_aviso, f"constantes con geometría de terceros que la §8 no nombra: {sin_aviso}"
+    assert corte, "la §8 ya no separa los dibujos propios de la geometría de terceros"
+    assert constantes == _CONSTANTES_SVG_DE_TERCEROS | _CONSTANTES_SVG_PROPIAS
+    assert {c for c in constantes if f"`{c}`" in de_terceros} == _CONSTANTES_SVG_DE_TERCEROS
+    assert {c for c in constantes if f"`{c}`" in propios} == _CONSTANTES_SVG_PROPIAS
 
 
 def test_sitios_svg_de_lo_que_se_distribuye_enumerados_por_archivo() -> None:

@@ -16,8 +16,18 @@
 .\.venv\Scripts\python.exe -m sky_claw --mode gui
 ```
 
-El binario congelado selecciona GUI por defecto. El bootloader escanea el
-entorno, inicia servicios y publica el resultado en el store reactivo.
+El binario congelado selecciona GUI por defecto y abre Sky-Claw en su propia
+ventana, con Microsoft Edge o Google Chrome; si no están instalados, en el
+navegador de siempre. El bootloader escanea el entorno, inicia servicios y
+publica el resultado en el store reactivo.
+
+Mientras tanto la ventana muestra en qué etapa va. Si el arranque falla, dice
+la causa, qué hacer y dónde está el registro; los casos conocidos están en
+[Diagnóstico y resolución](troubleshooting.md).
+
+Para salir, «Cerrar Sky-Claw» cierra también la ventana; con un ritual en curso
+avisa y no cierra nada. Si cerrás la ventana con la X, Sky-Claw termina solo a
+los 15 segundos.
 
 ## Secciones
 
@@ -32,6 +42,48 @@ entorno, inicia servicios y publica el resultado en el store reactivo.
 La disponibilidad de un ritual deriva del escaneo real; no se debe interpretar
 una tarjeta visible como prueba de que el ejecutable o el perfil sean válidos.
 
+## Guardar Skyrim en el cofre
+
+En **Panel → Guardar en el cofre**, elegí una copia de Skyrim que ya tenga el
+SKSE de esa versión. Indicá dos carpetas vacías distintas, una para guardar el
+cofre y otra para el Skyrim desde el que arrancará MO2. Completá las ubicaciones
+de Skyrim en Steam y de tu instancia global de MO2 activa. La instancia debe
+arrancar desde una carpeta existente y separada de Steam, distinta de la copia
+que querés guardar. Esa ruta debe coincidir con la configuración de Sky-Claw.
+Elegí **Usar estas carpetas** para guardarlas. Conviene tener 38 GB libres en el
+disco del cofre y 17 GB en el de la carpeta de arranque; si es el mismo disco, 55 GB.
+
+Si tu MO2 todavía arranca Skyrim desde la carpeta de Steam, el cofre no lo
+admite por ahora: primero tiene que usar una carpeta aparte. Tampoco admite un
+MO2 portable ni una instancia que no sea la activa; la tarjeta lo comprueba antes
+de guardar las ubicaciones.
+
+1. Elegí **Preparar el cofre** y aprobá el paso en tu chat privado de Telegram.
+   Usá **Actualizar estado** al terminar. La tarjeta muestra el próximo paso
+   hasta que la copia esté lista.
+2. Cerrá Skyrim y MO2. Elegí **Sellar**, revisá la solicitud en Telegram y
+   aprobala una vez. Si ya tenías una copia preparada, empezá en este paso.
+3. Actualizá el estado. La tarjeta muestra la versión en el cofre, la ruta de
+   arranque de MO2 y la versión observada en Steam. Con **Volver a abrir**
+   podés inspeccionar los detalles de la copia guardada.
+
+La tarjeta comprueba los registros, el ejecutable y el SKSE de la copia cada vez
+que abrís el Panel, sin releer el resto del juego. **Verificar el cofre** relee
+completa la versión guardada y comprueba que la copia para jugar conserve su
+ejecutable y su SKSE. Puede tardar varios minutos, no cambia ningún archivo y no
+necesita Telegram. Si encuentra diferencias, la tarjeta lo muestra hasta que
+otra revisión salga bien o cierres Sky-Claw. **Sellar** siempre hace su propia
+comprobación completa antes de pedirte la aprobación.
+
+No cierres Sky-Claw mientras copia Skyrim. Si la copia se corta, la tarjeta dice
+qué carpeta quedó a medias. Fijate que no haya nada tuyo ahí, borrala y elegí
+**Actualizar estado** para retomar desde ese paso. Si lo que quedó a medias es un
+registro, muestra qué archivo tenés que mover a otra carpeta para repetir el paso.
+
+Si se interrumpe el sellado, la tarjeta muestra el estado guardado y las
+acciones de recuperación disponibles. Las operaciones que requieren comprobar
+superficies se gestionan con el [procedimiento P7](../operations/p7_golden_master_runbook.md#126-transición-pendiente-recuperar-abortar-o-continuar).
+
 ## Pedir una descarga de Nexus
 
 En **Descargas**, escribí el número del mod de Skyrim SE o pegá su enlace de
@@ -41,7 +93,7 @@ Nexus. El número de archivo es opcional: sin él se baja el archivo principal.
 - La solicitud aparece en «Solicitud pendiente» y hay que aprobarla. Desde acá
   nunca se aprueba sola, ni siquiera con la descarga automática de Ajustes,
   que es solo para las herramientas de los rituales.
-- La aprobación es de la pestaña que la pidió.
+- La aprobación es de la ventana que la pidió.
 - El resultado final, con la ruta validada o el aviso «sin validar», aparece en
   el «Registro de la Puerta».
 
@@ -85,7 +137,7 @@ ejecutar. No debe leerse como un fallo.
 ## Instalación desde una tarjeta
 
 Una tarjeta `No instalado` con auto-instalador descarga a través del instalador de
-herramientas. La aprobación de descarga abre el modal de la pestaña que apretó
+herramientas. La aprobación de descarga abre el modal de la ventana que apretó
 `Instalar` y no se autoaprueba con «Modo local». Una instalación y un ritual nunca se
 solapan: comparten el mismo cerrojo.
 
