@@ -19,12 +19,10 @@ Eso deja dos falsos verdes que ``success = return_code == 0`` no distingue:
    ``DirectoryRollback`` protege el DATO (restaura el contenido previo al ver el
    target vacío), pero la tool igual reporta ``success=True``.
 
-**Por qué importa más de lo que parece.** ``run_bodyslide_batch`` ya tiene el
-puente fallo→excepción correcto (``_BodySlideRunFallidoError`` →
-``DirectoryRollback`` restaura), pero se dispara con ``result.success == False``.
-Mientras el éxito se derive del exit code, ese puente es **inalcanzable** para el
-modo de fallo más común del ejecutable. El post-check del artefacto es lo que lo
-vuelve alcanzable.
+**Por qué importa más de lo que parece.** ``BodySlidePipelineService`` publica al
+mod de salida solo si ``result.success``. Mientras el éxito se derive del exit code,
+una salida parcial o vacía llegaría a publicarse. El post-check del artefacto es lo
+que la frena.
 """
 
 from __future__ import annotations

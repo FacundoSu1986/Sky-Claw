@@ -17,6 +17,16 @@
 
 1. **BodySlide and Outfit Studio 6.2.0**, instalado como mod en MO2. Es la única
    versión probada: con otra, Sky-Claw no construye y te lo dice.
+
+   Instalarlo no alcanza: Sky-Claw necesita saber dónde está. Con Sky-Claw cerrado,
+   abrí `%USERPROFILE%\.sky_claw\config.toml` con el Bloc de notas, buscá la línea
+   que empieza con `bodyslide_exe` y poné tu ruta entre comillas simples. Si no está,
+   agregala arriba de todo ([configuración](configuration.md)):
+
+   ```toml
+   bodyslide_exe = 'D:\MO2Portable\mods\BodySlide and Outfit Studio\CalienteTools\BodySlide\BodySlide.exe'
+   ```
+
 2. **El puente con MO2.** Con MO2 cerrado:
 
    ```powershell
@@ -88,8 +98,10 @@ $que = "Cerre todo; el Administrador de tareas no muestra BodySlide"
 .\SkyClawApp.exe --mode bodyslide-recovery --bodyslide-recovery-action confirm-terminal --bodyslide-evidence $que
 ```
 
-Al volver a abrir Sky-Claw, la configuración de BodySlide se restaura sola. El
-detalle está en la [referencia de CLI](../api/cli_ref.md).
+Al volver a abrir Sky-Claw, la configuración de BodySlide se restaura sola, salvo
+que alguien haya cambiado su `Config.xml` mientras tanto: en ese caso Sky-Claw no
+toca nada, así que revisá las opciones en BodySlide antes de construir. El detalle
+está en la [referencia de CLI](../api/cli_ref.md).
 
 ## Límites
 

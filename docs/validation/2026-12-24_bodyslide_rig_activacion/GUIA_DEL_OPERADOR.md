@@ -34,6 +34,8 @@ Cuando te avise, seguí. Dejá esa sesión abierta: toma la evidencia de cada ca
 
 ## Paso 2 — Abrir los programas
 
+Antes, cerrá tu MO2 y tu BodySlide de todos los días: con otro MO2 abierto, el de prueba puede no abrir.
+
 Desde el Explorador de Windows, en la carpeta `driver`:
 
 1. Doble clic en `1_abrir_mo2.cmd`. Esperá a que MO2 termine de abrir.
