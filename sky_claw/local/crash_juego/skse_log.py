@@ -23,8 +23,9 @@ _ARRANQUE: Final = "runtime: initialize"
 _COMIENZOS: Final = (f"SKSE64 {_ARRANQUE}", f"SKSEVR {_ARRANQUE}")
 #: El nombre que eligió un mod, entero: lo cierran la comilla o la versión. Adentro puede decir cualquier cosa, también un arranque.
 _NOMBRE_DE_UN_MOD: Final = re.compile(r'(?:loading )?plugin .*(?:"|[0-9A-Fa-f]{8}\) )')
+#: Si más adelante vuelve a decir ``SKSE`` hay otra corrida pegada a esta, y lo que sigue ya no es de acá.
 _CABECERA: Final = re.compile(
-    r"SKSE(64|VR) runtime: initialize \(version = (\d{1,4}(?:\.\d{1,4}){1,3}) ([0-9A-Fa-f]{8}) ([0-9A-Fa-f]{16}),"
+    r"SKSE(64|VR) runtime: initialize \(version = (\d{1,4}(?:\.\d{1,4}){1,3}) ([0-9A-Fa-f]{8}) ([0-9A-Fa-f]{16}),(?!.*SKSE)"
 )
 #: Así anuncia SKSE con qué DLL sigue, y así dice qué pasó con ella.
 _ANUNCIOS: Final = ("checking plugin ", "loading plugin ")
@@ -33,6 +34,8 @@ _RESULTADOS: Final = ("plugin ", "couldn't load plugin ")
 _LA_CARPETA: Final = "plugin directory = "
 #: Uno o miles dicen lo mismo: ahí falta texto. Es lo que deja un corte de luz donde no se llegó a escribir.
 _NULOS: Final = re.compile("(\0)\0*")
+#: SKSE no escribe renglones tan largos: es un pedazo roto. Solo se mira si adentro arrancó otra corrida.
+_TOPE_DE_UN_RENGLON: Final = 4_096
 #: ``plugin X.dll (00000001 Nombre 01020010) estado 0 (handle 4)``. El nombre lo elige el mod y puede traer paréntesis y hasta
 #: algo igual a una versión: por eso se busca dónde termina el DLL y dónde termina la **última** versión, en vez de describir la línea
 #: con una sola expresión.
@@ -97,14 +100,16 @@ def _partes(lineas: Sequence[str]) -> Iterator[tuple[int, str, bool]]:
     Lo que sigue a los nulos se escribió después: puede ser otra corrida, pegada a lo que quedó de la anterior.
     """
     for numero, linea in enumerate(lineas, start=1):
-        esta_entera = "\0" not in linea and numero < len(lineas)
+        esta_entera = "\0" not in linea and len(linea) <= _TOPE_DE_UN_RENGLON and numero < len(lineas)
         for parte in _NULOS.split(linea):
             yield numero, parte.strip(" \t\r"), esta_entera
+            if len(parte) > _TOPE_DE_UN_RENGLON:
+                yield numero, "\0", False
 
 
 def _empieza_una_corrida(linea: str) -> bool:
     """Aunque la cabecera esté cortada, en la letra que sea, o pegada a un renglón que quedó por la mitad."""
-    nombre = _NOMBRE_DE_UN_MOD.match(linea)
+    nombre = _NOMBRE_DE_UN_MOD.match(linea, 0, _TOPE_DE_UN_RENGLON)
     sin_el_nombre = linea if nombre is None else linea[nombre.end() :]
     return _ARRANQUE in sin_el_nombre or _empieza_con(linea, _COMIENZOS)
 

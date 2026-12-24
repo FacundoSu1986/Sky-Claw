@@ -164,16 +164,28 @@ _ANTERIOR = (_FIXTURES / "skse64_1_5_97.txt").read_bytes()
 _ULTIMA = (_FIXTURES / "skse64_1_6_1170.txt").read_bytes()
 
 
-@pytest.mark.parametrize(
-    "dano",
-    [b"\0" * 30 + b"\n", b"\0" * 30, b"\0" * 5_000, b"x" * 5_000 + b"\n"],
-    ids=["nulos", "nulos_pegados_a_la_cabecera", "miles_pegados_a_la_cabecera", "larguisimo"],
-)
-def test_lo_que_se_rompio_en_otra_corrida_no_ensucia_la_ultima(tmp_path: pathlib.Path, dano: bytes) -> None:
+_RESTOS = {"nada": b"", "corto": b"x" * 50, "larguisimo": b"x" * 5_000}
+_SEPARADORES = {"salto": b"\n", "nulo": b"\0", "miles_de_nulos": b"\0" * 5_000}
+
+
+@pytest.mark.parametrize("separador", _SEPARADORES.values(), ids=_SEPARADORES)
+@pytest.mark.parametrize("resto", _RESTOS.values(), ids=_RESTOS)
+def test_lo_que_se_rompio_en_otra_corrida_no_ensucia_la_ultima(
+    tmp_path: pathlib.Path, resto: bytes, separador: bytes
+) -> None:
     """La última está entera: avisar que le falta algo haría dudar de una lista de DLL completa."""
-    sesion = leer_skse_log(_escribir(tmp_path, "skse64.log", _ANTERIOR + dano + _ULTIMA))
+    sesion = leer_skse_log(_escribir(tmp_path, "skse64.log", _ANTERIOR + resto + separador + _ULTIMA))
 
     assert (sesion.version_del_juego, len(sesion.plugins), sesion.recortado) == ("1.6.1170", 5, False)
+
+
+@pytest.mark.parametrize("resto", [_RESTOS["corto"], _RESTOS["larguisimo"]], ids=["corto", "larguisimo"])
+def test_una_corrida_pegada_a_los_restos_de_otra_no_pasa_por_la_anterior(tmp_path: pathlib.Path, resto: bytes) -> None:
+    """Sin nada que las separe la cabecera no es creíble. Contestar con la anterior le sumaría las DLL de la última."""
+    with pytest.raises(LogNoLeidoError) as fallo:
+        leer_skse_log(_escribir(tmp_path, "skse64.log", _ANTERIOR + resto + _ULTIMA))
+
+    assert fallo.value.motivo is MotivoInconcluso.FORMATO_DESCONOCIDO
 
 
 @pytest.mark.parametrize(

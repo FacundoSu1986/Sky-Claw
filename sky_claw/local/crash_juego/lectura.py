@@ -45,7 +45,6 @@ TOPE_DE_ARCHIVOS: Final = 2_000
 _BYTES_DE_CABECERA: Final = 64 * 1024
 
 _EXTENSIONES: Final = (".log", ".txt")
-_NULOS_SEGUIDOS: Final = re.compile("\0+")
 _SEPARADORES: Final = re.compile(rb"\n|\0+")
 
 
@@ -109,8 +108,9 @@ def leer_crash_log(ruta: pathlib.Path) -> LecturaDeCrash:
 
 def leer_skse_log(ruta: pathlib.Path) -> SesionDeSkse:
     """La última corrida que registró ``skse64.log``. Levanta ``LogNoLeidoError`` si no hay ninguna creíble."""
-    # Al avisar que falta algo no se mira ``TextoDeLog.recortado``: habla del archivo entero, y puede haber corridas anteriores.
-    sesion = interpretar_skse_log(leer_texto_de_log(ruta).lineas)
+    datos, _ = _leer_log(ruta)
+    # Las líneas van enteras: al recortar una se podría perder dónde arrancó la última corrida, y contestaría la anterior.
+    sesion = interpretar_skse_log(_partir_en_lineas(datos))
     if sesion is None:
         raise LogNoLeidoError(
             MotivoInconcluso.FORMATO_DESCONOCIDO, "El log de SKSE no dice qué versión corrió ni cuándo arrancó."
@@ -120,6 +120,19 @@ def leer_skse_log(ruta: pathlib.Path) -> SesionDeSkse:
 
 def leer_texto_de_log(ruta: pathlib.Path) -> TextoDeLog:
     """El log entero, partido en las mismas líneas que numera un editor."""
+    datos, info = _leer_log(ruta)
+    lineas = tuple(map(_hasta_el_tope, _partir_en_lineas(datos)))
+    return TextoDeLog(
+        nombre=ruta.name,
+        huella=hashlib.sha256(datos).hexdigest(),
+        modificado_ns=info.st_mtime_ns,
+        lineas=lineas,
+        recortado=any("\0" in linea for linea in lineas),
+    )
+
+
+def _leer_log(ruta: pathlib.Path) -> tuple[bytes, os.stat_result]:
+    """Un archivo con algo adentro y que entra en los topes."""
     datos, info = _leer_bytes(ruta, TOPE_DE_BYTES + 1)
     # Antes de decir que está vacío: de lo que pasa el tope no se leyó nada.
     if len(datos) > TOPE_DE_BYTES or _pasa_el_tope_de_lineas(datos):
@@ -130,14 +143,7 @@ def leer_texto_de_log(ruta: pathlib.Path) -> TextoDeLog:
         raise LogNoLeidoError(
             MotivoInconcluso.VACIO, "El archivo está vacío: el juego se cerró sin llegar a escribirlo."
         )
-    lineas = tuple(map(_hasta_el_tope, _partir_en_lineas(datos)))
-    return TextoDeLog(
-        nombre=ruta.name,
-        huella=hashlib.sha256(datos).hexdigest(),
-        modificado_ns=info.st_mtime_ns,
-        lineas=lineas,
-        recortado=any("\0" in linea for linea in lineas),
-    )
+    return datos, info
 
 
 def _tiene_cabecera_de_crash(ruta: pathlib.Path) -> bool:
@@ -160,9 +166,6 @@ def _partir_en_lineas(datos: bytes) -> list[str]:
 
 def _hasta_el_tope(linea: str) -> str:
     """La línea, o lo que entra de ella: si queda texto afuera, termina en un nulo."""
-    if len(linea) > TOPE_DE_LARGO_DE_LINEA:
-        # Miles de nulos seguidos no dicen más que uno, y dejarían afuera lo que se escribió después.
-        linea = _NULOS_SEGUIDOS.sub("\0", linea)
     if len(linea) > TOPE_DE_LARGO_DE_LINEA:
         linea = linea[: TOPE_DE_LARGO_DE_LINEA - 1] + "\0"
     return linea

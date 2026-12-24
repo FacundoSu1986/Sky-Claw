@@ -244,6 +244,15 @@ def test_un_corte_de_luz_en_la_corrida_anterior_no_toca_a_la_ultima() -> None:
         assert [p.dll for p in sesion.plugins] == [p.dll for p in sola.plugins], anterior[:n]
 
 
+def test_si_nada_separa_dos_corridas_nunca_contesta_con_la_anterior() -> None:
+    """Letra por letra y sin nulos en el medio: o se entiende la última, o no hay sesión."""
+    anterior, ultima = "\n".join(_lineas("skse64_1_5_97")), "\n".join(_lineas("skse64_1_6_1170"))
+
+    leidas = [interpretar_skse_log((anterior[:n] + ultima).split("\n")) for n in range(len(anterior) + 1)]
+
+    assert {sesion.version_del_juego for sesion in leidas if sesion is not None} == {"1.6.1170"}
+
+
 @pytest.mark.parametrize(
     "cabecera",
     [
@@ -256,6 +265,7 @@ def test_un_corte_de_luz_en_la_corrida_anterior_no_toca_a_la_ultima() -> None:
         f"plugin Cortado.dll (00000001 Cort{_CABECERA}",
         "plugin Cortado.dll (00000001 CortSKSE64 runtime: initialize",
         f"plugin Cortado.dll (00000001 Cortado 01000000) loaded corr{_CABECERA}",
+        f'loading plugin "{"x" * 5_000}{_CABECERA}"',
     ],
     ids=[
         "hora_cero",
@@ -267,6 +277,7 @@ def test_un_corte_de_luz_en_la_corrida_anterior_no_toca_a_la_ultima() -> None:
         "pegada_a_un_nombre",
         "pegada_a_un_nombre_y_cortada",
         "pegada_a_un_estado",
+        "adentro_de_un_nombre_larguisimo",
     ],
 )
 def test_si_la_ultima_cabecera_no_es_creible_no_vale_la_anterior(cabecera: str) -> None:

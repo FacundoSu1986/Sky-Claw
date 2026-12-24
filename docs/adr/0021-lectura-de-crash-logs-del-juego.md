@@ -110,7 +110,7 @@ hay varias corridas, vale la última. Si su cabecera está cortada, no se entien
 sesión: contestar con la anterior sería decir cuándo arrancó otra partida.
 
 Un corte de luz puede dejar dos corridas en un mismo renglón, con nulos en el medio. Lo que sigue a los nulos se lee
-aparte, y lo que le falta a una corrida no se avisa en la otra.
+aparte, y lo que le falta a una corrida no se avisa en la otra. Si nada las separa, no se contesta con ninguna de las dos.
 
 De cada DLL queda la frase de SKSE, tal cual. Que no la haya aceptado no alcanza para culparla:
 `does not appear to be an SKSE plugin` quiere decir que no usa SKSE, y Windows puede haberla cargado igual. Un renglón
