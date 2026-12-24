@@ -48,7 +48,7 @@ def _crear_copia_minima(base: Path, *, con_marca: bool = True, hash_ok: bool = T
     loot.parent.mkdir(parents=True, exist_ok=True)
     loot.write_bytes(b"loot")
     (raiz / "controller/home/.sky_claw/config.toml").write_text(
-        f'loot_exe = {json.dumps(str(loot))}\n\n[stage6]\nprofile = "Bosque Ñire"\nloot_local_only = true\n',
+        f'loot_exe = {json.dumps(str(loot))}\nloot_local_only = true\n\n[stage6]\nprofile = "Bosque Ñire"\n',
         encoding="utf-8",
     )
     return raiz, ident

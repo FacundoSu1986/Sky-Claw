@@ -306,7 +306,13 @@ def test_alta_de_biblioteca_y_destino_de_usuario(tmp_path: Path, monkeypatch: py
         )
 
 
-def test_configurar_escribe_loot_local_only_en_stage6(tmp_path: Path) -> None:
+def test_configurar_escribe_loot_local_only_compatible_con_stage6(tmp_path: Path) -> None:
+    import tomllib
+    from unittest.mock import patch
+
+    from sky_claw.app.gui.sky_claw_gui import _loot_local_only_en_config
+    from sky_claw.local.tools import wrye_bash_service as wb_service
+
     raiz = tmp_path / "copia"
     ident = str(uuid4())
     mo = raiz / "instances" / ident / "mo2"
@@ -318,8 +324,6 @@ def test_configurar_escribe_loot_local_only_en_stage6(tmp_path: Path) -> None:
     (run / "game").mkdir(parents=True)
     (run / prep.copia._INI).parent.mkdir(parents=True, exist_ok=True)
     (run / prep.copia._INI).write_bytes(b"ini")
-    # Reemplazar digest solo para este test de serialización TOML.
-    from unittest.mock import patch
 
     sid = prep.vfs_instance_id(mo)
     loot_exe = raiz / "controller/loot-private" / sid / "LOOT.exe"
@@ -336,9 +340,17 @@ def test_configurar_escribe_loot_local_only_en_stage6(tmp_path: Path) -> None:
         inst.return_value.install.return_value = mo / "plugins/skyclaw_bridge"
         prep._configurar(raiz, mo, run, perfil, sid)
 
-    cfg = (raiz / "controller/home/.sky_claw/config.toml").read_text(encoding="utf-8")
-    assert "loot_local_only = true" in cfg
-    assert "[stage6]" in cfg
+    cfg_path = raiz / "controller/home/.sky_claw/config.toml"
+    parsed = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+    assert parsed.get("loot_local_only") is True
+    assert "loot_local_only" not in parsed["stage6"]
+    assert wb_service._stage6_options(parsed["stage6"]) == wb_service.Stage6Options(
+        mode=wb_service.Stage6Mode.HEADLESS_EXPERIMENTAL,
+        operator_opt_in=True,
+        profile=perfil,
+        agent_opt_in=False,
+    )
+    assert _loot_local_only_en_config(cfg_path) is True
 
 
 def test_kit_independiente_ignora_origenes_y_destinos_legado(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

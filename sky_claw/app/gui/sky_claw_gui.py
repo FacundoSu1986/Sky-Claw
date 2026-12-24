@@ -834,12 +834,11 @@ def _revisar_checklist_de_la_etapa9() -> None:
 
 
 def _loot_local_only_en_config(config_path: Path) -> bool:
-    """Lee ``[stage6].loot_local_only`` del TOML de esta sesión (fail-closed: ``False``)."""
+    """Lee ``loot_local_only`` del TOML de esta sesión (fail-closed: ``False``)."""
     try:
-        stage6 = Config(config_path)._data.get("stage6")
-        return isinstance(stage6, dict) and stage6.get("loot_local_only") is True
+        return Config(config_path)._data.get("loot_local_only") is True
     except Exception:
-        logger.warning("No se pudo leer [stage6].loot_local_only desde %s", config_path)
+        logger.warning("No se pudo leer loot_local_only desde %s", config_path)
         return False
 
 

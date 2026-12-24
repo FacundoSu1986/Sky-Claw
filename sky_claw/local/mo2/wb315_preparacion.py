@@ -588,13 +588,13 @@ def _configurar(raiz: Path, mo: Path, run: Path, perfil: str, sid: str) -> None:
         [
             "first_run = false",
             'llm_provider = "ollama"',
+            "loot_local_only = true",
             "",
             "[stage6]",
             'mode = "headless_experimental"',
             "operator_opt_in = true",
             "profile = " + json.dumps(perfil, ensure_ascii=False),
             "agent_opt_in = false",
-            "loot_local_only = true",
         ]
     )
     _nuevo(home / "config.toml", ("\n".join(lineas) + "\n").encode())
