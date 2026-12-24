@@ -1011,7 +1011,8 @@ class AsyncToolRegistry:
             name="diagnosticar_parallax_perfil",
             description=(
                 "Read-only. For a mod folder, report what the session's MO2 profile actually delivers for the native parallax "
-                "generator: whether another mod covers its *_n.dds inputs or the *_p.dds output (and which one), or hides them. "
+                "generator: whether another mod covers its *_n.dds inputs or the *_p.dds output (and which one), or hides them, and "
+                "whether that output would replace a *_p.dds that another mod already ships. "
                 "Uses the session profile; it never changes anything. Structural view of modlist.txt only: it does not prove "
                 "what is visible in game."
             ),

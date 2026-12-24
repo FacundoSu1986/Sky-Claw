@@ -14,7 +14,8 @@ Uso (desde la raíz del repo, con el entorno del extra instalado)::
   ``<mods>/<mod de salida gestionado>`` (el nombre lo fija ``output.NOMBRE_DEL_MOD_DE_SALIDA``). La carpeta de entrada solo se LEE.
 - ``perfil`` (NP-A0e) es un diagnóstico de SOLO lectura: con el ``modlist.txt`` de un perfil de MO2 dice, por cada textura de un
   mod, quién gana la ruta de entrada y quién la de salida (``mo2/ganadores.py``). Avisa cuando otro mod, ``overwrite`` o un mod de
-  control (#792 H12) tapa lo que el generador mediría o publicaría. No genera nada y no necesita ``texconv``.
+  control (#792 H12) tapa lo que el generador mediría o publicaría, y cuando la salida tapa el ``*_p.dds`` que otro mod ya trae.
+  No genera nada y no necesita ``texconv``.
 - ``elegibilidad`` (NP-A0j, #816) es otro diagnóstico de SOLO lectura: por cada textura de un mod dice si alguna malla suelta del perfil
   haría que el plugin de relieve automático use el ``*_p.dds`` que el generador publicaría (``SI``), si seguro no (``NO``) o si no se
   puede afirmar (``NO_VERIFICADO``), y por qué. No genera nada y no necesita ``texconv``.
@@ -27,12 +28,14 @@ El informe es de la corrida desde que empieza. Antes de la primera textura ``gen
 ``corrida.estado`` en ``EN_CURSO``, y al terminar lo reemplazan por el definitivo (``TERMINADA``) con el mismo ``corrida.id``. Si el
 proceso muere a mitad (sin memoria, la ventana cerrada, un corte de luz) lo que queda en disco dice que esa corrida no terminó,
 y no el resultado de la anterior. Lo que se rechaza antes de empezar (una carpeta mal puesta) no lo toca. Dos corridas a la vez
-con el mismo ``--informe`` se pisan: queda la última que escribió.
+con el mismo ``--informe`` se pisan: queda la última que escribió. Su clave ``perfil`` guarda lo que se avisó de la salida al mirar
+el perfil de MO2; ``null`` es que no se miró ninguno, que no es lo mismo que «sin avisos».
 
 Códigos de salida: 0 todo bien; 1 alguna textura falló; 2 uso o configuración incorrectos (también si el informe no se puede
 escribir: se dice al empezar, sin procesar nada); 3 otra instancia está escribiendo esa salida; 4 (solo ``perfil``) hay
-texturas tapadas o la salida no está habilitada; 130 interrumpido. ``elegibilidad`` sale en 0 cuando el informe se produjo (sea
-cual sea su contenido) y en 2 si no se pudo afirmar nada del perfil.
+texturas tapadas, la salida tapa el parallax de otro mod o no está habilitada; 130 interrumpido. En ``generar`` esos avisos no
+cambian el código: van a la consola y al informe. ``elegibilidad`` sale en 0 cuando el informe se produjo (sea cual sea su
+contenido) y en 2 si no se pudo afirmar nada del perfil.
 
 No hay gate validado todavía (``gates.py`` es fail-closed): TODA salida queda en revisión y solo se escribe con
 ``--incluir-revision``. Los parámetros por defecto (DirectX, escalas 1, bordes periódicos, min-max) son los de la referencia
@@ -43,6 +46,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import collections
 import contextlib
 import dataclasses
 import enum
@@ -428,7 +432,7 @@ def construir_parser() -> argparse.ArgumentParser:
         description="Diagnóstico de solo lectura del overlay de un perfil de MO2: no genera nada y no necesita texconv.",
         epilog=(
             "Códigos de salida: 0 nada tapado; 2 uso o configuración incorrectos (lo que no se puede afirmar falla cerrado); "
-            "4 hay texturas tapadas, fuera del overlay o la salida no está habilitada."
+            "4 hay texturas tapadas o fuera del overlay, la salida tapa el parallax que ya trae otro mod o no está habilitada."
         ),
     )
     perfil.add_argument("--mod", required=True, help="nombre del mod (carpeta de <mods>) cuyas texturas se revisan")
@@ -509,32 +513,71 @@ def _exigir_informe_fuera_de_la_salida(informe: str, raiz: pathlib.Path, carpeta
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class _PerfilMirado:
+    """El perfil de MO2 que se miró antes de correr, y todo lo que se encontró en él."""
+
+    nombre: str
+    mod: str
+    hallazgos: tuple[Hallazgo, ...]
+
+    @property
+    def avisos(self) -> tuple[Hallazgo, ...]:
+        """Lo de la SALIDA. Lo de la entrada ya está en el informe: esas texturas no se miden y van en las omitidas."""
+        return tuple(h for h in self.hallazgos if h.tipo not in TIPOS_QUE_IMPIDEN_MEDIR)
+
+    def a_diccionario(self) -> dict[str, object]:
+        return {"nombre": self.nombre, "mod": self.mod, "avisos": [dataclasses.asdict(h) for h in self.avisos]}
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class _Corrida:
-    """La identidad de UNA corrida: la misma en la marca del principio y en el informe final."""
+    """Lo que se sabe de UNA corrida antes de empezarla: igual en la marca del principio y en el informe final."""
 
     id: str
     inicio: str
+    omitidas: tuple[str, ...]
+    perfil: _PerfilMirado | None  # ``None``: no se miró ninguno
 
-    def a_diccionario(self, *, fin: str | None) -> dict[str, str | None]:
+    def a_diccionario(self, *, fin: str | None) -> dict[str, object]:
         estado = EstadoDeLaCorrida.EN_CURSO if fin is None else EstadoDeLaCorrida.TERMINADA
-        return {"id": self.id, "estado": estado.value, "inicio": self.inicio, "fin": fin}
+        return {
+            "corrida": {"id": self.id, "estado": estado.value, "inicio": self.inicio, "fin": fin},
+            "omitidas_al_enumerar": list(self.omitidas),
+            "perfil": None if self.perfil is None else self.perfil.a_diccionario(),
+        }
 
 
 def _ahora() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def _nueva_corrida() -> _Corrida:
-    return _Corrida(id=uuid.uuid4().hex, inicio=_ahora())
+def _nueva_corrida(omitidas: Sequence[str], perfil: _PerfilMirado | None) -> _Corrida:
+    return _Corrida(id=uuid.uuid4().hex, inicio=_ahora(), omitidas=tuple(omitidas), perfil=perfil)
 
 
-def _guardar_informe(
-    informe: InformeDelLote, omitidas: Sequence[str], corrida: _Corrida, destino: str, *, fin: str | None
-) -> pathlib.Path:
+def _asentar(ruta: pathlib.Path) -> None:
+    """Pide que el reemplazo de *ruta* llegue ya al disco, y no cuando el sistema lo decida (en ext4, varios segundos después).
+
+    Sin esto, un corte de luz al principio de una corrida hacía reaparecer el informe de la ANTERIOR. Es un refuerzo sobre un informe
+    que ya está en su lugar: que el disco no acepte el pedido (uno de red; en Windows, abrir una carpeta) no es un fallo. En Windows
+    no está medido, y Microsoft no documenta que vaciar el archivo asiente también su cambio de nombre.
+    """
+    # ``O_RDWR``: Windows solo vacía lo que se abrió para escribir.
+    for que, modo in ((ruta, os.O_RDWR), (ruta.parent, os.O_RDONLY)):
+        with contextlib.suppress(OSError):
+            descriptor = os.open(que, modo)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+
+
+def _guardar_informe(informe: InformeDelLote, corrida: _Corrida, destino: str, *, fin: str | None) -> pathlib.Path:
     """Escribe el informe de forma ATÓMICA y devuelve su ruta. ``fin=None`` es la marca de una corrida que todavía no terminó.
 
     Temporal en la misma carpeta + ``os.replace``: un corte a mitad de la escritura no deja un JSON truncado que el consumidor
-    desatendido leería como informe.
+    desatendido leería como informe. El contenido se manda al disco ANTES de reemplazar: al revés, tras un corte de luz el nombre
+    podría apuntar a un archivo vacío.
 
     Raises:
         OSError: no se pudo escribir. Lo que había en *destino* queda intacto, y no queda ningún temporal.
@@ -542,11 +585,7 @@ def _guardar_informe(
     ruta = pathlib.Path(destino)
     contenido = (
         json.dumps(
-            {
-                **informe.a_diccionario(),
-                "omitidas_al_enumerar": list(omitidas),
-                "corrida": corrida.a_diccionario(fin=fin),
-            },
+            {**informe.a_diccionario(), **corrida.a_diccionario(fin=fin)},
             indent=2,
             sort_keys=True,
             ensure_ascii=False,
@@ -556,23 +595,27 @@ def _guardar_informe(
     temporal = ruta.with_name(f".{ruta.name}.{os.getpid()}.tmp")
     try:
         ruta.parent.mkdir(parents=True, exist_ok=True)
-        temporal.write_text(contenido, encoding="utf-8")
+        with temporal.open("w", encoding="utf-8") as archivo:
+            archivo.write(contenido)
+            archivo.flush()
+            os.fsync(archivo.fileno())
         os.replace(temporal, ruta)
     except OSError:
         with contextlib.suppress(OSError):
             temporal.unlink(missing_ok=True)
         raise
+    _asentar(ruta)
     return ruta
 
 
-def _marcar_en_curso(parametros: ParametrosDelLote, omitidas: Sequence[str], corrida: _Corrida, destino: str) -> None:
+def _marcar_en_curso(parametros: ParametrosDelLote, corrida: _Corrida, destino: str) -> None:
     """Deja en *destino* el informe de esta corrida, todavía sin texturas: desde acá ya no está el de la anterior.
 
     Si no se puede escribir se corta acá, como error de uso: enterarse después de horas de cálculo no le sirve a nadie, y sin
     informe el resultado no se podría auditar.
     """
     try:
-        _guardar_informe(InformeDelLote(parametros, (), (), None), omitidas, corrida, destino, fin=None)
+        _guardar_informe(InformeDelLote(parametros, (), (), None), corrida, destino, fin=None)
     except OSError as exc:
         raise UsoIncorrectoError(
             f"no se puede escribir el informe en {destino}: {exc}. No se procesó ninguna textura: si el archivo está abierto en "
@@ -580,16 +623,14 @@ def _marcar_en_curso(parametros: ParametrosDelLote, omitidas: Sequence[str], cor
         ) from exc
 
 
-def _escribir_informe(
-    informe: InformeDelLote, omitidas: Sequence[str], corrida: _Corrida, destino: str, salida: TextIO
-) -> bool:
+def _escribir_informe(informe: InformeDelLote, corrida: _Corrida, destino: str, salida: TextIO) -> bool:
     """Reemplaza la marca por el informe definitivo y dice si quedó: ``True`` si el archivo final es el nuevo.
 
     Un fallo se avisa a la consola y se devuelve ``False``; quien llama NO puede salir con 0, porque sin el informe el resultado de
     la corrida no es auditable. Lo que queda en disco sigue diciendo ``EN_CURSO``.
     """
     try:
-        ruta = _guardar_informe(informe, omitidas, corrida, destino, fin=_ahora())
+        ruta = _guardar_informe(informe, corrida, destino, fin=_ahora())
     except OSError as exc:
         print(f"No se pudo escribir el informe en {destino}: {exc}", file=salida)
         return False
@@ -597,16 +638,22 @@ def _escribir_informe(
     return True
 
 
-def _informar(
-    informe: InformeDelLote, omitidas: Sequence[str], corrida: _Corrida, destino: str, salida: TextIO
-) -> bool:
+def _informar(informe: InformeDelLote, corrida: _Corrida, destino: str, salida: TextIO) -> bool:
     """El informe primero y el resumen después: mostrar es lo último que puede fallar y no se lleva la evidencia.
 
     Es la ÚNICA salida de los dos comandos (``generar`` y ``autoprueba``): antes cada uno mostraba el resumen y recién
     después escribía el informe, y un fallo de la consola lo perdía (rig 2026-10-24). Devuelve si el informe quedó escrito.
     """
-    escrito = _escribir_informe(informe, omitidas, corrida, destino, salida)
-    _resumen(informe, omitidas, salida)
+    escrito = _escribir_informe(informe, corrida, destino, salida)
+    _resumen(informe, corrida.omitidas, salida)
+    if corrida.perfil is not None and corrida.perfil.avisos:
+        # Se dijeron antes de la primera textura: después de un lote largo ya no están a la vista.
+        por_tipo = collections.Counter(aviso.tipo for aviso in corrida.perfil.avisos)
+        print(
+            f"Avisos de tu perfil de MO2: {', '.join(f'{n} {tipo}' for tipo, n in sorted(por_tipo.items()))}. "
+            "El detalle está al principio y en el informe.",
+            file=salida,
+        )
     return escrito
 
 
@@ -630,6 +677,7 @@ async def _correr_lote(
     exportador: ExportadorDeAltura,
     parametros: ParametrosDelLote,
     omitidas: Sequence[str],
+    perfil: _PerfilMirado | None,
     destino: str,
     salida: TextIO,
 ) -> tuple[InformeDelLote, bool]:
@@ -638,7 +686,7 @@ async def _correr_lote(
     Es el ÚNICO camino de los comandos a ``procesar_lote`` (ancla por AST en los tests): así, el informe en disco es el de la corrida
     vigente desde antes de la primera textura en todos ellos, y no solo en el que se acordó de marcarlo.
     """
-    corrida = _nueva_corrida()
+    corrida = _nueva_corrida(omitidas, perfil)
     informe = await procesar_lote(
         normales,
         raiz_de_salida=raiz_de_salida,
@@ -646,9 +694,9 @@ async def _correr_lote(
         exportador=exportador,
         parametros=parametros,
         progreso=_progreso(salida),
-        al_empezar=lambda: _marcar_en_curso(parametros, omitidas, corrida, destino),
+        al_empezar=lambda: _marcar_en_curso(parametros, corrida, destino),
     )
-    return informe, _informar(informe, omitidas, corrida, destino, salida)
+    return informe, _informar(informe, corrida, destino, salida)
 
 
 # ---------------------------------------------------------------------------
@@ -675,7 +723,11 @@ def _perfil(args: argparse.Namespace, salida: TextIO) -> int:
     for h in informe.hallazgos:
         print(linea_de_hallazgo(h), file=salida)
     if not informe.hallazgos:
-        print("Sin texturas tapadas: el overlay entrega lo que el generador mediría y publicaría.", file=salida)
+        print(
+            "Sin texturas tapadas: el overlay entrega lo que el generador mediría y publicaría, y en estas texturas la salida no tapa "
+            "el parallax de otro mod (solo se ven los archivos sueltos de tus mods, no los que estén dentro de un .bsa).",
+            file=salida,
+        )
         return CODIGO_OK
     palabra = "hallazgo" if len(informe.hallazgos) == 1 else "hallazgos"
     print(
@@ -754,12 +806,11 @@ def _aplicar_perfil(
     mods: pathlib.Path,
     normales: list[NormalDescubierta],
     omitidas: list[str],
-) -> tuple[list[NormalDescubierta], list[str], list[Hallazgo]]:
-    """Quita de ``normales`` las que el overlay no entrega como el generador supone y devuelve los avisos de la salida."""
+) -> tuple[list[NormalDescubierta], list[str], _PerfilMirado]:
+    """Quita de ``normales`` las que el overlay no entrega como el generador supone y devuelve lo que se encontró en el perfil."""
+    nombre = args.perfil or "Default"
     with _perfil_error_como_uso():
-        resuelto = cargar_perfil(
-            mods_dir=mods, data_root=pathlib.Path(args.data_root), perfil=args.perfil or "Default", mod=args.mod
-        )
+        resuelto = cargar_perfil(mods_dir=mods, data_root=pathlib.Path(args.data_root), perfil=nombre, mod=args.mod)
     if _clave_fisica(pathlib.Path(args.carpeta)) != _clave_fisica(resuelto.carpeta_del_mod):
         raise UsoIncorrectoError(
             f"--carpeta ({args.carpeta}) no es la carpeta del mod {resuelto.mod!r} ({resuelto.carpeta_del_mod}): "
@@ -775,8 +826,8 @@ def _aplicar_perfil(
             f"todas las texturas de {resuelto.mod!r} están tapadas o fuera del overlay: no hay nada que medir\n{detalle}"
         )
     # Primero lo que se deja sin medir y después lo de la salida: el operador lo ve ANTES de procesar y de escribir.
-    avisos = [*sin_medir.values(), *(h for h in hallazgos if h.tipo not in TIPOS_QUE_IMPIDEN_MEDIR)]
-    return restantes, omitidas, avisos
+    en_orden = (*sin_medir.values(), *(h for h in hallazgos if h.tipo not in TIPOS_QUE_IMPIDEN_MEDIR))
+    return restantes, omitidas, _PerfilMirado(nombre, resuelto.mod, en_orden)
 
 
 async def _generar(
@@ -806,14 +857,21 @@ async def _generar(
     )
     if not normales:
         raise UsoIncorrectoError(f"no encontré ningún *{_SUFIJO_DE_ENTRADA} procesable bajo {args.carpeta}/textures")
-    avisos: list[Hallazgo] = []
+    perfil: _PerfilMirado | None = None
     if con_perfil:
-        normales, omitidas, avisos = _aplicar_perfil(args, mods, normales, omitidas)
+        normales, omitidas, perfil = _aplicar_perfil(args, mods, normales, omitidas)
     raiz_de_salida = (mods / NOMBRE_DEL_MOD_DE_SALIDA).absolute()
     _exigir_informe_fuera_de_la_salida(args.informe, raiz_de_salida, pathlib.Path(args.carpeta))
-    for aviso in avisos:  # ANTES de procesar y de escribir: el operador ve si la salida va a quedar tapada
-        print(linea_de_hallazgo(aviso), file=salida)
+    if perfil is not None:
+        for hallazgo in perfil.hallazgos:  # ANTES de procesar y de escribir: todavía se puede cortar y reordenar
+            print(linea_de_hallazgo(hallazgo), file=salida)
     print(f"{len(normales)} texturas por procesar; salida: {mods / NOMBRE_DEL_MOD_DE_SALIDA}", file=salida)
+    if perfil is None:
+        print(
+            "Sin --data-root y --mod no se mira tu perfil de MO2: si otro mod ya trae su parallax para estas texturas, esta corrida "
+            "no te lo va a decir. El comando 'perfil' lo muestra sin generar nada.",
+            file=salida,
+        )
     informe, escrito = await _correr_lote(
         normales,
         raiz_de_salida=raiz_de_salida,
@@ -821,6 +879,7 @@ async def _generar(
         exportador=exportador,
         parametros=parametros,
         omitidas=omitidas,
+        perfil=perfil,
         destino=args.informe,
         salida=salida,
     )
@@ -864,6 +923,7 @@ async def _autoprueba(
             exportador=exportador,
             parametros=ParametrosDelLote(escribir_revision=True),
             omitidas=[],
+            perfil=None,
             destino=args.informe,
             salida=salida,
         )

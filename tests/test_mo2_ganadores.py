@@ -18,7 +18,9 @@ considera el game data físico, que un mod siempre gana.
 
 from __future__ import annotations
 
+import itertools
 import pathlib
+from collections.abc import Callable
 
 import pytest
 
@@ -146,6 +148,84 @@ def test_si_se_invierte_el_orden_del_modlist_gana_la_salida(perfil: Perfil, tmp_
     ganador = perfil.indexar(*read_enabled_mods(modlist)).ganador(ruta_p)
 
     assert ganador is not None and ganador.capa == "Sky-Claw - Native Parallax Output"
+
+
+# ---------------------------------------------------------------------------
+# A quién tapa el ganador
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "presentes",
+    [c for n in range(5) for c in itertools.combinations(("Base", "Medio", "Arriba", "overwrite"), n)],
+    ids=lambda c: "+".join(c) or "nadie",
+)
+def test_lo_tapado_es_la_capa_que_ganaria_si_la_ganadora_no_estuviera(
+    perfil: Perfil, presentes: tuple[str, ...]
+) -> None:
+    """La definición, contra el propio resolutor y en todas las combinaciones de quién trae la ruta."""
+    for mod in ("Base", "Medio", "Arriba"):
+        perfil.mod(mod, *([_RUTA] if mod in presentes else []))
+    if "overwrite" in presentes:
+        perfil.en_overwrite(_RUTA)
+
+    indice = perfil.indexar("Base", "Medio", "Arriba")
+
+    ganador = indice.ganador(_RUTA)
+    if ganador is not None:
+        ganador.archivo.unlink()
+    sin_el_ganador = perfil.indexar("Base", "Medio", "Arriba").ganador(_RUTA)
+    assert indice.capa_tapada(_RUTA) == (None if sin_el_ganador is None else sin_el_ganador.capa)
+    assert (indice.capa_tapada(_RUTA) is None) is (len(presentes) < 2)
+    # Y al revés, preguntando por capa: la única que tapa algo es la ganadora, y solo si había otra.
+    for capa in ("Base", "Medio", "Arriba", "overwrite"):
+        tapa = len(presentes) > 1 and ganador is not None and ganador.capa == capa
+        assert indice.tapadas_por(capa.upper()) == (((_RUTA, indice.capa_tapada(_RUTA)),) if tapa else ()), capa
+
+
+def test_lo_que_tapa_una_capa_sale_ordenado_y_con_la_grafia_del_que_gana(perfil: Perfil) -> None:
+    perfil.mod("Base", "textures/b_n.dds", "textures/a_n.dds", "textures/solo_base_n.dds")
+    perfil.mod("Arriba", "textures/B_n.dds", "textures/a_n.dds", "textures/solo_arriba_n.dds")
+
+    assert perfil.indexar("Base", "Arriba").tapadas_por("Arriba") == (
+        ("textures/a_n.dds", "Base"),
+        ("textures/B_n.dds", "Base"),
+    )
+
+
+def test_lo_que_mo2_no_entrega_no_cuenta_como_tapado(perfil: Perfil) -> None:
+    perfil.mod("Oculto", f"{_RUTA}.mohidden")
+    perfil.mod("Base", _RUTA)
+
+    assert perfil.indexar("Oculto", "Base").capa_tapada(_RUTA) is None
+
+
+def test_lo_tapado_se_busca_como_el_ganador_y_rechaza_las_mismas_rutas(perfil: Perfil) -> None:
+    perfil.mod("Base", _RUTA)
+    perfil.mod("Arriba", _RUTA)
+    indice = perfil.indexar("Base", "Arriba")
+
+    assert indice.capa_tapada(_RUTA.upper().replace("/", "\\")) == "Base"
+    with pytest.raises(GanadoresError):
+        indice.capa_tapada("../fuera_n.dds")
+
+
+def test_un_mod_no_se_tapa_a_si_mismo_por_traer_la_ruta_con_dos_grafias(perfil: Perfil) -> None:
+    """Solo se puede en un disco que distingue mayúsculas: ahí ``a_N.dds`` y ``a_n.dds`` son dos archivos y UNA ruta virtual."""
+    perfil.mod("Base", "textures/a_n.dds")
+    perfil.mod("Doble", "textures/a_n.dds", "textures/A_N.dds")
+    if len(list((perfil.mods / "Doble" / "textures").iterdir())) != 2:
+        pytest.skip("este disco no distingue mayúsculas: las dos grafías son el mismo archivo")
+
+    assert perfil.indexar("Base", "Doble").capa_tapada("textures/a_n.dds") == "Base"
+    assert perfil.indexar("Doble").capa_tapada("textures/a_n.dds") is None
+
+
+@pytest.mark.parametrize("pregunta", [lambda i: i.capa_tapada(_RUTA), lambda i: i.tapadas_por("Base")])
+def test_un_indice_armado_a_mano_no_dice_que_no_tapa_a_nadie(pregunta: Callable[[GanadoresDelPerfil], object]) -> None:
+    """``bodyslide_copia`` arma uno con los ganadores que copió: ahí lo tapado no se conoce, y «nadie» sería una afirmación falsa."""
+    with pytest.raises(GanadoresError, match="tapa"):
+        pregunta(GanadoresDelPerfil({}))
 
 
 # ---------------------------------------------------------------------------

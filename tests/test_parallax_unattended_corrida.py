@@ -102,6 +102,7 @@ def _informe_pass(ruta: str = _RUTA) -> dict[str, object]:
             "inicio": "2026-12-22T10:00:00+00:00",
             "fin": "2026-12-22T10:30:00+00:00",
         },
+        "perfil": {"nombre": "Default", "mod": "Texturas", "avisos": []},
     }
 
 

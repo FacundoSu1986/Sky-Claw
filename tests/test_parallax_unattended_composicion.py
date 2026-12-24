@@ -282,6 +282,7 @@ def _informe_de_una_combinacion(estado: str, efecto: str | None) -> dict[str, ob
             "inicio": "2026-12-22T10:00:00Z",
             "fin": "2026-12-22T10:30:00Z",
         },
+        "perfil": {"nombre": "Default", "mod": "Texturas", "avisos": []},
     }
 
 

@@ -1724,7 +1724,10 @@ def lineas_del_diagnostico_parallax(resultado: Any) -> list[str]:
         hallazgos = resultado.get("hallazgos") or []
         lineas.append(f"Mod «{mod}» en el perfil «{perfil}»: {n_textura} textura(s) de entrada revisadas.")
         if n_total == 0:
-            lineas.append("Sin hallazgos: nada tapa lo que el generador mediría ni lo que publicaría.")
+            lineas.append(
+                "Sin hallazgos: nada tapa lo que el generador mediría ni lo que publicaría, y en estas texturas la salida no tapa el "
+                "parallax de otro mod."
+            )
         else:
             if resultado.get("impide_medir"):
                 lineas.append("Hay entradas tapadas o fuera del overlay: eso impide medir esas texturas.")

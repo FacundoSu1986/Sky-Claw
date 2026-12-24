@@ -1,9 +1,10 @@
 """NP-A0f: ``generar`` con perfil de MO2 (``--data-root``, ``--mod``, ``--perfil``) usa el MISMO diagnóstico que ``perfil``.
 
 Qué se verifica: con perfil, ``generar`` no mide una textura que otro mod tapa (o que el overlay no entrega), la deja en
-``omitidas_al_enumerar`` del informe, y AVISA antes de escribir si la salida va a quedar tapada o sin habilitar; pero no
-bloquea por eso, porque en la primera corrida el mod de salida todavía no está ordenado en MO2 (hay que generarlo para poder
-ubicarlo). Sin los argumentos de perfil nada cambia. Lo que no se puede afirmar falla cerrado, y no se combina con
+``omitidas_al_enumerar`` del informe, y AVISA antes de escribir si la salida va a quedar tapada o sin habilitar, o si va a tapar el
+parallax que ya trae otro mod; pero no bloquea por eso, porque en la primera corrida el mod de salida todavía no está ordenado en
+MO2 (hay que generarlo para poder ubicarlo). Todo lo que se avisa queda en el informe (clave ``perfil``), y sin los argumentos de
+perfil el informe dice que no se miró ninguno. Lo que no se puede afirmar falla cerrado, y no se combina con
 ``--retirar-no-incluidas`` (lo omitido por el perfil NO es «ausente»). El orden del ``modlist.txt`` es el de MO2: la primera línea
 habilitada es la de MAYOR prioridad.
 """
@@ -21,8 +22,15 @@ import pytest
 
 from sky_claw.local.native_parallax import cli
 from sky_claw.local.native_parallax.cli import CODIGO_DE_USO, CODIGO_OK, ENTORNO_TEXCONV, main
+from sky_claw.local.native_parallax.diagnostico_perfil import (
+    TIPO_SALIDA_NO_HABILITADA,
+    TIPO_SALIDA_TAPADA,
+    TIPO_TAPA_PARALLAX_AJENO,
+    TIPOS_QUE_IMPIDEN_MEDIR,
+)
 from sky_claw.local.native_parallax.output import NOMBRE_DEL_MOD_DE_SALIDA
-from tests.test_native_parallax_cli import _escribir_normal, _fabrica
+from sky_claw.local.parallax_unattended import MotivoDelLote, VeredictoDelLote, decidir_corrida
+from tests.test_native_parallax_cli import _escribir_normal, _exportador_falso, _fabrica
 
 _CARPETA = "textures/architecture/whiterun"
 _MOD = "Texturas"
@@ -30,6 +38,7 @@ _CONTROL = "SkyClaw-Control-Visual"
 _N1 = f"{_CARPETA}/muro01_n.dds"
 _N2 = f"{_CARPETA}/muro02_n.dds"
 _P1 = f"{_CARPETA}/muro01_p.dds"
+_SIN_PERFIL = "no se mira tu perfil de MO2"
 
 
 @dataclass
@@ -105,6 +114,15 @@ def _informe(mundo: Mundo) -> dict[str, Any]:
     return json.loads(mundo.informe.read_text(encoding="utf-8"))
 
 
+def _motivos_del_perfil(mundo: Mundo) -> set[MotivoDelLote]:
+    """Lo que el consumidor desatendido lee del perfil en ESTE informe, tal como lo escribió la corrida."""
+    decision = decidir_corrida(mundo.informe, mundo.salida)
+    assert decision.veredicto is VeredictoDelLote.REVIEW, (
+        decision.detalle
+    )  # nunca INCONSISTENTE: las dos puntas se entienden
+    return {MotivoDelLote.AVISOS_DEL_PERFIL, MotivoDelLote.PERFIL_SIN_MIRAR} & set(decision.motivos)
+
+
 def _exigir_aviso_antes_de_procesar(texto: str, aviso: str) -> None:
     """El aviso sale ANTES de que el lote empiece: antes de su primera línea de progreso (``[1/N]``) y del informe, que son
     lo primero que imprime ``procesar_lote`` al trabajar la primera textura y lo último que escribe la corrida."""
@@ -123,12 +141,19 @@ def _escritas(mundo: Mundo) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def test_sin_los_argumentos_de_perfil_generar_se_comporta_como_antes(mundo: Mundo) -> None:
+def test_sin_los_argumentos_de_perfil_genera_todo_y_dice_que_no_miro_el_perfil(mundo: Mundo) -> None:
+    """Callarse se leía como «todo bien»: otro mod ya trae ese parallax y nadie lo iba a decir."""
+    mundo.otro_mod(_CONTROL, _P1)
+    mundo.modlist(f"+{NOMBRE_DEL_MOD_DE_SALIDA}", f"+{_CONTROL}", f"+{_MOD}")
+
     codigo, texto = _generar(mundo)
 
     assert codigo == CODIGO_OK
     assert _escritas(mundo) == ["muro01_p.dds", "muro02_p.dds"]
-    assert "TAPADA" not in texto
+    assert _SIN_PERFIL in texto and "'perfil'" in texto  # qué no se sabe y con qué comando se ve
+    assert texto.index(_SIN_PERFIL) < texto.index("[1/")
+    assert _informe(mundo)["perfil"] is None
+    assert _motivos_del_perfil(mundo) == {MotivoDelLote.PERFIL_SIN_MIRAR}
 
 
 def test_con_perfil_y_sin_nadie_que_tape_procesa_lo_mismo_y_no_avisa(mundo: Mundo) -> None:
@@ -140,7 +165,19 @@ def test_con_perfil_y_sin_nadie_que_tape_procesa_lo_mismo_y_no_avisa(mundo: Mund
     assert codigo == CODIGO_OK
     assert _escritas(mundo) == ["muro01_p.dds", "muro02_p.dds"]
     assert "TAPADA" not in texto and "FUERA DEL OVERLAY" not in texto
+    assert _SIN_PERFIL not in texto and "Avisos de tu perfil" not in texto
     assert _informe(mundo)["omitidas_al_enumerar"] == []
+    assert _informe(mundo)["perfil"] == {"nombre": "Default", "mod": _MOD, "avisos": []}
+    assert _motivos_del_perfil(mundo) == set()
+
+
+def test_el_informe_nombra_el_mod_como_figura_en_mo2_y_no_como_se_lo_escribio(mundo: Mundo) -> None:
+    mundo.modlist(f"+{NOMBRE_DEL_MOD_DE_SALIDA}", f"+{_MOD}")
+    mundo.salida.mkdir(parents=True)
+
+    assert _generar(mundo, "--data-root", str(mundo.data), "--mod", _MOD.upper())[0] == CODIGO_OK
+
+    assert _informe(mundo)["perfil"]["mod"] == _MOD
 
 
 # ---------------------------------------------------------------------------
@@ -233,6 +270,98 @@ def test_la_primera_corrida_con_el_mod_de_salida_sin_habilitar_avisa_y_no_bloque
     assert codigo == CODIGO_OK
     _exigir_aviso_antes_de_procesar(texto, "SALIDA NO HABILITADA")
     assert _escritas(mundo) == ["muro01_p.dds", "muro02_p.dds"]
+
+
+# ---------------------------------------------------------------------------
+# La salida tapa el parallax de otro mod: se dice antes, y queda en el informe
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("habilitada", [True, False], ids=["salida-habilitada", "primera-corrida"])
+def test_si_otro_mod_ya_trae_su_parallax_se_avisa_antes_de_procesar_y_queda_en_el_informe(
+    mundo: Mundo, habilitada: bool
+) -> None:
+    mundo.otro_mod(_CONTROL, _P1)
+    mundo.modlist(*([f"+{NOMBRE_DEL_MOD_DE_SALIDA}"] if habilitada else []), f"+{_CONTROL}", f"+{_MOD}")
+    if habilitada:
+        mundo.salida.mkdir(parents=True)
+    durante: list[Any] = []
+
+    async def exportador(altura: Any) -> Any:
+        durante.append(_informe(mundo)["perfil"])
+        return await _exportador_falso(altura)
+
+    for _corrida in range(
+        2
+    ):  # la segunda ya encuentra publicado el nuestro: el otro mod no puede desaparecer del aviso
+        codigo, texto = _con_perfil(mundo, fabrica=_fabrica(exportador))
+
+        assert codigo == CODIGO_OK  # avisa, no bloquea
+        assert _escritas(mundo) == ["muro01_p.dds", "muro02_p.dds"]
+        _exigir_aviso_antes_de_procesar(texto, TIPO_TAPA_PARALLAX_AJENO)
+        perfil = _informe(mundo)["perfil"]
+        assert (perfil["nombre"], perfil["mod"]) == ("Default", _MOD)
+        (tapa,) = (aviso for aviso in perfil["avisos"] if aviso["tipo"] == TIPO_TAPA_PARALLAX_AJENO)
+        assert tapa["ruta"] == _P1 and _CONTROL in tapa["detalle"]
+        assert _motivos_del_perfil(mundo) == {MotivoDelLote.AVISOS_DEL_PERFIL}
+        # Después de un lote largo lo del principio ya no se ve: el final lo recuerda con la cuenta de cada tipo.
+        cierre = texto[texto.index("Resumen:") :]
+        assert f"1 {TIPO_TAPA_PARALLAX_AJENO}" in cierre
+        assert (f"1 {TIPO_SALIDA_NO_HABILITADA}" in cierre) is not habilitada
+        # Lo que se sabe antes de empezar ya está en la marca del principio: un corte a mitad no se lo lleva.
+        assert durante and all(visto == perfil for visto in durante)
+        durante.clear()
+
+
+def test_si_el_mod_se_actualizo_y_ahora_trae_su_parallax_el_informe_dice_que_el_nuestro_lo_sigue_tapando(
+    mundo: Mundo,
+) -> None:
+    """Esa textura ya no se procesa, así que solo figuraba como omitida: nada decía que el juego seguía usando la nuestra."""
+    mundo.modlist(f"+{NOMBRE_DEL_MOD_DE_SALIDA}", f"+{_MOD}")
+    mundo.salida.mkdir(parents=True)
+    assert _con_perfil(mundo)[0] == CODIGO_OK and _informe(mundo)["perfil"]["avisos"] == []
+    mundo.otro_mod(_MOD, _P1)  # la versión nueva, con el mapa de su autor
+
+    codigo, texto = _con_perfil(mundo)
+
+    assert codigo == CODIGO_OK and (mundo.salida / _P1).is_file()
+    _exigir_aviso_antes_de_procesar(texto, TIPO_TAPA_PARALLAX_AJENO)
+    informe = _informe(mundo)
+    assert [(a["tipo"], a["ruta"]) for a in informe["perfil"]["avisos"]] == [(TIPO_TAPA_PARALLAX_AJENO, _P1)]
+    assert [omitida.split(": ")[0] for omitida in informe["omitidas_al_enumerar"]] == [_N1]
+    assert _motivos_del_perfil(mundo) == {MotivoDelLote.AVISOS_DEL_PERFIL}
+
+
+def test_todo_lo_que_se_avisa_del_perfil_queda_en_el_informe_una_sola_vez(mundo: Mundo) -> None:
+    """La consola se cierra y el informe es lo que queda. Enumera TODOS los tipos: uno nuevo que no llegue al informe rompe acá."""
+    for ruta in (f"{_CARPETA}/muro03_n.dds", f"{_CARPETA}/oculta.mohidden/zz_n.dds"):
+        _escribir_normal(mundo.mods / _MOD / ruta)
+    mundo.otro_mod(_CONTROL, _P1)
+    mundo.otro_mod("Retexture", _N2)
+    en_overwrite = mundo.data / "overwrite" / f"{_CARPETA}/muro03_p.dds"
+    en_overwrite.parent.mkdir(parents=True)
+    en_overwrite.write_bytes(b"overwrite")
+    mundo.modlist("+Retexture", f"+{_CONTROL}", f"+{_MOD}")  # y la salida, sin habilitar
+
+    codigo, texto = _con_perfil(mundo)
+
+    assert codigo == CODIGO_OK
+    impresos = [linea.strip() for linea in texto[: texto.index("texturas por procesar")].splitlines() if "] " in linea]
+    informe = _informe(mundo)
+    en_omitidas = [linea for linea in impresos if any(tipo in linea for tipo in TIPOS_QUE_IMPIDEN_MEDIR)]
+    en_avisos = [linea for linea in impresos if linea not in en_omitidas]
+    assert sorted(f"[{a['tipo']}] {a['ruta']}: {a['detalle']}" for a in informe["perfil"]["avisos"]) == sorted(
+        en_avisos
+    )
+    assert sorted(
+        f"[{tipo}] {ruta}: {detalle}"
+        for ruta, tipo, detalle in (omitida.split(": ", 2) for omitida in informe["omitidas_al_enumerar"])
+    ) == sorted(en_omitidas)
+    assert {linea[1 : linea.index("]")] for linea in impresos} == TIPOS_QUE_IMPIDEN_MEDIR | {
+        TIPO_SALIDA_NO_HABILITADA,
+        TIPO_SALIDA_TAPADA,
+        TIPO_TAPA_PARALLAX_AJENO,
+    }
 
 
 # ---------------------------------------------------------------------------

@@ -129,22 +129,26 @@ La política clean-room, `docs/design/research/native-parallax/` y
   de caché); la procedencia es la de lo que corrió (huella de la normal antes y después de decodificar, encoder que DEVOLVIÓ el exportador, parámetros
   que cambian los bytes) y `bordes`/`escala_x`/`escala_y` viajan IGUALES a `integrar` y a cada métrica; las salidas de corridas anteriores se
   conservan salvo `retirar_no_incluidas` (que exige una enumeración COMPLETA: lo no visto no se da por ausente); el informe en disco es el de la corrida
-  vigente desde antes de la primera textura (`corrida.estado`: `EN_CURSO` al empezar, `TERMINADA` al terminar), porque `cli._correr_lote` es el ÚNICO camino a `procesar_lote` y le pasa `al_empezar`. La raíz de salida se valida
+  vigente desde antes de la primera textura (`corrida.estado`: `EN_CURSO` al empezar, `TERMINADA` al terminar), porque `cli._correr_lote` es el ÚNICO camino a `procesar_lote` y le pasa `al_empezar`; las dos veces se pide que llegue al disco
+  (`_guardar_informe`: contenido, reemplazo, y recién ahí el nombre y la carpeta), para que un corte de luz no haga reaparecer el informe anterior. La raíz de salida se valida
   ANTES de procesar nada (`validar_raiz_de_salida`), y el informe nunca se escribe dentro del mod. Solo `ERRORES_POR_ARCHIVO` (tipados) hace fallar UNA ruta: nunca `except Exception`. `MemoryError` está en la lista, y
   el error de medir se vuelve texto DENTRO del hilo que lo sufrió: si cruza al bucle de eventos, su traceback puede retener los arrays cuando ya empezó la textura siguiente. La carpeta de
   entrada la enumera `provider.py` (`cli.descubrir_normales_de_carpeta` es un adaptador delgado); el exportador real se ata al `texconv` verificado con `crear_exportador_texconv` y
   `cli.py`/`lote.py` están en el censo de `tests/test_texconv_invariant.py` (nombran `texconv` como dato o como argumento; no lanzan procesos).
   Guía para probarlo en un rig real: `docs/operations/native_parallax_prueba_en_rig.md`. Ver ADR 0014, "Actualización de NP-A0a".
   `cli.py perfil` (NP-A0e) es un diagnóstico de SOLO lectura sobre el `modlist.txt` de un perfil MO2 (usa `mo2/ganadores.py`): dice si
-  otro mod, `overwrite` o un mod de control tapa la entrada que se mediría o la salida que se publicaría (#792 H12). No pide `texconv`,
-  no coordina ni escribe, y no nombra `procesar_lote` ni `exportar_altura_bc4` (el censo de llamadores sigue siendo solo `cli.py`). Sale con
-  4 si hay algo tapado. Ancla: `tests/test_native_parallax_cli_perfil.py` (congela los subcomandos y cuáles piden `texconv`).
+  otro mod, `overwrite` o un mod de control tapa la entrada que se mediría o la salida que se publicaría (#792 H12), y si la salida tapa el
+  `*_p.dds` que otro mod ya trae (`TIPO_TAPA_PARALLAX_AJENO`), también el que el propio mod revisado trae en una versión nueva: esa normal ya no se mide, pero lo publicado antes le sigue ganando. No pide `texconv`, no coordina ni escribe, y no nombra `procesar_lote` ni
+  `exportar_altura_bc4` (el censo de llamadores sigue siendo solo `cli.py`). Sale con 4 si hay algún hallazgo. Ancla: `tests/test_native_parallax_cli_perfil.py` (congela los subcomandos y cuáles piden `texconv`).
   `cli.py generar --data-root … --mod … [--perfil …]` (NP-A0f) usa ese MISMO diagnóstico: no mide una `*_n.dds` que otro mod tapa o que el overlay
-  no entrega (la deja en `omitidas_al_enumerar` del informe) y AVISA antes de escribir si la salida va a quedar tapada o sin habilitar, pero no
-  bloquea (la primera corrida todavía no tiene el mod de salida ordenado en MO2). No se combina con `--retirar-no-incluidas` (lo omitido no es
-  «ausente»).
+  no entrega (la deja en `omitidas_al_enumerar` del informe) y AVISA antes de escribir si la salida va a quedar tapada o sin habilitar, o si va a
+  tapar el parallax de otro mod, pero no bloquea (la primera corrida todavía no tiene el mod de salida ordenado en MO2). **Todo lo que se avisa queda
+  en el informe**: lo de la entrada en `omitidas_al_enumerar` y lo de la salida en `perfil.avisos`; `perfil: null` es que no se miró ninguno, y la
+  consola lo dice. `test_todo_lo_que_se_avisa_del_perfil_queda_en_el_informe_una_sola_vez` lo comprueba con todos los tipos a la vez. No se combina con
+  `--retirar-no-incluidas` (lo omitido no es «ausente»).
 - `diagnostico_perfil.py` (NP-A0g) es LA pieza que contesta «¿qué gana, en el perfil de MO2, la entrada y la salida de un mod?»: `cargar_perfil`
-  (lee el `modlist.txt` y resuelve quién gana cada ruta), `hallazgos_del_perfil` (qué de eso es un problema), `descubrir_normales_del_mod` (la
+  (lee el `modlist.txt` y resuelve quién gana cada ruta y a quién tapa), `hallazgos_del_perfil` (qué de eso es un problema; un tipo nuevo de la SALIDA
+  va también a `AVISOS_DEL_PERFIL_CONOCIDOS` de `parallax_unattended`, y un test de paridad lo exige), `descubrir_normales_del_mod` (la
   enumeración, con `exigir_completa`) y `diagnosticar_perfil` (las tres juntas, para las superficies). Es de **solo lectura**, falla cerrado con
   `PerfilError` y NO importa `cli.py` (arrastraría el lote, el exportador y la CLI): la línea de comandos (`perfil` y `generar`) y toda superficie
   que lo muestre lo importan. Si cada una resolviera el perfil por su cuenta contestarían distinto (el hermano de AGENTS.md). Ancla por AST en

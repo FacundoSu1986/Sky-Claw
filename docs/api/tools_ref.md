@@ -142,8 +142,8 @@ nombres comprobados son:
 `resolve_conflict_with_patch`, `analyze_grass_prerequisites`,
 `generate_grass_cache`, `preview_chain`, `execute_synthesis_pipeline` y
 `diagnosticar_parallax_perfil` (NP-A0h, solo lectura, sin gate HITL: qué gana en el perfil de
-MO2 para un mod del generador nativo de parallax; el perfil es el de la sesión y el payload
-solo lleva `mod`). La GUI lo invoca desde el botón de lupa de cada fila de la lista de mods
+MO2 para un mod del generador nativo de parallax, y si la salida tapa el parallax que otro mod
+ya trae; el perfil es el de la sesión y el payload solo lleva `mod`). La GUI lo invoca desde el botón de lupa de cada fila de la lista de mods
 (NP-A0i, `run_diagnostico_parallax` en `ritual_runner.py`).
 
 El dispatcher devuelve un dict. Una tool desconocida conserva

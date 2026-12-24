@@ -21,7 +21,10 @@ import pytest
 from sky_claw.app.agent.tools import AsyncToolRegistry, parallax_tools
 from sky_claw.app.core.path_resolver import RaicesDeInstanciaMO2
 from sky_claw.app.orchestrator.tool_strategies.diagnosticar_perfil_parallax import DiagnosticarPerfilParallaxStrategy
-from sky_claw.local.native_parallax.diagnostico_perfil import diagnostico_como_resultado
+from sky_claw.local.native_parallax.diagnostico_perfil import (
+    TIPO_TAPA_PARALLAX_AJENO,
+    diagnostico_como_resultado,
+)
 from sky_claw.local.native_parallax.output import NOMBRE_DEL_MOD_DE_SALIDA
 
 _NOMBRE = "diagnosticar_parallax_perfil"
@@ -71,6 +74,7 @@ def test_la_tool_esta_registrada_y_el_llm_solo_manda_el_mod(instancia: pathlib.P
     assert set(herramienta.input_schema["properties"]) == {"mod"}
     assert herramienta.input_schema["required"] == ["mod"]
     assert "session profile" in herramienta.description
+    assert "another mod already ships" in herramienta.description  # el modelo tiene que saber que puede preguntarlo
 
 
 async def test_contesta_sobre_las_raices_y_el_perfil_de_la_sesion(instancia: pathlib.Path) -> None:
@@ -83,6 +87,15 @@ async def test_el_perfil_de_la_sesion_manda(instancia: pathlib.Path) -> None:
     """En ``Otro`` la salida gana (sin hallazgos); en ``Default`` el control la tapa: el LLM no puede cambiar de uno al otro."""
     assert (await _ejecutar(_registro(instancia, "Default"), mod=_MOD))["n_hallazgos"] == 1
     assert (await _ejecutar(_registro(instancia, "Otro"), mod=_MOD))["n_hallazgos"] == 0
+
+
+async def test_el_agente_dice_a_que_mod_le_taparia_el_parallax(instancia: pathlib.Path) -> None:
+    modlist = instancia / "profiles" / "Default" / "modlist.txt"
+    modlist.write_text(f"+{NOMBRE_DEL_MOD_DE_SALIDA}\n+{_CONTROL}\n+{_MOD}\n", encoding="utf-8")
+
+    (hallazgo,) = (await _ejecutar(_registro(instancia), mod=_MOD))["hallazgos"]
+
+    assert hallazgo["tipo"] == TIPO_TAPA_PARALLAX_AJENO and _CONTROL in hallazgo["detalle"]
 
 
 async def test_el_llm_no_puede_elegir_el_perfil(instancia: pathlib.Path) -> None:

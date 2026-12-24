@@ -70,7 +70,28 @@ Conviene variar: piedra, madera, tierra, algo con relieve fuerte y algo suave. P
 - Las de 4096×4096 tardan del orden de 30 s y usan varios GiB de RAM (medido en Linux: unos 4 GiB; con `--bordes neumann`, casi 9 GiB y unos 4 minutos); empezá con 1024 o 2048.
   Si a una textura no le alcanza la memoria, esa queda `NO_PROCESADA` con el motivo y el lote sigue con las demás.
 
-## Paso 3 — Generar
+## Paso 3 — Mirar tu perfil y generar
+
+**Primero mirá si otro mod ya trae su parallax para esas texturas.** El juego usa uno solo de los dos: si la salida queda con más prioridad, el mapa que hizo el otro autor deja de verse.
+Esto solo mira, no escribe nada:
+
+```
+.venv\Scripts\python -m sky_claw.local.native_parallax.cli perfil --mod "Nombre del mod" --mods D:\MO2\mods --data-root D:\MO2
+```
+
+(`--mod` es el mod de donde copiaste los mapas normales, tal como figura en MO2. Si jugás con un perfil que no es `Default`, agregá `--perfil "Nombre del perfil"`.) Sale con 0 si no hay
+nada que decidir y con 4 si hay avisos:
+
+| Aviso | Qué significa | Qué hacer |
+|---|---|---|
+| `TAPA EL PARALLAX DE OTRO MOD` | ese mod ya trae su `*_p.dds` y el juego usaría el de Sky-Claw. Puede ser el mismo mod de texturas, si lo actualizaste y ahora lo trae | ¿preferís el suyo? Dale a ese mod **más prioridad** que a la salida (más abajo en la lista de MO2) o, si todavía no la generaste, sacá esa textura de tu carpeta de entrada. ¿Preferís el de Sky-Claw? No hagas nada |
+| `SALIDA TAPADA` | es al revés: el juego usaría el `*_p.dds` de ese mod, no el de Sky-Claw | si lo elegiste vos, está bien. Si no, dale más prioridad a la salida; el de `overwrite` gana siempre, así que ese hay que sacarlo de ahí |
+| `SALIDA NO HABILITADA` | el mod de salida todavía no está activo en ese perfil | es lo normal la primera vez: activalo después de generar (paso 4) |
+| `ENTRADA TAPADA`, `ENTRADA FUERA DEL OVERLAY` | el juego no usa la normal de este mod: la tapa otro, o está oculta | no la generes desde este mod |
+
+Es una vista del `modlist.txt` y de los archivos sueltos: **no ve el parallax que esté dentro de un `.bsa`**, y no reemplaza mirar la pestaña «Datos» ni probar en el juego.
+
+**Después, generá:**
 
 ```
 .venv\Scripts\python -m sky_claw.local.native_parallax.cli generar --carpeta C:\prueba_parallax\entrada --mods D:\MO2\mods --incluir-revision
@@ -79,11 +100,10 @@ Conviene variar: piedra, madera, tierra, algo con relieve fuerte y algo suave. P
 (`--mods` es la carpeta `mods` de tu MO2.) Muestra una línea por textura con sus métricas y el veredicto del gate, un
 resumen, y escribe `informe_parallax.json`. Los `*_p.dds` quedan en `D:\MO2\mods\Sky-Claw - Native Parallax Output\textures\...`.
 
-Si la carpeta de entrada es un mod de tu MO2, podés pedirle que mire el perfil (sin tocarlo) con `--data-root D:\MO2 --mod "Nombre del mod" [--perfil Default]`:
-no mide una textura que otro mod tapa, y **avisa antes de escribir** si otro mod, `overwrite` o un mod de control queda por encima de la salida (o si la salida no está
-habilitada). El aviso no frena la corrida: en la primera vez el mod de salida todavía no existe en tu lista. Para solo mirar, sin generar: `cli perfil --mod … --mods … --data-root …`
-(sale con 4 si hay algo tapado). Es una vista del `modlist.txt`: no reemplaza mirar la pestaña «Datos» ni probar en el juego.
-El mismo diagnóstico está disponible como tool de solo lectura `diagnosticar_parallax_perfil` desde la GUI —el botón de lupa de cada fila de la pantalla «Mods»; el
+Si la carpeta de entrada **es** la de ese mod (y no una copia), `generar` hace la misma revisión sola: agregale `--data-root D:\MO2 --mod "Nombre del mod" [--perfil Default]`. No mide una
+textura que otro mod tapa, muestra los avisos **antes de escribir** y los guarda en el informe. Los avisos no frenan la corrida: en la primera vez el mod de salida todavía no existe en tu
+lista. Sin esos argumentos no mira tu perfil, y te lo dice.
+El diagnóstico de `perfil` está disponible como tool de solo lectura `diagnosticar_parallax_perfil` desde la GUI —el botón de lupa de cada fila de la pantalla «Mods»; el
 resultado aparece en un panel que se cierra con la ×— y desde el agente de Telegram / `/api/chat` (solo se le pasa el nombre del mod; usa el perfil de la sesión): las dos
 contestan con la misma función y sobre las mismas carpetas de MO2.
 
@@ -101,7 +121,13 @@ Primero mirá `corrida.estado`:
 - `EN_CURSO`: todavía está corriendo **o se cortó** (Ctrl+C, la ventana cerrada, un corte de luz, el sistema sin memoria). No describe ningún resultado: si no hay ninguna
   corriendo, volvé a correr el lote.
 
-Después, el informe describe cada textura con tres campos que se confunden fácil. Son cosas distintas:
+Después mirá `perfil`, que es si el juego va a usar lo que se generó. No cambia el código de salida:
+
+- `null`: no se miró tu perfil de MO2 (faltaron `--data-root` y `--mod`), así que **no se sabe**.
+- `avisos` vacío: al empezar la corrida, en las texturas de ese mod, nada tapaba la salida ni la salida tapaba el parallax de otro.
+- `avisos` con algo: qué textura, qué mod y qué pasa. La tabla del paso 3 dice qué hacer con cada uno.
+
+Por último, el informe describe cada textura con tres campos que se confunden fácil. Son cosas distintas:
 
 | Campo | Qué dice |
 |---|---|
@@ -117,7 +143,10 @@ ni un umbral. Una desviación cercana a 0 es un mapa que casi no desplaza nada e
 ## Paso 4 — Mirarlo en el juego
 
 1. En MO2, refrescá (F5), activá el mod «Sky-Claw - Native Parallax Output» y ponelo **por debajo del mod de texturas
-   original** en la lista de prioridad (solo agrega archivos `_p.dds`, no pisa las normales).
+   original** en la lista de prioridad (solo agrega archivos `_p.dds`, no pisa las normales). Si otro mod ya trae su `_p.dds`
+   para alguna de esas texturas, el juego usa el del que quede **más abajo**: decidilo con los avisos del paso 3. Si no querés
+   decidir una por una, dejalo **arriba de todo** (la menor prioridad): el juego usa el `_p.dds` suelto de cualquier otro mod,
+   y el de Sky-Claw solo donde no hay ninguno.
 2. Para que el parallax **se vea**, la malla o el terreno tiene que usar parallax (depende de tu ENB / preset / Community
    Shaders). No verifiqué cuál es tu caso: contame qué usás.
    **Antes de elegir qué mirar, preguntale a la herramienta** (solo lee, no genera nada y no necesita `texconv`):
@@ -145,8 +174,8 @@ ni un umbral. Una desviación cercana a 0 es un mapa que casi no desplaza nada e
    de una puerta y un **tinte** (musgo) que se nota menos en un techo. La prueba que siguió (reportada) apagó las sombras de parallax de Community Shaders desde su menú, sin guardar:
    **explican solo en parte** la banda (recuperan el 47 % de su oscuridad, y sigue más oscura que con un mapa plano), y **no** recuperan el tinte del techo. La idea de que el tinte está
    pintado sobre líneas rectas que el desplazamiento deforma quedó **sin probar**. Si ves algo parecido, apagar esas sombras es una comprobación útil pero **no concluyente**.
-4. **Antes de cada prueba, confirmá en la pestaña «Datos» de MO2 que la columna «Mod» del `*_p.dds` dice «Sky-Claw - Native Parallax Output»**. Un mod que esté por
-   encima (incluido un mod de control o de pruebas) tapa la salida; y un cambio de prioridad hecho desde la ventana de MO2 puede no aplicarse: si «Datos» sigue mostrando
+4. **Antes de cada prueba, confirmá en la pestaña «Datos» de MO2 que la columna «Mod» del `*_p.dds` dice «Sky-Claw - Native Parallax Output»**. Un mod con más
+   prioridad (incluido uno de control o de pruebas) tapa la salida; y un cambio de prioridad hecho desde la ventana de MO2 puede no aplicarse: si «Datos» sigue mostrando
    el mod anterior, cerrá MO2 y revisá `modlist.txt` antes de lanzar el juego, o esa corrida no prueba lo que creés.
 5. Para ubicar qué textura usa un objeto en el juego, abrí la consola (`~`) y hacé clic en el objeto: la consola de Skyrim sin mods solo muestra su identificador. Con ese identificador lo buscás en
    xEdit para ver qué malla usa y abrís la malla en NifSkope para ver sus texturas (un mod como More Informative Console muestra más datos en la consola; no verifiqué cuántos). No supongas
@@ -193,10 +222,10 @@ entrada; si no pudo leer alguna carpeta de la entrada se niega a correr (código
   desviación cercana a 0), mandame la textura de entrada.
 - La generación solo existe como línea de comandos (sin interfaz gráfica ni agente). El diagnóstico del perfil (`diagnosticar_parallax_perfil`) sí está en la GUI y en el agente. La integración con MO2 (habilitar el mod solo) viene después.
 - La carpeta se enumera con el proveedor endurecido: solo `*_n.dds` bajo `textures\`, sin seguir enlaces. Una textura que ya tiene un `*_p.dds` con la misma
-  ruta de salida en la carpeta de entrada (en cualquier subcarpeta) se omite a propósito. Los `*_p.dds` de **otros mods** (los que MO2 ve por su sistema virtual de
-  archivos) no se consultan: la herramienta lee solo la carpeta que le indicás.
+  ruta de salida en la carpeta de entrada (en cualquier subcarpeta) se omite a propósito. Los `*_p.dds` de **otros mods** solo se miran con
+  `perfil`, o al generar con `--data-root` y `--mod` (paso 3): se avisa, no se omite la textura. Los que están dentro de un `.bsa` no se ven.
 - Códigos de salida: `0` bien, `1` el lote no quedó completo (una textura falló o no se pudo escribir, una salida anterior no se pudo retirar, o la escritura se interrumpió) **o el informe final no se pudo escribir**, `2` mala configuración (falta el `texconv`, carpeta inválida, el informe no se puede escribir…: se dice al empezar, sin procesar nada),
-  `3` otra instancia está escribiendo esa misma salida, `130` interrumpido.
+  `3` otra instancia está escribiendo esa misma salida, `4` (solo `perfil`) hay avisos para decidir, `130` interrumpido.
 - Si la escritura se corta a mitad (otro proceso toma el candado, falla el disco, no alcanza la memoria), el generador **intenta** escribir el informe con
   `interrupcion` (el motivo) y las texturas en duda como `SIN_CONFIRMAR`, y sale con `1`; no termina con un error sin informe. Si además falla la escritura del informe
   (el mismo disco), queda el que se marcó al empezar (`EN_CURSO`), no el de la corrida anterior: la consola lo avisa y el código sigue siendo `1`. Volvé a correr el mismo lote: al abrir la salida se recupera lo que haya quedado a medias.

@@ -22,6 +22,9 @@ from sky_claw.local.native_parallax.diagnostico_perfil import (
     ALCANCE_DEL_DIAGNOSTICO,
     MAXIMO_DE_ARCHIVOS_DE_ENTRADA,
     MAXIMO_DE_HALLAZGOS_EN_EL_RESULTADO,
+    TIPO_SALIDA_NO_HABILITADA,
+    TIPO_SALIDA_TAPADA,
+    TIPO_TAPA_PARALLAX_AJENO,
     TIPOS_QUE_IMPIDEN_MEDIR,
     Hallazgo,
     InformeDelPerfil,
@@ -39,6 +42,7 @@ _CARPETA = "textures/architecture/whiterun"
 _N1 = f"{_CARPETA}/muro01_n.dds"
 _N2 = f"{_CARPETA}/muro02_n.dds"
 _P1 = f"{_CARPETA}/muro01_p.dds"
+_P2 = f"{_CARPETA}/muro02_p.dds"
 _MOD = "Texturas"
 _CONTROL = "SkyClaw-Control-Visual"
 _RAIZ_DEL_REPO = pathlib.Path(__file__).resolve().parent.parent
@@ -120,11 +124,180 @@ def test_h12_el_control_por_encima_de_la_salida_la_tapa(mundo: Mundo) -> None:
     assert _CONTROL in informe.hallazgos[0].detalle
 
 
-def test_si_se_invierte_el_orden_del_modlist_la_salida_gana_y_no_hay_hallazgo(mundo: Mundo) -> None:
+# ---------------------------------------------------------------------------
+# La salida tapa el parallax que ya trae otro mod: el que se pierde es el mapa de su autor
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("publicada", [False, True], ids=["antes-de-publicar", "ya-publicada"])
+def test_si_la_salida_tiene_mas_prioridad_que_otro_mod_con_su_parallax_se_dice_a_quien_tapa(
+    mundo: Mundo, publicada: bool
+) -> None:
+    """Ya publicada es el caso que se perdía del todo: la ruta la gana la salida y el otro mod no aparecía en ningún lado."""
+    mundo.archivo("Base", _P1)
+    mundo.archivo("Parallax del autor", _P1)
+    if publicada:
+        mundo.archivo(NOMBRE_DEL_MOD_DE_SALIDA, _P1)
+    mundo.modlist(f"+{NOMBRE_DEL_MOD_DE_SALIDA}", "+Parallax del autor", "+Base", f"+{_MOD}")
+
+    (hallazgo,) = mundo.diagnosticar().hallazgos
+
+    assert (hallazgo.tipo, hallazgo.ruta) == (TIPO_TAPA_PARALLAX_AJENO, _P1)
+    # Nombra al que el juego usaría sin la salida, no al que ya estaba tapado por él.
+    assert "'Parallax del autor'" in hallazgo.detalle and "Base" not in hallazgo.detalle
+
+
+def test_con_la_salida_sin_habilitar_tambien_se_avisa_a_quien_taparia(mundo: Mundo) -> None:
+    """La primera corrida es la única a tiempo: todavía no se pisó nada, y es cuando el mod de salida no está en la lista."""
+    mundo.archivo(_CONTROL, _P1)
+    mundo.modlist(f"+{_CONTROL}", f"+{_MOD}")
+
+    no_habilitada, tapa = mundo.diagnosticar().hallazgos
+
+    assert no_habilitada.tipo == TIPO_SALIDA_NO_HABILITADA
+    assert (tapa.tipo, tapa.ruta) == (TIPO_TAPA_PARALLAX_AJENO, _P1)
+    assert _CONTROL in tapa.detalle and " si " in tapa.detalle  # condicional: depende de dónde la ubique el operador
+
+
+def test_overwrite_le_gana_a_la_salida_aunque_no_este_habilitada(mundo: Mundo) -> None:
+    """Decir que la salida lo taparía sería falso, y callarse dejaría al operador habilitando un mod que no se va a ver."""
+    destino = mundo.data / "overwrite" / _P1
+    destino.parent.mkdir(parents=True)
+    destino.write_bytes(b"overwrite")
+    mundo.modlist(f"+{_MOD}")
+
+    hallazgos = mundo.diagnosticar().hallazgos
+
+    assert [h.tipo for h in hallazgos] == [TIPO_SALIDA_NO_HABILITADA, TIPO_SALIDA_TAPADA]
+    assert "overwrite" in hallazgos[1].detalle
+
+
+def test_la_salida_con_otra_grafia_en_mo2_sigue_siendo_la_nuestra(mundo: Mundo) -> None:
+    """Si se la toma por otro mod, cada textura ya publicada avisaría que tapa el parallax de… Sky-Claw."""
+    otra_grafia = NOMBRE_DEL_MOD_DE_SALIDA.upper()
+    mundo.archivo(otra_grafia, _P1)
+    mundo.modlist(f"+{otra_grafia}", f"+{_MOD}")
+
+    assert mundo.diagnosticar().hallazgos == ()
+
+
+@pytest.mark.parametrize("publicada", [False, True], ids=["antes-de-publicar", "ya-publicada"])
+def test_de_una_textura_que_no_se_va_a_medir_solo_se_avisa_si_su_salida_ya_esta_tapando(
+    mundo: Mundo, publicada: bool
+) -> None:
+    """Sin medirla no se publica nada, así que no hay a quién tapar; pero la que publicó una corrida anterior sigue ahí."""
+    mundo.archivo("Retexture", _N1)
+    mundo.archivo(_CONTROL, _P1)
+    if publicada:
+        mundo.archivo(NOMBRE_DEL_MOD_DE_SALIDA, _P1)
+    mundo.modlist(f"+{NOMBRE_DEL_MOD_DE_SALIDA}", "+Retexture", f"+{_CONTROL}", f"+{_MOD}")
+
+    tipos = [h.tipo for h in mundo.diagnosticar().hallazgos]
+
+    assert tipos == ["ENTRADA TAPADA", *([TIPO_TAPA_PARALLAX_AJENO] if publicada else [])]
+
+
+@pytest.mark.parametrize("todas", [False, True], ids=["una-de-dos", "todas"])
+def test_si_el_mod_ahora_trae_su_propio_parallax_se_dice_que_la_salida_vieja_lo_tapa(mundo: Mundo, todas: bool) -> None:
+    """Su autor lo agregó en una versión nueva: esa normal ya no se mide, pero lo que Sky-Claw publicó antes le sigue ganando."""
+    mundo.archivo(NOMBRE_DEL_MOD_DE_SALIDA, _P1)
+    for ruta in (_P1, _P2) if todas else (_P1,):
+        mundo.archivo(_MOD, ruta)
+    mundo.modlist(f"+{NOMBRE_DEL_MOD_DE_SALIDA}", f"+{_MOD}")
+
+    informe = mundo.diagnosticar()
+
+    assert [(h.tipo, h.ruta) for h in informe.hallazgos] == [(TIPO_TAPA_PARALLAX_AJENO, _P1)]
+    assert f"{_MOD!r} ya trae el suyo" in informe.hallazgos[0].detalle
+    assert informe.n_texturas == (0 if todas else 1)  # sin nada para medir también se dice: es lo que hay para decidir
+
+
+def test_si_el_mod_ahora_trae_su_parallax_y_ya_le_gana_a_la_salida_no_hay_nada_que_decidir(mundo: Mundo) -> None:
+    mundo.archivo(NOMBRE_DEL_MOD_DE_SALIDA, _P1)
+    mundo.archivo(_MOD, _P1)
+    mundo.modlist(f"+{_MOD}", f"+{NOMBRE_DEL_MOD_DE_SALIDA}")
+
+    assert mundo.diagnosticar().hallazgos == ()
+
+
+def test_de_una_textura_que_el_mod_trae_con_parallax_se_nombra_al_que_se_veria_sin_la_salida(mundo: Mundo) -> None:
+    """La normal la entrega el mod, pero su ``*_p.dds`` ya estaba tapado por el de otro: ese es el que se pierde."""
+    for mod in (_MOD, "Parallax del autor", NOMBRE_DEL_MOD_DE_SALIDA):
+        mundo.archivo(mod, _P1)
+    mundo.modlist(f"+{NOMBRE_DEL_MOD_DE_SALIDA}", "+Parallax del autor", f"+{_MOD}")
+
+    (hallazgo,) = mundo.diagnosticar().hallazgos
+
+    assert (hallazgo.tipo, hallazgo.ruta) == (TIPO_TAPA_PARALLAX_AJENO, _P1)
+    assert "'Parallax del autor'" in hallazgo.detalle
+
+
+@pytest.mark.parametrize("revisado", [_MOD, "Retexture"])
+def test_si_la_normal_la_gana_un_mod_y_el_parallax_era_de_otro_se_dice_en_los_dos(mundo: Mundo, revisado: str) -> None:
+    """Es la misma textura para los dos: el operador puede preguntar por el que cambió la normal o por el que traía el relieve."""
+    mundo.archivo("Retexture", _N1)
+    mundo.archivo(_MOD, _P1)
+    mundo.archivo(NOMBRE_DEL_MOD_DE_SALIDA, _P1)
+    mundo.modlist(f"+{NOMBRE_DEL_MOD_DE_SALIDA}", "+Retexture", f"+{_MOD}")
+
+    (tapa,) = (h for h in mundo.diagnosticar(revisado).hallazgos if h.tipo == TIPO_TAPA_PARALLAX_AJENO)
+
+    assert tapa.ruta == _P1 and f"{_MOD!r} ya trae el suyo" in tapa.detalle
+
+
+def test_un_archivo_que_no_es_parallax_en_el_mod_de_salida_no_se_presenta_como_tal(mundo: Mundo) -> None:
+    """El generador solo escribe ``*_p.dds``: otra cosa la puso el operador a mano, y decir que es un mapa de relieve sería falso."""
+    for mod in (_MOD, NOMBRE_DEL_MOD_DE_SALIDA):
+        mundo.archivo(mod, f"{_CARPETA}/muro01.dds")
+    mundo.modlist(f"+{NOMBRE_DEL_MOD_DE_SALIDA}", f"+{_MOD}")
+
+    assert mundo.diagnosticar().hallazgos == ()
+
+
+def test_un_mod_sin_ninguna_normal_no_se_da_por_revisado_aunque_haya_otro_aviso(mundo: Mundo) -> None:
+    """La salida sin habilitar no dice nada de ESTE mod: contestar solo eso parecería que sus texturas se miraron."""
+    mundo.archivo("Colores", f"{_CARPETA}/muro01.dds")
+    mundo.modlist("+Colores")
+
+    with pytest.raises(PerfilError, match="no encontré ningún"):
+        mundo.diagnosticar("Colores")
+
+
+def test_lo_que_la_salida_tapa_en_texturas_de_otro_mod_se_dice_al_diagnosticar_ese(mundo: Mundo) -> None:
+    """El mod de salida junta lo de todas las corridas: la revisión de un mod no se llena con lo que se decidió para los demás."""
+    for mod, ruta in (("Pisos", "textures/pisos/a_n.dds"), ("Pisos", "textures/pisos/a_p.dds")):
+        mundo.archivo(mod, ruta)
+    mundo.archivo(NOMBRE_DEL_MOD_DE_SALIDA, "textures/pisos/a_p.dds")
+    mundo.modlist(f"+{NOMBRE_DEL_MOD_DE_SALIDA}", "+Pisos", f"+{_MOD}")
+
+    assert mundo.diagnosticar().hallazgos == ()
+    assert [h.ruta for h in mundo.diagnosticar("Pisos").hallazgos] == ["textures/pisos/a_p.dds"]
+
+
+def test_lo_que_tapa_la_salida_va_al_final_para_no_esconder_lo_que_impide_medir(mundo: Mundo) -> None:
+    """La ventana y el agente muestran los primeros: un mod con parallax para cientos de texturas no puede dejar afuera al resto."""
+    mundo.archivo(_CONTROL, _P1)  # la primera en el orden de las rutas
+    mundo.archivo("Retexture", _N2)
+    mundo.modlist(f"+{NOMBRE_DEL_MOD_DE_SALIDA}", "+Retexture", f"+{_CONTROL}", f"+{_MOD}")
+
+    assert [h.tipo for h in mundo.diagnosticar().hallazgos] == ["ENTRADA TAPADA", TIPO_TAPA_PARALLAX_AJENO]
+    resultado = _resultado(mundo, maximo_de_hallazgos=1)
+    assert [h["tipo"] for h in resultado["hallazgos"]] == ["ENTRADA TAPADA"]  # type: ignore[union-attr]
+    assert resultado["n_hallazgos"] == 2 and resultado["impide_medir"] is True
+
+
+def test_tapar_el_parallax_de_otro_mod_no_impide_medir(mundo: Mundo) -> None:
     mundo.archivo(_CONTROL, _P1)
     mundo.modlist(f"+{NOMBRE_DEL_MOD_DE_SALIDA}", f"+{_CONTROL}", f"+{_MOD}")
 
-    assert mundo.diagnosticar().hallazgos == ()
+    resultado = _resultado(mundo)
+
+    assert resultado["n_hallazgos"] == 1 and resultado["impide_medir"] is False
+
+
+# ---------------------------------------------------------------------------
+# El resto de la API sobre el mismo disco
+# ---------------------------------------------------------------------------
 
 
 def test_otro_mod_por_encima_tapa_la_entrada(mundo: Mundo) -> None:
@@ -355,6 +528,7 @@ def test_el_resultado_sin_tapados_es_exitoso_con_mensaje_vacio_y_dice_su_alcance
         "alcance": ALCANCE_DEL_DIAGNOSTICO,
     }
     assert "estructural" in ALCANCE_DEL_DIAGNOSTICO.lower()
+    assert ".bsa" in ALCANCE_DEL_DIAGNOSTICO  # «sin hallazgos» no puede leerse como «ningún mod trae su parallax»
 
 
 def test_el_resultado_con_la_salida_tapada_lista_el_hallazgo_y_no_impide_medir(mundo: Mundo) -> None:
