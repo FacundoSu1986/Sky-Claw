@@ -620,7 +620,9 @@ def test_junta_las_mallas_y_texturas_que_nombra_la_memoria() -> None:
     assert [r.ruta for r in _crash(_fixture(_NSF)).rutas] == ["skeleton.nif", "textures/armor/ejemplo/casco.dds"]
 
 
-@pytest.mark.parametrize("texto", [r"textures\\a.ddsx", "viaje.tripulacion", ".nif", "nif"])
+@pytest.mark.parametrize(
+    "texto", [r"textures\\a.ddsx", "viaje.tripulacion", ".nif", "nif", r"textures\\casco.nif\\color", r"casco.nif/"]
+)
 def test_lo_que_solo_se_parece_a_una_extension_no_es_un_archivo(texto: str) -> None:
     contenido = _fixture(_CL_15).replace(r"data\\MESHES\\armor\\ejemplo\\casco_0.nif", texto)
 
@@ -647,6 +649,12 @@ def test_lo_que_solo_se_parece_a_una_extension_no_es_un_archivo(texto: str) -> N
         (r"C:x.nif", "x.nif", False),
         (r"a\\x.nif", "a/x.nif", False),
         (r"a\\otra\\meshes\\x.nif", "a/otra/meshes/x.nif", False),
+        (r"textures\\casco.nif\\color.dds", "textures/casco.nif/color.dds", True),
+        (r"meshes\\a.nif/b.nif\\c.nif", "meshes/a.nif/b.nif/c.nif", True),
+        (r"textures\\color.dds.dds", "textures/color.dds.dds", True),
+        (r"meshes\\casco.dds.NIF", "meshes/casco.dds.nif", True),
+        (r"meshes\\casco.nif.nif.Dm", "meshes/casco.nif.nif", True),
+        (r"meshes\\casco.nif.nifty", "meshes/casco.nif", True),
     ],
 )
 def test_la_ruta_queda_relativa_y_sin_salirse_de_data(cruda: str, ruta: str, exacta: bool) -> None:
@@ -688,6 +696,40 @@ def test_el_nombre_de_una_dll_puede_repetir_la_extension() -> None:
     contenido = _fixture(_CL_15).replace("\tpo3_SinVersion.dll", "\tpo3.dll (1).dll v1.0")
 
     assert _crash(contenido).dlls_de_skse[-1] == DllDeSkse("po3.dll (1).dll", "1.0")  # type: ignore[index]
+
+
+def test_una_dll_cortada_en_cualquier_letra_no_pasa_por_entera() -> None:
+    """Sin aviso quedan solo los cortes iguales a un renglón sano: no todas las DLL dicen su versión."""
+    contenido = _fixture(_CL_15)
+    sano = "EjemploHUD.dll v1.2.0.1"
+
+    leidas = {}
+    for n in range(1, len(sano) + 1):
+        crash = _crash(contenido.replace(f"\t{sano}\n", f"\t{sano[:n]}\n"))
+        if not crash.recortado:
+            leidas[sano[:n]] = crash.dlls_de_skse[1]  # type: ignore[index]
+
+    assert leidas == {
+        "EjemploHUD.dll": DllDeSkse("EjemploHUD.dll", None),
+        "EjemploHUD.dll ": DllDeSkse("EjemploHUD.dll", None),
+        "EjemploHUD.dll v1": DllDeSkse("EjemploHUD.dll", "1"),
+        "EjemploHUD.dll v1.2": DllDeSkse("EjemploHUD.dll", "1.2"),
+        "EjemploHUD.dll v1.2.0": DllDeSkse("EjemploHUD.dll", "1.2.0"),
+        "EjemploHUD.dll v1.2.0.1": DllDeSkse("EjemploHUD.dll", "1.2.0.1"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("resto", "version", "recortado"),
+    [(" v", None, True), (" v1.", None, True), (" [algo nuevo]", None, True), (" v1.2 [algo nuevo]", "1.2", False)],
+)
+def test_si_no_se_entiende_la_version_de_una_dll_queda_el_nombre_y_se_avisa(
+    resto: str, version: str | None, recortado: bool
+) -> None:
+    crash = _crash(_fixture(_CL_15).replace("EjemploHUD.dll v1.2.0.1", f"EjemploHUD.dll{resto}"))
+
+    assert crash.dlls_de_skse[1] == DllDeSkse("EjemploHUD.dll", version)  # type: ignore[index]
+    assert crash.recortado is recortado
 
 
 @pytest.mark.parametrize("fixture", [_CL_15, _CL_20, _TW])
@@ -897,11 +939,41 @@ def test_una_cuenta_rota_no_se_lee_como_cero() -> None:
     assert _leer(contenido[: contenido.index("\t[ 0] Skyrim.esm")]).motivo is MotivoInconcluso.TRUNCADO
 
 
-def test_acepta_la_lista_de_plugins_numerada_en_decimal() -> None:
-    """De los plugins comunes solo vi los primeros diez, donde las dos bases dicen lo mismo."""
-    contenido = _fixture(_CL_15).replace("[ A]", "[10]").replace("[ B]", "[11]")
+@pytest.mark.parametrize(("diez", "once"), [("10", "11"), (" a", " b")], ids=["decimal", "hexadecimal_en_minusculas"])
+def test_acepta_otras_formas_de_numerar_los_plugins(diez: str, once: str) -> None:
+    """De los plugins comunes solo vi los primeros diez, que se escriben igual en todas."""
+    contenido = _fixture(_CL_15).replace("[ A]", f"[{diez}]").replace("[ B]", f"[{once}]")
 
     assert [p.indice for p in _crash(contenido).plugins[10:12]] == [10, 11]
+
+
+@pytest.mark.parametrize("prefijo", ["", "FE:"], ids=["comunes", "light"])
+@pytest.mark.parametrize("base", ["X", "d"], ids=["hexadecimal", "decimal"])
+def test_si_faltan_plugins_en_el_medio_lo_delata_la_numeracion(base: str, prefijo: str) -> None:
+    """Falten los que falten, aunque el log no declare cuántos son. Con dos bases a la vez, ``[F]`` y ``[16]`` parecían seguidos."""
+    contenido = _fixture(_CL_15)
+    hasta_la_lista = contenido[: contenido.index("SYSTEM SPECS:")] + "PLUGINS:\n" + "\t[0] Skyrim.esm\n" * bool(prefijo)
+    renglones = [f"\t[{prefijo}{n:{base}}] Plugin {n}.esp\n" for n in range(26)]
+
+    pasan = [
+        (desde, hasta)
+        for desde in range(25)
+        for hasta in range(desde + 1, 26)
+        if _leer(hasta_la_lista + "".join(renglones[:desde] + renglones[hasta:])).motivo is None
+    ]
+
+    assert len(_crash(hasta_la_lista + "".join(renglones)).plugins) == 26 + bool(prefijo)
+    # Sin los de ``[A]`` a ``[F]``, una lista en hexadecimal es igual, letra por letra, a una en decimal.
+    assert pasan == ([(10, 16)] if base == "X" else [])
+
+
+def test_los_plugins_comunes_y_los_light_se_numeran_aparte() -> None:
+    """Los light se vieron en hexadecimal; de los comunes no se sabe. Que cada uno use la suya no quiere decir que falte algo."""
+    contenido = _fixture(_CL_15).replace("[ A]", "[10]").replace("[ B]", "[11]").replace("Light: 2", "Light: 11")
+    contenido = contenido.replace("Total: 14", "Total: 23")
+    contenido += "".join(f"\t[FE:{n:03X}] Light {n}.esl\n" for n in range(2, 11))
+
+    assert _crash(contenido).plugins[-1] == PluginDelJuego("Light 10.esl", 10, light=True)
 
 
 @pytest.mark.parametrize("fixture", _TODOS)
@@ -997,11 +1069,14 @@ def test_una_seccion_desconocida_no_ensucia_a_las_conocidas(fixture: str, encabe
     """Crash Logger suma secciones en cada versión: se saltean enteras."""
     contenido = _fixture(fixture)
     nueva = f'\n{encabezado}\n\tFormID: 0x12345678\n\t[ 3] Otro.esp\n\t[RSP+1] 0x1 (NiNode*)\n\t"meshes\\\\z.nif"\n\n'
-    if not con_sangria:
+    if con_sangria:
+        nueva += '\t(char*) "Unhandled exception at 0x1"\n\n'
+    else:
         contenido, nueva = ("\n".join(linea.strip() for linea in t.split("\n")) for t in (contenido, nueva))
     esperado = _crash(contenido)
 
-    for seccion in ("\nREGISTERS:", "\nSTACK:", "\nMODULES:", "\nPLUGINS:", "\nStack\n", "\nGame plugins"):
+    primera = "\nPossible relevant objects" if fixture == _NSF else "\nSYSTEM SPECS:"
+    for seccion in (primera, "\nREGISTERS:", "\nSTACK:", "\nMODULES:", "\nPLUGINS:", "\nStack\n", "\nGame plugins"):
         if seccion in contenido:
             crash = _crash(contenido.replace(seccion, nueva + seccion.lstrip("\n"), 1))
             assert [(o.tipo, o.form_id) for o in crash.objetos] == [(o.tipo, o.form_id) for o in esperado.objetos]
@@ -1018,12 +1093,38 @@ def test_la_sangria_puede_tener_otro_ancho(fixture: str) -> None:
     assert _crash(mas_ancha) == _crash(contenido)
 
 
-def test_un_texto_de_la_memoria_no_pasa_por_otro_crash() -> None:
-    """Puede decir cualquier cosa, y en un log sin sangría queda al margen, como la cabecera."""
-    contenido = _con_en_la_pila('(char*) "Unhandled exception at 0x1 en Skyrim SSE v1 con CrashLoggerSSE v1"')
+@pytest.mark.parametrize("con_sangria", [True, False], ids=["con_sangria", "sin_sangria"])
+@pytest.mark.parametrize("fixture", _TODOS)
+def test_un_texto_de_la_memoria_no_pasa_por_la_cabecera(fixture: str, con_sangria: bool) -> None:
+    """Puede decir cualquier cosa y estar en cualquier renglón: ni es otro crash, ni cambia qué logger lo escribió."""
+    lineas = _fixture(fixture).split("\n")
+    texto = (
+        '\tRAX 0x1 (char*) "Unhandled exception at 0x1 a.dll+1, Unhandled native exception occurred at 0x1, '
+        'Skyrim SSE v9, SkyrimSE v9, GameLibrary: SkyrimSE, CrashLoggerSSE v9, trainwreck v9, FrameworkName: NetScriptFramework"'
+    )
+    if not con_sangria:
+        lineas, texto = [linea.strip() for linea in lineas], texto.strip()
+    primera = next(n for n, li in enumerate(lineas) if li.startswith(("SYSTEM SPECS", "Possible relevant objects")))
+    ultima = next(n for n, li in enumerate(lineas) if li.startswith(("MODULES", "Modules")))
 
-    assert _leer(contenido).motivo is None
-    assert _leer("\n".join(linea.lstrip("\t") for linea in contenido.split("\n"))).motivo is None
+    identidades = {
+        (crash.logger, crash.version_del_logger, crash.version_del_juego, crash.excepcion, crash.fecha)
+        for crash in (_crash("\n".join([*lineas[:n], texto, *lineas[n:]])) for n in range(primera + 1, ultima + 1))
+    }
+
+    sano = _crash("\n".join(lineas))
+    assert identidades == {(sano.logger, sano.version_del_logger, sano.version_del_juego, sano.excepcion, sano.fecha)}
+
+
+@pytest.mark.parametrize("fixture", _TODOS)
+def test_la_cabecera_no_termina_en_un_renglon_con_sangria(fixture: str) -> None:
+    """Las secciones empiezan al margen: el mismo nombre con sangría es un dato de otra cosa."""
+    lineas = _fixture(fixture).split("\n")
+    sano = _crash("\n".join(lineas))
+
+    crash = _crash("\n".join([*lineas[:2], "\tStack", *lineas[2:]]))
+
+    assert (crash.logger, crash.excepcion.direccion) == (sano.logger, sano.excepcion.direccion)
 
 
 def test_no_depende_de_la_sangria() -> None:
