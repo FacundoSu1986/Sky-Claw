@@ -1,0 +1,891 @@
+"""PR-2b de crash_juego: por qué se cerró Skyrim, con cuánta confianza y cuándo no se puede decir.
+
+Señalar un mod sin pruebas manda al usuario a romper algo que andaba. Por eso se enumeran los motivos para no señalar a nadie, y cada
+regla se prueba con un log entero en el disco contra un perfil de MO2.
+"""
+
+from __future__ import annotations
+
+import os
+import pathlib
+from collections.abc import Mapping
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+
+import pydantic
+import pytest
+
+from sky_claw.aislamiento import ENV_PERFIL_AISLADO
+from sky_claw.local.crash_juego import fuentes, leer_crash_log, reglas
+from sky_claw.local.crash_juego.diagnostico import CausaDeCrash, Confianza, DiagnosticoDeCrash, Lugar
+from sky_claw.local.crash_juego.modelos import CrashLog, MotivoInconcluso
+from sky_claw.local.crash_juego.servicio import diagnosticar_crash
+from sky_claw.local.mo2.plugin_sources import OFFICIAL_MASTERS
+from tests._instancia_de_mo2 import InstanciaDeMO2
+from tests._symlink_guard import symlink_guard
+
+_FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures" / "crash_juego"
+
+#: Hora local, como la escriben los loggers. Es la que traen adentro las fixtures que la traen.
+_CUANDO = datetime(2026, 2, 27, 12, 7, 45)
+_CUANDO_DE_NSF = datetime(2024, 2, 7, 12, 7, 26)
+
+_HUD = {"Ejemplo HUD": ("SKSE/Plugins/EjemploHUD.dll",)}
+_OTRO = {"Otro Mod": ("SKSE/Plugins/OtroMod.dll",)}
+
+
+class _Caso(InstanciaDeMO2):
+    """Un crash recién ocurrido, con el perfil que el juego tenía cargado."""
+
+    def __init__(self, raiz: pathlib.Path) -> None:
+        super().__init__(raiz)
+        self.documentos = raiz / "Documentos"
+        self.skse = self.documentos / "My Games" / "Skyrim Special Edition" / "SKSE"
+        self.skse.mkdir(parents=True)
+
+    def log(
+        self,
+        fixture: str = "crash_logger_1_15",
+        cuando: datetime = _CUANDO,
+        *,
+        en: pathlib.Path | None = None,
+        cambios: Mapping[str, str] | None = None,
+    ) -> pathlib.Path:
+        texto = (_FIXTURES / f"{fixture}.txt").read_text(encoding="utf-8")
+        for viejo, nuevo in (cambios or {}).items():
+            assert viejo in texto
+            texto = texto.replace(viejo, nuevo)
+        carpeta = en or self.skse
+        carpeta.mkdir(parents=True, exist_ok=True)
+        return self.guardar(carpeta / f"crash-{cuando:%Y-%m-%d-%H-%M-%S}.log", texto, cuando)
+
+    def guardar(self, ruta: pathlib.Path, texto: str, cuando: datetime) -> pathlib.Path:
+        ruta.write_text(texto, encoding="utf-8")
+        os.utime(ruta, (cuando.timestamp(), cuando.timestamp()))
+        return ruta
+
+    def skse_arranco(self, cuando: datetime) -> None:
+        """*cuando* es hora local, como la del crash. SKSE la guarda en UTC."""
+        ticks = (cuando.astimezone(UTC) - datetime(1601, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1) * 10
+        self.guardar(
+            self.skse / "skse64.log",
+            f"SKSE64 runtime: initialize (version = 2.2.6 01064920 {ticks:016X}, os = 6.2 (9200))\ninit complete\n",
+            cuando,
+        )
+
+    def perfil(self, crash: CrashLog, mods: Mapping[str, tuple[str, ...]]) -> None:
+        """Activa *mods*, del que gana al que pierde, y otro con todo lo que el log nombra y ellos no traen."""
+        oficiales = [plugin.nombre for plugin in crash.plugins if plugin.nombre in OFFICIAL_MASTERS]
+        nombres = [plugin.nombre for plugin in crash.plugins if plugin.nombre not in OFFICIAL_MASTERS]
+        traidos = {archivo for archivos in mods.values() for archivo in archivos}
+        demas = {*nombres, *(f"SKSE/Plugins/{dll.nombre}" for dll in crash.dlls_de_skse or ())} - traidos
+        for nombre, archivos in {**mods, "Lo demás": tuple(demas)}.items():
+            self.mod(nombre, *archivos)
+        self.poner(self.carpetas.juego, *(f"Data/{nombre}" for nombre in oficiales))
+        self.modlist(*(f"+{nombre}" for nombre in (*mods, "Lo demás")))
+        self.plugins(*(f"*{nombre}" for nombre in nombres))
+
+    def crash(
+        self,
+        fixture: str = "crash_logger_1_15",
+        cuando: datetime = _CUANDO,
+        *,
+        mods: Mapping[str, tuple[str, ...]] | None = None,
+        cambios: Mapping[str, str] | None = None,
+    ) -> CrashLog:
+        crash = leer_crash_log(self.log(fixture, cuando, cambios=cambios)).crash
+        assert crash is not None
+        self.perfil(crash, _HUD if mods is None else mods)
+        self.skse_arranco(cuando - timedelta(hours=1))
+        return crash
+
+    def diagnosticar(self, crash_id: str | None = None) -> DiagnosticoDeCrash:
+        resultado = diagnosticar_crash(documentos=self.documentos, carpetas=self.carpetas, crash_id=crash_id)
+        assert self.raiz.name not in resultado.model_dump_json()  # ni entera ni en parte
+        return resultado
+
+
+@pytest.fixture
+def caso(tmp_path: pathlib.Path) -> _Caso:
+    return _Caso(tmp_path)
+
+
+def _que_dice(resultado: DiagnosticoDeCrash) -> tuple[object, ...]:
+    return resultado.confianza, resultado.causa, [(s.nombre, s.mod, s.lugar) for s in resultado.sospechosos]
+
+
+# --- Quién fue -------------------------------------------------------------------------------------------------------
+
+
+def test_culpa_al_mod_que_trae_la_dll_que_fallo(caso: _Caso) -> None:
+    caso.crash()
+
+    resultado = caso.diagnosticar()
+
+    assert _que_dice(resultado) == (
+        Confianza.MEDIUM,
+        CausaDeCrash.DLL_DE_UN_MOD,
+        [("EjemploHUD.dll", "Ejemplo HUD", Lugar.MOD)],
+    )
+    assert (resultado.success, resultado.message, resultado.motivo) == (True, "", None)
+    assert "EjemploHUD.dll" in resultado.resumen
+    assert "«Ejemplo HUD»" in resultado.resumen
+    assert "Desactivá «Ejemplo HUD»" in resultado.guia[0]
+    assert any("1.6.1170" in paso for paso in resultado.guia)
+    assert resultado.evidencia[0].linea == 4  # la de la excepción, para poder ir a verla
+
+
+def test_si_dos_mods_traen_la_dll_apagar_uno_no_alcanza(caso: _Caso) -> None:
+    caso.crash(mods={**_HUD, "HUD viejo": _HUD["Ejemplo HUD"]})
+
+    resultado = caso.diagnosticar()
+
+    assert _que_dice(resultado) == (
+        Confianza.LOW,
+        CausaDeCrash.DLL_DE_UN_MOD,
+        [("EjemploHUD.dll", "Ejemplo HUD", Lugar.MOD)],
+    )
+    assert resultado.sospechosos[0].tambien_en == ("HUD viejo",)
+    assert "Desactivá «Ejemplo HUD»" in resultado.guia[0]  # es la que usa el juego
+    assert "«HUD viejo»" in resultado.guia[1]
+
+
+def _mod_ilegible(caso: _Caso, nombre: str) -> None:
+    caso.mod(nombre)
+    (caso.carpetas.mods / nombre / "SKSE").symlink_to(caso.raiz, target_is_directory=True)
+
+
+@symlink_guard
+@pytest.mark.parametrize("mods", [("+Ilegible", "+Ejemplo HUD"), ("+Ejemplo HUD", "+Ilegible")], ids=["gana", "pierde"])
+@pytest.mark.parametrize("modulo", ["EjemploHUD.dll", "nvwgf2umx.dll"])
+def test_si_quedo_un_mod_sin_revisar_lo_dice_y_baja_la_confianza(
+    caso: _Caso, modulo: str, mods: tuple[str, ...]
+) -> None:
+    """Ahí podría estar la DLL que de verdad se cargó, o la que se cargue cuando apaguen al otro."""
+    caso.crash(cambios={"EjemploHUD.dll+0045678": f"{modulo}+0045678"})
+    _mod_ilegible(caso, "Ilegible")
+    caso.modlist(*mods, "+Lo demás")
+
+    resultado = caso.diagnosticar()
+
+    assert resultado.confianza is Confianza.LOW
+    assert any("Ilegible" in evidencia.texto for evidencia in resultado.evidencia)
+
+
+@symlink_guard
+def test_si_no_pudo_revisar_muchos_mods_nombra_algunos_y_dice_cuantos_mas(caso: _Caso) -> None:
+    caso.crash()
+    ilegibles = [f"Ilegible {n}" for n in range(9)]
+    for nombre in ilegibles:
+        _mod_ilegible(caso, nombre)
+    caso.modlist("+Ejemplo HUD", *(f"+{nombre}" for nombre in ilegibles), "+Lo demás")
+
+    [_, sin_revisar] = caso.diagnosticar().evidencia
+
+    assert sin_revisar.texto.count("Ilegible") == 5
+    assert sin_revisar.texto.endswith(" y 4 más")
+
+
+@pytest.mark.parametrize(
+    ("carpeta", "archivo", "lugar", "confianza"),
+    [
+        ("overwrite", "SKSE/Plugins/EjemploHUD.dll", Lugar.OVERWRITE, Confianza.MEDIUM),
+        ("juego", "Data/SKSE/Plugins/EjemploHUD.dll", Lugar.JUEGO, Confianza.MEDIUM),
+        ("juego", "EjemploHUD.dll", Lugar.JUEGO, Confianza.MEDIUM),
+        # Windows y el driver de video están afuera de todo lo que se puede mirar.
+        ("juego", "otra_cosa.dll", Lugar.DESCONOCIDO, Confianza.LOW),
+    ],
+)
+def test_una_dll_que_no_es_de_ningun_mod_no_se_le_carga_a_ninguno(
+    caso: _Caso, carpeta: str, archivo: str, lugar: Lugar, confianza: Confianza
+) -> None:
+    caso.crash(mods={}, cambios={"\tEjemploHUD.dll v1.2.0.1\n": ""})
+    caso.poner(getattr(caso.carpetas, carpeta), archivo)
+
+    assert _que_dice(caso.diagnosticar()) == (
+        confianza,
+        CausaDeCrash.FUERA_DE_LOS_MODS,
+        [("EjemploHUD.dll", None, lugar)],
+    )
+
+
+def test_si_fallo_el_driver_cuenta_tambien_que_estaba_usando(caso: _Caso) -> None:
+    """Un driver puede fallar por la malla que le dieron."""
+    caso.crash(mods={}, cambios={"EjemploHUD.dll+0045678": "nvwgf2umx.dll+0045678"})
+
+    textos = [evidencia.texto for evidencia in caso.diagnosticar().evidencia]
+
+    assert textos[1:] == ["Estaba usando BSFadeNode «skeleton.nif», de Skyrim.esm → EjemploNPC.esp"]
+
+
+def test_no_manda_a_sacar_lo_que_vino_con_el_juego(caso: _Caso) -> None:
+    """Sin ``steam_api64.dll`` Skyrim ni siquiera abre."""
+    caso.crash(mods={}, cambios={"EjemploHUD.dll+0045678": "steam_api64.dll+0045678"})
+    caso.poner(caso.carpetas.juego, "steam_api64.dll")
+
+    resultado = caso.diagnosticar()
+
+    assert resultado.sospechosos[0].lugar is Lugar.JUEGO
+    assert "Si vino con el juego, dejalo donde está." in resultado.guia
+
+
+def test_una_dll_que_skse_cargo_no_es_de_windows_aunque_no_aparezca(caso: _Caso) -> None:
+    """El log no pudo escribir bien su nombre."""
+    caso.crash(mods={}, cambios={"EjemploHUD.dll": "Ejemplo\ufffdHUD.dll"})
+    dll = caso.carpetas.mods / "Lo demás" / "SKSE" / "Plugins" / "Ejemplo\ufffdHUD.dll"
+    dll.rename(dll.with_name("EjemploÑHUD.dll"))
+
+    resultado = caso.diagnosticar()
+
+    assert _que_dice(resultado) == (
+        Confianza.LOW,
+        CausaDeCrash.FUERA_DE_LOS_MODS,
+        [("Ejemplo\ufffdHUD.dll", None, Lugar.DESCONOCIDO)],
+    )
+    assert "Windows" not in resultado.resumen
+
+
+@pytest.mark.parametrize(
+    ("version", "causa"),
+    [("1.5.97", CausaDeCrash.MEMORIA), ("1.6.1170", CausaDeCrash.MOD_EN_LA_PILA)],
+)
+def test_la_falta_de_memoria_se_reconoce_por_su_firma(caso: _Caso, version: str, causa: CausaDeCrash) -> None:
+    """En otra versión del juego, el mismo offset es otro lugar."""
+    caso.crash(
+        "crash_logger_1_20",
+        mods=_OTRO,
+        cambios={"SkyrimSE.exe+051E253\tcmp": "SkyrimSE.exe+0D6DDDA\tcmp", "v1.6.1170": f"v{version}"},
+    )
+
+    resultado = caso.diagnosticar()
+
+    assert resultado.causa is causa
+    con_la_memoria = "Memoria en uso: 16.14 de 31.75 GB" in [evidencia.texto for evidencia in resultado.evidencia]
+    assert con_la_memoria == (causa is CausaDeCrash.MEMORIA)
+
+
+def test_por_falta_de_memoria_no_se_culpa_a_ningun_mod(caso: _Caso) -> None:
+    caso.crash("net_script_framework_15", _CUANDO_DE_NSF, mods={})
+
+    assert _que_dice(caso.diagnosticar()) == (Confianza.MEDIUM, CausaDeCrash.MEMORIA, [])
+
+
+def test_las_firmas_conocidas_estan_congeladas() -> None:
+    """La misma función tiene otro offset en cada versión del juego. Agregar una exige su fuente en el ADR 0021."""
+    assert {("1.5.97", 0xD6DDDA)} == reglas.FIRMAS_DE_MEMORIA
+
+
+def test_el_mod_que_solo_aparece_en_la_pila_es_una_pista_y_no_un_culpable(caso: _Caso) -> None:
+    caso.crash("crash_logger_1_20", mods=_OTRO)
+
+    resultado = caso.diagnosticar()
+
+    assert _que_dice(resultado) == (
+        Confianza.LOW,
+        CausaDeCrash.MOD_EN_LA_PILA,
+        [("OtroMod.dll", "Otro Mod", Lugar.MOD)],
+    )
+    assert len(resultado.evidencia) == 2  # dónde falló y la pista: a este log no le falta nada
+
+
+@pytest.mark.parametrize(
+    ("donde", "en_la_lista"),
+    [("mods/Lo demás/SKSE/Plugins", False), ("overwrite/SKSE/Plugins", False), ("juego/Data/SKSE/Plugins", True)],
+)
+def test_una_dll_de_la_pila_es_de_un_mod_si_la_trae_uno_o_si_la_cargo_skse(
+    caso: _Caso, donde: str, en_la_lista: bool
+) -> None:
+    """.NET Script Framework no dice cuáles cargó SKSE."""
+    caso.crash("crash_logger_1_20", mods={}, cambios={} if en_la_lista else {"\tOtroMod.dll v2.0\n": ""})
+    (caso.carpetas.mods / "Lo demás" / "SKSE" / "Plugins" / "OtroMod.dll").unlink(missing_ok=True)
+    raiz = {"mods": caso.carpetas.mods, "overwrite": caso.carpetas.overwrite, "juego": caso.carpetas.juego}
+    carpeta, _, resto = donde.partition("/")
+    caso.poner(raiz[carpeta], f"{resto}/OtroMod.dll")
+
+    assert caso.diagnosticar().causa is CausaDeCrash.MOD_EN_LA_PILA
+
+
+def test_windows_fallo_pero_la_pista_es_quien_lo_llamo(caso: _Caso) -> None:
+    caso.crash("crash_logger_1_20", mods=_OTRO, cambios={"SkyrimSE.exe+051E253\tcmp": "KERNELBASE.dll+002C1B9\tcmp"})
+
+    assert _que_dice(caso.diagnosticar())[:2] == (Confianza.LOW, CausaDeCrash.MOD_EN_LA_PILA)
+
+
+def test_dos_mods_en_la_pila_empatan(caso: _Caso) -> None:
+    caso.crash(
+        "crash_logger_1_20",
+        mods={**_OTRO, "Tercero": ("SKSE/Plugins/Tercero.dll",)},
+        cambios={
+            "OtroMod.dll+0011111\n": "OtroMod.dll+0011111\n\t[ 2][S] 0x7FFB20022222          Tercero.dll+0022222\n",
+            "\tOtroMod.dll v2.0\n": "\tOtroMod.dll v2.0\n\tTercero.dll v1.0\n",
+        },
+    )
+
+    resultado = caso.diagnosticar()
+
+    assert resultado.motivo is MotivoInconcluso.VARIOS_SOSPECHOSOS
+    assert _que_dice(resultado) == (
+        Confianza.INCONCLUSIVE,
+        None,
+        [("OtroMod.dll", "Otro Mod", Lugar.MOD), ("Tercero.dll", "Tercero", Lugar.MOD)],
+    )
+    assert "«Otro Mod», «Tercero»" in resultado.resumen
+
+
+def test_con_muchos_sospechosos_nombra_algunos_y_dice_cuantos_son(caso: _Caso) -> None:
+    dlls = [f"Mod{n}.dll" for n in range(7)]
+    caso.crash(
+        "crash_logger_1_20",
+        mods={f"Mod {n}": (f"SKSE/Plugins/{dll}",) for n, dll in enumerate(dlls)},
+        cambios={
+            "\t[ 1][S] 0x7FFB20011111          OtroMod.dll+0011111\n": "".join(
+                f"\t[ {n + 1}][S] 0x7FFB20011111          {dll}+0011111\n" for n, dll in enumerate(dlls)
+            ),
+            "\tOtroMod.dll v2.0\n": "".join(f"\t{dll} v2.0\n" for dll in dlls),
+        },
+    )
+
+    resultado = caso.diagnosticar()
+
+    assert [sospechoso.nombre for sospechoso in resultado.sospechosos] == dlls[:5]
+    assert "7 sospechosos" in resultado.resumen
+
+
+def test_dos_dll_del_mismo_mod_no_empatan(caso: _Caso) -> None:
+    caso.crash(
+        "crash_logger_1_20",
+        mods={"Otro Mod": ("SKSE/Plugins/OtroMod.dll", "SKSE/Plugins/Tercero.dll")},
+        cambios={
+            "OtroMod.dll+0011111\n": "OtroMod.dll+0011111\n\t[ 2][S] 0x7FFB20022222          Tercero.dll+0022222\n",
+            "\tOtroMod.dll v2.0\n": "\tOtroMod.dll v2.0\n\tTercero.dll v1.0\n",
+        },
+    )
+
+    assert _que_dice(caso.diagnosticar())[1:] == (
+        CausaDeCrash.MOD_EN_LA_PILA,
+        [("OtroMod.dll", "Otro Mod", Lugar.MOD)],
+    )
+
+
+_SIN_PILA = {"\t[ 1][S] 0x7FFB20011111          OtroMod.dll+0011111\n": ""}
+_SIN_OBJETOS = {"(Ejemplo - Frescos ESL patch.esp)": "(Skyrim.esm)", 'File: "Ejemplo - Frescos ESL patch.esp"': ""}
+
+
+def test_sin_dll_sospechosa_la_pista_es_lo_que_el_juego_estaba_usando(caso: _Caso) -> None:
+    caso.crash("crash_logger_1_20", mods={"Frescos": ("Ejemplo - Frescos ESL patch.esp",)}, cambios=_SIN_PILA)
+
+    assert _que_dice(caso.diagnosticar()) == (
+        Confianza.LOW,
+        CausaDeCrash.EN_USO,
+        [("Ejemplo - Frescos ESL patch.esp", "Frescos", Lugar.MOD)],
+    )
+
+
+def test_a_la_pila_se_recurre_solo_si_no_hay_nada_mas_cerca(caso: _Caso) -> None:
+    """En la pila quedan restos de lo que el juego hizo antes."""
+    parche = "Ejemplo - Frescos ESL patch.esp"
+    con_restos = {
+        **_SIN_PILA,
+        "\t\tFormType: Cell (60)\n": "\t\tFormType: Cell (60)\n\t[RSP+500 ] 0x1E5A0B00500       (TESObjectREFR*)\n"
+        '\t\tFile: "Restos.esp"\n\t\tFormID: 0xFE001001\n\t\tFormType: Reference (61)\n',
+        "Light: 1\tRegular: 5\tTotal: 6": "Light: 2\tRegular: 5\tTotal: 7",
+        f"[FE:  0] {parche}": f"[FE:  0] {parche}\n\t[FE:  1] Restos.esp",
+    }
+    caso.crash("crash_logger_1_20", mods={"Restos": ("Restos.esp",)}, cambios=con_restos)
+    assert [sospechoso.nombre for sospechoso in caso.diagnosticar().sospechosos] == [parche]
+
+    caso.log("crash_logger_1_20", cambios={**con_restos, **_SIN_OBJETOS})
+    assert [sospechoso.nombre for sospechoso in caso.diagnosticar().sospechosos] == ["Restos.esp"]
+
+
+def test_el_archivo_que_estaba_usando_tambien_es_una_pista(caso: _Caso) -> None:
+    caso.crash(
+        "trainwreck_1_4",
+        mods={"Cascos": ("meshes/armor/ejemplo/casco_0.nif",)},
+        cambios={
+            "\t[1] 0x7FFB30022222 EjemploIconos.dll+0022222\n": "",
+            '(char*) "\\x07"': '(char*) "data\\\\MESHES\\\\armor\\\\ejemplo\\\\casco_0.nif"',
+        },
+    )
+
+    assert _que_dice(caso.diagnosticar())[1:] == (
+        CausaDeCrash.EN_USO,
+        [("meshes/armor/ejemplo/casco_0.nif", "Cascos", Lugar.MOD)],
+    )
+
+
+def test_una_pista_que_no_esta_en_un_mod_no_manda_a_desactivar_ninguno(caso: _Caso) -> None:
+    caso.crash("crash_logger_1_20", mods={})
+    (caso.carpetas.mods / "Lo demás" / "SKSE" / "Plugins" / "OtroMod.dll").unlink()
+    caso.poner(caso.carpetas.overwrite, "SKSE/Plugins/OtroMod.dll")
+
+    resultado = caso.diagnosticar()
+
+    assert _que_dice(resultado)[1:] == (
+        CausaDeCrash.MOD_EN_LA_PILA,
+        [("OtroMod.dll", None, Lugar.OVERWRITE)],
+    )
+    assert "OtroMod.dll" in resultado.guia[0]
+
+
+@pytest.mark.parametrize("form_id", ["00000007", "00000014", "0000003C"])
+def test_lo_que_esta_en_todos_los_crashes_no_es_una_pista(caso: _Caso, form_id: str) -> None:
+    """El jugador y el mundo: si contaran, cualquier mod que los edite sería sospechoso siempre."""
+    caso.crash(
+        "net_script_framework_15",
+        _CUANDO_DE_NSF,
+        mods={},
+        cambios={"D6DDDA": "D6DDDB", "FormId: 00000007": f"FormId: {form_id}"},
+    )
+
+    resultado = caso.diagnosticar()
+
+    assert [sospechoso.nombre for sospechoso in resultado.sospechosos] == ["EjemploParche.esp"]
+
+
+def test_un_master_oficial_no_es_una_pista_aunque_este_en_un_mod(caso: _Caso) -> None:
+    """Es común guardar en un mod los que se limpiaron con xEdit."""
+    caso.crash(
+        "crash_logger_1_20",
+        mods={"Masters limpios": ("Update.esm",)},
+        cambios={
+            **_SIN_PILA,
+            "(Ejemplo - Frescos ESL patch.esp)": "(Update.esm)",
+            'File: "Ejemplo - Frescos ESL patch.esp"': 'File: "Update.esm"',
+        },
+    )
+
+    assert caso.diagnosticar().motivo is MotivoInconcluso.SIN_SOSPECHOSO
+
+
+def test_lo_que_el_juego_trae_en_su_carpeta_no_es_una_pista(caso: _Caso) -> None:
+    """Desde la versión 1.6, Skyrim viene con contenido de Creation Club: tampoco es un mod."""
+    plugin = "Ejemplo - Frescos ESL patch.esp"
+    caso.crash("crash_logger_1_20", mods={}, cambios=_SIN_PILA)
+    (caso.carpetas.mods / "Lo demás" / plugin).rename(caso.carpetas.juego / "Data" / plugin)
+
+    assert caso.diagnosticar().motivo is MotivoInconcluso.SIN_SOSPECHOSO
+
+
+@pytest.mark.parametrize("mods", [_OTRO, {}], ids=["una_pista", "ninguna"])
+def test_si_al_log_le_falta_una_parte_avisa_que_puede_haber_mas(
+    caso: _Caso, mods: Mapping[str, tuple[str, ...]]
+) -> None:
+    """Que un mod no figure no prueba que no estaba."""
+    rotas = {"GenuineIntel 12th Gen": "GenuineIntel \0"}
+    caso.crash("crash_logger_1_20", mods=mods, cambios=rotas if mods else {**rotas, **_SIN_PILA, **_SIN_OBJETOS})
+
+    resultado = caso.diagnosticar()
+
+    assert (resultado.causa is None) == (not mods)
+    assert "Al log le falta una parte" in resultado.evidencia[-1].texto
+
+
+def test_de_un_objeto_cuenta_quienes_lo_tocaron(caso: _Caso) -> None:
+    """El que gana puede ser un parche que solo junta lo de otros."""
+    caso.crash("crash_logger_1_15", mods={}, cambios={"EjemploHUD.dll+0045678": "SkyrimSE.exe+0045678"})
+
+    texto = " ".join(evidencia.texto for evidencia in caso.diagnosticar().evidencia)
+
+    assert "Skyrim.esm → EjemploNPC.esp" in texto
+
+
+def test_lo_que_trae_el_juego_no_es_sospechoso(caso: _Caso) -> None:
+    caso.crash("trainwreck_1_4", mods={}, cambios={"\t[1] 0x7FFB30022222 EjemploIconos.dll+0022222\n": ""})
+
+    resultado = caso.diagnosticar()
+
+    assert resultado.motivo is MotivoInconcluso.SIN_SOSPECHOSO
+    assert _que_dice(resultado) == (Confianza.INCONCLUSIVE, None, [])
+
+
+# --- Cuándo no se puede decir ----------------------------------------------------------------------------------------
+
+
+def _borrar_los_logs(caso: _Caso) -> None:
+    for ruta in caso.skse.iterdir():
+        ruta.unlink()
+
+
+def _vaciar(caso: _Caso) -> None:
+    caso.guardar(caso.skse / "crash-2026-02-27-13-00-00.log", "", datetime(2026, 2, 27, 13))
+
+
+def _cortar(caso: _Caso) -> None:
+    caso.log(cuando=_CUANDO, cambios={"\nPLUGINS:": "\n"})
+
+
+def _renombrar(caso: _Caso) -> None:
+    (caso.skse / f"crash-{_CUANDO:%Y-%m-%d-%H-%M-%S}.log").rename(caso.skse / "para el foro.log")
+
+
+def _copiar_despues(caso: _Caso) -> None:
+    ruta = caso.skse / f"crash-{_CUANDO:%Y-%m-%d-%H-%M-%S}.log"
+    despues = (_CUANDO + timedelta(minutes=6)).timestamp()
+    os.utime(ruta, (despues, despues))
+
+
+def _volver_a_jugar(caso: _Caso) -> None:
+    caso.skse_arranco(_CUANDO + timedelta(minutes=1))
+
+
+def _romper_el_perfil(caso: _Caso) -> None:
+    (caso.carpetas.perfil / "modlist.txt").unlink()
+
+
+def _romper_los_plugins(caso: _Caso) -> None:
+    (caso.carpetas.perfil / "plugins.txt").unlink()
+
+
+def _apagar_un_plugin(caso: _Caso) -> None:
+    ruta = caso.carpetas.perfil / "plugins.txt"
+    ruta.write_text(ruta.read_text(encoding="cp1252").replace("*Siete.esp", "Siete.esp"), encoding="cp1252")
+
+
+def _activar_otro_plugin(caso: _Caso) -> None:
+    caso.poner(caso.carpetas.mods / "Lo demás", "Nuevo.esp")
+    ruta = caso.carpetas.perfil / "plugins.txt"
+    ruta.write_text(ruta.read_text(encoding="cp1252") + "*Nuevo.esp\n", encoding="cp1252")
+
+
+def _apagar_el_mod(caso: _Caso) -> None:
+    """No trae plugins, así que ``plugins.txt`` no cambia: la única señal es que falta su DLL."""
+    caso.modlist("-Ejemplo HUD", "+Lo demás")
+
+
+def _apagar_un_mod_de_plugins(caso: _Caso) -> None:
+    """Desde afuera de MO2 solo cambia ``modlist.txt``: en ``plugins.txt`` sigue activado."""
+    (caso.carpetas.mods / "Lo demás" / "Siete.esp").unlink()
+    caso.mod("Siete", "Siete.esp")
+    caso.modlist("+Ejemplo HUD", "-Siete", "+Lo demás")
+
+
+@pytest.mark.parametrize(
+    ("que_paso", "motivo"),
+    [
+        (_borrar_los_logs, MotivoInconcluso.SIN_CRASH_LOG),
+        (_vaciar, MotivoInconcluso.VACIO),
+        (_cortar, MotivoInconcluso.TRUNCADO),
+        (_renombrar, MotivoInconcluso.FECHA_DUDOSA),
+        (_copiar_despues, MotivoInconcluso.FECHA_DUDOSA),
+        (_volver_a_jugar, MotivoInconcluso.SESION_ANTERIOR),
+        (_romper_el_perfil, MotivoInconcluso.PERFIL_ILEGIBLE),
+        (_romper_los_plugins, MotivoInconcluso.PERFIL_ILEGIBLE),
+        (_apagar_un_plugin, MotivoInconcluso.PERFIL_DISTINTO),
+        (_activar_otro_plugin, MotivoInconcluso.PERFIL_DISTINTO),
+        (_apagar_el_mod, MotivoInconcluso.PERFIL_DISTINTO),
+        (_apagar_un_mod_de_plugins, MotivoInconcluso.PERFIL_DISTINTO),
+    ],
+)
+def test_si_el_log_no_alcanza_no_senala_a_nadie(caso: _Caso, que_paso, motivo: MotivoInconcluso) -> None:
+    caso.crash()
+    que_paso(caso)
+
+    resultado = caso.diagnosticar()
+
+    assert resultado.motivo is motivo
+    assert _que_dice(resultado) == (Confianza.INCONCLUSIVE, None, [])
+    assert resultado.success
+    assert resultado.resumen
+    assert resultado.guia
+
+
+def test_sin_la_carpeta_documentos_no_dice_que_no_hay_crashes(caso: _Caso) -> None:
+    """Que Windows no conteste dónde está no prueba que esté vacía."""
+    caso.crash()
+
+    resultado = diagnosticar_crash(documentos=None, carpetas=caso.carpetas)
+
+    assert resultado.motivo is MotivoInconcluso.ILEGIBLE
+
+
+@pytest.mark.parametrize("que_paso", [_cortar, _volver_a_jugar, _apagar_un_plugin, _romper_el_perfil])
+def test_aunque_no_alcance_cuenta_donde_se_cerro(caso: _Caso, que_paso) -> None:
+    """Es lo que dice el log, sin interpretar: le sirve a quien quiera seguir por su cuenta."""
+    caso.crash()
+    que_paso(caso)
+
+    resultado = caso.diagnosticar()
+
+    assert resultado.crash is not None
+    assert resultado.crash.donde == "EjemploHUD.dll+45678"
+
+
+def test_si_el_log_no_lista_las_dll_igual_se_nota_que_la_apagaron(caso: _Caso) -> None:
+    caso.crash(cambios={"\tEjemploHUD.dll v1.2.0.1\n": ""})
+    _apagar_el_mod(caso)
+
+    resultado = caso.diagnosticar()
+
+    assert (resultado.motivo, resultado.sospechosos) == (MotivoInconcluso.PERFIL_DISTINTO, ())
+    assert "«Ejemplo HUD», que ahora está desactivado" in resultado.resumen
+
+
+def test_si_se_cerro_antes_de_cargar_los_plugins_el_perfil_no_es_otro(caso: _Caso) -> None:
+    """Pasa al arrancar: la lista está vacía porque el juego no llegó, no porque los hayan apagado."""
+    texto = (_FIXTURES / "crash_logger_1_15.txt").read_text(encoding="utf-8")
+    lista = texto[texto.index("\nPLUGINS:\n") :]
+    caso.crash(cambios={lista: "\nPLUGINS:\n\tLight: 0\tRegular: 0\tTotal: 0\n"})
+    caso.poner(caso.carpetas.mods / "Lo demás", "Siete.esp")
+    caso.plugins("*Siete.esp")
+
+    resultado = caso.diagnosticar()
+
+    assert (resultado.confianza, resultado.causa) == (Confianza.MEDIUM, CausaDeCrash.DLL_DE_UN_MOD)
+    assert "antes de cargar los plugins" in resultado.evidencia[-1].texto
+
+
+def test_nombra_lo_que_cambio_en_el_perfil(caso: _Caso) -> None:
+    caso.crash()
+    _apagar_un_plugin(caso)
+    _apagar_el_mod(caso)
+
+    texto = " ".join(evidencia.texto for evidencia in caso.diagnosticar().evidencia)
+
+    assert "Siete.esp" in texto
+    assert "EjemploHUD.dll" in texto
+
+
+def test_si_cambio_mucho_nombra_algunos_y_dice_cuantos_mas(caso: _Caso) -> None:
+    caso.crash()
+    caso.plugins()
+
+    [_, cambios] = caso.diagnosticar().evidencia
+
+    assert cambios.texto.count(".es") == 5
+    assert cambios.texto.endswith(" y 4 más")
+
+
+@pytest.mark.parametrize("minutos", [-5, 5])
+def test_cinco_minutos_de_diferencia_no_son_otra_fecha(caso: _Caso, minutos: int) -> None:
+    """El logger tarda en escribir."""
+    caso.crash()
+    momento = (_CUANDO + timedelta(minutes=minutos)).timestamp()
+    os.utime(caso.skse / f"crash-{_CUANDO:%Y-%m-%d-%H-%M-%S}.log", (momento, momento))
+
+    assert caso.diagnosticar().motivo is None
+
+
+@pytest.mark.parametrize(
+    ("escrita_en", "motivo"),
+    [
+        pytest.param(9, None, id="hora_local"),
+        pytest.param(0, None, id="UTC"),
+        pytest.param(4, MotivoInconcluso.FECHA_DUDOSA, id="ninguna"),
+    ],
+)
+def test_la_fecha_del_log_puede_estar_en_hora_local_o_en_utc(
+    caso: _Caso, monkeypatch: pytest.MonkeyPatch, escrita_en: int, motivo: MotivoInconcluso | None
+) -> None:
+    """En una máquina que está nueve horas adelante de UTC."""
+    monkeypatch.setattr(fuentes, "_en_hora_local", lambda momento: momento.replace(tzinfo=None) + timedelta(hours=9))
+    crash = caso.crash()
+    guardado = _CUANDO.replace(tzinfo=UTC) - timedelta(hours=escrita_en)
+
+    problema = fuentes.por_que_no_vale(replace(crash, modificado_ns=int(guardado.timestamp()) * 10**9), None)
+
+    assert (problema and problema[0]) == motivo
+
+
+@pytest.mark.parametrize("texto", [None, "cualquier cosa\n"])
+def test_sin_saber_cuando_fue_la_ultima_partida_no_pasa_de_una_pista(caso: _Caso, texto: str | None) -> None:
+    caso.crash()
+    (caso.skse / "skse64.log").unlink()
+    if texto is not None:
+        caso.guardar(caso.skse / "skse64.log", texto, _CUANDO)
+
+    resultado = caso.diagnosticar()
+
+    assert (resultado.confianza, resultado.causa) == (Confianza.LOW, CausaDeCrash.DLL_DE_UN_MOD)
+
+
+def test_sin_saber_cuando_fue_la_ultima_partida_un_empate_sigue_siendo_un_empate(caso: _Caso) -> None:
+    caso.crash("trainwreck_1_4", mods={}, cambios={"\t[1] 0x7FFB30022222 EjemploIconos.dll+0022222\n": ""})
+    (caso.skse / "skse64.log").unlink()
+
+    assert caso.diagnosticar().confianza is Confianza.INCONCLUSIVE
+
+
+@pytest.mark.parametrize("modificado_ns", [10**21, -(10**20)])
+def test_una_fecha_de_archivo_imposible_no_rompe_el_diagnostico(caso: _Caso, modificado_ns: int) -> None:
+    crash = replace(caso.crash(), modificado_ns=modificado_ns)
+
+    problema = fuentes.por_que_no_vale(crash, None)
+
+    assert problema is not None
+    assert problema[0] is MotivoInconcluso.FECHA_DUDOSA
+
+
+# --- Dónde se busca --------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "carpeta",
+    [
+        "Documentos/My Games/Skyrim Special Edition/SKSE",
+        "Documentos/My Games/Skyrim Special Edition/SKSE/Crashlogs",
+        "Documentos/My Games/Skyrim Special Edition GOG/SKSE",
+        "Documentos/My Games/Skyrim Special Edition GOG/SKSE/Crashlogs",
+        "Documentos/My Games/Skyrim Special Edition EPIC/SKSE",
+        "Documentos/My Games/Skyrim Special Edition EPIC/SKSE/Crashlogs",
+        "mo2/overwrite/NetScriptFramework/Crash",
+        "juego/Data/NetScriptFramework/Crash",
+    ],
+)
+def test_mira_en_cada_carpeta_donde_un_logger_escribe(caso: _Caso, carpeta: str) -> None:
+    ruta = caso.log(en=caso.raiz / carpeta)
+
+    encontrados = fuentes.buscar_crash_logs(caso.documentos, caso.carpetas)
+
+    assert [encontrado.ruta for encontrado in encontrados] == [ruta]
+
+
+def test_el_mas_nuevo_es_el_de_todas_las_carpetas(caso: _Caso) -> None:
+    caso.crash()
+    caso.log("crash_logger_1_20", _CUANDO + timedelta(days=1), en=caso.skse / "Crashlogs")
+
+    resultado = caso.diagnosticar()
+
+    assert resultado.crash is not None
+    assert resultado.crash.donde == "SkyrimSE.exe+51E253"
+
+
+def test_lee_los_ultimos_y_no_los_ultimos_de_cada_carpeta(caso: _Caso) -> None:
+    for n in range(24):
+        caso.log(cuando=_CUANDO + timedelta(days=n), en=caso.skse / "Crashlogs" if n % 2 else caso.skse)
+
+    encontrados = fuentes.buscar_crash_logs(caso.documentos, caso.carpetas)
+
+    assert [fuentes._EPOCA + timedelta(microseconds=e.modificado_ns // 1000) for e in encontrados] == [
+        (_CUANDO + timedelta(days=n)).astimezone(UTC) for n in range(23, 3, -1)
+    ]
+
+
+def test_la_ultima_partida_es_la_mas_nueva_de_todas_las_ediciones(caso: _Caso) -> None:
+    """Quien pasó de Steam a GOG tiene las dos carpetas."""
+    caso.crash()
+    caso.skse = caso.skse.parents[1] / "Skyrim Special Edition GOG" / "SKSE"
+    caso.skse.mkdir(parents=True)
+    caso.skse_arranco(_CUANDO + timedelta(minutes=1))
+
+    assert caso.diagnosticar().motivo is MotivoInconcluso.SESION_ANTERIOR
+
+
+@symlink_guard
+def test_si_una_carpeta_no_se_puede_abrir_no_se_sabe_cual_es_el_ultimo(caso: _Caso) -> None:
+    caso.crash()
+    (caso.skse / "Crashlogs").symlink_to(caso.raiz, target_is_directory=True)
+
+    assert caso.diagnosticar().motivo is MotivoInconcluso.ILEGIBLE
+
+
+def test_con_el_perfil_aislado_no_busca_la_carpeta_del_usuario(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    monkeypatch.setattr(fuentes, "resolver_known_folder", lambda nombre: tmp_path / nombre)
+    monkeypatch.delenv(ENV_PERFIL_AISLADO, raising=False)
+    assert fuentes.documentos_del_usuario() == tmp_path / "Documents"
+
+    monkeypatch.setenv(ENV_PERFIL_AISLADO, "1")
+    assert fuentes.documentos_del_usuario() is None
+
+
+# --- Los demás crashes -----------------------------------------------------------------------------------------------
+
+
+def test_cuenta_cuantas_veces_paso_lo_mismo(caso: _Caso) -> None:
+    caso.crash()
+    caso.log(cuando=_CUANDO - timedelta(days=1), cambios={"13.60 GB": "12.00 GB"})
+    caso.log(cuando=_CUANDO - timedelta(days=2), cambios={"v1.6.1170": "v1.6.640"})
+    caso.log("trainwreck_1_4", _CUANDO - timedelta(days=3))
+    caso.guardar(caso.skse / "crash-2026-01-01-00-00-00.log", "", datetime(2026, 1, 1))
+
+    resultado = caso.diagnosticar()
+
+    assert resultado.crash is not None
+    assert resultado.crash.repeticiones == 2
+    assert [otro.fecha for otro in resultado.otros_crashes] == [_CUANDO - timedelta(days=n) for n in (1, 2, 3)]
+
+
+def test_fuera_de_todo_modulo_no_hay_con_que_comparar(caso: _Caso) -> None:
+    afuera = {"at 0x7FF6040BE253 SkyrimSE.exe+051E253": "at 0x000000000010"}
+    caso.crash("crash_logger_1_20", cambios=afuera)
+    caso.log("crash_logger_1_20", _CUANDO - timedelta(days=1), cambios={**afuera, "16.14 GB": "12.00 GB"})
+
+    resultado = caso.diagnosticar()
+
+    assert resultado.crash is not None
+    assert (resultado.crash.donde, resultado.crash.repeticiones) == (None, 1)
+
+
+def test_de_los_demas_crashes_cuenta_los_ultimos_cinco_aunque_este_no_se_pueda_leer(caso: _Caso) -> None:
+    caso.crash()
+    for n in range(1, 7):
+        caso.log(cuando=_CUANDO - timedelta(days=n), cambios={"13.60 GB": f"{n}.00 GB"})
+    _vaciar(caso)
+
+    resultado = caso.diagnosticar()
+
+    assert resultado.motivo is MotivoInconcluso.VACIO
+    assert [otro.fecha for otro in resultado.otros_crashes] == [_CUANDO - timedelta(days=n) for n in range(5)]
+
+
+def test_el_registro_de_sky_claw_no_nombra_mods(caso: _Caso, caplog: pytest.LogCaptureFixture) -> None:
+    """Se comparte para pedir ayuda."""
+    caplog.set_level("DEBUG")
+    crash = caso.crash()
+
+    caso.diagnosticar()
+
+    assert crash.huella[:12] in caplog.text
+    assert "HUD" not in caplog.text
+    assert caso.raiz.name not in caplog.text
+
+
+def test_se_puede_pedir_uno_anterior(caso: _Caso) -> None:
+    caso.crash()
+    viejo = leer_crash_log(caso.log("trainwreck_1_4", _CUANDO - timedelta(days=1))).crash
+    assert viejo is not None
+
+    resultado = caso.diagnosticar(viejo.huella[:12])
+
+    assert resultado.crash is not None
+    assert resultado.crash.id == viejo.huella[:12]
+    assert resultado.motivo is MotivoInconcluso.SESION_ANTERIOR
+    assert "último crash" not in resultado.resumen
+
+
+def test_pedir_uno_que_no_esta_es_un_error(caso: _Caso) -> None:
+    caso.crash()
+
+    resultado = caso.diagnosticar("0" * 12)
+
+    assert not resultado.success
+    assert resultado.message
+
+
+# --- El contrato -----------------------------------------------------------------------------------------------------
+
+
+def test_cada_motivo_dice_que_hacer() -> None:
+    assert set(reglas.QUE_HACER) == set(MotivoInconcluso)
+
+
+@pytest.mark.parametrize(
+    "campos",
+    [
+        {"confianza": Confianza.INCONCLUSIVE},
+        {"confianza": Confianza.INCONCLUSIVE, "causa": CausaDeCrash.MEMORIA},
+        {"confianza": Confianza.LOW, "motivo": MotivoInconcluso.VACIO},
+        {"confianza": Confianza.LOW},
+        {"confianza": Confianza.LOW, "causa": CausaDeCrash.MEMORIA, "motivo": MotivoInconcluso.VACIO},
+        {"confianza": Confianza.LOW, "causa": CausaDeCrash.MEMORIA, "success": False},
+        {"confianza": Confianza.LOW, "causa": CausaDeCrash.MEMORIA, "message": "algo falló"},
+    ],
+)
+def test_no_se_puede_armar_un_diagnostico_contradictorio(campos: dict[str, object]) -> None:
+    with pytest.raises(pydantic.ValidationError):
+        DiagnosticoDeCrash.model_validate({"resumen": "x", "guia": ("x",), **campos})
+    sano = reglas.inconcluso(MotivoInconcluso.SIN_SOSPECHOSO, "x")
+    with pytest.raises(pydantic.ValidationError):
+        sano.con(**{"motivo": None, **campos})

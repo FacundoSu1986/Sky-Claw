@@ -81,10 +81,10 @@ class Ubicacion:
 
 @dataclass(frozen=True, slots=True)
 class CambiosDelPerfil:
-    """En qué difieren los plugins de ahora de los que el juego tenía cargados cuando se cerró."""
+    """En qué difiere lo activado ahora de lo que el juego tenía cargado cuando se cerró."""
 
-    ya_no_estan: tuple[str, ...]
-    nuevos: tuple[str, ...]
+    ya_no_estan: tuple[str, ...]  #: Plugins y DLL de SKSE.
+    nuevos: tuple[str, ...]  #: Solo plugins: que una DLL no figure en el log puede ser que SKSE la rechazó.
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,10 +143,11 @@ class VistaDelPerfil:
         return Ubicacion(proveedores=(juego,), sin_revisar=ubicacion.sin_revisar)
 
     def cambios_desde(self, crash: CrashLog) -> CambiosDelPerfil:
-        """Compara los plugins que el juego cargaría ahora con los que tenía cargados cuando se cerró.
+        """Compara lo que el juego cargaría ahora con lo que tenía cargado cuando se cerró.
 
-        Carga los activados que están en el disco. Los masters oficiales y los que declara ``Skyrim.ccc`` están siempre activados,
-        aunque MO2 no los escriba en ``plugins.txt``. Si se cerró antes de cargar ninguno, no hay con qué comparar.
+        De los plugins, carga los activados que están en el disco. Los masters oficiales y los que declara ``Skyrim.ccc`` están
+        siempre activados, aunque MO2 no los escriba en ``plugins.txt``. Si se cerró antes de cargar ninguno, no hay con qué
+        comparar. De las DLL de SKSE solo dice cuáles ya no están.
         """
         try:
             if "plugins.txt" not in (self._listar(self._perfil) or {}):
@@ -164,13 +165,21 @@ class VistaDelPerfil:
         }
         del_crash = {_comparable(plugin.nombre) for plugin in crash.plugins}
         return CambiosDelPerfil(
-            ya_no_estan=tuple(plugin.nombre for plugin in crash.plugins if _comparable(plugin.nombre) not in de_ahora),
+            ya_no_estan=(
+                *(plugin.nombre for plugin in crash.plugins if _comparable(plugin.nombre) not in de_ahora),
+                *(dll.nombre for dll in crash.dlls_de_skse or () if self._ya_no_esta(dll.nombre)),
+            ),
             nuevos=tuple(
                 nombre
                 for nombre in activos
                 if del_crash and _comparable(nombre) not in del_crash and nombre.lower() in en_el_disco
             ),
         )
+
+    def _ya_no_esta(self, dll: str) -> bool:
+        ubicacion = self.ubicar_modulo(dll)
+        # De un nombre que el log no pudo escribir bien no se sabe si está.
+        return not ubicacion.proveedores and not ubicacion.sin_revisar and "?" not in _comparable(dll)
 
     def _ubicar(self, partes: tuple[str, ...]) -> Ubicacion:
         proveedores: list[Proveedor] = []

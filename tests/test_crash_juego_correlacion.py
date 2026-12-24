@@ -16,7 +16,6 @@ import pytest
 from sky_claw.local.crash_juego import correlacion, leer_crash_log
 from sky_claw.local.crash_juego.correlacion import (
     Capa,
-    CarpetasDelPerfil,
     PerfilNoLeidoError,
     Proveedor,
     Ubicacion,
@@ -24,9 +23,10 @@ from sky_claw.local.crash_juego.correlacion import (
     plugin_de_form_id,
     plugins_de_objeto,
 )
-from sky_claw.local.crash_juego.modelos import CrashLog, OrigenDeObjeto, PluginDelJuego, RutaDeArchivo
+from sky_claw.local.crash_juego.modelos import CrashLog, DllDeSkse, OrigenDeObjeto, PluginDelJuego, RutaDeArchivo
 from sky_claw.local.mo2.grass_overlay import ganador_del_overlay
 from sky_claw.local.mo2.plugin_sources import resolve_plugin_sources
+from tests._instancia_de_mo2 import InstanciaDeMO2 as _Instancia
 from tests._symlink_guard import crear_junction, junction_guard, symlink_guard
 
 _FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures" / "crash_juego"
@@ -44,43 +44,6 @@ def _mod(nombre: str) -> Proveedor:
 
 def _lo_tiene(*proveedores: Proveedor) -> Ubicacion:
     return Ubicacion(proveedores=proveedores, sin_revisar=(), apagados=())
-
-
-class _Instancia:
-    """Una instancia de MO2 de mentira. ``modlist`` va como en el disco: la primera línea es la de mayor prioridad."""
-
-    def __init__(self, raiz: pathlib.Path) -> None:
-        self.raiz = raiz
-        self.carpetas = CarpetasDelPerfil(
-            perfil=raiz / "mo2" / "profiles" / "Default",
-            mods=raiz / "mo2" / "mods",
-            overwrite=raiz / "mo2" / "overwrite",
-            juego=raiz / "juego",
-        )
-        for carpeta in (self.carpetas.perfil, self.carpetas.mods, self.carpetas.overwrite):
-            carpeta.mkdir(parents=True)
-        self.poner(self.carpetas.juego, "SkyrimSE.exe", "Data/Skyrim.esm")
-        self.modlist()
-        self.plugins()
-
-    def poner(self, carpeta: pathlib.Path, *archivos: str) -> None:
-        for archivo in archivos:
-            ruta = carpeta / archivo
-            ruta.parent.mkdir(parents=True, exist_ok=True)
-            ruta.write_bytes(b"x")
-
-    def mod(self, nombre: str, *archivos: str) -> None:
-        (self.carpetas.mods / nombre).mkdir()
-        self.poner(self.carpetas.mods / nombre, *archivos)
-
-    def modlist(self, *lineas: str) -> None:
-        (self.carpetas.perfil / "modlist.txt").write_text("\n".join(("# MO2", *lineas, "")), encoding="utf-8")
-
-    def plugins(self, *lineas: str) -> None:
-        (self.carpetas.perfil / "plugins.txt").write_text("\n".join(("# MO2", *lineas, "")), encoding="cp1252")
-
-    def vista(self) -> VistaDelPerfil:
-        return VistaDelPerfil(self.carpetas)
 
 
 @pytest.fixture
@@ -546,8 +509,12 @@ def test_los_plugins_de_un_objeto_van_del_que_lo_crea_al_que_gana(
 # --- Qué cambió en el perfil desde el crash --------------------------------------------------------------------------
 
 
-def _con_plugins(*nombres: str) -> CrashLog:
-    return replace(_crash(), plugins=tuple(PluginDelJuego(nombre, n, light=False) for n, nombre in enumerate(nombres)))
+def _con_plugins(*nombres: str, dlls: tuple[str, ...] = ()) -> CrashLog:
+    return replace(
+        _crash(),
+        plugins=tuple(PluginDelJuego(nombre, n, light=False) for n, nombre in enumerate(nombres)),
+        dlls_de_skse=tuple(DllDeSkse(dll, None) for dll in dlls),
+    )
 
 
 def test_si_el_perfil_es_el_mismo_no_hay_cambios(instancia: _Instancia) -> None:
@@ -570,6 +537,34 @@ def test_dice_que_plugins_cambiaron_desde_el_crash(instancia: _Instancia) -> Non
 
     assert cambios.ya_no_estan == ("Apagado.esp", "Borrado.esp")
     assert cambios.nuevos == ("nuevo.esp",)
+
+
+def test_una_dll_que_ya_no_esta_tambien_es_un_cambio(instancia: _Instancia) -> None:
+    """Muchos mods son solo una DLL: apagarlos no cambia ``plugins.txt``."""
+    instancia.mod("Sigue", "SKSE/Plugins/Sigue.dll")
+    instancia.mod("Apagado", "SKSE/Plugins/Apagada.dll")
+    instancia.modlist("+Sigue", "-Apagado")
+
+    cambios = instancia.vista().cambios_desde(_con_plugins("Skyrim.esm", dlls=("sigue.DLL", "Apagada.dll")))
+
+    assert cambios.ya_no_estan == ("Apagada.dll",)
+
+
+@pytest.mark.parametrize("dll", ["Pre\ufffdmbulo.dll", "Pre?mbulo.dll"])
+def test_de_una_dll_que_el_log_no_escribe_bien_no_dice_que_falta(instancia: _Instancia, dll: str) -> None:
+    instancia.mod("Preámbulo", "SKSE/Plugins/Preámbulo.dll")
+    instancia.modlist("+Preámbulo")
+
+    assert instancia.vista().cambios_desde(_con_plugins("Skyrim.esm", dlls=(dll,))).ya_no_estan == ()
+
+
+@symlink_guard
+def test_de_una_dll_que_no_pudo_buscar_no_dice_que_falta(instancia: _Instancia) -> None:
+    instancia.mod("Enlazado")
+    (instancia.carpetas.mods / "Enlazado" / "SKSE").symlink_to(instancia.raiz, target_is_directory=True)
+    instancia.modlist("+Enlazado")
+
+    assert instancia.vista().cambios_desde(_con_plugins("Skyrim.esm", dlls=("X.dll",))).ya_no_estan == ()
 
 
 def test_si_el_juego_no_llego_a_cargar_los_plugins_no_son_nuevos(instancia: _Instancia) -> None:
