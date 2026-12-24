@@ -3,7 +3,7 @@
 **La propiedad del mecanismo:** *desinstalar un mod nunca lo borra; lo aparta con un rename,
 después de dejar escrita la ficha con lo que hace falta para devolverlo.*
 
-Cada mod apartado es una carpeta propia en ``<padre de mods>/.skyclaw/papelera/<fecha>-<id>/``:
+Cada mod apartado es una carpeta propia en ``<padre de mods>/.skyclaw/papelera/<carpeta de mods>/<fecha>-<id>/``:
 
 - ``mod/``: la carpeta del mod, entera y sin tocar;
 - ``ficha.json``: su nombre y, por perfil, si estaba activo y qué mods tenía por encima.
@@ -11,6 +11,10 @@ Cada mod apartado es una carpeta propia en ``<padre de mods>/.skyclaw/papelera/<
 **Por qué ahí.** Es el mismo volumen que ``mods/``, así que mover es un rename O(1) y atómico: el mod
 se mueve entero o no se mueve. No va DENTRO de ``mods/`` porque MO2 suma al modlist toda carpeta que
 aparezca ahí (mismo criterio que el staging de BodySlide y el caché de pasto).
+
+**Una por carpeta de mods.** Dos instancias pueden tenerlas en el mismo lugar (``Mods/A`` y ``Mods/B``): con una
+papelera en común, restaurar en una devolvía el mod de la otra. El nombre alcanza —dos hermanas no lo
+repiten— y, a diferencia de una ruta absoluta, sigue valiendo si se mueve la instancia entera.
 
 **Este módulo nunca borra un árbol.** Solo quita su propia ficha y la carpeta de la entrada cuando ya
 quedó vacía (``rmdir`` falla si no lo está). Vaciar la papelera es del operador: borrar la carpeta.
@@ -84,16 +88,16 @@ class ModApartado:
 
 
 def raiz_de_papelera(mods_dir: pathlib.Path) -> pathlib.Path:
-    """``<padre de mods>/.skyclaw/papelera``. ``mods/`` en la raíz de un disco no tiene hermana: se rechaza."""
+    """La papelera de esa carpeta de mods. ``mods/`` en la raíz de un disco no tiene hermana: se rechaza."""
     if mods_dir.parent == mods_dir:
         raise PapeleraError(f"La carpeta de mods '{mods_dir}' es la raíz de un disco: no hay dónde poner la papelera.")
-    return mods_dir.parent / _NOMBRE_DE_LA_RAIZ / _NOMBRE_DE_LA_PAPELERA
+    return mods_dir.parent / _NOMBRE_DE_LA_RAIZ / _NOMBRE_DE_LA_PAPELERA / mods_dir.name
 
 
 def _asegurar_raiz(mods_dir: pathlib.Path) -> pathlib.Path:
     """Crea (o verifica, sin seguir enlaces) la papelera. ``OSError`` si algún componente es un enlace."""
     raiz = raiz_de_papelera(mods_dir)
-    for carpeta in (raiz.parent, raiz):
+    for carpeta in (raiz.parent.parent, raiz.parent, raiz):
         exigir_contencion_fisica(mods_dir.parent, carpeta)
         try:
             carpeta.mkdir()

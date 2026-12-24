@@ -92,7 +92,7 @@ def _foto_de_perfiles(raiz: pathlib.Path) -> dict[str, bytes]:
 
 
 def _entradas(raiz: pathlib.Path) -> list[pathlib.Path]:
-    base = raiz / ".skyclaw" / "papelera"
+    base = raiz / ".skyclaw" / "papelera" / "mods"
     return sorted(base.iterdir()) if base.is_dir() else []
 
 
@@ -362,6 +362,30 @@ async def test_restaurar_trae_la_ultima_desinstalada(mo2: MO2Controller, raiz: p
     assert len(_entradas(raiz)) == 1, "la versión anterior sigue en la papelera"
 
 
+async def test_dos_instancias_con_mods_hermanas_no_comparten_la_papelera(tmp_path: pathlib.Path) -> None:
+    """``mod_directory`` puede dejar los mods de dos instancias uno al lado del otro: ``Mods/A`` y ``Mods/B``."""
+    validador = PathValidator(roots=[tmp_path])
+    instancias: dict[str, MO2Controller] = {}
+    for nombre in ("A", "B"):
+        datos, mod = tmp_path / f"instancia-{nombre}", tmp_path / "Mods" / nombre / "SkyUI"
+        (datos / "profiles" / "Default").mkdir(parents=True)
+        (datos / "profiles" / "Default" / "modlist.txt").write_text("+SkyUI\n", encoding="utf-8")
+        mod.mkdir(parents=True)
+        (mod / "de.txt").write_text(nombre, encoding="utf-8")
+        instancias[nombre] = MO2Controller(
+            install_root=datos, data_root=datos, mods_dir=mod.parent, path_validator=validador
+        )
+    await instancias["A"].desinstalar_mod("SkyUI")
+    await instancias["B"].desinstalar_mod("SkyUI")
+
+    await instancias["A"].restaurar_mod("SkyUI")
+
+    assert _foto(tmp_path / "Mods" / "A") == {"SkyUI/de.txt": b"A"}
+    assert _foto(tmp_path / "Mods" / "B") == {}
+    await instancias["B"].restaurar_mod("SkyUI")
+    assert _foto(tmp_path / "Mods" / "B") == {"SkyUI/de.txt": b"B"}
+
+
 async def test_restaurar_algo_que_no_esta_dice_que_hay(mo2: MO2Controller) -> None:
     with pytest.raises(PapeleraError, match="vacía"):
         await mo2.restaurar_mod("SkyUI")
@@ -384,7 +408,7 @@ async def test_un_perfil_borrado_despues_no_frena_la_restauracion(mo2: MO2Contro
 
 async def test_una_ficha_rota_no_tapa_a_las_demas_ni_se_borra(mo2: MO2Controller, raiz: pathlib.Path) -> None:
     await mo2.desinstalar_mod("SkyUI")
-    rota = raiz / ".skyclaw" / "papelera" / "99999999-rota"
+    rota = raiz / ".skyclaw" / "papelera" / "mods" / "99999999-rota"
     (rota / papelera.NOMBRE_DEL_CONTENIDO).mkdir(parents=True)
     (rota / papelera.NOMBRE_DE_LA_FICHA).write_text("{no es json", encoding="utf-8")
 
@@ -486,6 +510,70 @@ async def test_restaurar_grass_cache_helper_sin_cache_vuelve_deshabilitado(
 
     assert _modlist(raiz, "Default") == MODLIST_DEFAULT.replace("+SkyUI", "-SkyUI")
     assert resultado.perfiles_deshabilitado == ("Default",)
+
+
+@pytest.fixture()
+def default_no_se_deja_escribir(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Los perfiles de la lista fallan al escribirse, como un ``modlist.txt`` de solo lectura."""
+    real = MO2Controller._escribir_modlist
+    trabados = ["Default"]
+
+    async def _escribir(self: MO2Controller, path: pathlib.Path, lines: list[str], **kwargs: Any) -> None:
+        if kwargs["perfil"] in trabados:
+            raise PermissionError(13, "solo lectura")
+        await real(self, path, lines, **kwargs)
+
+    monkeypatch.setattr(MO2Controller, "_escribir_modlist", _escribir)
+    return trabados
+
+
+async def test_restaurar_apaga_grass_cache_helper_en_un_perfil_que_lo_seguia_nombrando(
+    mo2: MO2Controller, raiz: pathlib.Path, default_no_se_deja_escribir: list[str]
+) -> None:
+    """Con la carpeta ausente, ``+SkyUI`` no hacía nada: devolverla lo enciende sin que nadie escriba el perfil.
+
+    También en un perfil que la ficha no anotó: lo que lo enciende es la carpeta, no la ficha.
+    """
+    _poner_gch(raiz)
+    default_no_se_deja_escribir.append("Otro")
+    assert (await mo2.desinstalar_mod("SkyUI")).perfiles_sin_actualizar == ("Default", "Otro")
+    default_no_se_deja_escribir.clear()
+    (raiz / "profiles" / "SinElMod" / "modlist.txt").write_text("+USSEP\n+skyui\n", encoding="utf-8")
+
+    resultado = await mo2.restaurar_mod("SkyUI")
+
+    assert _foto_de_perfiles(raiz) == {
+        "Default/modlist.txt": MODLIST_DEFAULT.replace("+SkyUI", "-SkyUI").encode(),
+        "Otro/modlist.txt": MODLIST_OTRO.encode(),
+        "SinElMod/modlist.txt": b"+USSEP\n-skyui\n",
+    }
+    assert resultado.perfiles_deshabilitado == ("Default", "SinElMod"), "en 'Otro' ya estaba apagado"
+    assert resultado.perfiles_sin_actualizar == ()
+
+
+async def test_si_no_puede_apagar_grass_cache_helper_no_devuelve_la_carpeta(
+    mo2: MO2Controller, raiz: pathlib.Path, default_no_se_deja_escribir: list[str]
+) -> None:
+    _poner_gch(raiz)
+    await mo2.desinstalar_mod("SkyUI")
+
+    with pytest.raises(PapeleraError, match="'Default'"):
+        await mo2.restaurar_mod("SkyUI")
+
+    assert not (raiz / "mods" / "SkyUI").exists()
+    assert len(_entradas(raiz)) == 1, "el mod sigue en la papelera"
+
+
+async def test_restaurar_respeta_un_mod_comun_que_el_perfil_seguia_nombrando(
+    mo2: MO2Controller, raiz: pathlib.Path, default_no_se_deja_escribir: list[str]
+) -> None:
+    await mo2.desinstalar_mod("SkyUI")
+
+    resultado = await mo2.restaurar_mod("SkyUI")
+
+    assert _modlist(raiz, "Default") == MODLIST_DEFAULT
+    assert resultado.perfiles == ("Default", "Otro")
+    assert resultado.perfiles_deshabilitado == ()
 
 
 async def test_un_rechazo_de_la_politica_llega_antes_de_mover(

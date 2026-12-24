@@ -43,9 +43,10 @@ perfiles está activo y qué plugins trae, y espera tu aprobación.
 - **Cerrá Skyrim antes.** Con el juego abierto no se desinstala ni se restaura.
 - **Si LOOT está ordenando,** Sky-Claw te avisa y no toca nada: pedilo de nuevo cuando termine.
 - **Partidas guardadas:** si el mod trae plugins, una partida creada con ellos puede fallar sin el mod.
-- **Espacio en disco:** la papelera no se vacía sola. Está en la carpeta `.skyclaw\papelera`, al lado de tu
-  carpeta `mods`. Cada mod es una subcarpeta con fecha, y su `ficha.json` dice cuál es. Cuando estés seguro
-  de no necesitarlos, borrá esas subcarpetas desde el Explorador.
+- **Espacio en disco:** la papelera no se vacía sola. Está al lado de tu carpeta `mods`, en
+  `.skyclaw\papelera\mods` (el último nombre es el de tu carpeta de mods). Cada mod es una subcarpeta con
+  fecha, y su `ficha.json` dice cuál es. Cuando estés seguro de no necesitarlos, borrá esas subcarpetas desde
+  el Explorador.
 
 ## Orden del pipeline
 

@@ -731,6 +731,8 @@ def test_los_metodos_que_escriben_el_modlist_estan_congelados() -> None:
         # Papelera: quitar la entrada de cada perfil y reponerla (deshabilitada si la política rechaza GCH).
         "_desinstalar",
         "_reponer_en_perfil",
+        # Papelera: apaga GCH donde sigue nombrado con `+`, antes de devolver su carpeta. Solo deshabilita.
+        "_apagar_antes_de_devolver",
         "add_mod_to_modlist",
         # PR-L: la activación de Grass Cache; la única que pasa un `PermisoDeActivacionGrass` al embudo.
         "aplicar_transicion_grass",

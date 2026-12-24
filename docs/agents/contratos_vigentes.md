@@ -37,7 +37,7 @@ sin preguntar solo en el turno del chat de la GUI que lo trae prendido (ContextV
 congelado por AST en `tests/test_modo_local_del_pedido.py`.
 
 **Papelera de mods.** *Desinstalar nunca borra*: `uninstall_mod` escribe la ficha y mueve la
-carpeta con un rename a `<padre de mods>/.skyclaw/papelera/` (`sky_claw/local/mo2/papelera.py`), y
+carpeta con un rename a `<padre de mods>/.skyclaw/papelera/<carpeta de mods>/` (`sky_claw/local/mo2/papelera.py`), y
 `restore_mod` la devuelve con su estado y prioridad por perfil. Las dos toman `candado_de_mods`, el que LOOT
 también toma mientras ordena (sin él fallan cerrado), y editan TODOS los perfiles, porque `mods/` es de la
 instancia: por eso no reciben `profile`. Con Skyrim abierto se rechazan; con MO2 abierto se desinstala con aviso, pero no se restaura

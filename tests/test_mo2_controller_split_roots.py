@@ -212,7 +212,8 @@ class TestMO2ControllerSplitRootsContract:
 
         # El mod legítimo salió de MODS_DIR hacia la papelera, hermana de MODS_DIR (mismo volumen)
         assert not split_topology["legit_mod"].exists()
-        assert resultado.papelera.parent == split_topology["mods"].parent / ".skyclaw" / "papelera"
+        mods = split_topology["mods"]
+        assert resultado.papelera.parent == mods.parent / ".skyclaw" / "papelera" / mods.name
         assert (resultado.papelera / "mod").is_dir()
 
         # Las trampas siguen intactas

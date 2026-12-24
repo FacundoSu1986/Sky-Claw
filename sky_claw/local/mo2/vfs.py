@@ -39,6 +39,7 @@ from sky_claw.local.mo2 import papelera
 from sky_claw.local.mo2.grass_consumo import (
     GrassCacheHelperSinCacheError,
     PermisoDeActivacionGrass,
+    es_gch_o_no_inspeccionable,
     exigir_registro_permitido,
     exigir_transicion_permitida,
 )
@@ -1011,14 +1012,12 @@ class MO2Controller:
 
         async with self._modlist_lock:
             apartado, destino = await asyncio.to_thread(self._preparar_restauracion, mod_name)
+            apagados = await self._apagar_antes_de_devolver(apartado)
             try:
                 await _fs_op_with_retry(apartado.contenido.rename, destino)
             except OSError as exc:
-                raise PapeleraError(
-                    f"No pude devolver '{destino.name}': sigue en la papelera y no cambié nada ({exc})."
-                ) from exc
+                raise PapeleraError(f"No pude devolver '{destino.name}': sigue entero en la papelera ({exc}).") from exc
             hechos: list[str] = []
-            apagados: list[str] = []
             pendientes: list[str] = []
             for entrada in apartado.ficha.perfiles:
                 try:
@@ -1039,6 +1038,32 @@ class MO2Controller:
                 perfiles_sin_actualizar=tuple(pendientes),
             )
 
+    async def _apagar_antes_de_devolver(self, apartado: papelera.ModApartado) -> list[str]:
+        """Deshabilita un Grass Cache Helper NG en los perfiles que todavía lo nombran con ``+``; dice cuáles.
+
+        Sin su carpeta esa entrada no hace nada: la enciende el rename, que no pasa por el embudo de escritura.
+        Por eso se apaga ANTES, y en todos los perfiles, no solo en los de la ficha. Si uno no se deja escribir,
+        ``PapeleraError``: el mod se queda en la papelera.
+        """
+        if not await asyncio.to_thread(es_gch_o_no_inspeccionable, apartado.carpeta, papelera.NOMBRE_DEL_CONTENIDO):
+            return []
+        apagados: list[str] = []
+        for perfil in await asyncio.to_thread(self._perfiles_con_el_mod, apartado.ficha.mod):
+            entrada = perfil.entrada
+            if entrada.linea.startswith("-"):
+                continue
+            lineas = _reponer_mod(perfil.despues, entrada, f"-{entrada.linea[1:]}")
+            try:
+                await self._escribir_modlist(perfil.ruta, lineas, perfil=entrada.perfil, bom=perfil.bom)
+            except (OSError, GrassCacheHelperSinCacheError) as exc:
+                raise PapeleraError(
+                    f"No devolví '{apartado.ficha.mod}': el perfil '{entrada.perfil}' todavía lo tiene activado, sin "
+                    f"la caché de pasto dejaría a Skyrim sin pasto, y no pude deshabilitarlo ahí ({exc}). Sigue en "
+                    "la papelera."
+                ) from exc
+            apagados.append(entrada.perfil)
+        return apagados
+
     async def _reponer_en_perfil(self, entrada: papelera.EntradaEnPerfil) -> bool:
         """Devuelve la entrada a su perfil. ``True`` si estaba activa y tuvo que volver deshabilitada.
 
@@ -1049,7 +1074,7 @@ class MO2Controller:
         bom = await asyncio.to_thread(_tiene_bom, ruta)
         lineas = await asyncio.to_thread(_leer_lineas_del_modlist, ruta)
         if _separar_mod(lineas, _clave_de_nombre_de_mod(entrada.linea[1:]))[1] is not None:
-            return False  # el operador (o MO2) ya lo volvió a poner: se respeta
+            return False  # ya figura (lo puso el operador, o nunca se pudo quitar): se respeta
         try:
             await self._escribir_modlist(
                 ruta, _reponer_mod(lineas, entrada, entrada.linea), perfil=entrada.perfil, bom=bom

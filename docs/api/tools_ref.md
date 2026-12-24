@@ -81,7 +81,7 @@ Ancla enumerativa: `tests/test_perfil_sesion_invariante.py`.
 
 `uninstall_mod` y `restore_mod` no usan el perfil de la sesión: `mods/` es de la instancia, así que
 editan todos los perfiles. `uninstall_mod` pide aprobación siempre (también con «Modo local») y **no
-borra**: mueve el mod a `<padre de mods>/.skyclaw/papelera/<fecha>-<id>/` y responde `status`
+borra**: mueve el mod a `<padre de mods>/.skyclaw/papelera/<carpeta de mods>/<fecha>-<id>/` y responde `status`
 (`uninstalled` o `uninstalled_partial`, este con `success: false` y los `perfiles_sin_actualizar`),
 `papelera`, `como_deshacer` y `avisos`. `restore_mod` devuelve el último mod desinstalado con ese nombre
 (`restored` o `restored_partial`) y exige MO2 cerrado. Las dos se rechazan con Skyrim abierto. Ancla:
