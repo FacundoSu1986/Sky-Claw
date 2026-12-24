@@ -9,6 +9,7 @@ tools FOMOD usaban claves legacy (``error``) y no estaban cableadas a un
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import pathlib
 import zipfile
@@ -16,15 +17,15 @@ from typing import Any
 
 import pytest
 
-from sky_claw.app.agent.tools import AsyncToolRegistry
-from sky_claw.app.agent.tools.system_tools import (
-    install_mod_from_archive,
-    preview_mod_installer,
-    resolve_fomod,
-)
+from sky_claw.app.agent.tools import AsyncToolRegistry, system_tools
+from sky_claw.app.agent.tools.system_tools import preview_mod_installer, resolve_fomod
 from sky_claw.app.security.hitl import Decision, HITLGuard
 from sky_claw.app.security.path_validator import PathValidator
 from sky_claw.local.fomod.installer import FomodInstaller, FomodPreview, InstallResult
+from tests._candado_libre import GestorQueConcede
+
+#: Instalar exige el candado de ``mods/``; acá se prueba el contrato de la tool, no la exclusión.
+install_mod_from_archive = functools.partial(system_tools.install_mod_from_archive, lock_manager=GestorQueConcede())
 
 # ---------------------------------------------------------------------------
 # Dobles
@@ -524,6 +525,7 @@ class TestRegistryFomodCableado:
             sync_engine=None,
             hitl=_FakeHITL(),
             fomod_installer=installer,
+            lock_manager=GestorQueConcede(),
             mo2_profile="Requiem",
         )
         archive = pathlib.Path.home() / "Modding" / "TestMod.zip"

@@ -33,6 +33,7 @@ from sky_claw.local.discovery.registry import (
     build_ritual_tool_map,
     get_tool_spec,
 )
+from sky_claw.local.mo2.candado_de_mods import CandadoDeModsError, candado_de_mods
 from sky_claw.local.tools.dyndolod_uia_contrato import ModoDeInteraccion
 from sky_claw.local.tools.tool_result import es_etapa_pendiente, normalize_tool_result
 from sky_claw.local.tools.wrye_bash_asistida import (
@@ -1461,16 +1462,24 @@ async def run_ritual_install(
             activados: list[str] = []
             activacion_ok = False
             motivo_activacion = ""
+            que_hacer = "Reintentá o activá los mods a mano en MO2."
             if not mods:
                 motivo_activacion = "el instalador no devolvió componentes"
             elif mo2 is not None and profile:
                 try:
-                    for m in mods:
-                        await mo2.add_mod_to_modlist(m.mod_name, profile=profile)
-                        activados.append(m.mod_name)
+                    # El mismo candado que toma el agente: mientras LOOT ordena no se activa nada.
+                    async with candado_de_mods(getattr(app_context, "lock_manager", None), mo2.mods_dir):
+                        for m in mods:
+                            await mo2.add_mod_to_modlist(m.mod_name, profile=profile)
+                            activados.append(m.mod_name)
                     activacion_ok = len(activados) == len(mods)
                     if not activacion_ok:
                         motivo_activacion = "la activación quedó parcial"
+                except CandadoDeModsError as exc:
+                    # Acá NO se sugiere activarlos a mano: es lo que arruina el orden que LOOT está armando.
+                    logger.warning("Community Shaders quedó sin activar: %s", exc)
+                    motivo_activacion = "no se activó en el perfil"
+                    que_hacer = str(exc)
                 except Exception:  # noqa: BLE001 — degradar feedback, no perder el resultado en disco
                     logger.exception("Activación en modlist falló para Community Shaders (ritual)")
                     motivo_activacion = "falló la escritura en modlist.txt"
@@ -1496,7 +1505,7 @@ async def run_ritual_install(
                     {
                         "text": (
                             f"«{tool_key}» instalado en disco ({', '.join(nombres) or 'sin componentes'}), "
-                            f"pero {'; '.join(partes)}. Reintentá o activá los mods a mano en MO2."
+                            f"pero {'; '.join(partes)}. {que_hacer}"
                         ),
                         "type": "warning",
                     },

@@ -30,6 +30,7 @@ from sky_claw.app.gui.controllers.ritual_runner import (
 )
 from sky_claw.app.gui.state.reactive_store import ReactiveStore
 from sky_claw.local.tools_installer import InstallVerification, ToolInstallError
+from tests._candado_libre import GestorQueConcede
 
 
 @dataclass
@@ -103,7 +104,8 @@ class _FakeInstaller:
 class _FakeMO2:
     """Doble mínimo de MO2Controller para activación en modlist."""
 
-    def __init__(self) -> None:
+    def __init__(self, mods_dir: pathlib.Path | None = None) -> None:
+        self.mods_dir = mods_dir
         self.activated: list[tuple[str, str]] = []
 
     async def add_mod_to_modlist(self, mod_name: str, profile: str = "Default") -> None:
@@ -129,6 +131,7 @@ class _FakeAppContext:
         self.config_path = config_path
         self.mo2 = mo2 if mo2 is not None else _FakeMO2()
         self.mo2_profile = mo2_profile
+        self.lock_manager = GestorQueConcede()
 
 
 # ── Ritual → installer mapping ──────────────────────────────────────────────────
@@ -538,7 +541,8 @@ async def test_install_community_shaders_usa_mo2_y_juego_del_snapshot(tmp_path: 
     installer = _FakeInstaller(cs_result=mods)
     from types import SimpleNamespace
 
-    ctx = _FakeAppContext(installer, network=SimpleNamespace(downloader="dl"), config_path=config_path)
+    mo2 = _FakeMO2(mods_dir=mo2_root / "mods")
+    ctx = _FakeAppContext(installer, network=SimpleNamespace(downloader="dl"), config_path=config_path, mo2=mo2)
 
     await run_ritual_install("community_shaders", app_context=ctx, store=store)
 

@@ -79,6 +79,12 @@ modelo mande igual se ignora: esas tools ya no declaran ese campo en su schema. 
 nombre se valida al construir el registry, que es el único punto por el que entra.
 Ancla enumerativa: `tests/test_perfil_sesion_invariante.py`.
 
+`install_mod_from_archive`, `uninstall_mod`, `toggle_mod` y la activación de `setup_tools`
+cambian los mods bajo un candado que LOOT también toma: mientras LOOT ordena responden
+`success: false` con el motivo y no tocan nada, y LOOT no arranca con una instalación a medio
+copiar. Sin gestor de candados fallan cerradas. Quien agregue otra forma de cambiar mods toma
+`candado_de_mods` (`sky_claw/local/mo2/candado_de_mods.py`). Ancla: `tests/test_candado_de_mods.py`.
+
 `setup_tools` acepta `loot`, `xedit`, `pandora`, `bodyslide`, `ngio` y
 `community_shaders`. Su lista por defecto contiene los cinco primeros:
 `community_shaders` queda fuera a propósito y sólo se despacha por nombre explícito,

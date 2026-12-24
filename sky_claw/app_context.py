@@ -768,6 +768,9 @@ class AppContext:
         # fallback que `_resolve_mo2_profile` para que nunca sea None.
         self.mo2_profile: str = PERFIL_MO2_POR_DEFECTO
         self.mo2: MO2Controller | None = None
+        #: Gestor de candados de la sesión, el mismo que reciben LOOT y el agente. La GUI toma con él el
+        #: candado de `mods/` antes de activar lo que instala (`local/mo2/candado_de_mods.py`).
+        self.lock_manager: DistributedLockManager | None = None
         # #661: declarados desde el constructor (y re-sanitizados en
         # `_sanitize_full_references`) porque `stop()` los consulta aunque el
         # arranque nunca haya llegado a armarlos.
@@ -1160,6 +1163,7 @@ class AppContext:
         self.sync_engine = None
         self.tools_installer = None
         self.mo2 = None
+        self.lock_manager = None
         #: Coordinación cross-process de etapa 9 (P0.2 de ADR 0011), sobre
         #: estado durable POR USUARIO — no bajo `.skyclaw_backups/`, que es
         #: relativo al cwd y por eso no excluye dos instancias lanzadas desde
@@ -2392,6 +2396,7 @@ class AppContext:
             )
             self._push_startup_cleanup(lock_manager.close)
             await self._await_startup(lock_manager.initialize())
+            self.lock_manager = lock_manager
             snapshot_manager = FileSnapshotManager(snapshot_dir=_SNAPSHOT_STAGING_DIR)
             await self._await_startup(snapshot_manager.initialize())
 
