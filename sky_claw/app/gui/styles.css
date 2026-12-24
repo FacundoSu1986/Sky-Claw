@@ -1436,20 +1436,20 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
     position: absolute;
     pointer-events: none;
 }
-/* Lo que la fragua ilumina de la escena, por detrás del cartel. Nace después de la esquina cortada del
-   hero y se desvanece hacia ella. */
+/* Lo que la fragua ilumina de la escena, por detrás del cartel. 100cqi es el ancho del hero: la luz se
+   desvanece antes de sus esquinas cortadas, que no la recortan. */
 .sc-hogar::before {
     content: "";
     position: absolute;
     left: -32px;
-    right: -400px;
     bottom: -246px;
     z-index: -4;
+    width: calc(100cqi - 36px);
     height: 320px;
     pointer-events: none;
-    background: radial-gradient(520px 160px at calc(50% - 184px) 50%, rgba(255, 104, 18, calc(0.05 + 0.24 * var(--sc-calor))), transparent);
-    -webkit-mask: linear-gradient(90deg, transparent, #000 70px);
-    mask: linear-gradient(90deg, transparent, #000 70px);
+    background: radial-gradient(520px 160px at 234px 50%, rgba(255, 104, 18, calc(0.05 + 0.24 * var(--sc-calor))), transparent);
+    -webkit-mask: linear-gradient(90deg, transparent, #000 70px calc(100% - 70px), transparent);
+    mask: linear-gradient(90deg, transparent, #000 70px calc(100% - 70px), transparent);
 }
 .sc-brasas {
     left: 0;

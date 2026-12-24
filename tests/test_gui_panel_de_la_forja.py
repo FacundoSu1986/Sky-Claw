@@ -212,6 +212,17 @@ async def test_nada_de_lo_que_se_mueve_cuelga_de_una_pieza_recortada(monkeypatch
     assert not contenedores & recortadas
 
 
+def test_la_luz_de_la_fragua_termina_antes_de_las_esquinas_cortadas_del_hero() -> None:
+    """El hero no recorta a sus hijos: en una ventana angosta, una luz más ancha que él asoma fuera del canto."""
+    css = (_GUI / "styles.css").read_text(encoding="utf-8")
+    (corte,) = re.findall(r"--sc-corte: (\d+)px", _regla(css, ".sc-hero::before"))
+    luz = _regla(css, ".sc-hogar::before")
+    margenes = re.findall(r"\bwidth: calc\(100cqi - (\d+)px\)", luz)
+    assert len(margenes) == 1, "el ancho de la luz tiene que salir del ancho del hero"
+    assert int(margenes[0]) >= 2 * int(corte)
+    assert len(re.findall(r"mask: linear-gradient\(90deg, transparent, .+, transparent\);", luz)) == 2
+
+
 def test_el_cartel_escapa_el_nombre_de_lo_que_corre() -> None:
     assert "<img" not in fd._integridad_html(0, "<img src=x>")
 
