@@ -42,6 +42,7 @@ from sky_claw.app.gui.controllers import (
 )
 from sky_claw.app.gui.controllers.arranque_controller import STORE_KEY_ARRANQUE
 from sky_claw.app.gui.controllers.cierre_controller import pedir_cierre
+from sky_claw.app.gui.controllers.copia_wb import Preparacion, copia_wb_disponible
 from sky_claw.app.gui.controllers.cuarentena_controller import liberar_cuarentena
 from sky_claw.app.gui.controllers.cutover_controller import (
     habilitar_orden_de_carga,
@@ -1092,6 +1093,9 @@ def main_page() -> None:
         recuperar_orden_de_carga(evidencia, token, store=get_store(), tab_id=current_tab_id()),
         name="gui-reserva-recuperar",
     )
+
+    if copia_wb_disponible():
+        callbacks["on_copia_wb"] = lambda: Preparacion(current_tab_id(), get_store())
 
     callbacks["on_cerrar"] = _cerrar_sky_claw
 

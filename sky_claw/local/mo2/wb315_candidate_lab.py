@@ -1368,19 +1368,9 @@ def receta_del_perfil(
     return recipe
 
 
-def resolve_prepared(root: pathlib.Path, run_id: str, profile: str) -> dict[str, Any]:
-    """Reconoce un fixture admitido sin cambiar el perfil ni crear una instancia."""
+def exigir_ini_preparado(mo2: pathlib.Path, run: pathlib.Path, profile: str, *, desde_perfil: bool = False) -> None:
     from sky_claw.app.core.path_resolver import parsear_metadata_instancia_mo2
-    from sky_claw.app.orchestrator.active_plugins import parse_active_plugins
-    from sky_claw.local.mo2.ganadores import _coincidencias_de_mod
-    from sky_claw.local.mo2.vfs_attestation import read_enabled_mods
 
-    if profile != "WB315RC" or str(uuid.UUID(run_id)) != run_id:
-        raise ValueError("perfil/UUID fuera del binding experimental")
-    run, mo2 = root / "runs" / run_id, root / "instances" / run_id / "mo2"
-    for path in (run, mo2):
-        ruta_de_sesion(path)
-    validate_native_mo2(mo2)
     ini_path = mo2 / "ModOrganizer.ini"
     regular(ini_path)
     ini = configparser.ConfigParser(interpolation=None, strict=True)
@@ -1393,7 +1383,13 @@ def resolve_prepared(root: pathlib.Path, run_id: str, profile: str) -> dict[str,
         k.endswith("_directory") and k not in {"base_directory", "mod_directory"} and v for k, v in settings.items()
     ):
         raise ValueError("la receta preparada no admite redirects adicionales de directorios MO2")
-    if ini.get("General", "selected_profile", fallback="") not in {profile, f"@ByteArray({profile})"}:
+    valor = ini.get("General", "selected_profile", fallback="")
+    if desde_perfil:
+        from sky_claw.local.mo2.wb315_perfil import nombre_en_ini
+
+        if nombre_en_ini(valor) != profile:
+            raise ValueError("MO2 seleccionó otro perfil")
+    elif valor not in {profile, f"@ByteArray({profile})"}:
         raise ValueError("MO2 seleccionó otro perfil")
     game = run / "game"
     if ini.get("General", "gamePath", fallback="") not in {
@@ -1401,6 +1397,22 @@ def resolve_prepared(root: pathlib.Path, run_id: str, profile: str) -> dict[str,
         "@ByteArray(" + str(game).replace("\\", "\\\\") + ")",
     }:
         raise ValueError("gamePath de MO2 no coincide con la corrida")
+
+
+def resolve_prepared(root: pathlib.Path, run_id: str, profile: str) -> dict[str, Any]:
+    """Reconoce un fixture admitido sin cambiar el perfil ni crear una instancia."""
+    from sky_claw.app.orchestrator.active_plugins import parse_active_plugins
+    from sky_claw.local.mo2.ganadores import _coincidencias_de_mod
+    from sky_claw.local.mo2.vfs_attestation import read_enabled_mods
+
+    if profile != "WB315RC" or str(uuid.UUID(run_id)) != run_id:
+        raise ValueError("perfil/UUID fuera del binding experimental")
+    run, mo2 = root / "runs" / run_id, root / "instances" / run_id / "mo2"
+    for path in (run, mo2):
+        ruta_de_sesion(path)
+    validate_native_mo2(mo2)
+    exigir_ini_preparado(mo2, run, profile)
+    game = run / "game"
     current = read(run / "manifest.json")
     candidates: list[dict[str, Any]] = []
     matrix = read(root / "candidate/fixtures/wb315_ll/matrix.json")

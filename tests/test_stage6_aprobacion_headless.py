@@ -213,6 +213,7 @@ CASOS: dict[str, tuple[Any, Any, dict[str, Any]]] = {
     "Stage6AgenteNoAutorizado": _caso({**_HEADLESS, "agent_opt_in": False}, from_agent=True),
     "Stage6PerfilNoAutorizado": _caso(profile="OTRO"),
     "Stage6HandlerNoDisponible": _caso(),
+    "Stage6PerfilNoPreparado": _caso(),
     "HITLApprovalDenied": _caso(aprobar_construccion=None),
     "Stage6BackendError": _caso(respuesta={"side_effect": OSError("disco")}),
     "Stage6ResultadoInvalido": _caso(respuesta={"return_value": {"success": True, "message": "exit 0"}}),
@@ -253,6 +254,10 @@ async def test_cada_resultado_deja_un_registro(
     servicio, _backend = _servicio(opciones, respuesta=respuesta)
     if motivo == "Stage6HandlerNoDisponible":
         servicio._headless_backend = None
+    if motivo == "Stage6PerfilNoPreparado":
+        monkeypatch.setattr(
+            type(_backend), "para_aprobacion", AsyncMock(side_effect=ValueError("perfil distinto")), raising=False
+        )
     if motivo == "EtapaPreviaFaltante":
         monkeypatch.setattr(WryeBashPipelineService, "_stage_guard", AsyncMock(return_value="falta LOOT"))
 
@@ -262,6 +267,9 @@ async def test_cada_resultado_deja_un_registro(
     assert resultado["reason"] == motivo
     registros = [r.resultado_asistido for r in caplog.records if hasattr(r, "resultado_asistido")]
     assert [r["reason"] for r in registros] == [motivo]
+    if motivo == "Stage6PerfilNoPreparado":
+        _backend.assert_not_awaited()
+        assert registros[0]["terminal_state"] == "not_started"
     if motivo == "Stage6ActivacionPendiente":
         assert registros[0]["build_success"] is True
         assert registros[0]["terminal_state"] == "confirmed"

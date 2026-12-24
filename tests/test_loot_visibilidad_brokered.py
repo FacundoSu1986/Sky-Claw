@@ -311,6 +311,8 @@ _CONSTRUCTORES = {
     ("local/mo2/brokered_loot.py", "sort", "loot_sort"),
     ("local/mo2/brokered_synthesis.py", "run_pipeline", "synthesis"),
     ("local/mo2/wb315_candidate_lab.py", "_execute_owned", "health"),
+    # G54 pide la sonda de sólo lectura antes de cerrar MO2 y materializar la copia.
+    ("local/mo2/wb315_stock.py", "_consultar", "health"),
     # PR 2c-2b: BodySlide brokered (dormido); lleva expected_plugins como todo job mutante.
     ("local/mo2/brokered_bodyslide.py", "lanzar", "bodyslide"),
     # NGIO brokered: sonda health de sincronización + lanzamiento ngio con expected_plugins.
@@ -400,6 +402,19 @@ def _payload_lleva(
 def test_los_constructores_de_vfsjob_estan_enumerados() -> None:
     censo = {(modulo, funcion, tool_id) for modulo, funcion, tool_id, *_ in _censo()}
     assert censo == _CONSTRUCTORES
+
+
+def test_la_consulta_de_mo2_original_es_una_sonda_sin_mutacion() -> None:
+    """El único VfsJob nuevo es health. La construcción en la copia no se envía al VFS."""
+    modulo = "local/mo2/wb315_stock.py"
+    (sitio,) = [fila for fila in _censo() if fila[0] == modulo]
+    assert sitio[1:3] == ("_consultar", "health")
+    llamada = sitio[3]
+    assert not llamada.args and all(kw.arg is not None for kw in llamada.keywords)
+    valores = {kw.arg: kw.value for kw in llamada.keywords}
+    assert ast.literal_eval(valores["payload"]) == {}
+    assert ast.literal_eval(valores["mutation_targets"]) == ()
+    assert ast.unparse(valores["expected_fingerprint"]) == "plan.huella"
 
 
 def test_todo_job_mutante_lleva_expected_plugins() -> None:

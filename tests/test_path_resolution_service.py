@@ -1570,7 +1570,14 @@ class TestAnclaConstructoresManualesDeMods:
         # Origen privado del anexo de datos, sin instalación ni perfil de MO2.
         # El destino y la relectura se obtienen de wrye_mutation_targets.
         ("sky_claw/local/mo2/wb315_candidate_lab.py", "_instalar_entradas_ampliadas"): 1,
-        ("sky_claw/local/mo2/wb315_candidate_lab.py", "resolve_prepared"): 1,
+        # La comprobación del INI se comparte entre ambas rutas y conserva la única raíz portable admitida.
+        ("sky_claw/local/mo2/wb315_candidate_lab.py", "exigir_ini_preparado"): 1,
+        # G54 contrasta esa raíz con el inventario sellado, la atestación y la vista exportada por MO2.
+        ("sky_claw/local/mo2/wb315_stock.py", "receta"): 2,
+        ("sky_claw/local/mo2/wb315_stock.py", "_consultar"): 2,
+        ("sky_claw/local/mo2/wb315_vista.py", "resolver"): 1,
+        # sOblivionMods apunta al directorio privado vacío del motor, no a los mods de una instancia.
+        ("sky_claw/local/mo2/wb315_copia.py", "preparar"): 1,
         ("sky_claw/local/mo2/wb315_candidate_lab.py", "execute"): 2,
         ("sky_claw/local/mo2/wb315_candidate_lab.py", "_execute_owned"): 6,
         # La selección del destino comprueba la raíz explícita data / "mods" antes de admitir el paquete.

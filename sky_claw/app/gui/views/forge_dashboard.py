@@ -61,6 +61,7 @@ from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 
 from .sections import create_preflight_panel
 from .sections.cofre import crear_tarjeta_cofre
+from .sections.copia_wb import boton_copia_wb
 from .sections.guia_etapa9 import crear_guia_de_la_tarjeta, html_del_paso
 
 # Stash for the HITL respond callback so the module-level modal refreshable can
@@ -542,6 +543,9 @@ def render_forge_dashboard(
                         _cb(callbacks, "on_cofre_accion"),
                         _cb(callbacks, "on_cofre_configurar"),
                     )
+                    nueva_copia = _cb(callbacks, "on_copia_wb")
+                    if nueva_copia is not None:
+                        boton_copia_wb(nueva_copia, current_tab_id, _dialogo_fuera_de_paneles)
                     _rituales(callbacks)
                     with ui.element("div").style(
                         "display:grid; grid-template-columns:repeat(auto-fit,minmax(440px,1fr)); gap:22px;"
