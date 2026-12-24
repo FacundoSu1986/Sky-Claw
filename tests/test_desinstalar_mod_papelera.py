@@ -585,6 +585,95 @@ async def test_si_no_puede_apagar_grass_cache_helper_no_devuelve_la_carpeta(
     assert len(_entradas(raiz)) == 1, "el mod sigue en la papelera"
 
 
+async def test_un_perfil_que_no_se_puede_inspeccionar_frena_la_restauracion(
+    mo2: MO2Controller, raiz: pathlib.Path, default_no_se_deja_escribir: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Desde Python 3.14 ``is_file``/``is_dir`` dicen ``False`` ante cualquier error: «no pude mirar» no es «no está»."""
+    _poner_gch(raiz)
+    await _desinstalar(mo2, "SkyUI")
+    default_no_se_deja_escribir.clear()
+    sin_acceso, stat_real = raiz / "profiles" / "Default" / "modlist.txt", pathlib.Path.stat
+
+    def _stat(self: pathlib.Path, **kwargs: Any) -> Any:
+        if self == sin_acceso:
+            raise PermissionError(13, "Acceso denegado")
+        return stat_real(self, **kwargs)
+
+    def _como_en_3_14(metodo: Callable[[pathlib.Path], bool]) -> Callable[[pathlib.Path], bool]:
+        def _probar(self: pathlib.Path) -> bool:
+            try:
+                return metodo(self)
+            except OSError:
+                return False
+
+        return _probar
+
+    monkeypatch.setattr(pathlib.Path, "is_file", _como_en_3_14(pathlib.Path.is_file))
+    monkeypatch.setattr(pathlib.Path, "is_dir", _como_en_3_14(pathlib.Path.is_dir))
+    monkeypatch.setattr(pathlib.Path, "stat", _stat)
+
+    with pytest.raises(PapeleraError, match="'Default'"):
+        await mo2.restaurar_mod("SkyUI")
+
+    assert not (raiz / "mods" / "SkyUI").exists(), "con la carpeta de vuelta, '+SkyUI' prende GCH sin caché"
+    assert len(_entradas(raiz)) == 1
+
+
+async def test_si_falla_devolver_la_carpeta_se_sigue_avisando_donde_quedo_apagado(
+    mo2: MO2Controller, raiz: pathlib.Path, default_no_se_deja_escribir: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """El primer intento ya lo apagó: sin este aviso, el segundo decía que todo volvió como estaba."""
+    _poner_gch(raiz)
+    await _desinstalar(mo2, "SkyUI")
+    default_no_se_deja_escribir.clear()
+    (raiz / "profiles" / "SinElMod" / "modlist.txt").write_text("+SkyUI\n", encoding="utf-8")
+    real, trabada = pathlib.Path.rename, [True]
+
+    def _rename(self: pathlib.Path, destino: pathlib.Path) -> pathlib.Path:
+        if trabada and self.name == papelera.NOMBRE_DEL_CONTENIDO:
+            raise PermissionError(5, "Acceso denegado")
+        return real(self, destino)
+
+    monkeypatch.setattr(pathlib.Path, "rename", _rename)
+    with pytest.raises(PapeleraError, match="deshabilitado en: Default, SinElMod"):
+        await mo2.restaurar_mod("SkyUI")
+    trabada.clear()
+
+    resultado = await mo2.restaurar_mod("SkyUI")
+
+    assert _modlist(raiz, "Default") == MODLIST_DEFAULT.replace("+SkyUI", "-SkyUI")
+    assert resultado.perfiles_deshabilitado == ("Default",)
+
+
+async def test_completar_una_restauracion_sigue_avisando_donde_quedo_apagado(
+    mo2: MO2Controller, raiz: pathlib.Path, default_no_se_deja_escribir: list[str]
+) -> None:
+    _poner_gch(raiz)
+    await _desinstalar(mo2, "SkyUI")
+    default_no_se_deja_escribir[:] = ["Otro"]
+    primera = await mo2.restaurar_mod("SkyUI")
+    assert (primera.perfiles_deshabilitado, primera.perfiles_sin_actualizar) == (("Default",), ("Otro",))
+    default_no_se_deja_escribir.clear()
+
+    segunda = await mo2.restaurar_mod("SkyUI")
+
+    assert (segunda.perfiles_deshabilitado, segunda.perfiles_sin_actualizar) == (("Default",), ())
+
+
+async def test_un_mod_comun_que_el_operador_apago_a_mano_no_se_avisa(
+    mo2: MO2Controller, raiz: pathlib.Path, default_no_se_deja_escribir: list[str]
+) -> None:
+    """El aviso habla de la caché de pasto: para un mod común sería falso."""
+    await _desinstalar(mo2, "SkyUI")
+    default_no_se_deja_escribir.clear()
+    (raiz / "profiles" / "Default" / "modlist.txt").write_text("-SkyUI\n", encoding="utf-8")
+
+    resultado = await mo2.restaurar_mod("SkyUI")
+
+    assert _modlist(raiz, "Default") == "-SkyUI\n"
+    assert resultado.perfiles_deshabilitado == ()
+
+
 async def test_restaurar_respeta_un_mod_comun_que_el_perfil_seguia_nombrando(
     mo2: MO2Controller, raiz: pathlib.Path, default_no_se_deja_escribir: list[str]
 ) -> None:
@@ -702,10 +791,11 @@ def _reinstalar(raiz: pathlib.Path) -> None:
     [
         _reinstalar,
         lambda raiz: (raiz / "mods" / "SkyUI" / "Extra.esl").write_bytes(b"TES4"),
+        lambda raiz: (raiz / "mods" / "SkyUI" / "SkyUI_SE.esp").write_bytes(b"TES4-otro-contenido-en-el-mismo-archivo"),
         lambda raiz: (raiz / "profiles" / "SinElMod" / "modlist.txt").write_text("+SkyUI\n", encoding="utf-8"),
         lambda raiz: (raiz / "profiles" / "Otro" / "modlist.txt").write_text("+SkyUI\n", encoding="utf-8"),
     ],
-    ids=["reinstalado", "otro-plugin", "otro-perfil", "se-activo"],
+    ids=["reinstalado", "otro-plugin", "plugin-reescrito", "otro-perfil", "se-activo"],
 )
 async def test_solo_se_desinstala_lo_que_el_operador_aprobo(
     mo2: MO2Controller, raiz: pathlib.Path, candados: list[str], cambio: Callable[[pathlib.Path], object]

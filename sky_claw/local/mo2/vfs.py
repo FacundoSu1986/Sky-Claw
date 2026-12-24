@@ -19,6 +19,7 @@ import datetime
 import logging
 import os
 import pathlib
+import stat
 import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -141,6 +142,8 @@ class ModADesinstalar:
     activo_en: tuple[str, ...]
     deshabilitado_en: tuple[str, ...]
     plugins: tuple[str, ...]
+    #: ``(nombre, tamaño, fecha)`` de cada plugin: reescribirlo en el lugar no cambia ni su nombre ni la carpeta.
+    huella_de_plugins: tuple[tuple[str, int, int], ...]
     #: ``(st_dev, st_ino)`` de la carpeta: una reinstalación con el mismo nombre es otra carpeta.
     identidad: tuple[int, int]
     #: No cambia qué se aprobó: si MO2 se abrió en la espera, alcanza con el aviso del final.
@@ -180,6 +183,19 @@ class _PerfilConElMod:
 def _tiene_bom(path: pathlib.Path) -> bool:
     with path.open("rb") as fh:
         return fh.read(3) == b"\xef\xbb\xbf"
+
+
+def _es_archivo(path: pathlib.Path) -> bool:
+    """``is_file`` que no esconde errores: desde Python 3.14 ese dice ``False`` ante cualquiera, también sin permisos."""
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def _nota_de_apagados(perfiles: list[str]) -> str:
+    """Para un error de restauración: lo que ya se deshabilitó no se deshace, y el reintento puede no saberlo."""
+    return f" (quedó deshabilitado en: {papelera.resumir(perfiles)})" if perfiles else ""
 
 
 def _nombre_en_linea(linea: str) -> str:
@@ -869,10 +885,16 @@ class MO2Controller:
         clave_del_mod = _clave_de_nombre_de_mod(nombre)
         encontrados: list[_PerfilConElMod] = []
         perfiles = self._data_root / "profiles"
-        for perfil in sorted(p.name for p in perfiles.iterdir()) if perfiles.is_dir() else []:
+        try:
+            nombres = sorted(p.name for p in perfiles.iterdir())
+        except (FileNotFoundError, NotADirectoryError):
+            nombres = []
+        except OSError as exc:
+            raise PapeleraError(f"No pude leer los perfiles de '{perfiles}', así que no cambié nada: {exc}") from exc
+        for perfil in nombres:
             ruta = perfiles / perfil / "modlist.txt"
             try:
-                if not ruta.is_file():
+                if not _es_archivo(ruta):
                     continue
                 ruta = self._validator.validate(ruta)
                 antes = _leer_lineas_del_modlist(ruta)
@@ -903,7 +925,11 @@ class MO2Controller:
         perfiles = self._perfiles_con_el_mod(carpeta.name)
         try:
             datos = carpeta.stat()
-            plugins = sorted(p.name for p in carpeta.iterdir() if p.suffix.lower() in {".esp", ".esm", ".esl"})
+            plugins = sorted(
+                (p.name, (del_plugin := p.lstat()).st_size, del_plugin.st_mtime_ns)
+                for p in carpeta.iterdir()
+                if p.suffix.lower() in {".esp", ".esm", ".esl"}
+            )
         except OSError as exc:
             raise PapeleraError(f"No pude leer el mod '{carpeta.name}', así que no cambié nada: {exc}") from exc
         entradas = [p.entrada for p in perfiles]
@@ -911,7 +937,8 @@ class MO2Controller:
             nombre=carpeta.name,
             activo_en=tuple(e.perfil for e in entradas if e.linea.startswith("+")),
             deshabilitado_en=tuple(e.perfil for e in entradas if e.linea.startswith("-")),
-            plugins=tuple(plugins),
+            plugins=tuple(nombre for nombre, _, _ in plugins),
+            huella_de_plugins=tuple(plugins),
             identidad=(datos.st_dev, datos.st_ino),
             mo2_abierto=_PROCESO_DE_MO2 in abiertos,
         )
@@ -1037,14 +1064,16 @@ class MO2Controller:
                     await _fs_op_with_retry(apartado.contenido.rename, destino)
                 except OSError as exc:
                     raise PapeleraError(
-                        f"No pude devolver '{destino.name}': sigue entero en la papelera ({exc})."
+                        f"No pude devolver '{destino.name}'{_nota_de_apagados(apagados)}: sigue entero en la "
+                        f"papelera ({exc})."
                     ) from exc
+            es_gch = await asyncio.to_thread(es_gch_o_no_inspeccionable, self._mods_dir, destino.name)
             hechos: list[str] = []
             pendientes: list[str] = []
             se_puede_completar = False
             for entrada in apartado.ficha.perfiles:
                 try:
-                    apagado = await self._reponer_en_perfil(entrada)
+                    apagado = await self._reponer_en_perfil(entrada, es_gch=es_gch)
                 except (OSError, UnicodeDecodeError, PathViolationError, GrassCacheHelperSinCacheError) as exc:
                     logger.warning("'%s' no volvió al perfil '%s'", destino.name, entrada.perfil, exc_info=True)
                     pendientes.append(entrada.perfil)
@@ -1052,7 +1081,7 @@ class MO2Controller:
                     se_puede_completar |= not isinstance(exc, FileNotFoundError)
                     continue
                 hechos.append(entrada.perfil)
-                if apagado:
+                if apagado and entrada.perfil not in apagados:
                     apagados.append(entrada.perfil)
             if not se_puede_completar:
                 await asyncio.to_thread(papelera.quitar_entrada_vacia, apartado)
@@ -1084,15 +1113,17 @@ class MO2Controller:
                 await self._escribir_modlist(perfil.ruta, lineas, perfil=entrada.perfil, bom=perfil.bom)
             except (OSError, GrassCacheHelperSinCacheError) as exc:
                 raise PapeleraError(
-                    f"No devolví '{apartado.ficha.mod}': el perfil '{entrada.perfil}' todavía lo tiene activado, sin "
-                    f"la caché de pasto dejaría a Skyrim sin pasto, y no pude deshabilitarlo ahí ({exc}). Sigue en "
-                    "la papelera."
+                    f"No devolví '{apartado.ficha.mod}'{_nota_de_apagados(apagados)}: el perfil '{entrada.perfil}' "
+                    "todavía lo tiene activado, sin la caché de pasto dejaría a Skyrim sin pasto, y no pude "
+                    f"deshabilitarlo ahí ({exc}). Sigue en la papelera."
                 ) from exc
             apagados.append(entrada.perfil)
         return apagados
 
-    async def _reponer_en_perfil(self, entrada: papelera.EntradaEnPerfil) -> bool:
+    async def _reponer_en_perfil(self, entrada: papelera.EntradaEnPerfil, *, es_gch: bool) -> bool:
         """Devuelve la entrada a su perfil. ``True`` si estaba activa y tuvo que volver deshabilitada.
+
+        Con un Grass Cache Helper NG se mira cómo quedó y no quién lo apagó: pudo ser un intento anterior.
 
         ``FileNotFoundError`` si el perfil ya no existe: restaurar un mod no recrea perfiles.
         """
@@ -1100,8 +1131,9 @@ class MO2Controller:
         ruta = self._validator.validate(self._data_root / "profiles" / entrada.perfil / "modlist.txt")
         bom = await asyncio.to_thread(_tiene_bom, ruta)
         lineas = await asyncio.to_thread(_leer_lineas_del_modlist, ruta)
-        if _separar_mod(lineas, _clave_de_nombre_de_mod(entrada.linea[1:]))[1] is not None:
-            return False  # ya figura (lo puso el operador, o nunca se pudo quitar): se respeta
+        actual = _separar_mod(lineas, _clave_de_nombre_de_mod(entrada.linea[1:]))[1]
+        if actual is not None:  # ya figura (lo puso el operador, o nunca se pudo quitar): se respeta
+            return es_gch and entrada.linea.startswith("+") and actual.startswith("-")
         try:
             await self._escribir_modlist(
                 ruta, _reponer_mod(lineas, entrada, entrada.linea), perfil=entrada.perfil, bom=bom

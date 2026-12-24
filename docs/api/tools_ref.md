@@ -80,8 +80,8 @@ nombre se valida al construir el registry, que es el único punto por el que ent
 Ancla enumerativa: `tests/test_perfil_sesion_invariante.py`.
 
 `uninstall_mod` y `restore_mod` no usan el perfil de la sesión: `mods/` es de la instancia, así que
-editan todos los perfiles. `uninstall_mod` pide aprobación siempre (también con «Modo local»), se niega si el
-mod cambió mientras esperaba la respuesta y **no borra**: mueve el mod a
+editan todos los perfiles. `uninstall_mod` pide aprobación siempre (también con «Modo local»), se niega si
+mientras esperaba la respuesta cambió algo de lo que mostró (la carpeta del mod, sus plugins o sus perfiles) y **no borra**: mueve el mod a
 `<padre de mods>/.skyclaw/papelera/<carpeta de mods>/<fecha>-<id>/` y responde `status`
 (`uninstalled` o `uninstalled_partial`, este con `success: false` y los `perfiles_sin_actualizar`),
 `papelera`, `como_deshacer` y `avisos`. `restore_mod` devuelve el último mod desinstalado con ese nombre

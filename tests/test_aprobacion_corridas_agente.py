@@ -192,6 +192,7 @@ async def _receta_desinstalar(
             activo_en=("Default",),
             deshabilitado_en=(),
             plugins=("SkyUI_SE.esp",),
+            huella_de_plugins=(("SkyUI_SE.esp", 4, 1),),
             identidad=(1, 1),
             mo2_abierto=False,
         ),
