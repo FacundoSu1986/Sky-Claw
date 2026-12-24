@@ -12,8 +12,10 @@ from __future__ import annotations
 import hashlib
 import os
 import pathlib
+import re
 import stat
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
+from itertools import islice
 from typing import Final
 
 from sky_claw.app.security.links import link_kind_and_identity_or_raise, same_file_identity
@@ -32,7 +34,7 @@ __all__ = [
 
 #: Un crash log real pesa de cientos de KB a unos pocos MB.
 TOPE_DE_BYTES: Final = 16 * 1024 * 1024
-#: Aparte del tope de bytes: 16 MB de saltos de línea serían 16 millones de textos en memoria.
+#: Aparte del tope de bytes: 16 MB de saltos de línea serían 16 millones de textos en memoria. Cuentan también los tramos de nulos.
 TOPE_DE_LINEAS: Final = 250_000
 TOPE_DE_LARGO_DE_LINEA: Final = 4_096
 #: Cuántos crash logs se devuelven: alcanza para ver si el mismo crash se repite.
@@ -43,6 +45,7 @@ TOPE_DE_ARCHIVOS: Final = 2_000
 _BYTES_DE_CABECERA: Final = 64 * 1024
 
 _EXTENSIONES: Final = (".log", ".txt")
+_SEPARADORES: Final = re.compile(rb"\n|\0+")
 
 
 class LogNoLeidoError(Exception):
@@ -105,34 +108,42 @@ def leer_crash_log(ruta: pathlib.Path) -> LecturaDeCrash:
 
 def leer_skse_log(ruta: pathlib.Path) -> SesionDeSkse:
     """La última corrida que registró ``skse64.log``. Levanta ``LogNoLeidoError`` si no hay ninguna creíble."""
-    texto = leer_texto_de_log(ruta)
-    sesion = interpretar_skse_log(texto.lineas)
+    datos, _ = _leer_log(ruta)
+    # Las líneas van enteras: al recortar una se podría perder dónde arrancó la última corrida, y contestaría la anterior.
+    sesion = interpretar_skse_log(_partir_en_lineas(datos))
     if sesion is None:
         raise LogNoLeidoError(
             MotivoInconcluso.FORMATO_DESCONOCIDO, "El log de SKSE no dice qué versión corrió ni cuándo arrancó."
         )
-    return replace(sesion, recortado=sesion.recortado or texto.recortado)
+    return sesion
 
 
 def leer_texto_de_log(ruta: pathlib.Path) -> TextoDeLog:
     """El log entero, partido en las mismas líneas que numera un editor."""
-    datos, info = _leer_bytes(ruta, TOPE_DE_BYTES + 1)
-    if not datos.strip(b"\0 \t\r\n"):
-        raise LogNoLeidoError(
-            MotivoInconcluso.VACIO, "El archivo está vacío: el juego se cerró sin llegar a escribirlo."
-        )
-    if len(datos) > TOPE_DE_BYTES or datos.count(b"\n") >= TOPE_DE_LINEAS:
-        raise LogNoLeidoError(
-            MotivoInconcluso.DEMASIADO_GRANDE, "El archivo es demasiado grande para ser un log del juego."
-        )
-    enteras = _partir_en_lineas(datos)
+    datos, info = _leer_log(ruta)
+    lineas = tuple(map(_hasta_el_tope, _partir_en_lineas(datos)))
     return TextoDeLog(
         nombre=ruta.name,
         huella=hashlib.sha256(datos).hexdigest(),
         modificado_ns=info.st_mtime_ns,
-        lineas=tuple(linea[:TOPE_DE_LARGO_DE_LINEA] for linea in enteras),
-        recortado=any(len(linea) > TOPE_DE_LARGO_DE_LINEA for linea in enteras),
+        lineas=lineas,
+        recortado=any("\0" in linea for linea in lineas),
     )
+
+
+def _leer_log(ruta: pathlib.Path) -> tuple[bytes, os.stat_result]:
+    """Un archivo con algo adentro y que entra en los topes."""
+    datos, info = _leer_bytes(ruta, TOPE_DE_BYTES + 1)
+    # Antes de decir que está vacío: de lo que pasa el tope no se leyó nada.
+    if len(datos) > TOPE_DE_BYTES or _pasa_el_tope_de_lineas(datos):
+        raise LogNoLeidoError(
+            MotivoInconcluso.DEMASIADO_GRANDE, "El archivo es demasiado grande para ser un log del juego."
+        )
+    if not datos.strip(b"\0 \t\r\n"):
+        raise LogNoLeidoError(
+            MotivoInconcluso.VACIO, "El archivo está vacío: el juego se cerró sin llegar a escribirlo."
+        )
+    return datos, info
 
 
 def _tiene_cabecera_de_crash(ruta: pathlib.Path) -> bool:
@@ -143,9 +154,21 @@ def _tiene_cabecera_de_crash(ruta: pathlib.Path) -> bool:
     return parece_crash_log(_partir_en_lineas(datos))
 
 
+def _pasa_el_tope_de_lineas(datos: bytes) -> bool:
+    # Deja de contar al llegar: contar todos los de un archivo armado a propósito ya sería lento.
+    return next(islice(_SEPARADORES.finditer(datos), TOPE_DE_LINEAS - 1, None), None) is not None
+
+
 def _partir_en_lineas(datos: bytes) -> list[str]:
     # ``splitlines`` corta también en ``\x0b``, ``\x85`` o ``\u2028``: la línea citada no sería la que muestra el Bloc de notas.
     return [linea.removesuffix("\r") for linea in datos.decode("utf-8-sig", errors="replace").split("\n")]
+
+
+def _hasta_el_tope(linea: str) -> str:
+    """La línea, o lo que entra de ella: si queda texto afuera, termina en un nulo."""
+    if len(linea) > TOPE_DE_LARGO_DE_LINEA:
+        linea = linea[: TOPE_DE_LARGO_DE_LINEA - 1] + "\0"
+    return linea
 
 
 def _leer_bytes(ruta: pathlib.Path, tope: int) -> tuple[bytes, os.stat_result]:

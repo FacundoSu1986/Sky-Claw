@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import pathlib
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from sky_claw.app.comandos.construir_bashed_patch import aprobador_de_la_gui
@@ -408,6 +409,32 @@ class SupervisorAgent:
         self._path_validator = components.path_validator
 
     async def start(self) -> None:
+        """Abre los recursos, corre demonios e interfaz, y al salir cierra TODO.
+
+        H-2 / D-10: *lo que ``start()`` abre, ``start()`` lo cierra, salga por donde
+        salga*. Cada conexión SQLite viva es un hilo no-daemon: una sola sin cerrar
+        y el proceso queda colgado después de que el usuario cierra la ventana. Por
+        eso toda apertura va en ``_abrir_recursos`` (adentro del ``try``).
+
+        El primer error gana: un tropiezo del cierre no tapa por qué no arrancó.
+        Ancla: `tests/test_supervisor_cierre_completo.py`.
+        """
+        try:
+            await self._abrir_recursos()
+            # ARC-01 + SUP-05 + H-2: supervisar los loops de los demonios JUNTO con la
+            # interfaz. Antes, el TaskGroup envolvía daemon.start() (fire-and-forget):
+            # sus hijos completaban en microsegundos y los loops reales quedaban
+            # huérfanos, con sus excepciones perdidas en el handler del event loop.
+            await self._run_daemons_and_interface()
+        except BaseException:
+            await self._cerrar_recursos()
+            raise
+        error_de_cierre = await self._cerrar_recursos()
+        if error_de_cierre is not None:
+            raise error_de_cierre
+
+    async def _abrir_recursos(self) -> None:
+        """Abre lo que ``_cerrar_recursos`` cierra y declara listo al supervisor."""
         await self.db.init_db()
         # FASE 1.5: Abrir journal de operaciones
         await self.journal.open()
@@ -434,29 +461,65 @@ class SupervisorAgent:
         # #661: los servicios ya tienen sus recursos; recién ahora una superficie
         # que corre FUERA del supervisor (la tool remota de etapa 9) puede usarlos.
         self._listo.set()
-        # ARC-01 + SUP-05 + H-2: supervisar los loops de los demonios JUNTO con la
-        # interfaz. Antes, el TaskGroup envolvía daemon.start() (fire-and-forget):
-        # sus hijos completaban en microsegundos y los loops reales quedaban
-        # huérfanos, con sus excepciones perdidas en el handler del event loop.
-        try:
-            await self._run_daemons_and_interface()
-        finally:
+
+    async def _cerrar_recursos(self) -> BaseException | None:
+        """Corre todos los cierres hasta el final, aunque cancelen al supervisor.
+
+        Devuelve la cancelación recibida durante el cierre o, si no hubo, el primer
+        cierre que falló; quien llama decide si lo lanza. Los pasos corren en su
+        propia task porque cerrar la app mientras el supervisor ya se estaba cerrando
+        cancela esta: sin eso, el paso en curso quedaría a medias con su conexión
+        abierta.
+        """
+        cierre = asyncio.create_task(self._correr_cierres(), name="supervisor-cierre")
+        cancelacion: asyncio.CancelledError | None = None
+        while not cierre.done():
+            try:
+                # `wait` no cancela `cierre` ni relanza su error: lo único que sale
+                # de acá es una cancelación pedida sobre el supervisor.
+                await asyncio.wait({cierre})
+            except asyncio.CancelledError as error:
+                cancelacion = cancelacion or error
+        return cancelacion or cierre.result()
+
+    async def _correr_cierres(self) -> BaseException | None:
+        """Los pasos del apagado, en orden; devuelve el primer error y sigue con los demás.
+
+        Mismo criterio que ``_teardown_runtime`` de la GUI, pero incluye
+        ``BaseException``: un paso cancelado tampoco puede saltear a los siguientes.
+        Cerrar algo que no llegó a abrirse es un no-op en todos ellos.
+        """
+        pasos: tuple[tuple[str, Callable[[], Awaitable[None]]], ...] = (
             # Review Codex #322 (P2): esperar los cleanups en background de las
             # strategies (resoluciones de journal post-cancelación) ANTES de
             # cerrar journal/DB — un undo corriendo contra un journal cerrado
             # dejaría la TX diferida sin estado final.
-            await self._tool_dispatcher.drain()
+            ("trabajo en vuelo", self._tool_dispatcher.drain),
             # Sprint-1: Detener event bus después de los demonios
-            await self._event_bus.stop()
+            ("event bus", self._event_bus.stop),
             # Sprint-2: Cerrar lock manager
-            await self._lock_manager.close()
+            ("locks", self._lock_manager.close),
             # FASE 1.5: Cerrar journal al terminar
-            await self.journal.close()
-            await self.db.close()
+            ("journal", self.journal.close),
+            ("base de estado", self.db.close),
             # Último, igual que se suelta último su lock: la coordinación de
             # etapa 9 es el eslabón MÁS EXTERNO del orden fijo
             # (`dyndolod_workspace.ORDEN_DE_ADQUISICION`).
-            await self._cerrar_coordinacion_propia()
+            ("coordinación de etapa 9", self._cerrar_coordinacion_propia),
+        )
+        primer_error: BaseException | None = None
+        for nombre, cerrar in pasos:
+            try:
+                await cerrar()
+            except BaseException as error:  # noqa: BLE001 - se loguea y se devuelve, no se traga
+                logger.error(
+                    "Cierre del supervisor: falló '%s'; se sigue con los demás",
+                    nombre,
+                    exc_info=True,
+                    extra={"event": "supervisor_close_step_failed", "step": nombre},
+                )
+                primer_error = primer_error or error
+        return primer_error
 
     async def esperar_listo(self) -> None:
         """Espera a que ``start()`` haya inicializado los recursos de los servicios.
@@ -470,7 +533,7 @@ class SupervisorAgent:
     async def _cerrar_coordinacion_propia(self) -> None:
         """Cierra la coordinación de etapa 9 **sólo si la construyó este grafo**.
 
-        Método propio y no dos líneas dentro del ``finally`` para que la regla
+        Método propio y no dos líneas dentro del cierre para que la regla
         —cerrar lo propio, nunca lo ajeno— se pueda ejercer sin levantar un
         supervisor entero. Ancla: `tests/test_dyndolod_workspace.py`.
         """

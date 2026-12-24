@@ -22,6 +22,22 @@ _PROPIO = "sky_claw.local.crash_juego"
 #: Módulo → qué importa. De Sky-Claw figura también cada nombre, porque el módulo solo no alcanza: ``links`` sabe además borrar árboles.
 _IMPORTS = {
     "__init__.py": {"__future__", f"{_PROPIO}.lectura"},
+    "correlacion.py": {
+        "__future__",
+        "collections.abc",
+        "dataclasses",
+        "enum",
+        "os",
+        "pathlib",
+        "re",
+        "stat",
+        "typing",
+        "sky_claw.app.security.links.link_kind_and_identity_or_raise",
+        "sky_claw.local.mo2.vfs_attestation.VfsAttestationError",
+        "sky_claw.local.mo2.vfs_attestation.read_enabled_mods",
+        "sky_claw.local.mo2.vfs_attestation.read_enabled_plugins",
+        f"{_PROPIO}.modelos",
+    },
     "formatos.py": {
         "__future__",
         "collections.abc",
@@ -37,8 +53,10 @@ _IMPORTS = {
         "__future__",
         "dataclasses",
         "hashlib",
+        "itertools",
         "os",
         "pathlib",
+        "re",
         "stat",
         "typing",
         "sky_claw.app.security.links.link_kind_and_identity_or_raise",
