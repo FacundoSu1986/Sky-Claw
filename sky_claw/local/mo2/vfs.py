@@ -15,11 +15,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import datetime
 import logging
 import os
 import pathlib
+import stat
 import uuid
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import aiofiles
 import psutil
@@ -27,19 +30,25 @@ import psutil
 from sky_claw.sin_consola import creationflags_sin_consola
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Coroutine
 
     from sky_claw.app.security.path_validator import PathValidator
 
-from sky_claw.app.security.links import link_kind_or_raise_with_retry, rmtree_link_aware
+from sky_claw.app.security.links import iter_archivos_propios, link_kind_or_raise_with_retry, rmtree_link_aware
 from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
+from sky_claw.local.mo2 import papelera
 from sky_claw.local.mo2.grass_consumo import (
+    GrassCacheHelperSinCacheError,
     PermisoDeActivacionGrass,
+    es_gch_o_no_inspeccionable,
     exigir_registro_permitido,
     exigir_transicion_permitida,
 )
+from sky_claw.local.mo2.papelera import PapeleraError
 
 logger = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
 
 
 def _rmtree_force(path: pathlib.Path) -> None:
@@ -119,6 +128,148 @@ def _clave_de_nombre_de_mod(nombre: str) -> str:
     archivo es la que se conserva al escribir (ver ``add_mod_to_modlist``).
     """
     return nombre.lower()
+
+
+@dataclass(frozen=True, slots=True)
+class ModADesinstalar:
+    """Lo que el operador tiene que saber ANTES de aprobar una desinstalación (solo lectura).
+
+    Es también lo que aprobó: ``desinstalar_mod`` lo compara con lo que hay al momento de mover.
+    """
+
+    #: El nombre real de la carpeta, no lo que escribió el modelo.
+    nombre: str
+    activo_en: tuple[str, ...]
+    deshabilitado_en: tuple[str, ...]
+    plugins: tuple[str, ...]
+    #: ``(nombre, tamaño, fecha)`` de cada plugin: reescribirlo en el lugar no cambia ni su nombre ni la carpeta.
+    huella_de_plugins: tuple[tuple[str, int, int], ...]
+    #: ``(st_dev, st_ino)`` de la carpeta: una reinstalación con el mismo nombre es otra carpeta.
+    identidad: tuple[int, int]
+    #: No cambia qué se aprobó: si MO2 se abrió en la espera, alcanza con el aviso del final.
+    mo2_abierto: bool = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class ModDesinstalado:
+    nombre: str
+    papelera: pathlib.Path
+    perfiles: tuple[str, ...]
+    #: Perfiles cuyo ``modlist.txt`` no se pudo escribir: siguen nombrando un mod que ya no está.
+    perfiles_sin_actualizar: tuple[str, ...]
+    mo2_abierto: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ModRestaurado:
+    nombre: str
+    perfiles: tuple[str, ...]
+    #: Perfiles donde estaba activo y volvió apagado porque la política de pasto no deja encenderlo.
+    perfiles_deshabilitado: tuple[str, ...]
+    #: Perfiles que ya no existen o no se pudieron escribir.
+    perfiles_sin_actualizar: tuple[str, ...]
+    #: Alguno de esos se puede completar: la ficha sigue en la papelera y restaurar de nuevo lo termina.
+    se_puede_completar: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _PerfilConElMod:
+    ruta: pathlib.Path
+    despues: list[str]
+    bom: bool
+    entrada: papelera.EntradaEnPerfil
+
+
+def _tiene_bom(path: pathlib.Path) -> bool:
+    with path.open("rb") as fh:
+        return fh.read(3) == b"\xef\xbb\xbf"
+
+
+def _es_archivo(path: pathlib.Path) -> bool:
+    """``is_file`` que no esconde errores: desde Python 3.14 ese dice ``False`` ante cualquiera, también sin permisos."""
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def _nota_de_apagados(perfiles: list[str]) -> str:
+    """Para un error de restauración: lo que ya se deshabilitó no se deshace, y el reintento puede no saberlo."""
+    return f" (quedó deshabilitado en: {papelera.resumir(perfiles)})" if perfiles else ""
+
+
+def _nombre_en_linea(linea: str) -> str:
+    """El nombre de una entrada (``+``, ``-`` o la no administrada ``*``); vacío si no es una entrada."""
+    limpia = linea.strip()
+    return limpia[1:].strip() if limpia[:1] in {"+", "-", "*"} else ""
+
+
+def _separar_mod(lineas: list[str], clave_del_mod: str) -> tuple[list[str], str | None, tuple[str, ...]]:
+    """``(líneas sin el mod, su entrada, los nombres que tenía encima)``.
+
+    Con entradas repetidas (un ``modlist.txt`` editado a mano) manda la habilitada: su posición es la
+    prioridad efectiva, la misma regla que ``add_mod_to_modlist``.
+    """
+    restantes: list[str] = []
+    arriba: list[str] = []
+    entrada: str | None = None
+    encima: tuple[str, ...] = ()
+    for cruda in lineas:
+        nombre, signo = _nombre_en_linea(cruda), cruda.strip()[:1]
+        if nombre and signo != "*" and _clave_de_nombre_de_mod(nombre) == clave_del_mod:
+            if entrada is None or (entrada[0] == "-" and signo == "+"):
+                entrada, encima = f"{signo}{nombre}", tuple(arriba)
+            continue
+        if nombre:
+            arriba.append(nombre)
+        restantes.append(cruda)
+    return restantes, entrada, encima
+
+
+def _reponer_mod(lineas: list[str], entrada: papelera.EntradaEnPerfil, linea: str) -> list[str]:
+    """Inserta ``linea`` debajo del vecino de arriba más cercano que siga en el perfil.
+
+    Si no queda ninguno (o era el de máxima prioridad) va primero, después del encabezado ``#``.
+    """
+    posicion = {_clave_de_nombre_de_mod(n): i for i, cruda in enumerate(lineas) if (n := _nombre_en_linea(cruda))}
+    for vecino in reversed(entrada.encima):
+        if (indice := posicion.get(_clave_de_nombre_de_mod(vecino))) is not None:
+            return [*lineas[: indice + 1], f"{linea}\n", *lineas[indice + 1 :]]
+    primero = 0
+    while primero < len(lineas) and (not lineas[primero].strip() or lineas[primero].strip().startswith("#")):
+        primero += 1
+    return [*lineas[:primero], f"{linea}\n", *lineas[primero:]]
+
+
+def _procesos_de_modding_abiertos() -> frozenset[str]:
+    """``modorganizer.exe``/``skyrimse.exe``/``skse64_loader.exe`` abiertos. Si no se puede saber, falla cerrado."""
+    from sky_claw.local.tools import grass_publicacion as gp  # import diferido: sin ciclos con ``local.tools``
+
+    try:
+        return frozenset(n.lower() for n in gp.listar_procesos()) & gp.PROCESOS_QUE_BLOQUEAN
+    except Exception as exc:
+        raise PapeleraError(f"No pude verificar si Skyrim y Mod Organizer están cerrados: {exc}") from exc
+
+
+_PROCESO_DE_MO2 = "modorganizer.exe"
+
+
+async def _hasta_terminal(corrutina: Coroutine[Any, Any, _T]) -> _T:
+    """Corre ``corrutina`` y retiene al caller hasta que termina, aunque lo cancelen.
+
+    El router corta una tool por tiempo CANCELÁNDOLA. Una desinstalación son varias escrituras (mover
+    la carpeta y editar cada perfil): cortarla en el medio soltaría el candado con el trabajo por la
+    mitad. Misma mecánica que ``_dir_rollback.mutar_hasta_terminal``, para una corrutina.
+    """
+    from sky_claw.local.tools._dir_rollback import _esperar_hasta_terminal, _track  # diferido: sin ciclos
+
+    tarea = _track(asyncio.ensure_future(corrutina))
+    if await _esperar_hasta_terminal(tarea):
+        if not tarea.cancelled() and (falla := tarea.exception()) is not None:
+            logger.error("La operación terminó con error mientras el caller estaba cancelado", exc_info=falla)
+        raise asyncio.CancelledError
+    resultado: _T = tarea.result()
+    return resultado
 
 
 class ModlistParseError(Exception):
@@ -689,42 +840,311 @@ class MO2Controller:
                 state = "Enabled" if enable else "Disabled"
                 logger.info("%s %s in modlist for profile %r", state, mod_name, profile)
 
-    async def delete_mod_files(self, mod_name: str) -> None:
-        """Delete the mod directory from MO2's mods folder entirely.
+    # -- Desinstalar y restaurar (papelera) --------------------------------------
 
-        Args:
-            mod_name: The mod directory name.
+    def _carpeta_a_desinstalar(self, mod_name: str) -> pathlib.Path:
+        """La carpeta REAL de ``mods/`` que corresponde a ``mod_name``, sin distinguir mayúsculas.
+
+        Sale del listado del disco y no de ``mods_dir / mod_name``: Windows también resuelve ``X.`` o
+        ``X `` a ``X``, y se movería una carpeta cuyo nombre no coincide con el de los perfiles.
+
+        Un mod que es un symlink o un junction se rechaza (junctionear un mod a otro disco es común):
+        el árbol al que apunta es ajeno. Se mira la ruta cruda, antes de ``validate()``, que la
+        resolvería.
         """
-        assert_safe_component(mod_name, field="mod_name")
-        mod_dir = self._mods_dir / mod_name
-
-        # Fail-closed sobre la ruta CRUDA, antes de validate(). No es redundante
-        # con el borrado link-aware de abajo: PathValidator.validate() gatea
-        # symlinks con is_symlink() —ciego a junctions— y después hace
-        # target.resolve() INCONDICIONAL, así que para un junction devuelve el
-        # DESTINO RESUELTO. El borrado ni siquiera necesitaría atravesar un
-        # reparse point: recibiría directamente el árbol ajeno como si fuera el
-        # mod. Mismo orden y mismo motivo que grass_profile.build_config_mod.
-        #
-        # Pesa que este camino arranca en una tool del agente LLM
-        # (system_tools.uninstall_mod → delete_mod_files) con el nombre del mod
-        # como parámetro del modelo.
+        clave_del_mod = _clave_de_nombre_de_mod(mod_name)
         try:
-            tipo_de_enlace = await asyncio.to_thread(link_kind_or_raise_with_retry, mod_dir)
+            nombres = [n for n in os.listdir(self._mods_dir) if _clave_de_nombre_de_mod(n) == clave_del_mod]
         except OSError as exc:
-            raise PathViolationError(f"No se pudo inspeccionar el mod '{mod_name}' antes de borrarlo: {exc}") from exc
+            raise PapeleraError(f"No pude leer la carpeta de mods '{self._mods_dir}': {exc}") from exc
+        if not nombres:
+            raise PapeleraError(f"No encontré ningún mod '{mod_name}' en la carpeta de mods: no cambié nada.")
+        carpeta = self._mods_dir / (mod_name if mod_name in nombres else nombres[0])
+        try:
+            tipo_de_enlace = link_kind_or_raise_with_retry(carpeta)
+        except OSError as exc:
+            raise PathViolationError(
+                f"No se pudo inspeccionar el mod '{carpeta.name}' antes de desinstalarlo: {exc}"
+            ) from exc
         if tipo_de_enlace is not None:
             raise PathViolationError(
-                f"El mod '{mod_name}' es un enlace ({tipo_de_enlace}), no un directorio real: "
-                "borrarlo destruiría el árbol al que apunta. Quitá el enlace a mano si "
-                "realmente querés desinstalarlo."
+                f"El mod '{carpeta.name}' es un enlace ({tipo_de_enlace}), no una carpeta real: sus archivos "
+                "están en otro lado. Quitá el enlace a mano si realmente querés desinstalarlo."
+            )
+        self._validator.validate(carpeta)
+        if not carpeta.is_dir():
+            raise PapeleraError(f"'{carpeta.name}' no es una carpeta de mod: no cambié nada.")
+        return carpeta
+
+    def _perfiles_con_el_mod(self, nombre: str) -> list[_PerfilConElMod]:
+        """Los perfiles de la instancia que nombran al mod, con su contenido antes y después de quitarlo.
+
+        Son TODOS y no el de la sesión: ``mods/`` es de la instancia, así que sacar la carpeta afecta a
+        cada perfil que la usa. Un perfil que no se puede leer aborta antes de tocar nada.
+        """
+        clave_del_mod = _clave_de_nombre_de_mod(nombre)
+        encontrados: list[_PerfilConElMod] = []
+        perfiles = self._data_root / "profiles"
+        try:
+            nombres = sorted(p.name for p in perfiles.iterdir())
+        except (FileNotFoundError, NotADirectoryError):
+            nombres = []
+        except OSError as exc:
+            raise PapeleraError(f"No pude leer los perfiles de '{perfiles}', así que no cambié nada: {exc}") from exc
+        for perfil in nombres:
+            ruta = perfiles / perfil / "modlist.txt"
+            try:
+                if not _es_archivo(ruta):
+                    continue
+                ruta = self._validator.validate(ruta)
+                antes = _leer_lineas_del_modlist(ruta)
+                bom = _tiene_bom(ruta)
+            except (OSError, UnicodeDecodeError) as exc:
+                raise PapeleraError(f"No pude leer el perfil '{perfil}', así que no cambié nada: {exc}") from exc
+            despues, linea, encima = _separar_mod(antes, clave_del_mod)
+            if linea is None:
+                continue
+            exigir_transicion_permitida(antes=antes, despues=despues, mods_dir=self._mods_dir, perfil=perfil)
+            encontrados.append(
+                _PerfilConElMod(
+                    ruta=ruta,
+                    despues=despues,
+                    bom=bom,
+                    entrada=papelera.EntradaEnPerfil(perfil=perfil, linea=linea, encima=encima),
+                )
+            )
+        return encontrados
+
+    def _preparar_desinstalacion(self, mod_name: str) -> tuple[pathlib.Path, list[_PerfilConElMod], ModADesinstalar]:
+        """Todas las comprobaciones, sin mutar: lo que falla acá falla antes de mover el mod."""
+        assert_safe_component(mod_name, field="mod_name")
+        abiertos = _procesos_de_modding_abiertos()
+        if abiertos - {_PROCESO_DE_MO2}:
+            raise PapeleraError("Skyrim está abierto y está usando los mods: cerralo y volvé a pedirlo.")
+        carpeta = self._carpeta_a_desinstalar(mod_name)
+        perfiles = self._perfiles_con_el_mod(carpeta.name)
+        try:
+            datos = carpeta.stat()
+            plugins = sorted(p for p in carpeta.iterdir() if p.suffix.lower() in {".esp", ".esm", ".esl"})
+            huella = tuple(
+                (archivo.name, del_archivo.st_size, del_archivo.st_mtime_ns)
+                for plugin in plugins
+                for archivo, del_archivo in iter_archivos_propios(plugin)
+            )
+        except OSError as exc:
+            raise PapeleraError(f"No pude leer el mod '{carpeta.name}', así que no cambié nada: {exc}") from exc
+        entradas = [p.entrada for p in perfiles]
+        inspeccionado = ModADesinstalar(
+            nombre=carpeta.name,
+            activo_en=tuple(e.perfil for e in entradas if e.linea.startswith("+")),
+            deshabilitado_en=tuple(e.perfil for e in entradas if e.linea.startswith("-")),
+            plugins=tuple(p.name for p in plugins),
+            huella_de_plugins=huella,
+            identidad=(datos.st_dev, datos.st_ino),
+            mo2_abierto=_PROCESO_DE_MO2 in abiertos,
+        )
+        return carpeta, perfiles, inspeccionado
+
+    async def inspeccionar_desinstalacion(self, mod_name: str) -> ModADesinstalar:
+        """Qué pasaría al desinstalar ``mod_name``, para que el operador decida. No cambia nada.
+
+        Raises:
+            PapeleraError: el mod no está, Skyrim está abierto o un perfil no se puede leer.
+            PathViolationError: el nombre no es seguro o el mod es un enlace.
+            GrassCacheHelperSinCacheError: quitarlo dejaría a Skyrim sin pasto.
+        """
+        async with self._modlist_lock:
+            _, _, inspeccionado = await asyncio.to_thread(self._preparar_desinstalacion, mod_name)
+            return inspeccionado
+
+    async def desinstalar_mod(self, aprobado: ModADesinstalar) -> ModDesinstalado:
+        """Mueve el mod a la papelera y lo quita de todos los perfiles. No borra nada.
+
+        Recibe lo que devolvió :meth:`inspeccionar_desinstalacion`, no un nombre: entre la pregunta y la
+        respuesta el mod pudo reinstalarse o cambiar de perfiles. Si ya no es lo que se aprobó, no toca nada.
+
+        El orden es el que deja recuperable un corte en cualquier punto: primero la ficha (con estado y
+        prioridad por perfil), después el rename —el paso que falla si un programa tiene archivos
+        abiertos, y entonces no cambió nada—, y al final los perfiles. Un perfil que no se pudo escribir
+        queda nombrando un mod ausente, que MO2 descarta solo; se informa en
+        ``perfiles_sin_actualizar``.
+
+        Raises:
+            Lo mismo que :meth:`inspeccionar_desinstalacion`, que se vuelve a comprobar acá.
+        """
+        return await _hasta_terminal(self._desinstalar(aprobado))
+
+    async def _desinstalar(self, aprobado: ModADesinstalar) -> ModDesinstalado:
+        from sky_claw.local.tools._dir_rollback import _fs_op_with_retry  # import diferido: sin ciclos
+
+        async with self._modlist_lock:
+            carpeta, perfiles, actual = await asyncio.to_thread(self._preparar_desinstalacion, aprobado.nombre)
+            if actual != aprobado:
+                raise PapeleraError(
+                    f"'{carpeta.name}' cambió mientras esperaba tu aprobación (otra versión, otros plugins u otros "
+                    "perfiles), así que no lo toqué: volvé a pedirlo."
+                )
+            ficha = papelera.Ficha(
+                mod=carpeta.name,
+                desinstalado_en=datetime.datetime.now(datetime.UTC),
+                perfiles=tuple(p.entrada for p in perfiles),
+            )
+            apartado = await asyncio.to_thread(papelera.crear_entrada, self._mods_dir, ficha)
+            try:
+                await _fs_op_with_retry(carpeta.rename, apartado.contenido)
+            except OSError as exc:
+                await asyncio.to_thread(papelera.quitar_entrada_vacia, apartado)
+                raise PapeleraError(
+                    f"No pude mover '{carpeta.name}' a la papelera, así que no cambié nada. Suele pasar cuando "
+                    f"otro programa tiene archivos abiertos (Mod Organizer, xEdit, el Explorador): {exc}"
+                ) from exc
+            hechos: list[str] = []
+            pendientes: list[str] = []
+            for perfil in perfiles:
+                nombre_del_perfil = perfil.entrada.perfil
+                try:
+                    await self._escribir_modlist(perfil.ruta, perfil.despues, perfil=nombre_del_perfil, bom=perfil.bom)
+                    hechos.append(nombre_del_perfil)
+                except (OSError, GrassCacheHelperSinCacheError):
+                    logger.exception("No se pudo quitar '%s' del perfil '%s'", carpeta.name, nombre_del_perfil)
+                    pendientes.append(nombre_del_perfil)
+            logger.info("Mod '%s' movido a la papelera: %s", carpeta.name, apartado.carpeta)
+            return ModDesinstalado(
+                nombre=carpeta.name,
+                papelera=apartado.carpeta,
+                perfiles=tuple(hechos),
+                perfiles_sin_actualizar=tuple(pendientes),
+                mo2_abierto=actual.mo2_abierto,
             )
 
-        validated = self._validator.validate(mod_dir)
+    async def restaurar_mod(self, mod_name: str) -> ModRestaurado:
+        """Devuelve el último ``mod_name`` desinstalado, con su estado y prioridad en cada perfil.
 
-        if validated.exists() and validated.is_dir():
-            await asyncio.to_thread(_rmtree_force, validated)
-            logger.info("Deleted mod directory: %s", validated)
+        Exige MO2 cerrado, a diferencia de desinstalar: abierto, reescribe ``modlist.txt`` con lo que
+        tiene en memoria y se perdería la posición recién devuelta. Nunca pisa un mod ya instalado.
+        Si un perfil no se dejó escribir, la ficha se queda y pedirlo de nuevo completa lo que faltó.
+
+        Raises:
+            PapeleraError: no está en la papelera, ya hay un mod con ese nombre, o MO2/Skyrim abiertos.
+            PathViolationError: el nombre no es seguro.
+        """
+        return await _hasta_terminal(self._restaurar(mod_name))
+
+    def _preparar_restauracion(self, mod_name: str) -> tuple[papelera.ModApartado, pathlib.Path]:
+        assert_safe_component(mod_name, field="mod_name")
+        abiertos = _procesos_de_modding_abiertos()
+        if abiertos - {_PROCESO_DE_MO2}:
+            raise PapeleraError("Skyrim está abierto: cerralo y volvé a pedirlo.")
+        if abiertos:
+            raise PapeleraError(
+                "Mod Organizer está abierto y pisaría el orden del mod restaurado: cerralo y volvé a pedirlo."
+            )
+        clave_del_mod = _clave_de_nombre_de_mod(mod_name)
+        apartado = papelera.buscar_ultimo(
+            self._mods_dir, lambda nombre: _clave_de_nombre_de_mod(nombre) == clave_del_mod, pedido=mod_name
+        )
+        try:
+            ocupado = any(_clave_de_nombre_de_mod(n) == clave_del_mod for n in os.listdir(self._mods_dir))
+        except OSError as exc:
+            raise PapeleraError(f"No pude leer la carpeta de mods '{self._mods_dir}': {exc}") from exc
+        if ocupado and not apartado.solo_perfiles:
+            raise PapeleraError(
+                f"Ya hay un mod '{apartado.ficha.mod}' instalado: desinstalalo o renombralo antes de restaurar "
+                "el de la papelera. No cambié nada."
+            )
+        return apartado, self._mods_dir / apartado.ficha.mod
+
+    async def _restaurar(self, mod_name: str) -> ModRestaurado:
+        from sky_claw.local.tools._dir_rollback import _fs_op_with_retry  # import diferido: sin ciclos
+
+        async with self._modlist_lock:
+            apartado, destino = await asyncio.to_thread(self._preparar_restauracion, mod_name)
+            apagados = await self._apagar_antes_de_devolver(apartado)
+            if not apartado.solo_perfiles:
+                try:
+                    await _fs_op_with_retry(apartado.contenido.rename, destino)
+                except OSError as exc:
+                    raise PapeleraError(
+                        f"No pude devolver '{destino.name}'{_nota_de_apagados(apagados)}: sigue entero en la "
+                        f"papelera ({exc})."
+                    ) from exc
+            es_gch = await asyncio.to_thread(es_gch_o_no_inspeccionable, self._mods_dir, destino.name)
+            hechos: list[str] = []
+            pendientes: list[str] = []
+            se_puede_completar = False
+            for entrada in apartado.ficha.perfiles:
+                try:
+                    apagado = await self._reponer_en_perfil(entrada, es_gch=es_gch)
+                except (OSError, UnicodeDecodeError, PathViolationError, GrassCacheHelperSinCacheError) as exc:
+                    logger.warning("'%s' no volvió al perfil '%s'", destino.name, entrada.perfil, exc_info=True)
+                    pendientes.append(entrada.perfil)
+                    # Un perfil que ya no existe no va a volver por insistir.
+                    se_puede_completar |= not isinstance(exc, FileNotFoundError)
+                    continue
+                hechos.append(entrada.perfil)
+                if apagado and entrada.perfil not in apagados:
+                    apagados.append(entrada.perfil)
+            if not se_puede_completar:
+                await asyncio.to_thread(papelera.quitar_entrada_vacia, apartado)
+            logger.info("Mod '%s' restaurado desde la papelera", destino.name)
+            return ModRestaurado(
+                nombre=destino.name,
+                perfiles=tuple(hechos),
+                perfiles_deshabilitado=tuple(apagados),
+                perfiles_sin_actualizar=tuple(pendientes),
+                se_puede_completar=se_puede_completar,
+            )
+
+    async def _apagar_antes_de_devolver(self, apartado: papelera.ModApartado) -> list[str]:
+        """Deshabilita un Grass Cache Helper NG en los perfiles que todavía lo nombran con ``+``; dice cuáles.
+
+        Sin su carpeta esa entrada no hace nada: la enciende el rename, que no pasa por el embudo de escritura.
+        Por eso se apaga ANTES, y en todos los perfiles, no solo en los de la ficha. Si uno no se deja escribir,
+        ``PapeleraError``: el mod se queda en la papelera.
+        """
+        if not await asyncio.to_thread(es_gch_o_no_inspeccionable, apartado.carpeta, papelera.NOMBRE_DEL_CONTENIDO):
+            return []
+        apagados: list[str] = []
+        for perfil in await asyncio.to_thread(self._perfiles_con_el_mod, apartado.ficha.mod):
+            entrada = perfil.entrada
+            if entrada.linea.startswith("-"):
+                continue
+            lineas = _reponer_mod(perfil.despues, entrada, f"-{entrada.linea[1:]}")
+            try:
+                await self._escribir_modlist(perfil.ruta, lineas, perfil=entrada.perfil, bom=perfil.bom)
+            except (OSError, GrassCacheHelperSinCacheError) as exc:
+                raise PapeleraError(
+                    f"No devolví '{apartado.ficha.mod}'{_nota_de_apagados(apagados)}: el perfil '{entrada.perfil}' "
+                    "todavía lo tiene activado, sin la caché de pasto dejaría a Skyrim sin pasto, y no pude "
+                    f"deshabilitarlo ahí ({exc}). Sigue en la papelera."
+                ) from exc
+            apagados.append(entrada.perfil)
+        return apagados
+
+    async def _reponer_en_perfil(self, entrada: papelera.EntradaEnPerfil, *, es_gch: bool) -> bool:
+        """Devuelve la entrada a su perfil. ``True`` si estaba activa y tuvo que volver deshabilitada.
+
+        Con un Grass Cache Helper NG se mira cómo quedó y no quién lo apagó: pudo ser un intento anterior.
+
+        ``FileNotFoundError`` si el perfil ya no existe: restaurar un mod no recrea perfiles.
+        """
+        assert_safe_component(entrada.perfil, field="profile")
+        ruta = self._validator.validate(self._data_root / "profiles" / entrada.perfil / "modlist.txt")
+        bom = await asyncio.to_thread(_tiene_bom, ruta)
+        lineas = await asyncio.to_thread(_leer_lineas_del_modlist, ruta)
+        actual = _separar_mod(lineas, _clave_de_nombre_de_mod(entrada.linea[1:]))[1]
+        if actual is not None:  # ya figura (lo puso el operador, o nunca se pudo quitar): se respeta
+            return es_gch and entrada.linea.startswith("+") and actual.startswith("-")
+        try:
+            await self._escribir_modlist(
+                ruta, _reponer_mod(lineas, entrada, entrada.linea), perfil=entrada.perfil, bom=bom
+            )
+            return False
+        except GrassCacheHelperSinCacheError as exc:
+            logger.warning("'%s' vuelve deshabilitado al perfil '%s': %s", entrada.linea[1:], entrada.perfil, exc)
+            apagada = f"-{entrada.linea[1:]}"
+            await self._escribir_modlist(ruta, _reponer_mod(lineas, entrada, apagada), perfil=entrada.perfil, bom=bom)
+            return True
 
     async def launch_game(self, profile: str = "Default") -> dict[str, Any]:
         """Launch Skyrim via SKSE through MO2 for the given profile.
