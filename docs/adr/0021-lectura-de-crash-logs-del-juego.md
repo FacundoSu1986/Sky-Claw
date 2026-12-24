@@ -177,7 +177,8 @@ Se diagnostica el último crash log de todas las carpetas donde escribe un logge
 2. la fecha que escribió el logger, adentro o en el nombre, es la del archivo. Se toleran cinco minutos, y que esté en
    hora local o en UTC, porque ninguno lo aclara. Sin fecha no se sabe de cuándo es;
 3. SKSE no arrancó después. Si arrancó, hubo otra partida, y pudo cerrarse por otra cosa sin dejar log;
-4. el perfil tiene activado lo mismo que el juego tenía cargado.
+4. el perfil tiene activado lo mismo que el juego tenía cargado. No todos los logs listan las DLL de SKSE: alcanza con
+   que la que falló, o una de la pila, esté ahora solo en un mod apagado.
 
 Si algo de eso falla, la respuesta es `INCONCLUSIVE`: dice el motivo y dónde se cerró, tal como está en el log, y no
 señala a nadie. Si una carpeta no se puede mirar tampoco se contesta, porque el último podría estar ahí. Si lo que
@@ -195,8 +196,11 @@ falta es `skse64.log`, no hay nada en contra pero tampoco cómo comprobarlo: no 
 | Falló el juego o Windows, con una DLL de un mod en la pila | `mod_en_la_pila` | `LOW` |
 | Falló el juego, y usaba un objeto o un archivo de un mod | `en_uso` | `LOW` |
 
-Se prueban en ese orden. Si las pistas llevan a más de un mod no se elige ninguno: es `INCONCLUSIVE`, con la lista. Si
-al log le falta una parte, se avisa que puede haber otros.
+Se prueban en ese orden. Si las pistas llevan a más de un mod no se elige ninguno: es `INCONCLUSIVE`, con la lista.
+
+Toda respuesta que no llega a `MEDIUM` dice, además, por qué el culpable podría ser otro: que al log le falta una parte,
+que algún mod no se pudo revisar, o que el juego usaba archivos que ahora solo están en mods apagados. Esto último no
+prueba que el perfil cambió, porque pudo leerlos de un `.bsa`, así que se cuenta y no se acusa a nadie.
 
 No son pistas el jugador ni el mundo de Skyrim, que están en casi todos los crashes, ni los objetos que vienen con el
 juego: los de los masters oficiales y los del contenido de Creation Club.

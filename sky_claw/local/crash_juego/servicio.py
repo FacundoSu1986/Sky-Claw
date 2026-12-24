@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import logging
 import pathlib
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import Final
 
 from sky_claw.local.crash_juego.correlacion import (
     CambiosDelPerfil,
+    Capa,
     CarpetasDelPerfil,
     PerfilNoLeidoError,
     VistaDelPerfil,
@@ -28,7 +29,7 @@ from sky_claw.local.crash_juego.diagnostico import (
 from sky_claw.local.crash_juego.fuentes import buscar_crash_logs, por_que_no_vale, ultima_sesion
 from sky_claw.local.crash_juego.lectura import LogNoLeidoError, leer_crash_log
 from sky_claw.local.crash_juego.modelos import CrashLog, LecturaDeCrash, MotivoInconcluso
-from sky_claw.local.crash_juego.reglas import falla, inconcluso, juzgar, nombrar
+from sky_claw.local.crash_juego.reglas import falla, inconcluso, juzgar
 
 __all__ = ["diagnosticar_crash"]
 
@@ -36,6 +37,9 @@ logger = logging.getLogger(__name__)
 
 _LARGO_DE_ID: Final = 12
 _TOPE_DE_OTROS: Final = 5
+#: Cuántos se citan de una lista que puede tener cientos.
+_TOPE_DE_NOMBRES: Final = 5
+_CARPETAS: Final = {Capa.OVERWRITE: "la carpeta Overwrite de Mod Organizer 2", Capa.JUEGO: "la carpeta de Skyrim"}
 
 
 def diagnosticar_crash(
@@ -105,6 +109,8 @@ def _explicar(
     diagnostico = juzgar(crash, vista)
     evidencia = list(diagnostico.evidencia)
     confianza = diagnostico.confianza
+    if confianza is not Confianza.MEDIUM:
+        evidencia += _lo_que_no_se_sabe(crash, vista)
     if not crash.plugins:
         texto = "Skyrim se cerró al arrancar, antes de cargar los plugins"
         evidencia.append(Evidencia(fuente=Fuente.CRASH_LOG, texto=texto))
@@ -117,12 +123,32 @@ def _explicar(
     return diagnostico.con(confianza=confianza, evidencia=tuple(evidencia))
 
 
+def _lo_que_no_se_sabe(crash: CrashLog, vista: VistaDelPerfil) -> Iterator[Evidencia]:
+    """Por qué el culpable podría ser otro. Se dice acá y no en cada regla, que se lo puede olvidar."""
+    if crash.recortado:
+        yield Evidencia(fuente=Fuente.CRASH_LOG, texto="Al log le falta una parte: puede haber otros sospechosos")
+    ubicaciones = [vista.ubicar_archivo(ruta) for ruta in crash.rutas]
+    if apagados := dict.fromkeys(mod for ubicacion in ubicaciones if ubicacion for mod in ubicacion.apagados):
+        # No prueba que el perfil cambió: el juego pudo leerlos de un ``.bsa``.
+        texto = f"Usaba archivos que están en mods desactivados: {_nombrar(list(apagados))}"
+        yield Evidencia(fuente=Fuente.PERFIL, texto=texto)
+    if vista.sin_revisar:
+        donde = _nombrar([proveedor.mod or _CARPETAS[proveedor.capa] for proveedor in vista.sin_revisar])
+        yield Evidencia(fuente=Fuente.PERFIL, texto=f"No pude revisar por completo: {donde}")
+
+
 def _contar_cambios(cambios: CambiosDelPerfil) -> list[Evidencia]:
     return [
-        Evidencia(fuente=Fuente.PERFIL, texto=f"{que}: {nombrar(nombres)}")
+        Evidencia(fuente=Fuente.PERFIL, texto=f"{que}: {_nombrar(nombres)}")
         for que, nombres in (("Ya no están", cambios.ya_no_estan), ("Son nuevos", cambios.nuevos))
         if nombres
     ]
+
+
+def _nombrar(nombres: Sequence[str]) -> str:
+    """Los primeros, y cuántos más hay."""
+    mas = f" y {len(nombres) - _TOPE_DE_NOMBRES} más" if len(nombres) > _TOPE_DE_NOMBRES else ""
+    return ", ".join(nombres[:_TOPE_DE_NOMBRES]) + mas
 
 
 def _id(lectura: LecturaDeCrash) -> str | None:

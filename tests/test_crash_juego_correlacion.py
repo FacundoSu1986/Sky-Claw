@@ -268,6 +268,24 @@ def test_lo_que_no_se_pudo_revisar_se_informa_este_donde_este(
     )
 
 
+def test_se_acuerda_de_todo_lo_que_no_pudo_revisar(instancia: _Instancia, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Así el aviso sale en la respuesta sin depender de qué regla lo buscó."""
+    for nombre in ("Uno", "Dos"):
+        instancia.mod(nombre, _DLL, "meshes/casco.nif")
+    instancia.modlist("+Uno", "+Dos")
+    carpetas = instancia.carpetas
+    for cerrada in (carpetas.mods / "Dos" / "SKSE", carpetas.mods / "Uno" / "meshes", carpetas.juego):
+        _no_dejar_abrir(monkeypatch, cerrada)
+    vista = instancia.vista()
+    assert vista.sin_revisar == ()
+
+    for _ in range(2):
+        vista.ubicar_modulo("otra_cosa.dll")
+        vista.ubicar_archivo(_ruta("meshes/casco.nif"))
+
+    assert vista.sin_revisar == (_mod("Uno"), _mod("Dos"), _JUEGO)  # del que gana al que pierde
+
+
 @pytest.mark.parametrize(
     "tipo", [pytest.param("symlink", marks=symlink_guard), pytest.param("junction", marks=junction_guard)]
 )

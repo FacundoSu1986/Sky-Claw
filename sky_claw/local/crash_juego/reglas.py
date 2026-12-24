@@ -6,7 +6,7 @@ propiedades: *una pista nunca pasa de* ``LOW``, y *si las pistas llevan a más d
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from types import MappingProxyType
 from typing import Final
 
@@ -23,7 +23,7 @@ from sky_claw.local.crash_juego.diagnostico import (
 from sky_claw.local.crash_juego.modelos import CrashLog, MotivoInconcluso, ObjetoDelJuego, OrigenDeObjeto
 from sky_claw.local.mo2.plugin_sources import OFFICIAL_MASTERS
 
-__all__ = ["FIRMAS_DE_MEMORIA", "QUE_HACER", "falla", "inconcluso", "juzgar", "nombrar"]
+__all__ = ["FIRMAS_DE_MEMORIA", "QUE_HACER", "falla", "inconcluso", "juzgar"]
 
 #: ``(versión del juego, offset en SkyrimSE.exe)``: donde se cierra al quedarse sin memoria para una textura. Fuentes en el ADR 0021.
 FIRMAS_DE_MEMORIA: Final = frozenset({("1.5.97", 0xD6DDDA)})
@@ -34,8 +34,6 @@ _OFICIALES: Final = frozenset(nombre.lower() for nombre in OFFICIAL_MASTERS)
 _SIEMPRE_ESTAN: Final = frozenset({0x00000007, 0x00000014, 0x0000003C})
 #: Con más no se ayuda a nadie a decidir.
 _TOPE_DE_SOSPECHOSOS: Final = 5
-#: Cuántos se citan de una lista que puede tener cientos.
-_TOPE_DE_NOMBRES: Final = 5
 
 _VOLVE_A_JUGAR: Final = (
     "Volvé a jugar. Si Skyrim se cierra otra vez, pedí el diagnóstico antes de abrirlo de nuevo o de cambiar tus mods."
@@ -108,8 +106,10 @@ def falla(crash: CrashLog) -> Evidencia:
 
 
 def juzgar(crash: CrashLog, vista: VistaDelPerfil) -> DiagnosticoDeCrash:
-    """Supone que el log es de la última partida y que el perfil no cambió: eso lo comprueba antes quien llama."""
+    """Supone que el log es de la última partida y que el juego cargaría ahora lo mismo que lista: eso lo comprueba antes quien llama."""
     modulo = crash.excepcion.modulo
+    if (apagada := _de_un_mod_apagado(crash, vista)) is not None:
+        return apagada
     if modulo is not None and modulo.lower() != _EL_JUEGO:
         return _fallo_una_dll(crash, modulo, vista)
     if (crash.version_del_juego, crash.excepcion.offset) in FIRMAS_DE_MEMORIA:
@@ -118,11 +118,23 @@ def juzgar(crash: CrashLog, vista: VistaDelPerfil) -> DiagnosticoDeCrash:
         return _por_una_pista(crash, CausaDeCrash.MOD_EN_LA_PILA, pistas)
     if pistas := _en_uso(crash, vista):
         return _por_una_pista(crash, CausaDeCrash.EN_USO, pistas)
+    donde = "dentro de su propio código" if modulo else "en un lugar de la memoria que no es de ningún archivo"
     return inconcluso(
-        MotivoInconcluso.SIN_SOSPECHOSO,
-        "Skyrim se cerró dentro de su propio código, y el log no señala a ningún mod.",
-        [falla(crash), *_si_falta_algo(crash)],
+        MotivoInconcluso.SIN_SOSPECHOSO, f"Skyrim se cerró {donde}, y el log no señala a ningún mod.", [falla(crash)]
     )
+
+
+def _de_un_mod_apagado(crash: CrashLog, vista: VistaDelPerfil) -> DiagnosticoDeCrash | None:
+    """El log no siempre lista las DLL de SKSE. Si una trabajaba y ahora solo la tiene un mod apagado, el perfil también cambió."""
+    for dll in dict.fromkeys((crash.excepcion.modulo, *(marco.modulo for marco in crash.pila))):
+        if dll is not None and (apagados := vista.ubicar_modulo(dll).apagados):
+            como = "dentro de" if dll == crash.excepcion.modulo else "mientras trabajaba"
+            return inconcluso(
+                MotivoInconcluso.PERFIL_DISTINTO,
+                f"Skyrim se cerró {como} {dll}, del mod «{apagados[0]}», que ahora está desactivado.",
+                [falla(crash)],
+            )
+    return None
 
 
 def _sin_memoria(crash: CrashLog) -> DiagnosticoDeCrash:
@@ -145,13 +157,6 @@ def _sin_memoria(crash: CrashLog) -> DiagnosticoDeCrash:
 def _fallo_una_dll(crash: CrashLog, dll: str, vista: VistaDelPerfil) -> DiagnosticoDeCrash:
     ubicacion = vista.ubicar_modulo(dll)
     sospechoso = _sospechoso(dll, ubicacion)
-    evidencia = (falla(crash), *_sin_revisar(dll, ubicacion))
-    if ubicacion.apagados:
-        return inconcluso(
-            MotivoInconcluso.PERFIL_DISTINTO,
-            f"Skyrim se cerró dentro de {dll}, del mod «{ubicacion.apagados[0]}», que ahora está desactivado.",
-            evidencia,
-        )
     if ubicacion.proveedores or _la_cargo_skse(crash, dll):
         es_de_uno_solo = len(ubicacion.proveedores) == 1 and not ubicacion.sin_revisar
         return DiagnosticoDeCrash(
@@ -160,7 +165,7 @@ def _fallo_una_dll(crash: CrashLog, dll: str, vista: VistaDelPerfil) -> Diagnost
             resumen=f"Skyrim se cerró dentro de {_presentar(sospechoso)}.",
             guia=_que_probar(crash, sospechoso),
             sospechosos=(sospechoso,),
-            evidencia=evidencia,
+            evidencia=(falla(crash),),
         )
     # Es de Windows o de un driver: quien la llamó dice más que ella.
     if pistas := _en_la_pila(crash, vista):
@@ -175,14 +180,14 @@ def _fallo_una_dll(crash: CrashLog, dll: str, vista: VistaDelPerfil) -> Diagnost
             "Cerrá los programas que dibujan sobre el juego, como grabadores u overlays, y volvé a jugar.",
         ),
         sospechosos=(sospechoso,),
-        evidencia=(*evidencia, *en_uso),
+        evidencia=(falla(crash), *en_uso),
     )
 
 
 def _por_una_pista(crash: CrashLog, causa: CausaDeCrash, pistas: list[_Pista]) -> DiagnosticoDeCrash:
     sospechosos = [sospechoso for sospechoso, _ in pistas[:_TOPE_DE_SOSPECHOSOS]]
     renglones = (renglon for _, renglon in pistas[:_TOPE_DE_SOSPECHOSOS])
-    evidencia = (falla(crash), *renglones, *_si_falta_algo(crash))
+    evidencia = (falla(crash), *renglones)
     if len(pistas) > 1:
         return inconcluso(
             MotivoInconcluso.VARIOS_SOSPECHOSOS,
@@ -219,21 +224,6 @@ def _que_probar(crash: CrashLog, sospechoso: Sospechoso) -> tuple[str, ...]:
             guia.append(f"Si se sigue cerrando, desactivá también los otros que traen la misma DLL: {otros}.")
         guia.append(f"Fijate si tiene una versión para tu Skyrim, que es el {crash.version_del_juego}.")
     return (*guia, _SI_OTRO_LO_NECESITA, _CUIDA_LA_PARTIDA)
-
-
-def _si_falta_algo(crash: CrashLog) -> tuple[Evidencia, ...]:
-    """Que un mod no figure no prueba que no estaba."""
-    if not crash.recortado:
-        return ()
-    return (Evidencia(fuente=Fuente.CRASH_LOG, texto="Al log le falta una parte: puede haber otros sospechosos"),)
-
-
-def _sin_revisar(dll: str, ubicacion: Ubicacion) -> tuple[Evidencia, ...]:
-    """Lo que no se pudo mirar, y podría tener la copia que se cargó."""
-    if not ubicacion.sin_revisar:
-        return ()
-    donde = nombrar([proveedor.mod or proveedor.capa for proveedor in ubicacion.sin_revisar])
-    return (Evidencia(fuente=Fuente.PERFIL, texto=f"No pude revisar si {dll} también está en: {donde}"),)
 
 
 def _la_cargo_skse(crash: CrashLog, modulo: str) -> bool:
@@ -314,12 +304,6 @@ def _presentar(sospechoso: Sospechoso) -> str:
             return f"{sospechoso.nombre}, que está en la carpeta de Skyrim y no en un mod"
         case Lugar.DESCONOCIDO:
             return f"{sospechoso.nombre}, que no encontré en tus mods activados ni en la carpeta de Skyrim"
-
-
-def nombrar(nombres: Sequence[str]) -> str:
-    """Los primeros, y cuántos más hay."""
-    mas = f" y {len(nombres) - _TOPE_DE_NOMBRES} más" if len(nombres) > _TOPE_DE_NOMBRES else ""
-    return ", ".join(nombres[:_TOPE_DE_NOMBRES]) + mas
 
 
 def _enumerar(nombres: Iterable[str]) -> str:

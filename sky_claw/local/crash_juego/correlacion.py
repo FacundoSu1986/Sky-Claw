@@ -104,6 +104,7 @@ class VistaDelPerfil:
         self._perfil = carpetas.perfil
         self._juego = carpetas.juego
         self._listados: dict[pathlib.Path, Mapping[str, str] | None] = {}
+        self._sin_revisar: set[Proveedor] = set()
         try:
             # De menor a mayor prioridad.
             activos = read_enabled_mods(carpetas.perfil / "modlist.txt")
@@ -124,6 +125,11 @@ class VistaDelPerfil:
         )
         self._mods = [(nombre, carpetas.mods / nombre) for nombre in sorted(mods.values())]
 
+    @property
+    def sin_revisar(self) -> tuple[Proveedor, ...]:
+        """Dónde no se pudo mirar en alguna de las búsquedas hechas hasta ahora."""
+        return tuple(proveedor for proveedor, _ in self._capas if proveedor in self._sin_revisar)
+
     def ubicar_plugin(self, nombre: str) -> Ubicacion:
         return self._ubicar((nombre,))
 
@@ -139,6 +145,7 @@ class VistaDelPerfil:
             return ubicacion
         juego = Proveedor(Capa.JUEGO)
         if junto_al_juego is None:
+            self._sin_revisar.add(juego)
             return replace(ubicacion, sin_revisar=(*ubicacion.sin_revisar, juego))
         return Ubicacion(proveedores=(juego,), sin_revisar=ubicacion.sin_revisar)
 
@@ -190,6 +197,7 @@ class VistaDelPerfil:
                 proveedores.append(proveedor)
             elif lo_tiene is None:
                 sin_revisar.append(proveedor)
+        self._sin_revisar.update(sin_revisar)
         # Si no lo tiene ninguno activado, el que lo tenga está apagado.
         apagados = () if proveedores else tuple(mod for mod, raiz in self._mods if self._tiene(raiz, partes))
         return Ubicacion(tuple(proveedores), tuple(sin_revisar), apagados)
