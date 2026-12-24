@@ -189,7 +189,13 @@ async def test_sesion_mo2_para_loot_vincula_sesion_y_escribe_en_controller_logs(
 
     class FalsoBroker:
         quarantine_reason = None
+        bridge_events_dropped = 0
         descriptor_path = raiz / "controller/desc.json"
+
+        def __init__(self) -> None:
+            import asyncio
+
+            self._events: asyncio.Queue[dict[str, object]] = asyncio.Queue()
 
         @contextlib.asynccontextmanager
         async def prestamo_etapa6(self, *, construir: bool):
@@ -234,3 +240,99 @@ async def test_sesion_mo2_para_loot_vincula_sesion_y_escribe_en_controller_logs(
     assert len(lanzados) == 1
     assert lanzados[0].parent == raiz / "controller" / "logs" / f"loot-mo2-{lanzamiento}"
     assert (mo / "plugins/skyclaw_bridge/bridge_config.json").is_file()
+
+
+async def test_sesion_mo2_para_loot_drena_eventos_en_cierre_limpio_y_no_en_cuarentena(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reproduce e2e58e: en sesión única, LOOT limpio no debe ensuciar el health posterior de WB315."""
+    import asyncio
+    import contextlib
+
+    def preparar_caso(sub: str, *, cuarentena: str | None = None, descartados: int = 0):
+        base = tmp_path / sub
+        base.mkdir()
+        raiz, ident = _preparar_copia_sellada(base)
+        mo = raiz / "instances" / ident / "mo2"
+        (mo / "plugins/skyclaw_bridge").mkdir(parents=True)
+        (raiz / "controller/logs").mkdir(parents=True)
+        (raiz / "preorder").mkdir(parents=True)
+        lanzamiento = str(uuid4())
+        ticket = vista_stock.SalidaStock(raiz, ident, lanzamiento, "Bosque")
+        sesion = stock.port.Sesion(raiz, ident, ticket, "s" * 64)
+
+        class FalsoBroker:
+            def __init__(self) -> None:
+                self.quarantine_reason: str | None = None
+                self.bridge_events_dropped = descartados
+                self.descriptor_path = raiz / "controller/desc.json"
+                self._events: asyncio.Queue[dict[str, object]] = asyncio.Queue()
+
+            @contextlib.asynccontextmanager
+            async def prestamo_etapa6(self, *, construir: bool):
+                yield
+
+            @contextlib.asynccontextmanager
+            async def hold_instance_ownership(self):
+                yield
+
+            def cierre_para_recuperacion(self):
+                async def cerrar():
+                    if cuarentena is not None:
+                        self.quarantine_reason = cuarentena
+
+                return cerrar
+
+            async def wait_until_ready(self, *, timeout: float = 90.0):
+                return None
+
+        return raiz, ident, lanzamiento, sesion, FalsoBroker()
+
+    class FalsoProc:
+        returncode = 0
+
+        def poll(self):
+            return None
+
+    def falso_comprobar(m: Path, d: Path):
+        cfg_p = m / "plugins/skyclaw_bridge/bridge_config.json"
+        return cfg_p, (json.loads(cfg_p.read_text("utf-8")) if cfg_p.is_file() else {})
+
+    monkeypatch.setattr(stock, "_comprobar_bridge", falso_comprobar)
+    monkeypatch.setattr(stock.subprocess, "Popen", lambda *a, **k: FalsoProc())
+    monkeypatch.setattr(stock.port, "cerrar_lanzador", lambda proc, tk: None)
+
+    # Caso 1: cierre limpio -> archiva y drena los eventos del job de LOOT.
+    raiz1, ident1, launch1, sesion1, broker1 = preparar_caso("limpio")
+    monkeypatch.setattr(stock, "admitir", lambda r, i, p, c: sesion1)
+    async with stock.sesion_mo2_para_loot(raiz1, ident1, "Bosque", broker1):
+        broker1._events.put_nowait({"type": "launch_ack", "job_id": "loot-1"})
+        broker1._events.put_nowait({"type": "event", "event": "worker_exit", "job_id": "loot-1"})
+    assert broker1._events.empty()
+    archivo = raiz1 / "controller" / "logs" / f"loot-mo2-{launch1}" / "bridge-events.json"
+    assert archivo.is_file()
+    datos = json.loads(archivo.read_text("utf-8"))
+    assert datos == {
+        "events": [
+            {"type": "launch_ack", "job_id": "loot-1"},
+            {"type": "event", "event": "worker_exit", "job_id": "loot-1"},
+        ],
+        "dropped": 0,
+    }
+
+    # Caso 2: eventos descartados > 0 -> NO drena ni oculta el estado sucio.
+    raiz2, ident2, launch2, sesion2, broker2 = preparar_caso("descartados", descartados=1)
+    monkeypatch.setattr(stock, "admitir", lambda r, i, p, c: sesion2)
+    async with stock.sesion_mo2_para_loot(raiz2, ident2, "Bosque", broker2):
+        broker2._events.put_nowait({"type": "launch_ack", "job_id": "loot-2"})
+    assert not broker2._events.empty()
+    assert not (raiz2 / "controller" / "logs" / f"loot-mo2-{launch2}" / "bridge-events.json").exists()
+
+    # Caso 3: cuarentena activa al cerrar -> falla cerrado y NO drena ni oculta el estado sucio.
+    raiz3, ident3, launch3, sesion3, broker3 = preparar_caso("cuarentena", cuarentena="worker vivo")
+    monkeypatch.setattr(stock, "admitir", lambda r, i, p, c: sesion3)
+    with pytest.raises(RuntimeError, match="cuarentena"):
+        async with stock.sesion_mo2_para_loot(raiz3, ident3, "Bosque", broker3):
+            broker3._events.put_nowait({"type": "launch_ack", "job_id": "loot-3"})
+    assert not broker3._events.empty()
+    assert not (raiz3 / "controller" / "logs" / f"loot-mo2-{launch3}" / "bridge-events.json").exists()

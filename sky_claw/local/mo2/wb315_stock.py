@@ -443,6 +443,12 @@ async def sesion_mo2_para_loot(
                     await tx.fenced_io(port.cerrar_lanzador, proc, ticket)
                 elif proc.poll() is None:
                     raise RuntimeError("MO2 original quedó abierto con cuarentena activa; requiere intervención manual")
+                if not broker.quarantine_reason and broker.bridge_events_dropped == 0:
+                    eventos: list[dict[str, Any]] = []
+                    while not broker._events.empty():
+                        eventos.append(broker._events.get_nowait())
+                    if eventos:
+                        lab.write(log_dir / "bridge-events.json", {"events": eventos, "dropped": 0})
 
 
 async def asentar_mo2_post_loot(raiz: Path, ident: str, perfil: str, broker: VfsExecutionBroker) -> None:
