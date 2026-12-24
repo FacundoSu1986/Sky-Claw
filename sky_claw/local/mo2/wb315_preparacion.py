@@ -531,10 +531,13 @@ def _copiar(origen: Path, destino: Path, huella: str) -> None:
 
 
 def _ini(datos: bytes, juego: Path, perfil: str) -> bytes:
+    from sky_claw.local.frozen_runtime.mo2_ini_escritura import codificar_qt_byte_array
+
     nombre = "@ByteArray(" + "".join(f"\\x{v:02x}" for v in perfil.encode()) + ")"
     if perfil_mo.nombre_en_ini(nombre) != perfil:
         raise ValueError("El nombre de perfil no se puede representar en MO2.")
-    for clave, valor in (("gamePath", f"@ByteArray({juego.as_posix()})"), ("selected_profile", nombre)):
+    game_path_qt = codificar_qt_byte_array(juego.as_posix())
+    for clave, valor in (("gamePath", game_path_qt), ("selected_profile", nombre)):
         datos, n = re.subn(
             rb"(?m)^" + clave.encode() + rb"=[^\r\n]*", (clave + "=" + valor).encode().replace(b"\\", b"\\\\"), datos
         )

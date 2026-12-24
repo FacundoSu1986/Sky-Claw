@@ -81,6 +81,7 @@ def test_entorno_aislado_no_filtra_credenciales_y_arma_wait_pid(
     assert env["USERNAME"] == "OperadorTest"
     assert env["USERDOMAIN"] == "DOMINIO"
     assert r"System32" in env["PATH"]
+    assert r"System32\WindowsPowerShell\v1.0" in env["PATH"]
     assert env["MO2_MODS_PATH"] == str(raiz / f"instances/{ident}/mo2/mods")
     assert env["SKYCLAW_ISOLATED"] == "1"
     assert env["PYTHON_KEYRING_BACKEND"] == "keyring.backends.fail.Keyring"

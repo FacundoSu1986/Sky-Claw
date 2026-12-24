@@ -167,7 +167,13 @@ def entorno_sesion_aislada(
             env[clave] = valor
     sys_root = env.get("SYSTEMROOT") or os.environ.get("SYSTEMROOT") or ""
     if sys_root:
-        env["PATH"] = os.pathsep.join((str(Path(sys_root) / "System32"), sys_root))
+        env["PATH"] = os.pathsep.join(
+            (
+                str(Path(sys_root) / "System32"),
+                str(Path(sys_root) / "System32" / "WindowsPowerShell" / "v1.0"),
+                sys_root,
+            )
+        )
     elif os.environ.get("PATH"):
         env["PATH"] = os.environ["PATH"]
     ctl = verificado.controller

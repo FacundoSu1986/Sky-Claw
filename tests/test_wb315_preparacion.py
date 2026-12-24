@@ -371,3 +371,33 @@ def test_kit_independiente_ignora_origenes_y_destinos_legado(tmp_path: Path, mon
     assert prep.destinos() == ()
     with pytest.raises(ValueError, match="no admitido"):
         prep._padre("Principal")
+
+
+def test_ini_codifica_gamepath_con_espacios_y_unicode(tmp_path: Path) -> None:
+    import configparser
+
+    from sky_claw.local.frozen_runtime.effective_runtime.mo2_ini import leer_game_path_de_mo2
+    from sky_claw.local.frozen_runtime.effective_runtime.models import ObservationState
+    from sky_claw.local.mo2 import wb315_candidate_lab as lab
+
+    run = tmp_path / "Destinos Usuario Ñandú Árbol" / "runs" / str(uuid4())
+    juego = run / "game"
+    mo2 = tmp_path / "Destinos Usuario Ñandú Árbol" / "mo2"
+    juego.mkdir(parents=True)
+    mo2.mkdir(parents=True)
+    perfil = "Bosque de Ñire 86"
+    plantilla = b"[General]\ngamePath=@ByteArray(C:/Viejo)\nselected_profile=@ByteArray(Default)\n"
+    generado = prep._ini(plantilla, juego, perfil)
+    ini_path = mo2 / "ModOrganizer.ini"
+    ini_path.write_bytes(generado)
+
+    evidencia = leer_game_path_de_mo2(ini_path)
+    assert evidencia.state is ObservationState.OBSERVED
+    assert evidencia.path is not None and Path(evidencia.path).resolve() == juego.resolve()
+
+    parser = configparser.ConfigParser(interpolation=None)
+    parser.read_string(generado.decode("utf-8"))
+    gp = parser.get("General", "gamePath")
+    assert "\\x" in gp  # codificación @ByteArray independiente del codec de Qt
+    assert gp.isascii()
+    lab.exigir_ini_preparado(mo2, run, perfil, desde_perfil=True)

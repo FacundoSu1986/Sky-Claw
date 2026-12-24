@@ -1391,10 +1391,14 @@ def exigir_ini_preparado(mo2: pathlib.Path, run: pathlib.Path, profile: str, *, 
             raise ValueError("MO2 seleccionó otro perfil")
     elif valor not in {profile, f"@ByteArray({profile})"}:
         raise ValueError("MO2 seleccionó otro perfil")
+    from sky_claw.local.frozen_runtime.mo2_ini_escritura import codificar_qt_byte_array
+
     game = run / "game"
     if ini.get("General", "gamePath", fallback="") not in {
         f"@ByteArray({game.as_posix()})",
         "@ByteArray(" + str(game).replace("\\", "\\\\") + ")",
+        codificar_qt_byte_array(game.as_posix()),
+        codificar_qt_byte_array(str(game)),
     }:
         raise ValueError("gamePath de MO2 no coincide con la corrida")
 
