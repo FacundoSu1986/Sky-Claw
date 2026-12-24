@@ -833,6 +833,16 @@ def _revisar_checklist_de_la_etapa9() -> None:
     )
 
 
+def _loot_local_only_en_config(config_path: Path) -> bool:
+    """Lee ``[stage6].loot_local_only`` del TOML de esta sesión (fail-closed: ``False``)."""
+    try:
+        stage6 = Config(config_path)._data.get("stage6")
+        return isinstance(stage6, dict) and stage6.get("loot_local_only") is True
+    except Exception:
+        logger.warning("No se pudo leer [stage6].loot_local_only desde %s", config_path)
+        return False
+
+
 def _cerrar_sky_claw() -> None:
     """P21 (rig MVP 11/12): «Cerrar Sky-Claw», en el sidebar y en la pantalla de arranque que falló.
 
@@ -948,7 +958,9 @@ def main_page() -> None:
             payload=payload_de_generar(
                 tool_key,
                 modo_de_interaccion_del_cliente(),
-                solo_masterlist_local=os.environ.get("SKY_CLAW_GUI_LOOT_LOCAL") == "1",
+                solo_masterlist_local=(
+                    os.environ.get("SKY_CLAW_GUI_LOOT_LOCAL") == "1" or _loot_local_only_en_config(runtime.config_path)
+                ),
             ),
         ),
         name="gui-ritual-run",
@@ -1095,7 +1107,7 @@ def main_page() -> None:
     )
 
     if copia_wb_disponible():
-        callbacks["on_copia_wb"] = lambda: Preparacion(current_tab_id(), get_store())
+        callbacks["on_copia_wb"] = lambda: Preparacion(current_tab_id(), get_store(), cerrar=_cerrar_sky_claw)
 
     callbacks["on_cerrar"] = _cerrar_sky_claw
 

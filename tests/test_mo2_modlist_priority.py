@@ -452,6 +452,9 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # sin leer ni escribir `modlist.txt` ni interpretar prioridad (análogo a `wrye_bash_asistida.py` y
         # `grass_publicacion.py`). `FAMILY_D` subestimaría esa interacción real en código productivo.
         "sky_claw/local/tools/grass_cache_safety.py",
+        # G58: `asentar_mo2_post_loot` calcula el digest SHA-256 de `modlist.txt` antes y después de la sesión
+        # limpia de MO2 original para confirmar que no mutó; no interpreta prioridad ni escribe el archivo.
+        "sky_claw/local/mo2/wb315_stock.py",
     },
     # Family D: Documentación, payloads o referencias estáticas de nombre
     "FAMILY_D_DOC_OR_REFERENCE": {

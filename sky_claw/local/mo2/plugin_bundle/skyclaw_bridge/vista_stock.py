@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import hashlib
 import json
 import os
 import re
+import stat
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -19,6 +23,11 @@ DESTINOS_PREPARADOS = (
     Path("G:/Tests_Agentes/Codex/rc6/g57/rigs"),
     Path("G:/Tests_Agentes/Codex/rc6/g57/reconstrucciones"),
 )
+EDICION_CALCULO = "wb315-perfiles-v2"
+_PREPARACION_EN_CURSO: contextvars.ContextVar[Path | None] = contextvars.ContextVar(
+    "skyclaw_wb315_preparacion_en_curso", default=None
+)
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 ORIGINALES = {
     "ModOrganizer.exe": "442b354a8f34754da0048654c44d27f51628feba54ce46c3187cf58d6c43e622",
     "usvfs_x64.dll": "e2b766f418575021b9d350f384195ce6f23173169b37222cdef3d7fe5495f8b5",
@@ -45,14 +54,90 @@ def validar_nombre(valor: object) -> str:
     return valor
 
 
-def es_de_calculo(raiz: Path) -> bool:
-    if raiz.parent not in (PADRE_CALCULO, *DESTINOS_PREPARADOS) or not raiz.name.startswith("wb315-"):
-        return False
+def _rutas_sistema_windows() -> tuple[Path, ...]:
+    """Directorios del sistema operativo donde nunca debe alojarse una copia preparada."""
+    candidatos: list[Path] = []
+    for clave in ("SystemRoot", "WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "ProgramW6432"):
+        valor = os.environ.get(clave)
+        if valor:
+            try:
+                p = Path(valor)
+                if p.is_absolute():
+                    candidatos.append(Path(os.path.normcase(str(p.resolve(strict=False)))))
+            except OSError:
+                continue
+    for fijo in ("C:/Windows", "C:/Program Files", "C:/Program Files (x86)", "C:/ProgramData"):
+        candidatos.append(Path(os.path.normcase(str(Path(fijo)))))
+    return tuple(dict.fromkeys(candidatos))
+
+
+def _es_raiz_usuario_segura(raiz: Path) -> bool:
+    """Rechaza rutas relativas, raíces de unidad y subárboles de sistema Windows."""
     try:
-        portable.exigir_uuid(raiz.name[6:])
-    except ValueError:
+        if not raiz.is_absolute() or ".." in raiz.parts or ":" in str(raiz)[2:]:
+            return False
+        if raiz.parent == raiz or str(raiz.parent) == raiz.anchor:
+            return False
+        normal = Path(os.path.normcase(str(raiz)))
+        for sistema in _rutas_sistema_windows():
+            if normal == sistema or normal.is_relative_to(sistema):
+                return False
+    except (OSError, ValueError):
         return False
     return True
+
+
+@contextlib.contextmanager
+def preparacion_en_curso(raiz: Path) -> Iterator[None]:
+    """Admite temporalmente la raíz exacta que está materializando ``wb315_preparacion``."""
+    token = _PREPARACION_EN_CURSO.set(raiz)
+    try:
+        yield
+    finally:
+        _PREPARACION_EN_CURSO.reset(token)
+
+
+def _tiene_admision_sellada(raiz: Path, ident: str) -> bool:
+    """Verifica de forma fail-closed que ``portable.json`` selle ``candidate/manifest.json``."""
+    try:
+        if not portable.regular(raiz).is_dir() or raiz.resolve() != raiz:
+            return False
+        marca = portable.regular(raiz / "portable.json")
+        info = marca.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > 65536:
+            return False
+        datos = json.loads(marca.read_bytes().decode("utf-8"))
+        if (
+            not isinstance(datos, dict)
+            or set(datos) != {"edition", "run_id", "manifest_sha256"}
+            or datos.get("edition") != EDICION_CALCULO
+            or datos.get("run_id") != ident
+        ):
+            return False
+        esperado = datos.get("manifest_sha256")
+        if not isinstance(esperado, str) or not _SHA256_RE.fullmatch(esperado):
+            return False
+        manifiesto = portable.regular(raiz / "candidate" / "manifest.json")
+        if not manifiesto.is_file():
+            return False
+        return hashlib.sha256(manifiesto.read_bytes()).hexdigest() == esperado
+    except (OSError, ValueError, TypeError, UnicodeDecodeError):
+        return False
+
+
+def es_de_calculo(raiz: Path) -> bool:
+    if not raiz.name.startswith("wb315-"):
+        return False
+    ident = raiz.name[6:]
+    try:
+        portable.exigir_uuid(ident)
+    except ValueError:
+        return False
+    if raiz.parent in (PADRE_CALCULO, *DESTINOS_PREPARADOS):
+        return True
+    if not _es_raiz_usuario_segura(raiz):
+        return False
+    return _PREPARACION_EN_CURSO.get() == raiz or _tiene_admision_sellada(raiz, ident)
 
 
 def es_de_perfiles(raiz: Path) -> bool:

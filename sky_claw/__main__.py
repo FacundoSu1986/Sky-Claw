@@ -699,6 +699,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Directory for auto-installing tools like LOOT/SSEEdit",
     )
     parser.add_argument(
+        "--wait-pid",
+        type=int,
+        default=None,
+        help="GUI handoff: wait for the given parent PID to exit and local ports to free before binding",
+    )
+    parser.add_argument(
         "--verbose",
         "-v",
         action="store_true",

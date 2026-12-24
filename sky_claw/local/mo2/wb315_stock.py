@@ -8,12 +8,13 @@ bajo un Job independiente. Una ejecución incompleta conserva la reserva B4.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import re
 import subprocess
 import sys
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -49,6 +50,7 @@ _GANADORES = {
 _PERFIL = "WB315RC"
 _EDICION_PERFILES = "wb315-perfiles-v1"
 _AUXILIAR_PREPARADO = "d17c24e5a74b2aa729fbe0f72cd1696fbfadbe9450dcc0bf556204de356a0b2c"
+_AUXILIAR_G58 = "d412ef9ac2cb39c73ed9cbdecd76facaedbf20c6ea26bf391566c0932603528e"
 _AUXILIAR_CALCULO = "2610fb5c641e3fb29e846a4ad3f70752e029f405c813f9ddee38d14a2f744e2d"
 _AUXILIAR_PERFILES = "9e12716974c30eac5c7cd2a2b29144f5fa0faaa18a4732a2b58f9deec8b1dcb9"
 Control = Callable[[], Awaitable[None]]
@@ -68,7 +70,12 @@ def _sello(raiz: Path, ident: str) -> str:
     if lab._pin_canonico(binarios) != _BINARIOS:
         raise ValueError("inventario de MO2 ajeno a la edición original")
     if vista_stock.es_de_calculo(raiz):
-        auxiliar = _AUXILIAR_PREPARADO if raiz.parent in vista_stock.DESTINOS_PREPARADOS else _AUXILIAR_CALCULO
+        if raiz.parent == vista_stock.PADRE_CALCULO:
+            auxiliar = _AUXILIAR_CALCULO
+        elif raiz.parent in vista_stock.DESTINOS_PREPARADOS:
+            auxiliar = _AUXILIAR_PREPARADO
+        else:
+            auxiliar = _AUXILIAR_G58
         return port._paquete(raiz, ident, auto.EDICION, auxiliar)
     if vista_stock.es_de_perfiles(raiz):
         return port._paquete(raiz, ident, _EDICION_PERFILES, _AUXILIAR_PERFILES)
@@ -274,25 +281,57 @@ def _comprobar_bridge(mo: Path, descriptor: Path) -> tuple[Path, dict[str, Any]]
     return path, config
 
 
-def _lanzar(
-    run: Path, mo: Path, proof: Path, descriptor: Path, ticket: vista_stock.SalidaStock, plan: Receta
+def _entorno_mo2_aislado(env_base: Path) -> dict[str, str]:
+    """Construye un entorno de MO2 stock apuntando a ``env_base`` sin ocupar ``instances/<id>/launcher``."""
+    home = env_base / "home"
+    env = dict(os.environ)
+    env.update(
+        HOMEDRIVE=home.drive,
+        HOMEPATH=str(home)[len(home.drive) :],
+        TMPDIR=str(env_base / "temp"),
+        XDG_CACHE_HOME=str(env_base / "cache"),
+        XDG_CONFIG_HOME=str(home),
+        XDG_DATA_HOME=str(home),
+        USERPROFILE=str(home),
+        HOME=str(home),
+        APPDATA=str(env_base / "roaming"),
+        LOCALAPPDATA=str(env_base / "local"),
+        TEMP=str(env_base / "temp"),
+        TMP=str(env_base / "temp"),
+        PYINSTALLER_RESET_ENVIRONMENT="1",
+    )
+    return env
+
+
+def _lanzar_mo2_stock(
+    env_base: Path,
+    mo: Path,
+    log_dir: Path,
+    descriptor: Path,
+    ticket: vista_stock.SalidaStock,
+    perfil: str,
+    *,
+    consulta: list[str] | None,
+    usar_entorno_sesion: bool,
 ) -> subprocess.Popen[bytes]:
+    """Único lanzador de ``ModOrganizer.exe`` original para health/vista y LOOT gestionado."""
     path, config = _comprobar_bridge(mo, descriptor)
     if any(os.path.lexists(p) for p in (ticket.ruta, ticket.acuse, ticket.consulta, ticket.vista)):
         raise ValueError("señales anteriores al lanzamiento")
-    ticket.escribir_consulta(plan.consulta())
+    if consulta is not None:
+        ticket.escribir_consulta(consulta)
     config["stock_launch"] = ticket.lanzamiento
     if vista_stock.es_de_perfiles(ticket.raiz):
-        if config.get("stock_profile", plan.perfil) != plan.perfil or ticket.perfil != plan.perfil:
+        if config.get("stock_profile", perfil) != perfil or ticket.perfil != perfil:
             raise ValueError("perfil del bridge distinto del admitido")
-        config["stock_profile"] = plan.perfil
+        config["stock_profile"] = perfil
     lab.write(path, config)
     if _comprobar_bridge(mo, descriptor) != (path, config):
         raise ValueError("cambió la sesión del bridge")
-    env = lab.mo2_environment(os.environ, run)
+    env = lab.mo2_environment(os.environ, env_base) if usar_entorno_sesion else _entorno_mo2_aislado(env_base)
     with (
-        (proof / "mo2-stdout.log").open("xb") as out,
-        (proof / "mo2-stderr.log").open("xb") as err,
+        (log_dir / "mo2-stdout.log").open("xb") as out,
+        (log_dir / "mo2-stderr.log").open("xb") as err,
         lab.external_dll_search(),
     ):
         return subprocess.Popen(
@@ -304,6 +343,119 @@ def _lanzar(
             stderr=err,
             creationflags=creationflags_sin_consola(),
         )
+
+
+def _lanzar(
+    run: Path, mo: Path, proof: Path, descriptor: Path, ticket: vista_stock.SalidaStock, plan: Receta
+) -> subprocess.Popen[bytes]:
+    return _lanzar_mo2_stock(
+        run,
+        mo,
+        proof,
+        descriptor,
+        ticket,
+        plan.perfil,
+        consulta=plan.consulta(),
+        usar_entorno_sesion=True,
+    )
+
+
+def es_copia_de_mo2(data_root: Path) -> tuple[Path, str] | None:
+    """Devuelve ``(raiz, ident)`` si ``data_root`` pertenece a una copia stock de cálculo admitida."""
+    try:
+        resuelto = data_root.resolve()
+        if resuelto.name != "mo2" or resuelto.parent.parent.name != "instances":
+            return None
+        ident = resuelto.parent.name
+        portable.exigir_uuid(ident)
+        raiz = resuelto.parent.parent.parent
+        if not es_copia(raiz) or not vista_stock.es_de_calculo(raiz):
+            return None
+        return raiz, ident
+    except (OSError, ValueError):
+        return None
+
+
+def validar_copia_para_loot(raiz: Path, ident: str, perfil: str) -> None:
+    """Valida que la copia stock admita una sesión gestionada de MO2 para LOOT."""
+    admitir(raiz, ident, perfil, "build")
+
+
+async def _esperar_bridge_o_salida(
+    broker: VfsExecutionBroker, proc: subprocess.Popen[bytes], *, timeout: float = 90.0
+) -> None:
+    espera = asyncio.create_task(broker.wait_until_ready(timeout=timeout))
+    try:
+        while not espera.done():
+            if proc.poll() is not None:
+                espera.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await espera
+                raise RuntimeError(f"MO2 original terminó antes de conectar el bridge (código {proc.returncode})")
+            await asyncio.wait({espera}, timeout=0.25)
+        await espera
+    except BaseException:
+        if not espera.done():
+            espera.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await espera
+        raise
+
+
+@contextlib.asynccontextmanager
+async def sesion_mo2_para_loot(
+    raiz: Path, ident: str, perfil: str, broker: VfsExecutionBroker
+) -> AsyncIterator[vista_stock.SalidaStock]:
+    """Abre y cierra limpiamente MO2 original alrededor de una corrida de LOOT o asentamiento."""
+    sesion = await tx.fenced_io(admitir, raiz, ident, perfil, "build")
+    ticket = sesion.salida
+    if not isinstance(ticket, vista_stock.SalidaStock):
+        raise ValueError("falta el ticket de salida para MO2 original")
+    if broker.quarantine_reason:
+        raise ValueError(f"cuarentena pendiente en la instancia stock: {broker.quarantine_reason}")
+    mo = raiz / "instances" / ident / "mo2"
+    preorder = raiz / "preorder"
+    env_base = preorder if preorder.is_dir() else raiz / "runs" / ident
+    log_dir = lab.ruta_de_sesion(raiz / "reports" / f"loot-mo2-{ticket.lanzamiento}")
+    log_dir.mkdir(parents=True, exist_ok=False)
+    async with broker.prestamo_etapa6(construir=True), broker.hold_instance_ownership():
+        cerrar = broker.cierre_para_recuperacion()
+        if broker.quarantine_reason:
+            raise ValueError(f"cuarentena pendiente en la instancia stock: {broker.quarantine_reason}")
+        proc = await tx.fenced_io(
+            _lanzar_mo2_stock,
+            env_base,
+            mo,
+            log_dir,
+            broker.descriptor_path,
+            ticket,
+            perfil,
+            consulta=None,
+            usar_entorno_sesion=False,
+        )
+        try:
+            await _esperar_bridge_o_salida(broker, proc, timeout=90.0)
+            yield ticket
+        finally:
+            await tx.fenced_task(cerrar())
+            if proc.poll() is None and not broker.quarantine_reason:
+                await tx.fenced_io(port.cerrar_lanzador, proc, ticket)
+            elif proc.poll() is None:
+                raise RuntimeError("MO2 original quedó abierto con cuarentena activa; requiere intervención manual")
+
+
+async def asentar_mo2_post_loot(raiz: Path, ident: str, perfil: str, broker: VfsExecutionBroker) -> None:
+    """Una sesión limpia de MO2 original tras LOOT para asentar ``plugins.txt`` e INI sin deriva semántica."""
+    mo = raiz / "instances" / ident / "mo2"
+    carpeta_perfil = await tx.fenced_io(perfiles.carpeta, mo, perfil)
+    orden_antes = await tx.fenced_io(perfiles.leer_orden, carpeta_perfil)
+    modlist_antes = await tx.fenced_io(lab.digest, carpeta_perfil / "modlist.txt")
+    async with sesion_mo2_para_loot(raiz, ident, perfil, broker):
+        await asyncio.sleep(1.0)
+    orden_despues = await tx.fenced_io(perfiles.leer_orden, carpeta_perfil)
+    modlist_despues = await tx.fenced_io(lab.digest, carpeta_perfil / "modlist.txt")
+    if orden_despues != orden_antes or modlist_despues != modlist_antes:
+        raise ValueError("El asentamiento de MO2 original alteró el orden de plugins o modlist.txt")
 
 
 def _vista(ticket: vista_stock.SalidaStock, plan: Receta) -> None:

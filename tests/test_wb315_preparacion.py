@@ -228,3 +228,114 @@ def test_disponibilidad_kit_y_exe_de_copia(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(prep.sys, "executable", str(app))
     monkeypatch.setenv("TEMP", str(base))
     assert not prep.disponible()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="edición congelada de Windows")
+def test_disponibilidad_kit_independiente_y_rechazo_en_copia(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    kit = tmp_path / "mi_kit"
+    (kit / "base").mkdir(parents=True)
+    (kit / "SkyClawWB315LL").mkdir()
+    exe = kit / "SkyClawApp.exe"
+    exe.write_bytes(b"exe")
+    sesion = tmp_path / "sesion_usuario"
+    sesion.mkdir()
+    for k in ("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP"):
+        monkeypatch.setenv(k, str(sesion))
+    monkeypatch.setenv("SKYCLAW_ISOLATED", "1")
+    monkeypatch.delenv("SKYCLAW_WB315_KIT_DIR", raising=False)
+    monkeypatch.setattr(prep.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(prep.sys, "executable", str(exe))
+    assert prep.disponible()
+    # Si hay portable.json en la raíz, se trata de una copia y nunca ofrece el asistente.
+    (kit / "portable.json").write_text("{}", encoding="utf-8")
+    assert not prep.disponible()
+    (kit / "portable.json").unlink()
+    assert prep.disponible()
+    # Entorno apuntando dentro del kit se rechaza.
+    monkeypatch.setenv("TEMP", str(kit))
+    assert not prep.disponible()
+
+
+def test_alta_de_biblioteca_y_destino_de_usuario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    bib = tmp_path / "mi_bib"
+    dest = tmp_path / "mi_dest"
+    perfil = bib / "profiles/BosqueTest"
+    (bib / "mods/ModA").mkdir(parents=True)
+    (bib / "overwrite").mkdir(parents=True)
+    perfil.mkdir(parents=True)
+    for lista in ("modlist.txt", "plugins.txt", "loadorder.txt"):
+        (perfil / lista).write_text("", encoding="utf-8")
+    dest.mkdir()
+    monkeypatch.setattr(prep, "_BASE", tmp_path / "base_inexistente")
+    monkeypatch.setattr(puente, "DESTINOS_PREPARADOS", (tmp_path / "rigs_no_existe",))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(prep, "disponible", lambda: True)
+    monkeypatch.setattr(prep.shutil, "disk_usage", lambda _: type("U", (), {"free": 50 * 1024**3})())
+
+    assert prep.registrar_biblioteca("BosqueUsuario", bib) == "BosqueUsuario"
+    assert prep.origenes() == ("BosqueUsuario",)
+    assert prep.perfiles("BosqueUsuario") == ("BosqueTest",)
+
+    # Rechaza duplicado case-insensitive.
+    with pytest.raises(ValueError, match="equivalente"):
+        prep.registrar_biblioteca("bosqueusuario", bib)
+
+    # Rechaza overwrite sucio sin alterar el origen.
+    (bib / "overwrite/sucio.esp").write_bytes(b"x")
+    with pytest.raises(ValueError, match="overwrite"):
+        prep.registrar_biblioteca("OtraBib", bib)
+    (bib / "overwrite/sucio.esp").unlink()
+
+    # Destino válido se registra y persiste en catálogo aislado.
+    assert prep.registrar_destino("DestinoUsuario", dest) == "DestinoUsuario"
+    assert prep.destinos() == ("DestinoUsuario",)
+
+    # Rechaza destino solapado con biblioteca o con HOME.
+    with pytest.raises(ValueError, match="biblioteca"):
+        prep.registrar_destino("DentroDeBib", bib / "mods")
+    home.mkdir(parents=True, exist_ok=True)
+    with pytest.raises(ValueError, match="HOME"):
+        prep.registrar_destino("DentroDeHome", home)
+
+    # Rechaza destino con menos de 30 GiB libres.
+    monkeypatch.setattr(prep.shutil, "disk_usage", lambda _: type("U", (), {"free": 5 * 1024**3})())
+    with pytest.raises(ValueError, match="30 GiB"):
+        prep.registrar_destino(
+            "PocoEspacio", tmp_path / "otro_dest" if (tmp_path / "otro_dest").mkdir() or True else tmp_path
+        )
+
+
+def test_configurar_escribe_loot_local_only_en_stage6(tmp_path: Path) -> None:
+    raiz = tmp_path / "copia"
+    ident = str(uuid4())
+    mo = raiz / "instances" / ident / "mo2"
+    run = raiz / "runs" / ident
+    perfil = "BosqueTest"
+    (mo / "profiles" / perfil).mkdir(parents=True)
+    for n in ("plugins.txt", "loadorder.txt", "Skyrim.ini", "SkyrimCustom.ini", "SkyrimPrefs.ini"):
+        (mo / "profiles" / perfil / n).write_text("", encoding="utf-8")
+    (run / "game").mkdir(parents=True)
+    (run / prep.copia._INI).parent.mkdir(parents=True, exist_ok=True)
+    (run / prep.copia._INI).write_bytes(b"ini")
+    # Reemplazar digest solo para este test de serialización TOML.
+    from unittest.mock import patch
+
+    sid = prep.vfs_instance_id(mo)
+    loot_exe = raiz / "controller/loot-private" / sid / "LOOT.exe"
+    loot_exe.parent.mkdir(parents=True, exist_ok=True)
+    loot_exe.write_bytes(b"loot")
+    wb_exe = raiz / "standalone315/Mopy/Wrye Bash.exe"
+    wb_exe.parent.mkdir(parents=True, exist_ok=True)
+    wb_exe.write_bytes(b"wb")
+
+    with (
+        patch.object(prep, "_copiar"),
+        patch.object(prep, "MO2BridgeInstaller") as inst,
+    ):
+        inst.return_value.install.return_value = mo / "plugins/skyclaw_bridge"
+        prep._configurar(raiz, mo, run, perfil, sid)
+
+    cfg = (raiz / "controller/home/.sky_claw/config.toml").read_text(encoding="utf-8")
+    assert "loot_local_only = true" in cfg
+    assert "[stage6]" in cfg

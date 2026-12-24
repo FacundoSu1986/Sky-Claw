@@ -50,6 +50,15 @@ class Puerto:
         self.copias.append(plan)
         return self.raiz
 
+    async def destinos_disponibles(self, tab_id):
+        return self.destinos
+
+    def registrar_biblioteca(self, nombre, ruta):
+        return nombre
+
+    def registrar_destino(self, nombre, ruta):
+        return nombre
+
 
 @pytest.fixture
 def caso(tmp_path):
@@ -258,6 +267,7 @@ async def test_boton_copia_wb_captura_tab_id_sincrono_y_usa_fabrica_de_dialogo(t
         row=lambda: FalsoElemento(),
         element=lambda *args: FalsoElemento(),
         select=lambda opciones, label="", on_change=None: FalsoElemento(label, on_change=on_change),
+        input=lambda label="": FalsoElemento(label),
         button=lambda texto, on_click=None: FalsoElemento(texto, on_click=on_click),
     )
     monkeypatch.setattr(copia_wb, "ui", falso_ui)
@@ -289,9 +299,17 @@ async def test_boton_copia_wb_captura_tab_id_sincrono_y_usa_fabrica_de_dialogo(t
     puerto = Puerto(tmp_path / "copia-gui")
     store = ReactiveStore()
     sesiones: list[Preparacion] = []
+    lanzadas: list[tuple[Path, int]] = []
+    cierres: list[bool] = []
 
     def nueva() -> Preparacion:
-        sesion = Preparacion(pestana(), store, puerto)
+        sesion = Preparacion(
+            pestana(),
+            store,
+            puerto,
+            cerrar=lambda: cierres.append(True),
+            lanzador=lambda raiz, pid: (lanzadas.append((raiz, pid)), 4321)[1],
+        )
         sesiones.append(sesion)
         return sesion
 
@@ -325,5 +343,13 @@ async def test_boton_copia_wb_captura_tab_id_sincrono_y_usa_fabrica_de_dialogo(t
     assert "Aprobar copia" in handlers
     handlers["Aprobar copia"]()
     await asyncio.gather(*tareas)
+    tareas.clear()
     assert len(puerto.copias) == 1
     assert ritual_en_curso(store) is None
+
+    assert "Abrir sesión de la copia" in handlers
+    handlers["Abrir sesión de la copia"]()
+    await asyncio.gather(*tareas)
+    assert len(lanzadas) == 1
+    assert lanzadas[0][0] == tmp_path / "copia-gui"
+    assert cierres == [True]

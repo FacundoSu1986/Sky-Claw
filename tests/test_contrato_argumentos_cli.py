@@ -180,6 +180,8 @@ LANZADORES_ESPERADOS = {
     "sky_claw/local/mo2/wb315_candidate_lab.py": 1,
     # G54 abre el ejecutable original sin argumentos. El motor de copia tiene su propio contrato.
     "sky_claw/local/mo2/wb315_stock.py": 1,
+    # G58 relanza la GUI congelada propia (--mode gui ... --wait-pid) en la copia verificada.
+    "sky_claw/local/mo2/wb315_sesion.py": 1,
     "sky_claw/local/tools/_process.py": 3,
     # T5-v2.1: el ejecutor del gate UIA lanza el HELPER de observación (mismo
     # intérprete, módulo propio) para poder matar y reapear una llamada COM

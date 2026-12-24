@@ -9,7 +9,10 @@ import logging
 import os
 import pathlib
 from collections.abc import Awaitable, Callable
-from typing import NoReturn, Protocol
+from typing import TYPE_CHECKING, NoReturn, Protocol, cast
+
+if TYPE_CHECKING:
+    from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker
 
 from sky_claw.local.loot.cli import (
     DEFAULT_LOOT_INTERNAL_GAME_ID,
@@ -185,11 +188,39 @@ class BrokeredLootRunner:
             f"vfs-result-{id(self)}",
             default=None,
         )
+        self._uso_mo2_gestionado: contextvars.ContextVar[bool] = contextvars.ContextVar(
+            f"vfs-managed-mo2-{id(self)}",
+            default=False,
+        )
 
     @property
     def last_vfs_result(self) -> VfsJobResult | None:
         """Resultado ligado a la invocación async actual."""
         return self._last_result.get()
+
+    @property
+    def gestiono_mo2_stock(self) -> bool:
+        """True si el último sort de esta task abrió y cerró MO2 original automáticamente."""
+        return self._uso_mo2_gestionado.get()
+
+    def _copia_stock(self) -> tuple[pathlib.Path, str] | None:
+        from sky_claw.local.mo2 import wb315_stock
+
+        return wb315_stock.es_copia_de_mo2(self._data_root)
+
+    async def _broker_conectado(self) -> bool:
+        esperar = getattr(self._broker, "wait_until_ready", None)
+        if not callable(esperar):
+            return True
+        try:
+            espera = esperar(timeout=0.05)
+            if inspect.isawaitable(espera):
+                await espera
+            return True
+        except VfsBrokerError:
+            return False
+        except TypeError:
+            return True
 
     @property
     def install_root(self) -> pathlib.Path:
@@ -295,6 +326,16 @@ class BrokeredLootRunner:
         cuarentena = self._motivo_de_cuarentena()
         if cuarentena is not None:
             return cuarentena
+        copia = self._copia_stock()
+        if copia is not None and not await self._broker_conectado():
+            from sky_claw.local.mo2 import wb315_stock
+
+            raiz, ident = copia
+            try:
+                await asyncio.to_thread(wb315_stock.validar_copia_para_loot, raiz, ident, self._profile)
+            except (OSError, ValueError) as exc:
+                return f"copia stock no válida para abrir MO2 automáticamente: {exc}"
+            return self._motivo_de_cuarentena()
         esperar = getattr(self._broker, "wait_until_ready", None)
         if callable(esperar):
             try:
@@ -364,6 +405,20 @@ class BrokeredLootRunner:
         """Descarta el preview ligado a la invocación async actual."""
         self._prepared.set(None)
 
+    async def asentar_tras_sort(self) -> None:
+        """Ejecuta el asentamiento post-LOOT de MO2 original si esta corrida lo gestionó."""
+        gestionado = self._uso_mo2_gestionado.get()
+        self._uso_mo2_gestionado.set(False)
+        if not gestionado:
+            return
+        copia = self._copia_stock()
+        if copia is None:
+            return
+        from sky_claw.local.mo2 import wb315_stock
+
+        raiz, ident = copia
+        await wb315_stock.asentar_mo2_post_loot(raiz, ident, self._profile, cast("VfsExecutionBroker", self._broker))
+
     async def sort(self, *, update_masterlist: bool = False) -> LOOTResult:
         # PR-1: fail-closed si falta loot_data_path en productivo
         if self._loot_data_path is None:
@@ -402,16 +457,40 @@ class BrokeredLootRunner:
             expected_fingerprint=challenge.profile_fingerprint,
             mutation_targets=targets,
         )
+        self._uso_mo2_gestionado.set(False)
+        copia = self._copia_stock()
+        gestionar_mo2 = copia is not None and not await self._broker_conectado()
+        if gestionar_mo2 and (cuarentena := self._motivo_de_cuarentena()) is not None:
+            raise LOOTPreconditionError(cuarentena)
         try:
-            result = await self._broker.submit(
-                job,
-                challenge=challenge,
-                data_root=self._data_root,
-                mods_dir=self._mods_dir,
-                install_root=self._install_root,
-                virtual_data_dir=self._game_data_dir,
-                overwrite_mod=self._overwrite_mod,
-            )
+            if gestionar_mo2:
+                from sky_claw.local.mo2 import wb315_stock
+
+                assert copia is not None
+                raiz, ident = copia
+                self._uso_mo2_gestionado.set(True)
+                async with wb315_stock.sesion_mo2_para_loot(
+                    raiz, ident, self._profile, cast("VfsExecutionBroker", self._broker)
+                ):
+                    result = await self._broker.submit(
+                        job,
+                        challenge=challenge,
+                        data_root=self._data_root,
+                        mods_dir=self._mods_dir,
+                        install_root=self._install_root,
+                        virtual_data_dir=self._game_data_dir,
+                        overwrite_mod=self._overwrite_mod,
+                    )
+            else:
+                result = await self._broker.submit(
+                    job,
+                    challenge=challenge,
+                    data_root=self._data_root,
+                    mods_dir=self._mods_dir,
+                    install_root=self._install_root,
+                    virtual_data_dir=self._game_data_dir,
+                    overwrite_mod=self._overwrite_mod,
+                )
         except VfsJobTimeoutError as exc:
             # PR-2: este proxy conserva el contrato de LOOTRunner.sort ("Raises
             # LOOTTimeoutError"). El timeout del broker usa el MISMO valor que el
@@ -567,6 +646,10 @@ class VfsRequiredLootRunner:
             return (await self.runner_efectivo()).loot_exe
         except LOOTNotFoundError:
             return None
+
+    async def asentar_tras_sort(self) -> None:
+        if self._runner is not None:
+            await self._runner.asentar_tras_sort()
 
     async def sort(self, *, update_masterlist: bool = False) -> LOOTResult:
         runner = await self.runner_efectivo()
