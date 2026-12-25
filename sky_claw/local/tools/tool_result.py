@@ -50,6 +50,17 @@ def es_etapa_pendiente(raw: Any) -> bool:
     return isinstance(raw, dict) and raw.get("pendiente") is True
 
 
+def aviso_de_historial(raw: Any) -> str | None:
+    """El aviso de que la corrida terminó bien pero el historial no la registró (H-3), o ``None``.
+
+    Vive acá por lo mismo que :func:`es_etapa_pendiente`: ``aviso_historial`` es parte del contrato de resultado y
+    lo leen el cartel de la GUI, el panel de LOOT y el aviso de Synthesis. Viaja aparte de ``message`` (vacío en
+    éxito) y de ``warnings`` (texto crudo de la herramienta). Lo emite ``cierre_historial.commitear_o_avisar``.
+    """
+    aviso = raw.get("aviso_historial") if isinstance(raw, dict) else None
+    return (aviso.strip() or None) if isinstance(aviso, str) else None
+
+
 def normalize_tool_result(raw: dict[str, Any]) -> ToolResult:
     """Normaliza el dict crudo de un servicio/tool al contrato :class:`ToolResult`.
 

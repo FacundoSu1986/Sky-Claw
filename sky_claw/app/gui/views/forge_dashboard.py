@@ -39,8 +39,10 @@ from sky_claw.app.gui.controllers.ritual_runner import (
     RITUALES_CON_MODO_DE_INTERACCION,
     STORE_KEY_RITUAL_FEEDBACK,
     STORE_KEY_RITUAL_PREFLIGHT,
+    diagnostico_crash_de,
     diagnostico_parallax_de,
     eleccion_bodyslide_de,
+    limpiar_diagnostico_crash,
     limpiar_diagnostico_parallax,
     limpiar_eleccion_bodyslide,
     lineas_del_diagnostico_parallax,
@@ -60,11 +62,14 @@ from sky_claw.app.gui.icons import (
 )
 from sky_claw.app.gui.ornaments import divisor_linea_html, emblema_html, filo_de_boton, medallon_html
 from sky_claw.app.gui.state import get_store
+from sky_claw.avisos_legales import DOCUMENTOS_VISIBLES, URL_CODIGO, leer_documento
 from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 
 from .sections import create_preflight_panel
+from .sections.acerca_de import crear_tarjeta_acerca_de
 from .sections.cofre import crear_tarjeta_cofre
 from .sections.copia_wb import boton_copia_wb
+from .sections.crash_juego import crear_informe_de_crash
 from .sections.guia_etapa9 import crear_guia_antes_de_arrancar, html_del_paso, vista_de_checklist
 
 # Stash for the HITL respond callback so the module-level modal refreshable can
@@ -91,16 +96,18 @@ _BODYSLIDE_CALLBACKS: dict[str, Callable] = {}
 _CUTOVER_CALLBACKS: dict[str, Callable] = {}
 
 
-def _dialogo_fuera_de_paneles() -> ui.dialog:
+def _dialogo_fuera_de_paneles(titulo: str) -> ui.dialog:
     """Modal creado en el layout del cliente, fuera de todo ``@ui.refreshable`` (rig MVP 10/12, P22).
 
     Un ``ui.dialog()`` nace dentro del contenedor del contexto actual. Abierto desde un panel que el timer refresca
     cada 2,5 s (``_etapa9_estado_panel``), el refresco lo borraba y el modal se cerraba antes de poder escribir. En el
     layout del cliente ningún refresco lo alcanza; al cerrarse se borra para no acumular modales.
+    ``titulo`` es el nombre que anuncia un lector de pantalla: el encabezado visible no nombra al diálogo.
     Ancla: ``tests/test_dialogos_fuera_de_paneles.py`` (todo modal de la GUI nace acá).
     """
     with ui.context.client.layout:
         dialog = ui.dialog()
+    dialog.props["aria-label"] = titulo
     dialog.on("hide", lambda _=None: dialog.delete())
     return dialog
 
@@ -550,6 +557,7 @@ def render_forge_dashboard(
                         nueva_copia = _cb(callbacks, "on_copia_wb")
                         if nueva_copia is not None:
                             boton_copia_wb(nueva_copia, current_tab_id, _dialogo_fuera_de_paneles)
+                        _informe_de_crash(callbacks)
                         _rituales(callbacks)
                         with ui.element("div").classes("sc-dos"):
                             _orden_carga(mods, callbacks)
@@ -659,7 +667,7 @@ def _sidebar(
 def _open_cerrar_dialog(on_cerrar: Callable) -> None:
     """Confirmación de «Cerrar Sky-Claw» (P21): apaga limpio, salvo con un ritual en curso."""
     card = "min-width:400px; max-width:92vw; padding:22px 24px; color:#e8e2d4;"
-    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
+    with _dialogo_fuera_de_paneles("Cerrar Sky-Claw") as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">CERRAR SKY-CLAW</div>"
             "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:14px;\">"
@@ -950,7 +958,10 @@ def _open_liberar_cuarentena_dialog(on_liberar: Callable) -> None:
     (el controlador y ``AppContext.liberar_cuarentena_vfs`` vuelven a exigirlo).
     """
     card = "min-width:420px; max-width:92vw; padding:22px 24px; color:#e8e2d4;"
-    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
+    with (
+        _dialogo_fuera_de_paneles("Liberar cuarentena") as dialog,
+        ui.element("div").classes(_TARJETA_MODAL).style(card),
+    ):
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">LIBERAR CUARENTENA</div>"
             "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:8px;\">"
@@ -1133,13 +1144,14 @@ def _refrescar_al_conectar() -> None:
 
     Antes del handshake ``current_tab_id()`` es ``None``, así que el primer render
     tras un F5 no ve ni la aprobación HITL, ni la acción de resume ni el resumen
-    estructurado de LOOT que le pertenecen a esta pestaña. El modal, la grilla de
-    rituales y el panel de LOOT son los refreshables que leen ese estado (ancla
+    estructurado de LOOT ni el informe de crash que le pertenecen a esta pestaña. El modal, la
+    grilla de rituales, el panel de LOOT y el informe son los refreshables que leen ese estado (ancla
     que los enumera en test_ritual_en_curso.py).
     """
     _hitl_modal_panel.refresh()
     _rituales.refresh()
     _ritual_loot_result_panel.refresh()
+    _informe_de_crash.refresh()
 
 
 def _refrescar_hitl_al_conectar() -> None:
@@ -1404,6 +1416,10 @@ def _ritual_loot_result_panel() -> None:
         bloques.append(
             f"<div style=\"margin-top:4px; font-family:'EB Garamond',serif; font-size:13.5px; color:#dcd4c2; line-height:1.4;\">{_e(resumen.detalle)}</div>"
         )
+    if resumen.aviso_historial:
+        bloques.append(
+            f"<div style=\"margin-top:4px; font-family:'EB Garamond',serif; font-size:12.5px; color:#e0b341; line-height:1.4;\">{_e(resumen.aviso_historial)}</div>"
+        )
     if resumen.rollback_vetado:
         bloques.append(
             "<div style=\"margin-top:6px; padding:6px 8px; border-radius:4px; background:rgba(180,35,35,.22); border:1px solid #ff4d4d66; font-family:'EB Garamond',serif; font-size:12.5px; color:#ffd1c7;\">"
@@ -1624,6 +1640,15 @@ def _parallax_diagnostico_panel() -> None:
         )
         with x:
             ui.html("&times;")
+
+
+@ui.refreshable
+def _informe_de_crash(callbacks: dict[str, Callable]) -> None:
+    crear_informe_de_crash(
+        diagnostico_crash_de(get_store(), current_tab_id()),
+        on_diagnosticar=_cb(callbacks, "on_crash_diagnosticar"),
+        on_cerrar=lambda: limpiar_diagnostico_crash(get_store(), current_tab_id()),
+    )
 
 
 def _bodyslide_choques(vista: dict[str, Any], texto: str) -> None:
@@ -2634,7 +2659,10 @@ def _open_habilitar_orden_dialog(on_habilitar: Callable) -> None:
     nada (el controlador vuelve a exigirlo).
     """
     card = "min-width:420px; max-width:92vw; padding:22px 24px; color:#e8e2d4;"
-    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
+    with (
+        _dialogo_fuera_de_paneles("Habilitar orden de carga") as dialog,
+        ui.element("div").classes(_TARJETA_MODAL).style(card),
+    ):
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">HABILITAR ORDEN DE CARGA</div>"
             "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:8px;\">"
@@ -2694,7 +2722,10 @@ def _open_recuperar_orden_dialog(on_recuperar: Callable, token: str) -> None:
     que no queda nada vivo y cómo quedaron los archivos; sin ese texto no se llama a nada.
     """
     card = "min-width:420px; max-width:92vw; padding:22px 24px; color:#e8e2d4;"
-    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
+    with (
+        _dialogo_fuera_de_paneles("Recuperar orden de carga") as dialog,
+        ui.element("div").classes(_TARJETA_MODAL).style(card),
+    ):
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">RECUPERAR ORDEN DE CARGA</div>"
             "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:8px;\">"
@@ -2747,7 +2778,7 @@ def _open_resolve_dialog(c: dict[str, Any], on_resolve: Callable) -> None:
     """
     cid = c.get("id")
     card = "min-width:420px; max-width:92vw; padding:22px 24px; color:#e8e2d4;"
-    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
+    with _dialogo_fuera_de_paneles("Resolver disputa") as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">RESOLVER DISPUTA</div>"
             f"<div style=\"font-family:'EB Garamond',serif; font-size:13px; color:#c9c0aa; margin-bottom:14px;\">{_e(c.get('mod_a', '?'))}"
@@ -2850,6 +2881,40 @@ def _entorno_html(secciones: list[tuple[str, list[tuple[str, str]]]]) -> str:
             f"{filas_html}</div>"
         )
     return bloques
+
+
+def _open_documento_legal_dialog(documento: str) -> None:
+    """Muestra un texto legal completo dentro de la app; si falta, dice dónde leerlo."""
+    texto = leer_documento(documento)
+    if texto is None:
+        ui.notify(f"No se pudo abrir el documento en esta instalación. Está en {URL_CODIGO}", type="negative")
+        return
+    card = (
+        "width:min(860px,92vw); max-width:92vw; max-height:86vh; padding:22px 24px; color:#e8e2d4;"
+        "display:flex; flex-direction:column; gap:14px;"
+    )
+    with (
+        _dialogo_fuera_de_paneles(DOCUMENTOS_VISIBLES[documento]) as dialog,
+        ui.element("div").classes(_TARJETA_MODAL).style(card),
+    ):
+        ui.label(DOCUMENTOS_VISIBLES[documento]).props("role=heading aria-level=2").style(
+            "font-family:'Cinzel',serif; font-weight:700; font-size:16px; color:#f1e6cf;"
+        )
+        # ``tabindex``: sin él, el texto no se puede recorrer con el teclado.
+        with ui.element("div").classes("sc-scroll").props("tabindex=0").style("overflow:auto; min-height:0;"):
+            ui.label(texto).style(
+                "white-space:pre-wrap; overflow-wrap:anywhere; font-family:'Spline Sans Mono',monospace;"
+                "font-size:12.5px; line-height:1.5; color:#d7c9ac;"
+            )
+        cerrar = (
+            ui.element("button")
+            .classes("sc-btn sc-btn--ghost")
+            .style("align-self:flex-end; flex:none; padding:9px 18px; font-size:12px; letter-spacing:.08em;")
+        )
+        with cerrar:
+            ui.html("Cerrar")
+        cerrar.on("click", lambda _=None: dialog.close())
+    dialog.open()
 
 
 def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -> None:
@@ -2986,6 +3051,9 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
                 f'<div style="{_HINT} margin-top:3px;">Sólo lectura: lo que encontró el escaneo de arranque.</div>'
                 f"{entorno}"
             )
+
+    with ui.element("section").style(panel + "margin-top:22px;"):
+        crear_tarjeta_acerca_de(_open_documento_legal_dialog)
 
 
 # "unvalidated": descarga entregada que Nexus no pudo confirmar con md5_search (rig MVP 2026-12-07, P9).

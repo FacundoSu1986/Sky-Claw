@@ -22,16 +22,29 @@ y `tests/test_tool_result_contract.py` (retorno de error por servicio). *Histori
 servicio reportaba errores bajo claves distintas y el summarizer adivinaba — parcheado dos
 veces (#214, #216) antes del fix de raíz.*
 
+**Aviso de historial.** *Una corrida exitosa nunca calla que el journal no la registró.* El commit que cierra una
+corrida ya aplicada pasa por `commitear_o_avisar` (`sky_claw/local/tools/cierre_historial.py`): reintenta una vez y,
+si vuelve a fallar, el servicio devuelve `success=True`, `message=""` y el texto bajo `aviso_historial`, que los
+consumidores leen con `aviso_de_historial` (`tool_result.py`). La transacción queda `PENDING`: `sweep_stale_pending`
+todavía puede marcarla como deshecha más adelante, y por eso el aviso lo dice. Lo que decide es **qué se confirma
+primero**: si el disco va antes que la base, un fallo del journal ya no revierte nada y hay que avisar. DynDOLOD hace
+las dos cosas: sus cierres con handoff (resume y supersede) confirman el disco primero y avisan; el cierre sin handoff
+commitea primero, su fallo revierte la salida y sale como error. Pandora también avisa cuando deja la transacción
+`PENDING` a propósito porque no pudo restaurar `Settings.json` (#1215). En lo que vuelve al agente el aviso va antes
+que las listas y la consola: el router corta el JSON por posición (`MAX_TOOL_RESULT_CHARS`). Test ancla:
+`tests/test_commit_de_historial.py`, que enumera por AST cada commit de `sky_claw/` por (función, método) y congela por
+qué su fallo no queda callado.
+
 **Capa del agente LLM**: política base lock-only, **sin middleware HITL
 general** (decisión documentada en #217). Los handlers que reciben un
 `HITLGuard` explícito, como `download_mod`, conservan su aprobación específica.
-`run_loot_sort`, `run_pandora`, `run_bodyslide`, `generate_bashed_patch` y `uninstall_mod` piden
+`run_loot_sort`, `run_pandora`, `run_bodyslide`, `generate_bashed_patch`, `toggle_mod` y `uninstall_mod` piden
 aprobación propia vía `crear_aprobador` (`aprobacion_corridas.py`); el conjunto está
 congelado por igualdad en `tests/test_aprobacion_corridas_agente.py`.
 `generate_bashed_patch` pregunta sólo cuando va a construir (`headless_experimental` +
 `preparar`, ADR 0020): lo exige el punto único `ejecutar_fase_asistida`, para la GUI, el
 supervisor y el agente, y sin canal falla cerrado (`tests/test_stage6_aprobacion_headless.py`). «Modo local» las deja correr,
-menos a `uninstall_mod` (está en `HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE`),
+menos a `toggle_mod` y `uninstall_mod` (están en `HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE`),
 sin preguntar solo en el turno del chat de la GUI que lo trae prendido (ContextVar de
 `sky_claw/app/security/modo_local_del_pedido.py`); el único que lo arma es `/ws/ui`,
 congelado por AST en `tests/test_modo_local_del_pedido.py`.
@@ -123,7 +136,8 @@ y toda llamada sobrevive a un backend que falla. Un módulo nuevo que toque keyr
 rompe el ancla hasta que se decide su receta. **Excepción abierta:** la lectura de solo lectura de
 `HKCU\...\CurrentInstance` de `mo2_instance.py` (la identidad de la instancia de MO2 que el runtime
 congelado compara) **no** se aísla: figura como «exento» en el censo y la decisión de aislarla sigue
-abierta. **El hook del paquete no importa `keyring`**: solo fija
+abierta. Su otro uso sí se aísla: elegir entre varias instancias globales (`_instancia_activa_de_mo2`,
+ancla `tests/test_mo2_instancia_activa.py`). **El hook del paquete no importa `keyring`**: solo fija
 `PYTHON_KEYRING_BACKEND`, porque `import keyring` llama a `platform.system()` (en Windows lanza
 `cmd.exe /c ver`) y el worker VFS importa el paquete antes de probar su Job (H-02); lo ancla
 `test_importar_sky_claw_no_importa_keyring_ni_llama_a_platform_system`. Los descubridores de

@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, NoReturn
 
 # Apply Python 3.14+ polyfills before importing sky_claw submodules that could
 # transitively pull NiceGUI / vbuild. Must run before the package imports below.
+from sky_claw.avisos_legales import AVISO_LEGAL_INGLES, URL_CODIGO, raiz_de_documentos, resolver_documento
 from sky_claw.compat import setup_python_compat
 
 setup_python_compat()
@@ -194,23 +195,7 @@ def _escribir_exclusivo(ruta: pathlib.Path, contenido: bytes, archivos_creados: 
 def _resolver_origen_licencias(origen_base: pathlib.Path | None) -> pathlib.Path:
     if origen_base is not None:
         return origen_base.resolve()
-    meipass = getattr(sys, "_MEIPASS", None)
-    if meipass:
-        return pathlib.Path(str(meipass)).resolve()
-    return pathlib.Path(__file__).resolve().parent.parent
-
-
-def _resolver_archivo_origen_licencia(raiz_origen: pathlib.Path, rel_str: str) -> pathlib.Path:
-    """Resuelve un documento legal: primero bajo ``sky_claw/legal`` (bundle), después en el árbol fuente.
-
-    En el bundle congelado y en un wheel instalado la raíz es ``sys._MEIPASS`` o ``site-packages``,
-    donde otro paquete puede dejar su propio ``LICENSE``: la carga legal propia gana siempre. En el
-    árbol fuente no existe ``sky_claw/legal`` y cada documento se resuelve por su ruta directa.
-    """
-    en_bundle = raiz_origen / "sky_claw" / "legal" / pathlib.Path(rel_str)
-    if en_bundle.is_file():
-        return en_bundle
-    return raiz_origen / pathlib.Path(rel_str)
+    return raiz_de_documentos()
 
 
 def exportar_licencias_terceros(
@@ -227,7 +212,7 @@ def exportar_licencias_terceros(
     if _contiene_reparse_en_cadena(raiz_origen):
         _escribir_flujo_seguro(sys.stderr, "Error: el directorio origen contiene enlaces simbólicos/reparse.")
         return 1
-    ruta_manifiesto = _resolver_archivo_origen_licencia(raiz_origen, "licenses/third_party/manifest.json")
+    ruta_manifiesto = resolver_documento(raiz_origen, "licenses/third_party/manifest.json")
     if not ruta_manifiesto.is_file() or _contiene_reparse_en_cadena(ruta_manifiesto):
         _escribir_flujo_seguro(sys.stderr, f"Error: manifiesto de licencias ausente o inválido: {ruta_manifiesto}")
         return 1
@@ -325,7 +310,7 @@ def exportar_licencias_terceros(
         if rel_str.startswith(_PREFIJO_TEXTOS_LEGALES):
             tiene_texto_legal = True
 
-        archivo_src = _resolver_archivo_origen_licencia(raiz_origen, rel_str)
+        archivo_src = resolver_documento(raiz_origen, rel_str)
         if not archivo_src.is_file() or _contiene_reparse_en_cadena(archivo_src):
             _escribir_flujo_seguro(sys.stderr, f"Error: documento faltante o reparse en origen: {rel_str}")
             return 1
@@ -531,6 +516,10 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="sky_claw",
         allow_abbrev=False,
         description="Sky-Claw — Autonomous Skyrim mod management agent",
+        epilog=(
+            f"{AVISO_LEGAL_INGLES} Source code: {URL_CODIGO} . To save the full license and third-party notices to a "
+            f"new folder, run this program with: {_FLAG_EXPORTAR_LICENCIAS} <NEW_DIRECTORY>"
+        ),
     )
     parser.add_argument(
         "--mode",

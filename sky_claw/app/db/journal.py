@@ -1769,6 +1769,7 @@ class OperationJournal:
             return
 
         async with self._lock:
+            commit_exitoso = False
             try:
                 cursor = await db.execute(
                     """
@@ -1783,6 +1784,7 @@ class OperationJournal:
                     ),
                 )
                 await db.commit()
+                commit_exitoso = True
 
                 if cursor.rowcount == 0:
                     raise JournalTransactionError(
@@ -1799,6 +1801,13 @@ class OperationJournal:
                 raise JournalTransactionError(
                     f"Failed to commit transaction: {e}", transaction_id=transaction_id
                 ) from e
+            finally:
+                # Ídem crear_handoff_de_deployment: sin esto el UPDATE quedaba en
+                # una transacción abierta y esta conexión leía COMMITTED algo que
+                # no llegó al disco, así que ``commitear_o_avisar`` no avisaba.
+                if not commit_exitoso:
+                    with contextlib.suppress(sqlite3.Error):
+                        await db.rollback()
 
     async def rollback_transaction(self, transaction_id: int) -> None:
         """

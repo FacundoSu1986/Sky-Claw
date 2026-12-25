@@ -506,7 +506,7 @@ MODLIST_MUTADORES = frozenset(
 )
 MO2_API_PUBLICA_CLASIFICADA = {
     "mutadores_del_modlist": MODLIST_MUTADORES,
-    "lectores_del_modlist": frozenset({"inspeccionar_desinstalacion", "read_modlist"}),
+    "lectores_del_modlist": frozenset({"inspeccionar_cambio_de_estado", "inspeccionar_desinstalacion", "read_modlist"}),
     "sin_modlist": frozenset({"launch_game", "close_game"}),
 }
 
