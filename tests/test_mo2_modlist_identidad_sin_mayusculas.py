@@ -438,6 +438,7 @@ def test_los_metodos_que_leen_el_modlist_estan_enumerados() -> None:
     assert leen_el_modlist == {
         "_perfiles_con_el_mod",
         "_reponer_en_perfil",
+        "inspeccionar_cambio_de_estado",
         "read_modlist",
         "add_mod_to_modlist",
         "aplicar_transicion_grass",

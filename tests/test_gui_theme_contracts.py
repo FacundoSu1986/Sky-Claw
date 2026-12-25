@@ -96,10 +96,15 @@ def test_sc_scroll_tiene_scrollbar_tallada_y_fallback_estandar() -> None:
 
 
 def test_sc_scroll_enumera_todos_sus_consumidores() -> None:
-    """Los 3 contenedores scrolleables del shell (contenido principal, Orden de
-    Carga, chat) deben seguir usando la clase: quien quite una, vuelve a la
+    """Los 4 contenedores scrolleables del shell (contenido principal, Orden de
+    Carga, chat, texto legal) deben seguir usando la clase: quien quite una, vuelve a la
     scrollbar nativa gris. Enumeración exhaustiva, no muestreo."""
-    assert _funciones_que_usan_sc_scroll() == {"render_forge_dashboard", "_orden_carga", "_asistente"}
+    assert _funciones_que_usan_sc_scroll() == {
+        "render_forge_dashboard",
+        "_orden_carga",
+        "_asistente",
+        "_open_documento_legal_dialog",
+    }
 
 
 def test_cinzel_ambas_caras_declaran_hasta_900() -> None:
@@ -1225,6 +1230,7 @@ _CONSUMIDORES_C2: dict[str, str] = {
     "_open_recuperar_orden_dialog:ok": "gold",
     "_sidebar:cerrar": "ghost",
     "_open_cerrar_dialog:cancel": "ghost",
+    "_open_documento_legal_dialog:cerrar": "ghost",
     "_open_cerrar_dialog:ok": "danger",
 }
 
