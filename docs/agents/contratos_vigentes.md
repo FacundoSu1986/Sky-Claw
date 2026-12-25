@@ -22,6 +22,14 @@ y `tests/test_tool_result_contract.py` (retorno de error por servicio). *Histori
 servicio reportaba errores bajo claves distintas y el summarizer adivinaba — parcheado dos
 veces (#214, #216) antes del fix de raíz.*
 
+**Aviso de historial.** *Una corrida exitosa nunca calla que el journal no la registró.* El commit que cierra una
+corrida ya aplicada pasa por `commitear_o_avisar` (`sky_claw/local/tools/cierre_historial.py`): reintenta una vez y,
+si vuelve a fallar, el servicio devuelve `success=True`, `message=""` y el texto bajo `aviso_historial`, que los
+consumidores leen con `aviso_de_historial` (`tool_result.py`). La transacción queda `PENDING`: `sweep_stale_pending`
+todavía puede marcarla como deshecha más adelante, y por eso el aviso lo dice. Un commit cuyo fallo revierte los
+cambios o sale como error no lo usa. Test ancla: `tests/test_commit_de_historial.py`, que enumera por AST todos los
+commits de `sky_claw/` y congela en qué grupo cae cada uno.
+
 **Capa del agente LLM**: política base lock-only, **sin middleware HITL
 general** (decisión documentada en #217). Los handlers que reciben un
 `HITLGuard` explícito, como `download_mod`, conservan su aprobación específica.

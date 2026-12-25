@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from sky_claw.app.agent.tools.job_ids import nuevo_id_de_trabajo
+from sky_claw.local.tools.tool_result import aviso_de_historial
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +121,8 @@ _CLAVES_DEL_ESTADO = (
     "exe_path",
     "version",
     "aviso",
+    # La corrida terminó bien pero el historial no la registró (H-3).
+    "aviso_historial",
     # Fijación del preset (PR-4b3).
     "perfil",
     "pins",
@@ -242,7 +245,8 @@ def _aviso_de_fin(trabajo: TrabajoDeSynthesis) -> str:
     duracion = round(((trabajo.terminado_en or time.time()) - trabajo.iniciado_en) / 60, 1)
     nombre = _NOMBRE_DEL_TRABAJO[trabajo.tipo]
     if trabajo.estado == "exitoso":
-        return f"✅ {nombre} terminó en {duracion} min."
+        aviso = aviso_de_historial(trabajo.resultado)
+        return f"✅ {nombre} terminó en {duracion} min." + (f"\n⚠️ {aviso}" if aviso is not None else "")
     if trabajo.estado == "cancelado":
         return f"⏹️ {nombre} se canceló tras {duracion} min (Sky-Claw se cerró)."
     detalle = str((trabajo.resultado or {}).get("message") or "error sin detalle")[:_MAXIMO_DETALLE]

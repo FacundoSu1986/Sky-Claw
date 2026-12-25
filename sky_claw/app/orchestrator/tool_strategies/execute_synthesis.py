@@ -28,6 +28,8 @@ import contextlib
 import logging
 from typing import TYPE_CHECKING, Any
 
+from sky_claw.local.tools.cierre_historial import commitear_o_avisar
+
 if TYPE_CHECKING:
     import pathlib
     from collections.abc import Callable
@@ -119,7 +121,20 @@ class ExecuteSynthesisPipelineStrategy:
         try:
             desenlace = await flow.desenlace_promocion()
             if desenlace == "aplicada":
-                await staging_journal.commit_staged()
+                aviso_historial = await commitear_o_avisar(
+                    self._real_journal_provider(),
+                    tx_id,
+                    herramienta="Synthesis (cancelado tras promover)",
+                    commit=staging_journal.commit_staged,
+                )
+                if aviso_historial is not None:
+                    # Cancelada: no hay resultado donde avisar; queda la alerta con el tx_id.
+                    logger.critical(
+                        "Synthesis cancelado con los cambios ya aplicados y la TX diferida %s SIN confirmar — "
+                        "requiere reconciliación manual en el journal real.",
+                        tx_id,
+                    )
+                    return
             else:
                 # "no_aplicada" y "rollback_fallido" marcan la TX rolled_back —
                 # mismo criterio que la rama no cancelada (review #310) — pero
@@ -207,7 +222,14 @@ class ExecuteSynthesisPipelineStrategy:
         reason = result.get("reason") if isinstance(result, dict) else None
         promoted = bool(sandbox_info.get("promoted"))
         if promoted:
-            await staging_journal.commit_staged()
+            # Los cambios ya están en el perfil real: un commit que falla no puede salir como
+            # excepción («falló») ni quedar callado (H-3).
+            if tx_id is not None:
+                aviso_historial = await commitear_o_avisar(
+                    real_journal, tx_id, herramienta="Synthesis", commit=staging_journal.commit_staged
+                )
+                if aviso_historial is not None:
+                    result["aviso_historial"] = aviso_historial
         else:
             await staging_journal.rollback_staged()
 

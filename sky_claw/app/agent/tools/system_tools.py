@@ -28,6 +28,7 @@ from sky_claw.local.mo2.grass_consumo import GCH_DLL_REL, GrassCacheHelperSinCac
 from sky_claw.local.mo2.papelera import resumir
 from sky_claw.local.mo2.vfs import ModADesinstalar
 from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID  # noqa: F401 — re-export público
+from sky_claw.local.tools.tool_result import aviso_de_historial
 from sky_claw.local.tools.wrye_bash_asistida import FASE_PREPARAR
 
 logger = logging.getLogger(__name__)
@@ -48,6 +49,7 @@ _CLAVES_DEL_SERVICIO: tuple[str, ...] = (
     "masterlist_telemetria",
     "cutover_requerido",
     "reserva_pendiente",
+    "aviso_historial",
 )
 
 
@@ -1000,6 +1002,8 @@ async def run_pandora(
             [sanitize_for_prompt(str(w)) for w in warnings_crudos] if isinstance(warnings_crudos, list) else []
         ),
     }
+    if (aviso := aviso_de_historial(res)) is not None:
+        out["aviso_historial"] = aviso
     if not out["success"] and res.get("logs"):
         out["error"] = sanitize_for_prompt(str(res["logs"]))
     return json.dumps(out)
