@@ -24,6 +24,8 @@ from sky_claw.app.core.path_resolver import (
     resolver_mods_dir_de_instancia_mo2,
 )
 from sky_claw.app.security.path_validator import PathValidator
+from sky_claw.local.frozen_runtime.effective_runtime import mo2_instance
+from sky_claw.local.frozen_runtime.effective_runtime.models import Mo2RegistryObservation, Mo2RegistryState
 from tests._symlink_guard import symlink_guard
 
 if TYPE_CHECKING:
@@ -842,6 +844,11 @@ class TestGetMo2ModsPathDeInstancia:
                 os.environ,
                 {"MO2_PATH": str(exe_dir), "LOCALAPPDATA": str(local_app_data)},
                 clear=True,
+            ),
+            patch.object(
+                mo2_instance,
+                "leer_instancia_seleccionada",
+                return_value=Mo2RegistryObservation(state=Mo2RegistryState.ABSENT),
             ),
             pytest.raises(RuntimeError, match="instancias globales de MO2"),
         ):
