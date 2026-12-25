@@ -160,8 +160,10 @@ def _es_extraccion_strings_bsa_materializado(ruta: str, bsas_en_data: set[str], 
         return False
     if es_dir:
         return len(partes) == 3 or (len(partes) == 4 and partes[3].lower() == "strings")
-    return len(partes) == 5 and partes[3].lower() == "strings" and partes[4].lower().endswith(
-        (".strings", ".dlstrings", ".ilstrings")
+    return (
+        len(partes) == 5
+        and partes[3].lower() == "strings"
+        and partes[4].lower().endswith((".strings", ".dlstrings", ".ilstrings"))
     )
 
 

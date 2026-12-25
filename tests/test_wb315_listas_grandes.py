@@ -426,8 +426,8 @@ def test_paridad_semantica_con_y_sin_assets_masivos(tmp_path: Path) -> None:
     assert "strings/sub/ignorada.strings" not in vista_b
     for k in vista_a:
         es_plugin_raiz = "/" not in k and k.endswith((".esp", ".esm", ".esl"))
-        es_string_raiz = k.startswith("strings/") and k.count("/") == 1 and k.endswith(
-            (".strings", ".dlstrings", ".ilstrings")
+        es_string_raiz = (
+            k.startswith("strings/") and k.count("/") == 1 and k.endswith((".strings", ".dlstrings", ".ilstrings"))
         )
         if es_plugin_raiz or es_string_raiz:
             assert vista_b[k].sha256 == vista_a[k].sha256

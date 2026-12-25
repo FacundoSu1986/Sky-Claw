@@ -24,7 +24,7 @@ import stat
 import struct
 from collections.abc import Sequence
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -52,7 +52,7 @@ _TEXTURES_SUFFIX = " - textures.bsa"
 _INI_ARCHIVE_KEYS = frozenset({"sresourcearchivelist", "sresourcearchivelist2"})
 
 
-class CategoriaRecursoWB315(str, Enum):
+class CategoriaRecursoWB315(StrEnum):
     """Clasificación de los recursos acreditados que WB315 necesita en `game/Data`."""
 
     PLUGIN = "plugin"
@@ -159,7 +159,9 @@ def bsa_tiene_carpeta_strings(ruta: Path) -> bool | None:
                 raw_name = f.read(nlen)
                 if len(raw_name) != nlen:
                     return None
-                nombre = raw_name.rstrip(b"\x00").decode("cp1252", errors="replace").replace("\\", "/").strip("/").lower()
+                nombre = (
+                    raw_name.rstrip(b"\x00").decode("cp1252", errors="replace").replace("\\", "/").strip("/").lower()
+                )
                 if nombre == "strings" or nombre.startswith("strings/"):
                     return True
                 if count:
@@ -360,10 +362,11 @@ def seleccionar_recursos_wb315(
         if clave == bsa_sellado:
             bsas_sel[clave] = cand
             continue
-        if clave in bsas_declarados or _es_adjunto_a_localizado(clave, stems_localizados):
-            if bsa_tiene_carpeta_strings(cand.archivo) is not False:
-                bsas_sel[clave] = cand
-                continue
+        if (clave in bsas_declarados or _es_adjunto_a_localizado(clave, stems_localizados)) and (
+            bsa_tiene_carpeta_strings(cand.archivo) is not False
+        ):
+            bsas_sel[clave] = cand
+            continue
         bsas_omitidos += 1
 
     seleccionados_map: dict[str, _Candidato] = {}
