@@ -37,6 +37,7 @@ from sky_claw.local.discovery.environment import EnvironmentSnapshot, MO2Info, S
 from sky_claw.local.local_config import LocalConfig
 from sky_claw.local.mo2.vfs import MO2Controller
 from sky_claw.local.tools_installer import ModInstallResult
+from tests._candado_libre import GestorQueConcede
 
 PERFIL = "Sesion"
 # Orden en que ``ensure_community_shaders`` los devuelve (dependencias primero).
@@ -143,6 +144,7 @@ async def _por_el_agente(
             mods_dir=inst.mods_dir,
             mo2=inst.mo2,
             profile=PERFIL,
+            lock_manager=GestorQueConcede(),
         )
     entrada = json.loads(crudo)[herramienta]
     return _Salida(exito=entrada["success"], texto=entrada["message"]), entrada
@@ -173,6 +175,7 @@ async def _por_la_gui(inst: _Instancia) -> _Salida:
         config_path=config_path,
         mo2=inst.mo2,
         mo2_profile=PERFIL,
+        lock_manager=GestorQueConcede(),
     )
     await run_ritual_install("community_shaders", app_context=ctx, store=store)
     feedback = store.get("ritual_feedback")
@@ -348,6 +351,7 @@ async def test_activacion_fallida_y_guardado_fallido_reportan_ambos_motivos(
             mods_dir=inst.mods_dir,
             mo2=inst.mo2,
             profile=PERFIL,
+            lock_manager=GestorQueConcede(),
         )
 
     entrada = json.loads(crudo)[herramienta]
