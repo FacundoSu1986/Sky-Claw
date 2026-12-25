@@ -220,8 +220,8 @@ async def test_si_no_se_puede_leer_la_lista_queda_la_que_habia(
     async def fetch(mod_id: int, _session: object) -> dict[str, Any]:
         return {"mod_id": mod_id, "name": "Título en Nexus", "version": "5.2"}
 
-    async with arrancar(fetch):
-        pass
+    async with arrancar(fetch) as ctx:
+        await _esperar_a_nexus(ctx)
     (mo2_con_mods_en_otra_carpeta / "profiles" / "Default" / "modlist.txt").unlink()
 
     async with arrancar(fetch) as ctx:
