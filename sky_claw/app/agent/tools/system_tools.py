@@ -741,8 +741,11 @@ async def toggle_mod(
             return rechazo
 
         async with candado_de_mods(lock_manager, mo2.mods_dir):
-            if await mo2.inspeccionar_cambio_de_estado(cambio.nombre, profile, enable) is None:
+            ahora = await mo2.inspeccionar_cambio_de_estado(cambio.nombre, profile, enable)
+            if ahora is None:
                 return _mod_fuera_del_perfil(cambio.nombre, profile)
+            if ahora.ya_esta:
+                return json.dumps({**respuesta, "mod_name": ahora.nombre, "sin_cambios": True})
             await mo2.toggle_mod_in_modlist(cambio.nombre, profile, enable)
     except CandadoDeModsError as exc:
         return _sin_cambios(exc)

@@ -82,7 +82,7 @@ nombre se valida al construir el registry, que es el único punto por el que ent
 Ancla enumerativa: `tests/test_perfil_sesion_invariante.py`.
 
 `toggle_mod` pide aprobación siempre (también con «Modo local») y dice qué mod y en qué perfil. No pregunta si no hay
-nada que cambiar: un mod que ya está así responde `sin_cambios: true`, y uno que no está en el perfil responde
+nada que cambiar: un mod que ya está así (o que quedó así mientras esperaba la respuesta) responde `sin_cambios: true`, y uno que no está en el perfil responde
 `success: false`. Ancla: `tests/test_toggle_mod_aprobacion.py`.
 
 `uninstall_mod` y `restore_mod` no usan el perfil de la sesión: `mods/` es de la instancia, así que

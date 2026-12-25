@@ -141,6 +141,15 @@ async def test_si_el_mod_desaparece_mientras_espera_no_dice_que_lo_cambio(modlis
     assert _estado(modlist) == ["-Otro Mod"]
 
 
+async def test_si_otro_lo_cambia_igual_mientras_espera_dice_que_no_hizo_nada(modlist: pathlib.Path) -> None:
+    guard = _Guard(mientras=lambda: modlist.write_text("-SkyUI\n-Otro Mod\n", encoding="utf-8"))
+
+    respuesta = await _pedir(modlist, guard, "SkyUI", False)
+
+    assert (respuesta["success"], respuesta["status"], respuesta["sin_cambios"]) == (True, "disabled", True)
+    assert _estado(modlist) == ["-SkyUI", "-Otro Mod"]
+
+
 async def test_sin_gestor_de_candados_se_rechaza_sin_preguntar(modlist: pathlib.Path) -> None:
     antes, guard = modlist.read_bytes(), _Guard()
 
