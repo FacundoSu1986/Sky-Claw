@@ -109,17 +109,17 @@ def _explicar(
     diagnostico = juzgar(crash, vista)
     evidencia = list(diagnostico.evidencia)
     confianza = diagnostico.confianza
+    if sesion is None and confianza is Confianza.MEDIUM:
+        # No hay con qué comprobar que sea de la última partida.
+        confianza = Confianza.LOW
     if confianza is not Confianza.MEDIUM:
         evidencia += _lo_que_no_se_sabe(crash, vista)
     if not crash.plugins:
         texto = "Skyrim se cerró al arrancar, antes de cargar los plugins"
         evidencia.append(Evidencia(fuente=Fuente.CRASH_LOG, texto=texto))
     if sesion is None:
-        # No hay con qué comprobar que sea de la última partida.
         texto = "No pude leer cuándo abriste Skyrim por última vez"
         evidencia.append(Evidencia(fuente=Fuente.SKSE_LOG, texto=texto))
-        if confianza is Confianza.MEDIUM:
-            confianza = Confianza.LOW
     return diagnostico.con(confianza=confianza, evidencia=tuple(evidencia))
 
 

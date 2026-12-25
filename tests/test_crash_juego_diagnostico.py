@@ -527,8 +527,25 @@ def test_si_no_se_pudo_mirar_todo_lo_dice_cualquier_respuesta(
     )
 
 
+@pytest.mark.parametrize("respuesta", _RESPUESTAS)
+def test_si_la_confianza_baja_por_no_saber_de_la_partida_tambien_dice_lo_que_falta(
+    caso: _Caso, respuesta: CausaDeCrash | MotivoInconcluso
+) -> None:
+    """La regla llegó a ``MEDIUM``, pero la respuesta no: cuenta con qué confianza sale."""
+    fixture, cambios, mods, apagado = _RESPUESTAS[respuesta]
+    caso.crash(fixture, mods=mods, cambios={**cambios, "GeForce": "\0"})
+    caso.modlist(*(f"{'-' if nombre == apagado else '+'}{nombre}" for nombre in (*mods, "Lo demás")))
+    (caso.skse / "skse64.log").unlink()
+
+    resultado = caso.diagnosticar()
+
+    assert (resultado.causa or resultado.motivo) is respuesta
+    assert resultado.confianza is not Confianza.MEDIUM
+    assert "Al log le falta una parte: puede haber otros sospechosos" in [e.texto for e in resultado.evidencia]
+
+
 def test_la_lista_de_respuestas_esta_completa() -> None:
-    """Una causa nueva tiene que pasar por la prueba de arriba."""
+    """Una causa nueva tiene que pasar por las pruebas de arriba."""
     assert set(_RESPUESTAS) == {
         *CausaDeCrash,
         MotivoInconcluso.VARIOS_SOSPECHOSOS,
