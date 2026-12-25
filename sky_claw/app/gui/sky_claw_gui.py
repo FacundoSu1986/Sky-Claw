@@ -95,6 +95,7 @@ from sky_claw.app.gui.views.forge_dashboard import (
     STORE_KEY_MODO_LOCAL_DEFECTO,
     _asistente_panel,
     _bodyslide_eleccion_panel,
+    _fragua_panel,
     _hitl_modal_panel,
     _parallax_diagnostico_panel,
     _ritual_feedback_panel,
@@ -1461,7 +1462,10 @@ def setup_app() -> None:
     # tarjeta. Las tres claves la despiertan; ninguna refresca la página.
     for clave_ritual in (STORE_KEY_RITUAL_IN_FLIGHT, STORE_KEY_RITUAL_EN_CURSO, STORE_KEY_RITUAL_LAST_RESULT):
         store.subscribe(clave_ritual, _rituales.refresh)
-    # #997: la guía de la tarjeta de DynDOLOD se repinta con cada checklist nuevo, y el checklist se vuelve a
+    # El cartel «ESTADO DE LA FORJA» arde mientras algo corre: las dos claves de «en curso», igual que la grilla.
+    for clave_en_curso in (STORE_KEY_RITUAL_IN_FLIGHT, STORE_KEY_RITUAL_EN_CURSO):
+        store.subscribe(clave_en_curso, _fragua_panel.refresh)
+    # #997: la guía de DynDOLOD y su botón se repintan con cada checklist nuevo, y el checklist se vuelve a
     # revisar cuando el runtime queda publicado y cuando termina un ritual (lo que el operador arregló o lo que la
     # corrida cambió). La revisión escribe SOLO su clave, que no está suscripta a revisar: no hay bucle.
     store.subscribe(STORE_KEY_CHECKLIST_ETAPA9, _rituales.refresh)

@@ -1,9 +1,10 @@
 """Forge Panel — faithful port of the HiFi "Panel del Draconato" mockup.
 
 Ports the standalone design (Sky-Claw Forge.dc.html) to the live NiceGUI shell.
-The mockup is inline-styled (not class-based), so we replicate the exact inline
-styles here for pixel fidelity. Decorative chrome (hero veils, embers, brackets,
-SVGs, runic lines) is emitted via ``ui.html``; interactive controls (nav, Preparar
+Las piezas de la sección «Panel» toman su aspecto de styles.css (§16 metal, emblemas y
+pergamino; §18 cada tarjeta): acá van el dato, el tono y las animaciones, que viajan inline
+junto a su clase marcadora. Las otras pantallas conservan los estilos inline del mockup.
+Decorative chrome is emitted via ``ui.html``; interactive controls (nav, Preparar
 Juego, Ver Todo, chat) are real elements wired to the existing callbacks.
 
 Keyframes used by the inline styles (scAurora/scEmber/scPulse/scShimmer/scBlink)
@@ -30,6 +31,8 @@ from sky_claw.app.gui.controllers.loot_resultado import clear_loot_result_owned,
 from sky_claw.app.gui.controllers.ritual_runner import (
     CLIENT_KEY_AUTO_APPROVE,
     CLIENT_KEY_MODO_DE_INTERACCION,
+    FASE_EJECUTANDO,
+    FASE_INSTALANDO,
     MODOS_DE_INTERACCION,
     RITUAL_INSTALLER_MAP,
     RITUAL_TOOL_MAP,
@@ -55,14 +58,14 @@ from sky_claw.app.gui.icons import (
     _ICON_UNLOCK,
     _icon_emblema,
 )
-from sky_claw.app.gui.ornaments import divisor_linea_html, filo_de_boton, medallon_html
+from sky_claw.app.gui.ornaments import divisor_linea_html, emblema_html, filo_de_boton, medallon_html
 from sky_claw.app.gui.state import get_store
 from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 
 from .sections import create_preflight_panel
 from .sections.cofre import crear_tarjeta_cofre
 from .sections.copia_wb import boton_copia_wb
-from .sections.guia_etapa9 import crear_guia_de_la_tarjeta, html_del_paso
+from .sections.guia_etapa9 import crear_guia_antes_de_arrancar, html_del_paso, vista_de_checklist
 
 # Stash for the HITL respond callback so the module-level modal refreshable can
 # reach it (set per render in render_forge_dashboard, like the live panels read
@@ -184,12 +187,12 @@ _NAV: list[dict[str, str]] = [
     },
 ]
 
-# ── Rituales de la Forja (rune · label · desc · técnico · tono) ─────────────────
+# ── Rituales de la Forja (label · desc · técnico · tono) ────────────────────────
 #: ``tool`` maps each ritual to its EnvironmentScanner key (scanner.py tool_defs)
-#: so availability is derived from a real disk scan, not hardcoded.
+#: so availability is derived from a real disk scan, not hardcoded. También es la
+#: clave de su emblema en ``ornaments.EMBLEMAS``.
 _RITUALS: list[dict[str, str]] = [
     {
-        "rune": "ᚠ",
         "label": "Ordenar Mods",
         "desc": "Organiza el orden de carga para evitar conflictos.",
         "tech": "LOOT",
@@ -197,7 +200,6 @@ _RITUALS: list[dict[str, str]] = [
         "tone": ACCENT,
     },
     {
-        "rune": "ᚱ",
         "label": "Limpiar Archivos",
         "desc": "Elimina registros sucios de los plugins oficiales.",
         "tech": "SSEEdit",
@@ -205,7 +207,6 @@ _RITUALS: list[dict[str, str]] = [
         "tone": ACCENT,
     },
     {
-        "rune": "ᛞ",
         "label": "Crear Parche",
         "desc": "Genera un parche de compatibilidad entre tus mods.",
         "tech": "Wrye Bash",
@@ -213,15 +214,13 @@ _RITUALS: list[dict[str, str]] = [
         "tone": ACCENT,
     },
     {
-        "rune": "ᛏ",
         "label": "Generar Animaciones",
         "desc": "Actualiza los grafos de comportamiento del juego.",
         "tech": "Pandora",
         "tool": "pandora",
-        "tone": "#9c7a40",
+        "tone": "#b98d47",
     },
     {
-        "rune": "ᛗ",
         "label": "Optimizar Gráficos",
         "desc": "Genera LODs para el rendimiento visual a distancia.",
         "tech": "DynDOLOD",
@@ -231,12 +230,11 @@ _RITUALS: list[dict[str, str]] = [
     # BodySlide PR 4b2b: su botón no corre el payload genérico del ritual (sin grupo ni preset). Abre la vista de
     # elección: el operador elige el grupo y confirma un preset verificado; la corrida lleva los dos explícitos.
     {
-        "rune": "ᛒ",
         "label": "Forjar Cuerpos",
         "desc": "Construye las mallas de cuerpos y ropa con el preset que elijas.",
         "tech": "BodySlide",
         "tool": "bodyslide",
-        "tone": "#b07a5a",
+        "tone": "#c78a66",
     },
     # SKSE no es un ritual que se "ejecute" como los otros cinco: es el runtime que
     # el juego carga. Vive igual en esta grilla porque es la ÚNICA superficie donde
@@ -245,12 +243,11 @@ _RITUALS: list[dict[str, str]] = [
     # entrada en `RITUAL_TOOL_MAP` es lo que hace que `_ritual_action` no le prometa
     # un botón "Ejecutar" cuando ya está instalado.
     {
-        "rune": "ᛊ",
         "label": "Extender el Motor",
         "desc": "Instala SKSE, requerido por la mayoría de los mods con scripts.",
         "tech": "SKSE",
         "tool": "skse",
-        "tone": "#9c7a40",
+        "tone": "#b98d47",
     },
     # Community Shaders comparte la naturaleza de SKSE en la grilla: es un
     # instalador aprobado desde la GUI (`RITUAL_INSTALLER_MAP["community_shaders"]`)
@@ -259,19 +256,25 @@ _RITUALS: list[dict[str, str]] = [
     # de MO2 no es visible. Tampoco tiene entrada en `RITUAL_TOOL_MAP`: nada
     # de "Ejecutar" cuando ya está instalado.
     {
-        "rune": "ᚱ",
         "label": "Renderizado Moderno",
         "desc": "Instala Community Shaders y sus dependencias (SKSE + sin ENB + preloader de Engine Fixes).",
         "tech": "Community Shaders",
         "tool": "community_shaders",
-        "tone": "#6f9c7a",
+        "tone": "#7fb38b",
     },
 ]
 
 #: Rituales cuyo botón abre una elección antes de correr (BodySlide: grupo y preset). Nunca reciben ``on_ritual_run``.
 RITUALES_CON_ELECCION = frozenset({"bodyslide"})
 
-_STAT_RUNES = {"mods": "ᛗ", "pending": "ᛒ", "conflicts": "ᚤ", "space": "ᛜ"}
+#: Tarjetas de cifras del Panel. ``emblema`` es su dibujo en ``ornaments.EMBLEMAS`` y la clave de su
+#: valor en :func:`_stats`.
+_KPIS: tuple[dict[str, str], ...] = (
+    {"emblema": "mods", "tone": ACCENT, "label": "MODS ACTIVOS", "unit": "", "sub": "guardando Tamriel"},
+    {"emblema": "pending", "tone": ACCENT, "label": "PENDIENTES", "unit": "", "sub": "esperan renovación"},
+    {"emblema": "conflicts", "tone": RED, "label": "CONFLICTOS", "unit": "", "sub": "requieren tu juicio"},
+    {"emblema": "space", "tone": FROST, "label": "ESPACIO", "unit": "GB", "sub": "en mods activos"},
+)
 
 
 def _e(s: Any) -> str:
@@ -316,7 +319,7 @@ def _identity_html(name: str, role: str) -> str:
         '<div style="display:flex; align-items:center; gap:11px; padding-left:16px; border-left:1px solid rgba(200,168,106,.16);">'
         '<div class="sc-identity-text" style="text-align:right; white-space:nowrap;">'
         f"<div style=\"font-family:'Cinzel',serif; font-size:13px; color:#e6dcc4; letter-spacing:.04em;\">{_e(name)}</div>"
-        f"<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:11.5px; color:#8a7f6a;\">{_e(role)}</div></div>"
+        f"<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:11.5px; color:#a69d88;\">{_e(role)}</div></div>"
         "<div style=\"width:42px; height:42px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-family:'Cinzel',serif; font-weight:700; font-size:15px; color:#1a120c; background:radial-gradient(circle at 38% 32%, #f0d79a, #c8a86a 62%, #8a6c38); border:1.5px solid #f0d79a; box-shadow:0 0 16px rgba(200,168,106,.45);\">"
         f"{_e(_initials(name))}</div></div>"
     )
@@ -536,23 +539,22 @@ def render_forge_dashboard(
                 .style("flex:1; min-height:0; overflow-y:auto; padding:28px 32px 44px;")
             ):
                 if active_section in ("Dashboard", "Panel"):
-                    _hero(active, conflicts, callbacks)
-                    _stats(active, pending, conflicts, storage)
-                    crear_tarjeta_cofre(
-                        _cb(callbacks, "on_cofre_estado"),
-                        _cb(callbacks, "on_cofre_accion"),
-                        _cb(callbacks, "on_cofre_configurar"),
-                    )
-                    nueva_copia = _cb(callbacks, "on_copia_wb")
-                    if nueva_copia is not None:
-                        boton_copia_wb(nueva_copia, current_tab_id, _dialogo_fuera_de_paneles)
-                    _rituales(callbacks)
-                    with ui.element("div").style(
-                        "display:grid; grid-template-columns:repeat(auto-fit,minmax(440px,1fr)); gap:22px;"
-                    ):
-                        _orden_carga(mods, callbacks)
-                        _asistente_panel(callbacks)
-                    _footer_rune()
+                    with ui.element("div").classes("sc-tablero"):
+                        _hero(active, conflicts, callbacks)
+                        _stats(active, pending, conflicts, storage)
+                        crear_tarjeta_cofre(
+                            _cb(callbacks, "on_cofre_estado"),
+                            _cb(callbacks, "on_cofre_accion"),
+                            _cb(callbacks, "on_cofre_configurar"),
+                        )
+                        nueva_copia = _cb(callbacks, "on_copia_wb")
+                        if nueva_copia is not None:
+                            boton_copia_wb(nueva_copia, current_tab_id, _dialogo_fuera_de_paneles)
+                        _rituales(callbacks)
+                        with ui.element("div").classes("sc-dos"):
+                            _orden_carga(mods, callbacks)
+                            _asistente_panel(callbacks)
+                        _filacteria()
                 elif active_section == "Mods":
                     _mods_screen(mods, callbacks, search_query)
                 elif active_section == "Conflicts":
@@ -601,7 +603,7 @@ def _sidebar(
             f"{_icon_emblema(tamano=100)}</div>"
             '<div style="min-width:0;">'
             '<div style="font-family:\'Cinzel\',serif; font-weight:800; font-size:20px; letter-spacing:.16em; color:#f1e6cf; line-height:1;">SKY<span style="color:#c8a86a;">·</span>CLAW</div>'
-            "<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:12.5px; color:#9a7f4f; margin-top:4px;\">Forja del Dovahkiin</div>"
+            "<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:12.5px; color:#b3955c; margin-top:4px;\">Forja del Dovahkiin</div>"
             "</div></div>"
         )
         # Connection — driven by the real websocket state (Codex review on #208);
@@ -619,20 +621,17 @@ def _sidebar(
             f"<span {dot}></span>"
             '<div style="flex:1; min-width:0;">'
             f"<div style=\"font-family:'Cinzel',serif; font-size:11px; letter-spacing:.12em; color:{label_color};\">{label}</div>"
-            "<div style=\"font-family:'Spline Sans Mono',monospace; font-size:10px; color:#8a927f; margin-top:1px;\">ws://localhost:8765</div>"
+            "<div style=\"font-family:'Spline Sans Mono',monospace; font-size:10px; color:#98a08d; margin-top:1px;\">ws://localhost:8765</div>"
             "</div></div>"
         )
         perfil_html = _perfil_mo2_html(perfil_mo2)
         if perfil_html:
             ui.html(perfil_html)
-        ui.html(
-            '<div style="display:flex; align-items:center; justify-content:center; gap:.7em; margin:14px 18px 6px; color:#c8a86a; opacity:.85;'
-            ' font-family:\'Noto Sans Runic\',serif; font-size:13px; letter-spacing:.5em; text-shadow:0 0 10px rgba(200,168,106,.45);" aria-hidden="true">ᚠ&nbsp;ᚱ&nbsp;ᚷ</div>'
-        )
+        ui.html('<div class="sc-trenza" aria-hidden="true"></div>')
         # Nav
         with ui.element("nav").style("flex:1; padding:6px 14px; overflow-y:auto;"):
             ui.html(
-                "<div style=\"font-family:'Cinzel',serif; font-size:10px; font-weight:600; letter-spacing:.28em; color:#6b6151; padding:6px 12px 12px;\">NAVEGACIÓN</div>"
+                "<div style=\"font-family:'Cinzel',serif; font-size:10px; font-weight:600; letter-spacing:.28em; color:#a69d88; padding:6px 12px 12px;\">NAVEGACIÓN</div>"
             )
             on_nav = _cb(callbacks, "on_navigate")
             for item in _NAV:
@@ -705,7 +704,7 @@ def _perfil_mo2_html(perfil: str | None) -> str:
     return (
         '<div style="margin:8px 18px 0; padding:8px 12px; display:flex; align-items:baseline; gap:9px;'
         ' background:rgba(0,0,0,.28); border:1px solid rgba(200,168,106,.18); border-radius:4px;">'
-        "<span style=\"flex-shrink:0; font-family:'Spline Sans Mono',monospace; font-size:9.5px; letter-spacing:.14em; color:#8a7f6a;\">PERFIL MO2</span>"
+        "<span style=\"flex-shrink:0; font-family:'Spline Sans Mono',monospace; font-size:9.5px; letter-spacing:.14em; color:#a69d88;\">PERFIL MO2</span>"
         f"<span style=\"flex:1; min-width:0; font-family:'Spline Sans Mono',monospace; font-size:11.5px; color:#e6dcc4;"
         f' overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="{_e(nombre)}">{_e(nombre)}</span></div>'
     )
@@ -746,7 +745,7 @@ def _nav_item(item: dict[str, str], is_active: bool, count: int | None, on_nav: 
     with btn:
         ui.html(
             f'<span style="position:absolute; left:0; top:18%; bottom:18%; width:2.5px; border-radius:2px;'
-            f' background:linear-gradient(180deg,transparent,#ecd9a8,transparent); opacity:{marker}; box-shadow:0 0 10px rgba(200,168,106,.45);"></span>'
+            f' background:linear-gradient(180deg,#ffd27a,#ff8a24); opacity:{marker}; box-shadow:0 0 12px rgba(255,140,30,.7);"></span>'
             f'<svg viewBox="0 0 24 24" fill="none" stroke="{icon_color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" style="flex-shrink:0;"><path d="{item["d"]}"></path></svg>'
             f"<span style=\"flex:1; min-width:0; font-family:'Cinzel',serif; font-size:14px; font-weight:500; letter-spacing:.06em; color:{label_color};\">{_e(item['label'])}</span>"
             f"{count_html}"
@@ -764,7 +763,7 @@ def _vitals_html() -> str:
     """
     store = get_store()
     rows = [
-        ("Procesador", store.get(STORE_KEY_CPU), "#5f9c6b", "#2f5036"),
+        ("Procesador", store.get(STORE_KEY_CPU), "#7bb888", "#2f5036"),
         ("Gráficos", store.get(STORE_KEY_GPU), "#c8a86a", "#6a5026"),
         ("Memoria", store.get(STORE_KEY_RAM), "#86b9d4", "#3a5a6a"),
     ]
@@ -779,10 +778,10 @@ def _vitals_html() -> str:
     )
     return (
         '<div style="padding:16px 20px 18px; border-top:1px solid rgba(200,168,106,.16);">'
-        "<div style=\"font-family:'Cinzel',serif; font-size:10px; font-weight:600; letter-spacing:.22em; color:#6b6151; margin-bottom:12px;\">VITALIDAD DEL SISTEMA</div>"
+        "<div style=\"font-family:'Cinzel',serif; font-size:10px; font-weight:600; letter-spacing:.22em; color:#a69d88; margin-bottom:12px;\">VITALIDAD DEL SISTEMA</div>"
         f"{bars}"
         '<div style="margin-top:14px; display:flex; align-items:center; justify-content:space-between;">'
-        "<span style=\"font-family:'Spline Sans Mono',monospace; font-size:10px; color:#8a8270;\">v2.0 · NORDIC</span>"
+        "<span style=\"font-family:'Spline Sans Mono',monospace; font-size:10px; color:#a69d88;\">v2.0 · NORDIC</span>"
         '<span style="font-family:\'Noto Sans Runic\',serif; font-size:12px; color:#c8a86a; opacity:.85;" aria-hidden="true">ᛞᚱᚪᚷᚩᚾ</span></div></div>'
     )
 
@@ -808,7 +807,7 @@ def _hud_html() -> str:
     gpu_hud = _fmt_pct(store.get(STORE_KEY_GPU))
     cpu_hud = _fmt_pct(store.get(STORE_KEY_CPU))
     return (
-        '<div class="sc-hud" style="display:flex; gap:14px; white-space:nowrap; font-family:\'Spline Sans Mono\',monospace; font-size:10.5px; color:#857c69;">'
+        '<div class="sc-hud" style="display:flex; gap:14px; white-space:nowrap; font-family:\'Spline Sans Mono\',monospace; font-size:10.5px; color:#a69d88;">'
         f'<span>GPU <b style="color:#c8a86a;">{_e(gpu_hud)}</b></span><span>CPU <b style="color:#c8a86a;">{_e(cpu_hud)}</b></span></div>'
     )
 
@@ -890,14 +889,6 @@ _ETIQUETA_DEL_MODO: dict[str, str] = {"asistido": "Asistido", "desatendido": "De
 
 
 @ui.refreshable
-def _ayuda_del_modo_de_interaccion() -> None:
-    ui.html(
-        f"<div style=\"font-family:'EB Garamond',serif; font-size:12px; line-height:1.35; color:#8a8068;\">"
-        f"{_e(_AYUDA_DEL_MODO[modo_de_interaccion_del_cliente()])}</div>"
-    ).style(_FRAGMENTO)
-
-
-@ui.refreshable
 def _etapa9_estado_panel() -> None:
     """Progreso de la etapa 9 y cuarentena del broker VFS (P-3c-2): solo lectura, sin veredicto de «colgado».
 
@@ -930,12 +921,9 @@ def _etapa9_estado_panel() -> None:
             "<div style=\"font-family:'EB Garamond',serif; font-size:13px; line-height:1.5; color:#d8cfb8;\">"
             f"<div style=\"font-family:'Cinzel',serif; font-size:11px; letter-spacing:.14em; color:#c8a86a;\">ETAPA 9 EN CURSO</div>{lineas}</div>"
         )
-    borde = "rgba(200,100,80,.45)" if estado.cuarentena is not None else "rgba(200,168,106,.3)"
+    alerta = " sc-pergamino--alerta" if estado.cuarentena is not None else ""
     liberar = _ETAPA9_CALLBACKS.get("liberar")
-    with ui.element("div").style(
-        f"margin-bottom:18px; padding:12px 16px; display:flex; flex-direction:column; gap:10px; border-radius:5px;"
-        f"background:linear-gradient(168deg, rgba(30,22,14,.9), rgba(14,10,7,.92)); border:1px solid {borde};"
-    ):
+    with ui.element("div").classes(f"sc-pergamino sc-guia-viva{alerta}"):
         ui.html("".join(bloques)).style(_FRAGMENTO)
         # P12: sólo la cuarentena del lock huérfano sin trabajos se libera desde acá; el resto, por la CLI.
         if estado.cuarentena is not None and estado.cuarentena.get("liberable") is True and callable(liberar):
@@ -1011,7 +999,6 @@ def _open_liberar_cuarentena_dialog(on_liberar: Callable) -> None:
 def _usar_asistido() -> None:
     """#9 del Anexo A: con etapas previas faltantes, ofrecer el Asistido desde el principio (no rechazar al final)."""
     _fijar_modo_de_interaccion("asistido")
-    _ayuda_del_modo_de_interaccion.refresh()
     _rituales.refresh()
 
 
@@ -1020,8 +1007,7 @@ def _selector_de_modo_de_interaccion() -> None:
 
     def _al_cambiar(evento: Any) -> None:
         _fijar_modo_de_interaccion(getattr(evento, "value", None))
-        _ayuda_del_modo_de_interaccion.refresh()
-        # #997: la guía de la tarjeta depende del modo (en Desatendido, faltar etapas previas frena el botón).
+        # #997: la guía depende del modo: lo explica y, en Desatendido, faltar etapas previas frena el botón.
         _rituales.refresh()
 
     (
@@ -1032,9 +1018,8 @@ def _selector_de_modo_de_interaccion() -> None:
         )
         .classes("sc-toggle")
         # Receta .sc-toggle del tema (mismo seam que el wizard y la Cámara de Ajustes): colores sin clase de Quasar.
-        .props("unelevated dense no-caps size=sm toggle-color=sc-tema toggle-text-color=sc-tema")
+        .props("unelevated dense no-caps toggle-color=sc-tema toggle-text-color=sc-tema")
     )
-    _ayuda_del_modo_de_interaccion()
 
 
 def tab_id_de(client: object) -> str | None:
@@ -1800,14 +1785,14 @@ def _header(
     title, sub = titles.get(section, titles["Dashboard"])
     hdr = (
         "position:sticky; top:0; z-index:20; height:74px; flex-shrink:0; display:flex; align-items:center; gap:16px; padding:0 22px;"
-        "background:linear-gradient(180deg, rgba(26,18,12,.96), rgba(11,14,20,.92)); border-bottom:1px solid rgba(62,39,35,.9);"
-        "box-shadow:0 8px 26px -14px rgba(0,0,0,.9); backdrop-filter:blur(8px);"
+        "background:linear-gradient(180deg,#1a120c,#0b0e14); border-bottom:1px solid rgba(62,39,35,.9);"
+        "box-shadow:0 8px 26px -14px rgba(0,0,0,.9);"
     )
     with ui.element("header").style(hdr):
         ui.html(
             '<div style="position:absolute; left:0; right:0; bottom:-1px; height:1px; background:linear-gradient(90deg,transparent,rgba(200,168,106,.45),transparent);"></div>'
             f'<div style="min-width:0; flex-shrink:1; overflow:hidden;"><div style="font-family:\'Cinzel\',serif; font-weight:700; font-size:16px; letter-spacing:.1em; color:#f1e6cf; line-height:1.15; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{_e(title)}</div>'
-            f"<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:12px; color:#897f6a; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;\">{_e(sub)}</div></div>"
+            f"<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:12px; color:#a69d88; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;\">{_e(sub)}</div></div>"
         ).style(_FRAGMENTO)
         # Buscador real (A1): al presionar Enter dispara ``on_search`` — el
         # cableado en sky_claw_gui guarda el término y navega a "Mods", donde
@@ -1833,7 +1818,7 @@ def _header(
         # right cluster (telemetry HUD + settings + user). The HUD is split into
         # its own @ui.refreshable so the live timer can pulse GPU/CPU without
         # re-rendering the settings button + user avatar.
-        with ui.element("div").style("display:flex; align-items:center; gap:14px;"):
+        with ui.element("div").style("display:flex; align-items:center; gap:14px; margin-left:auto;"):
             _hud_panel()
             _modo_local_panel()
             # Botón de Ajustes (A2): antes era un <button> decorativo sin handler.
@@ -1881,98 +1866,115 @@ def _estado_de_forja(conflicts: int) -> tuple[str, str, str]:
     return estado, color, variante
 
 
-def _integridad_html(conflicts: int) -> str:
-    """Panel «ESTADO DE LA FORJA» del hero: sello, barra reactiva y cifras (D3).
+#: Cuánto fuego enciende la salud por sí sola; con algo corriendo arde entero (``_FUEGO_TRABAJANDO``).
+_FUEGO_POR_SALUD: dict[str, int] = {"estable": 0, "vigilante": 1, "disputa": 2}
+_FUEGO_TRABAJANDO = 3
 
-    Seam puro (sin llamadas a ``ui.*``, completamente testeable de forma aislada),
-    igual que :func:`_vitals_html` y :func:`_hud_html`. La barra NO trae fondo
-    inline —su color entero vive en ``.sc-bar--<variante>`` de styles.css—, así que
-    la clase dinámica es la responsable de su visualización: emitir el panel desde
-    acá deja que el ancla lo verifique sobre el HTML real en vez de inventariar
-    el mapeo.
-    """
-    integrity = max(60, 100 - conflicts * 5)
-    estado, estado_color, bar_variant = _estado_de_forja(conflicts)
-    return (
-        '<div style="flex:1; min-width:240px; padding:13px 16px; background:rgba(8,11,15,.6); border:1px solid rgba(200,168,106,.28); border-radius:4px; backdrop-filter:blur(4px);">'
-        '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">'
-        "<span style=\"font-family:'Cinzel',serif; font-size:11px; letter-spacing:.16em; color:#b6ab90;\">ESTADO DE LA FORJA</span>"
-        f"<span style=\"font-family:'Cinzel',serif; font-size:11px; letter-spacing:.1em; color:{estado_color};\">◆ {_e(estado)}</span></div>"
-        '<div style="height:7px; border-radius:4px; background:rgba(255,255,255,.07); overflow:hidden; box-shadow:inset 0 1px 2px rgba(0,0,0,.6);">'
-        f'<div class="sc-deco sc-bar--{bar_variant}" style="height:100%; width:{integrity}%; border-radius:4px; background-size:200% 100%; animation:scShimmer 3.5s linear infinite;"></div></div>'
-        f"<div style=\"display:flex; justify-content:space-between; margin-top:7px; font-family:'Spline Sans Mono',monospace; font-size:10.5px; color:#8a8270;\"><span>Integridad {integrity}%</span><span>{_e(conflicts)} conflictos</span></div></div>"
-    )
+#: Las tres cortinas de llama, de atrás para adelante: ``(duración, adelanto)`` en segundos.
+_LLAMAS: tuple[tuple[float, float], ...] = ((2.3, 0.4), (1.7, 1.1), (1.1, 0.2))
 
-
-#: Posición + espejo de cada esquina del marco del hero. Una sola filigrana
-#: dibujada para la esquina superior izquierda; las otras tres son la misma
-#: pieza reflejada, así el marco no puede quedar asimétrico por edición.
-_ESQUINAS_HERO: tuple[tuple[str, str], ...] = (
-    ("left:12px; top:12px;", "none"),
-    ("right:12px; top:12px;", "scaleX(-1)"),
-    ("left:12px; bottom:12px;", "scaleY(-1)"),
-    ("right:12px; bottom:12px;", "scale(-1,-1)"),
+#: Chispas de la punta: ``(ángulo, escala, largo en px, duración, adelanto, fuego desde el que saltan)``.
+_CHISPAS: tuple[tuple[int, float, int, float, float, int], ...] = (
+    (-58, 0.46, 9, 1.5, 0.3, 1),
+    (24, 0.62, 8, 1.8, 0.65, 1),
+    (-22, 0.78, 10, 2.1, 1.2, 1),
+    (52, 0.5, 8, 1.6, 1.5, 2),
+    (-38, 0.66, 9, 1.9, 0.9, 2),
+    (8, 0.9, 10, 2.3, 1.8, 3),
+    (38, 0.7, 9, 1.7, 0.45, 3),
+    (-70, 0.4, 7, 1.4, 1.1, 3),
+    (66, 0.42, 7, 1.5, 1.35, 3),
+    (-8, 0.84, 9, 2.0, 0.8, 3),
 )
 
 
-def _filigrana_esquina(pos: str, espejo: str) -> str:
-    """Esquina ornamental del marco del hero (SVG, sin raster ni emoji).
+def _integridad_html(conflicts: int, trabajo: str | None = None) -> str:
+    """Cartel «ESTADO DE LA FORJA» del hero: sello, barra sobre el fuego y cifras (D3).
 
-    Doble filete en escuadra, diagonal con rombo engarzado y remates en los
-    extremos — el vocabulario del rombo de estado (◆) llevado al marco.
-    Decorativa: ``aria-hidden`` y sin animación (no entra a la política de
-    movimiento reducido).
+    Seam puro (sin llamadas a ``ui.*``, completamente testeable de forma aislada),
+    igual que :func:`_vitals_html` y :func:`_hud_html`. Dos ejes que no se pisan: el
+    COLOR dice la salud —entero en ``.sc-bar--<variante>`` de styles.css, sin fondo
+    inline, para que el ancla lo verifique sobre el HTML real— y el FUEGO dice la
+    actividad. ``trabajo`` es lo que devuelve :func:`_trabajo_en_la_fragua`.
     """
+    integrity = max(60, 100 - conflicts * 5)
+    estado, estado_color, bar_variant = _estado_de_forja(conflicts)
+    fuego = _FUEGO_POR_SALUD[bar_variant]
+    trabajando = tarea = ""
+    if trabajo is not None:
+        fuego = _FUEGO_TRABAJANDO
+        trabajando = " sc-fragua--trabajando"
+        nombre = f"<b>En la fragua:</b> {_e(trabajo)}" if trabajo else "<b>En la fragua</b>"
+        tarea = f'<span class="sc-fragua-tarea">{nombre}</span>'
+    llamas = chispas = ""
+    if fuego:
+        cortinas = "".join(
+            f'<i class="sc-deco" style="animation:scPulse {dura}s ease-in-out -{adelanto}s infinite;"></i>'
+            for dura, adelanto in _LLAMAS
+        )
+        llamas = f'<span class="sc-fuego">{cortinas}</span>'
+        # El recorrido lo pone scEmber; el ángulo y la escala van en propiedades aparte, que se le suman.
+        trazos = "".join(
+            f'<b class="sc-ember" style="animation:scEmber {dura}s cubic-bezier(.15,.6,.4,1) -{adelanto}s infinite;'
+            f' rotate:{angulo}deg; scale:{escala}; width:{2 / escala:.1f}px; height:{largo / escala:.0f}px;"></b>'
+            for angulo, escala, largo, dura, adelanto, desde in _CHISPAS
+            if fuego >= desde
+        )
+        chispas = f'<span class="sc-chispas">{trazos}</span>'
+    # La ola de calor avanza en pasos finos: mover un fondo repinta la barra, y 20 veces por segundo alcanzan.
     return (
-        f'<svg aria-hidden="true" width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="#c8a86a"'
-        f' stroke-linecap="round" style="position:absolute; {pos} transform:{espejo}; opacity:.85;'
-        ' filter:drop-shadow(0 0 4px rgba(200,168,106,.45)); pointer-events:none;">'
-        '<path d="M1.5 36 V1.5 H36" stroke-width="1.5"/>'
-        '<path d="M7.5 24 V7.5 H24" stroke-width="1" opacity=".55"/>'
-        '<path d="M1.5 1.5 L8 8" stroke-width="1.1" opacity=".7"/>'
-        '<path d="M11.5 7 L16 11.5 L11.5 16 L7 11.5 Z" fill="#c8a86a" stroke="none"/>'
-        '<path d="M24 7.5 q6 0 8 -4" stroke-width="1" opacity=".45"/>'
-        '<path d="M7.5 24 q0 6 -4 8" stroke-width="1" opacity=".45"/>'
-        '<circle cx="36" cy="1.5" r="1.7" fill="#ecd9a8" stroke="none"/>'
-        '<circle cx="1.5" cy="36" r="1.7" fill="#ecd9a8" stroke="none"/>'
-        "</svg>"
+        f'<div class="sc-fragua sc-fragua--{bar_variant}{trabajando}" style="--sc-fraccion:{integrity / 100};">'
+        '<div class="sc-fragua-cab"><span class="sc-fragua-titulo">ESTADO DE LA FORJA</span>'
+        f'<span class="sc-fragua-sello" style="color:{estado_color};">◆ {_e(estado)}</span></div>'
+        f'<div class="sc-hogar" aria-hidden="true"><span class="sc-fulgor"></span>{llamas}<span class="sc-brasas"></span>'
+        '<div class="sc-hierro"><div class="sc-hierro-riel">'
+        f'<div class="sc-hierro-tramo sc-deco sc-bar--{bar_variant}" style="animation:scShimmer 3.5s steps(70) infinite;"></div>'
+        f'</div><span class="sc-hierro-punta"></span></div>{chispas}</div>'
+        f'<div class="sc-fragua-cifras"><span>Integridad {integrity}%</span>{tarea}<span>{_e(conflicts)} conflictos</span></div></div>'
     )
+
+
+def _trabajo_en_la_fragua(en_curso: dict[str, str] | None) -> str | None:
+    """Qué dice el cartel de lo que corre: ``None`` si no corre nada; si corre, el nombre de la herramienta.
+
+    El turno único también lo toman el cierre de la app y el orden de carga, que no son rituales: ahí
+    devuelve ``""`` y el cartel arde sin inventarles un nombre.
+    """
+    if en_curso is None:
+        return None
+    return next((r["tech"] for r in _RITUALS if r["tool"] == en_curso.get("tool_key")), "")
+
+
+@ui.refreshable
+def _fragua_panel(conflicts: int) -> None:
+    """El cartel, con refresco propio: la forja se enciende y se apaga sin reconstruir la página."""
+    ui.html(_integridad_html(conflicts, _trabajo_en_la_fragua(ritual_en_curso(get_store())))).style(_FRAGMENTO)
 
 
 def _hero(active: int, conflicts: int, callbacks: dict[str, Callable]) -> None:
-    sec = (
-        "position:relative; overflow:hidden; border-radius:5px; min-height:236px; display:flex; align-items:flex-end;"
-        "padding:26px 36px; margin-bottom:22px; border:1px solid rgba(200,168,106,.3);"
-        "box-shadow:0 26px 60px -24px rgba(0,0,0,.85), inset 0 0 90px rgba(0,0,0,.45);"
-    )
-    with ui.element("section").style(sec):
-        ui.html(
-            "<div style=\"position:absolute; inset:0; background:url('/assets/dragon_hero_bg.jpg') center 32%/cover; transform:scale(1.04);\"></div>"
-            '<div style="position:absolute; inset:0; background:linear-gradient(92deg, rgba(8,10,14,.85) 0%, rgba(8,10,14,.8) 34%, rgba(8,10,14,.32) 62%, rgba(10,12,16,.6) 100%);"></div>'
-            '<div style="position:absolute; inset:0; background:linear-gradient(0deg, rgba(7,9,12,.96) 2%, transparent 42%);"></div>'
-            '<div class="sc-deco" style="position:absolute; left:-10%; right:-10%; top:-46%; height:80%; pointer-events:none; background:radial-gradient(60% 100% at 50% 100%, rgba(70,180,150,.3), transparent 70%); filter:blur(26px); animation:scAurora 13s ease-in-out infinite;"></div>'
-            + "".join(
-                f'<span class="sc-ember" style="position:absolute; left:{lx}%; bottom:{by}px; width:3px; height:3px; border-radius:50%; background:#ffb347; box-shadow:0 0 7px #ff9d00; animation:scEmber {du}s linear {dly}s infinite;"></span>'
-                for lx, by, du, dly in [
-                    (64, 30, 6.5, 0.2),
-                    (72, 20, 7.8, 1.4),
-                    (80, 40, 5.6, 2.6),
-                    (58, 18, 8.4, 3.3),
-                    (88, 26, 7.0, 4.1),
-                ]
-            )
-            + "".join(_filigrana_esquina(pos, espejo) for pos, espejo in _ESQUINAS_HERO)
+    ascuas = "".join(
+        f'<span class="sc-ember sc-hero-ascua" style="left:{x}%; bottom:{y}px; animation:scEmber {dura}s linear {demora}s infinite;"></span>'
+        for x, y, dura, demora in (
+            (64, 30, 6.5, 0.2),
+            (72, 20, 7.8, 1.4),
+            (80, 40, 5.6, 2.6),
+            (58, 18, 8.4, 3.3),
+            (88, 26, 7.0, 4.1),
         )
-        with ui.element("div").style("position:relative; z-index:2; max-width:680px;"):
+    )
+    with ui.element("section").classes("sc-hero"):
+        ui.html(
+            '<div class="sc-hero-fondo" aria-hidden="true"></div><div class="sc-hero-vivo" aria-hidden="true">'
+            f'<div class="sc-deco sc-hero-aurora" style="animation:scAurora 13s ease-in-out infinite;"></div>{ascuas}</div>'
+        ).style(_FRAGMENTO)
+        with ui.element("div").classes("sc-hero-texto"):
             ui.html(
-                '<div style="display:flex; align-items:center; gap:12px; margin-bottom:8px;">'
-                '<span style="height:1px; width:34px; background:linear-gradient(90deg,transparent,#c8a86a);"></span>'
-                '<span style="font-family:\'Noto Sans Runic\',serif; font-size:14px; letter-spacing:.42em; color:#ecd9a8; opacity:.85; text-shadow:0 0 12px rgba(200,168,106,.45);" aria-hidden="true">ᛞᚱᚪᚷᚩᚾᛒᚩᚱᚾ</span></div>'
-                '<div style="filter:drop-shadow(0 3px 14px rgba(0,0,0,.7));"><h1 style="margin:0; font-family:\'Cinzel\',serif; font-weight:900; font-size:clamp(28px,3.1vw,40px); line-height:1.05; letter-spacing:.03em; background:linear-gradient(178deg,#f7ecce 8%,#e3c98f 48%,#a47f48 100%); -webkit-background-clip:text; background-clip:text; color:transparent;">SALVE, DOVAHKIIN</h1></div>'
-                f'<p style="margin:10px 0 18px; max-width:560px; font-family:\'EB Garamond\',serif; font-size:15.5px; line-height:1.5; color:#d8cfba;">Tu forja está despierta. <span style="color:#ecd9a8; font-weight:600;">{_e(active)} mods</span> montan guardia sobre Tamriel y el orden de carga aguarda tu palabra.</p>'
+                '<div class="sc-hero-cejilla" aria-hidden="true">ᛞᚱᚪᚷᚩᚾᛒᚩᚱᚾ</div>'
+                "<h1>SALVE, DOVAHKIIN</h1>"
+                f"<p>Tu forja está despierta. <b>{_e(active)} mods</b> montan guardia sobre Tamriel y el orden de carga aguarda tu palabra.</p>"
             )
-            with ui.element("div").style("display:flex; flex-wrap:wrap; align-items:center; gap:18px;"):
-                ui.html(_integridad_html(conflicts)).style(_FRAGMENTO)
+            with ui.element("div").classes("sc-hero-acciones"):
+                _fragua_panel(conflicts)
                 prepare = _cb(callbacks, "on_cta_primary")
                 # La silueta de hoja, el filo y el halo los pone el contenedor .sc-cta-forja
                 # (styles.css §16): un clip-path recorta el box-shadow del propio botón.
@@ -1991,7 +1993,7 @@ def _hero(active: int, conflicts: int, callbacks: dict[str, Callable]) -> None:
                     if prepare:
                         btn.on("click", lambda _=None: prepare())
                     with btn:
-                        ui.html('<span class="sc-cta-runa" aria-hidden="true">ᚦ</span> PREPARAR JUEGO')
+                        ui.html(f"{emblema_html('martillo', 25)} PREPARAR JUEGO").style(_FRAGMENTO)
 
 
 # ── STAT PLAQUES ───────────────────────────────────────────────────────────────
@@ -1999,33 +2001,16 @@ def _stats(active: int, pending: int, conflicts: int, storage: float) -> None:
     # No fabricated trend badges ("↑ 5%", "nuevo", "↓ 2"): there's no historical
     # series to compute deltas from, so the plaques show only the real current
     # value plus a static descriptor.
-    defs = [
-        (_STAT_RUNES["mods"], ACCENT, "MODS ACTIVOS", f"{active}", "", "guardando Tamriel"),
-        (_STAT_RUNES["pending"], ACCENT, "PENDIENTES", f"{pending}", "", "esperan renovación"),
-        (_STAT_RUNES["conflicts"], RED, "CONFLICTOS", f"{conflicts}", "", "requieren tu juicio"),
-        (_STAT_RUNES["space"], FROST, "ESPACIO", f"{storage:.1f}", "GB", "en mods activos"),
-    ]
-    cards = ""
-    for rune, tone, label, value, unit, sub in defs:
-        cards += (
-            # Placa biselada (styles.css §16); la runa grande de fondo va en su propio recorte biselado.
-            '<div class="sc-placa sc-placa--kpi" style="padding:20px;">'
-            f'<span style="position:absolute; left:18px; right:18px; top:0; height:1px; background:linear-gradient(90deg,transparent,{tone},transparent); opacity:.6;" aria-hidden="true"></span>'
-            '<div class="sc-placa-recorte" aria-hidden="true">'
-            f"<div style=\"position:absolute; right:-14px; top:-18px; font-family:'Noto Sans Runic',serif; font-size:78px; color:{tone}; opacity:.08;\">{rune}</div></div>"
-            '<div style="display:flex; align-items:center; gap:11px; margin-bottom:16px;">'
-            f'<div class="sc-kpi-insignia" style="--sc-tono:{tone};">'
-            f'<span style="font-family:\'Noto Sans Runic\',serif; font-size:20px; color:{tone}; text-shadow:0 0 8px {tone}88;" aria-hidden="true">{rune}</span></div>'
-            f"<span style=\"font-family:'Cinzel',serif; font-size:11px; letter-spacing:.05em; line-height:1.2; color:#a39a85;\">{_e(label)}</span></div>"
-            '<div style="display:flex; align-items:flex-end; gap:6px;">'
-            f"<span style=\"font-family:'Spline Sans Mono',monospace; font-weight:600; font-size:38px; line-height:1; color:#f1ead8;\">{_e(value)}</span>"
-            f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:13px; color:#8a8270; margin-bottom:5px;\">{_e(unit)}</span></div>"
-            '<div style="margin-top:11px;">'
-            f"<span style=\"font-family:'EB Garamond',serif; font-size:12.5px; color:#857c69;\">{_e(sub)}</span></div></div>"
-        )
-    ui.html(
-        f'<div style="display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; margin-bottom:30px;">{cards}</div>'
+    valores = {"mods": str(active), "pending": str(pending), "conflicts": str(conflicts), "space": f"{storage:.1f}"}
+    tarjetas = "".join(
+        f'<div class="sc-card sc-placa sc-kpi" style="--sc-tono:{kpi["tone"]};"><div>'
+        f'<div class="sc-kpi-rotulo">{_e(kpi["label"])}</div>'
+        f'<div class="sc-kpi-cifra">{_e(valores[kpi["emblema"]])}<small>{_e(kpi["unit"])}</small></div>'
+        f'<div class="sc-kpi-bajada">{_e(kpi["sub"])}</div></div>'
+        f'<span class="sc-insignia" aria-hidden="true">{emblema_html(kpi["emblema"], 54)}</span></div>'
+        for kpi in _KPIS
     )
+    ui.html(f'<div class="sc-kpis">{tarjetas}</div>')
 
 
 # ── RITUALES DE LA FORJA ───────────────────────────────────────────────────────
@@ -2033,8 +2018,8 @@ def _stats(active: int, pending: int, conflicts: int, storage: float) -> None:
 #: estado de instalación de ``_RITUAL_STATE_STYLE``. Congeladas por igualdad en
 #: test_ritual_en_curso.py. El texto es la señal; el color sólo la matiza.
 _INSIGNIAS_OPERATIVAS: dict[str, dict[str, str]] = {
-    "ejecutando": {"texto": "EJECUTANDO…", "color": FROST},
-    "instalando": {"texto": "INSTALANDO…", "color": FROST},
+    "ejecutando": {"texto": "EJECUTANDO…", "color": "#ffc27a"},
+    "instalando": {"texto": "INSTALANDO…", "color": "#ffc27a"},
     "accion": {"texto": "ACCIÓN REQUERIDA", "color": "#e0a13c"},
 }
 
@@ -2067,7 +2052,7 @@ def _rituales(callbacks: dict[str, Callable]) -> None:
         f"{divisor_linea_html('rgba(200,168,106,.4)')}</div>"
         # El conteo sale de `_RITUALS` y no de un literal: la copia decía "cinco" y se
         # quedó desactualizada apenas la grilla creció.
-        f"<p style=\"margin:0 0 18px; font-family:'EB Garamond',serif; font-style:italic; font-size:14px; color:#8a8068;\">El Motor Invisible — {len(_RITUALS)} herramientas legendarias, un solo gesto.</p>"
+        f"<p style=\"margin:0 0 18px; font-family:'EB Garamond',serif; font-style:italic; font-size:14px; color:#a69d88;\">El Motor Invisible — {len(_RITUALS)} herramientas legendarias, un solo gesto.</p>"
     )
     snapshot = get_store().get(STORE_KEY_ENV)
     on_ritual_run = _cb(callbacks, "on_ritual_run")
@@ -2077,30 +2062,43 @@ def _rituales(callbacks: dict[str, Callable]) -> None:
     en_curso = ritual_en_curso(get_store())
     accion = resolve_ritual_resume_action(get_store(), current_tab_id())
     _etapa9_estado_panel()
-    with ui.element("div").style(
-        "display:grid; grid-template-columns:repeat(auto-fill,minmax(232px,1fr)); gap:16px; margin-bottom:32px;"
-    ):
+    modo = modo_de_interaccion_del_cliente()
+    guia: dict[str, Any] | None = None
+    with ui.element("div").classes("sc-rituales"):
         for r in _RITUALS:
+            estado = _ritual_status(snapshot, r["tool"])
+            # H-12 y #997: el modo de la etapa 9 y «Antes de arrancar» sólo si el botón va a despachar de verdad.
+            con_guia = r["tool"] in RITUALES_CON_MODO_DE_INTERACCION and _ritual_action(r["tool"], estado) == "run"
+            if con_guia:
+                guia = vista_de_checklist(get_store().get(STORE_KEY_CHECKLIST_ETAPA9), modo=modo)
             _ritual_card(
                 r,
-                _ritual_status(snapshot, r["tool"]),
+                estado,
                 on_ritual_run,
                 on_ritual_install,
                 _estado_operativo_de_tarjeta(r["tool"], en_curso, accion),
+                guia if con_guia else None,
             )
+    if guia is not None:
+        # La misma vista que recibió la tarjeta: si el botón se frena, la guía dice por qué.
+        crear_guia_antes_de_arrancar(
+            guia,
+            ayuda_del_modo=_AYUDA_DEL_MODO[modo],
+            on_revisar=_ETAPA9_CALLBACKS.get("revisar"),
+            on_usar_asistido=_usar_asistido,
+        )
 
 
 # Per-state chrome for a ritual card. "unknown" = scan hasn't landed yet, so we
 # stay honest (neutral, no Ejecutar/Instalar claim) until the snapshot arrives.
-# La atenuación de los estados no-listos va SOLO a lo decorativo
-# (``deco_opacity`` sobre el medallón rúnico y un borde más tenue) — nunca a la
+# La atenuación de los estados no-listos va SOLO a lo decorativo (``deco_opacity``
+# sobre el medallón y ``metal``, la clase que enfría la placa) — nunca a la
 # tarjeta entera: un ``opacity`` global también bajaba el contraste del texto
 # (#8a8270 componía ~2.5:1 con opacity .62, bajo WCAG AA; revisión Codex #522).
 _RITUAL_STATE_STYLE: dict[str, dict[str, str]] = {
     "available": {
         "deco_opacity": "1",
-        "card_border": "rgba(200,168,106,.22)",
-        "dot": GREEN,
+        "metal": "",
         "label": "Disponible",
         "color": "#9bbf8e",
         "btn_label": "Ejecutar",
@@ -2108,17 +2106,15 @@ _RITUAL_STATE_STYLE: dict[str, dict[str, str]] = {
     },
     "present_unverified": {
         "deco_opacity": "1",
-        "card_border": "rgba(200,168,106,.22)",
-        "dot": "#e0a13c",
+        "metal": "",
         "label": "Presente, sin verificar",
         "color": "#d9b078",
         "btn_label": "Verificar",
         "btn_style": "color:#ffb05a; border-color:rgba(200,140,20,.5);",
     },
     "missing": {
-        "deco_opacity": ".55",
-        "card_border": "rgba(200,168,106,.12)",
-        "dot": "#9c7a40",
+        "deco_opacity": "1",
+        "metal": "sc-ritual--frio",
         "label": "No instalado",
         "color": "#b8946a",
         "btn_label": "Instalar",
@@ -2126,8 +2122,7 @@ _RITUAL_STATE_STYLE: dict[str, dict[str, str]] = {
     },
     "unknown": {
         "deco_opacity": ".8",
-        "card_border": "rgba(200,168,106,.16)",
-        "dot": "#857c69",
+        "metal": "",
         "label": "Verificando…",
         "color": "#a39a85",
         "btn_label": "Ejecutar",
@@ -2142,18 +2137,19 @@ def _ritual_card(
     on_ritual_run: Callable | None = None,
     on_ritual_install: Callable | None = None,
     operativo: dict[str, Any] | None = None,
+    guia: dict[str, Any] | None = None,
 ) -> None:
-    tone = r["tone"]
+    """Una tarjeta de la grilla.
+
+    ``guia`` es la vista de «Antes de arrancar»: sólo la recibe la tarjeta que despacha con modo de
+    interacción. Con ella se ofrece el selector de modo y, si hay un bloqueante, se frena el botón.
+    """
     operativo = operativo or {"insignia": None, "bloqueada": False, "accion": None}
     insignia = _INSIGNIAS_OPERATIVAS.get(operativo["insignia"] or "")
+    corriendo = operativo["insignia"] in (FASE_EJECUTANDO, FASE_INSTALANDO)
     bloqueada = bool(operativo["bloqueada"])
     accion_resume = operativo["accion"]
     style = _RITUAL_STATE_STYLE.get(state, _RITUAL_STATE_STYLE["unknown"])
-    deco_opacity = style["deco_opacity"]
-    card_border = style["card_border"]
-    status_dot = style["dot"]
-    status_label = style["label"]
-    status_color = style["color"]
     btn_label = style["btn_label"]
     btn_style = style["btn_style"]
     action = _ritual_action(r["tool"], state)
@@ -2164,66 +2160,65 @@ def _ritual_card(
         # El botón queda como indicador, no como acción: sin esto el cursor prometía
         # un click que no lleva a ninguna parte.
         btn_style += " cursor:default;"
-    # Placa biselada (styles.css §16): el filo del estado viaja como custom property, así el
-    # hover lo ilumina sin pisar un borde inline y _RITUAL_STATE_STYLE no cambia.
-    card = f"display:flex; flex-direction:column; gap:9px; padding:18px 18px 16px; --sc-filo:{card_border};"
-    with ui.element("div").classes("sc-card sc-placa").style(card):
+    frenada_por_la_guia = False
+    if guia is not None and not guia["puede_arrancar"]:
+        # #997: con un bloqueante el botón no despacha: la corrida iba a cortar igual.
+        frenada_por_la_guia = True
+        btn_label = _e(guia["boton"])
+    # Un solo tono tiñe canto, medallón y emblema. Frío y al rojo traen el suyo en styles.css §18: el
+    # inline le ganaría a la clase, así que el tono propio viaja sólo cuando ninguna de las dos manda.
+    metal = "sc-ritual--al-rojo" if corriendo else style["metal"]
+    tarjeta = ui.element("div").classes(f"sc-card sc-placa sc-ritual {metal}")
+    if not metal:
+        tarjeta.style(f"--sc-tono:{r['tone']};")
+    with tarjeta:
         ui.html(
-            '<div style="display:flex; align-items:flex-start; justify-content:space-between; gap:10px;">'
-            f"{medallon_html(r['rune'], tone, deco_opacity)}"
-            f"<span style=\"margin-top:4px; padding:2px 8px; font-family:'Spline Sans Mono',monospace; font-size:10px; letter-spacing:.02em; color:#a89c80;"
-            f' border:1px solid rgba(200,168,106,.2); border-radius:99px; background:rgba(0,0,0,.25); white-space:nowrap;">{_e(r["tech"])}</span></div>'
-            f"<div style=\"margin-top:3px; font-family:'Cinzel',serif; font-weight:600; font-size:14.5px; letter-spacing:.03em; color:#ecdfc2; line-height:1.2;\">{_e(r['label'])}</div>"
-            f"<div style=\"flex:1; font-family:'EB Garamond',serif; font-size:13px; line-height:1.42; color:#9b927e;\">{_e(r['desc'])}</div>"
-            f'<div style="display:flex; align-items:center; gap:7px; padding-top:2px;"><span style="width:7px; height:7px; border-radius:50%; background:{status_dot}; box-shadow:0 0 6px {status_dot};"></span>'
-            f"<span style=\"flex:1; font-family:'Spline Sans Mono',monospace; font-size:11px; letter-spacing:.02em; color:{status_color};\">{status_label}</span></div>"
+            f'<div class="sc-ritual-cab">{medallon_html(r["tool"], "1" if corriendo else style["deco_opacity"])}'
+            f'<span class="sc-ritual-tecnica">{_e(r["tech"])}</span></div>'
+            f'<div class="sc-ritual-titulo">{_e(r["label"])}</div>'
+            f'<div class="sc-ritual-bajada">{_e(r["desc"])}</div>'
         ).style(_FRAGMENTO)
-        if insignia is not None:
-            # El pulso es decoración (.sc-deco → se apaga con reduced-motion); el
-            # estado lo dice el TEXTO de la insignia.
-            ui.html(
-                f'<div style="display:flex; align-items:center; gap:7px; padding:5px 9px; border-radius:4px;'
-                f' background:rgba(0,0,0,.32); border:1px solid {insignia["color"]}66;">'
-                f'<span class="sc-deco" style="color:{insignia["color"]}; font-size:10px; animation:scPulse 1.6s ease-in-out infinite;" aria-hidden="true">◆</span>'
-                f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:10.5px; letter-spacing:.08em; color:{insignia['color']};\">{insignia['texto']}</span></div>"
-            )
         if accion_resume is not None and _resume_disponible():
             # Control obligatorio del flujo (Fase 2 de Wrye Bash / handoff de
             # DynDOLOD) en un lugar que no se descarta: mismo despachador que el toast.
-            fase2 = ui.element("button").classes("sc-btn sc-btn--gold").style("padding:8px 10px; font-size:11px;")
-            if bloqueada:
-                fase2.props("disabled")
-            fase2.on("click", lambda _=None, a=accion_resume: _despachar_resume(a))
-            with fase2:
-                ui.html(_e(str(accion_resume.get("label", "Continuar"))))
-            detalle_resume = str(accion_resume.get("detail", "") or "")
-            if detalle_resume:
+            with ui.element("div").classes("sc-ritual-extra"):
+                fase2 = ui.element("button").classes("sc-btn sc-btn--gold").style("padding:8px 10px; font-size:11px;")
+                if bloqueada:
+                    fase2.props("disabled")
+                fase2.on("click", lambda _=None, a=accion_resume: _despachar_resume(a))
+                with fase2:
+                    ui.html(_e(str(accion_resume.get("label", "Continuar"))))
+                detalle_resume = str(accion_resume.get("detail", "") or "")
+                if detalle_resume:
+                    ui.html(
+                        f"<div style=\"font-family:'Spline Sans Mono',monospace; font-size:10px; line-height:1.4; color:#a69d88; word-break:break-word;\">{_e(detalle_resume)}</div>"
+                    )
+        if guia is not None:
+            with ui.element("div").classes("sc-ritual-extra"):
+                _selector_de_modo_de_interaccion()
+        with ui.element("div").classes("sc-ritual-pie"):
+            if insignia is not None:
+                # El pulso es decoración (.sc-deco → se apaga con reduced-motion); el
+                # estado lo dice el TEXTO de la insignia, que toma el lugar del de instalación.
                 ui.html(
-                    f"<div style=\"font-family:'Spline Sans Mono',monospace; font-size:10px; line-height:1.4; color:#8a8270; word-break:break-word;\">{_e(detalle_resume)}</div>"
+                    f'<div class="sc-ritual-estado" style="color:{insignia["color"]};">'
+                    '<span class="sc-deco" style="animation:scPulse 1.6s ease-in-out infinite;" aria-hidden="true"></span>'
+                    f"<span>{insignia['texto']}</span></div>"
                 )
-        # H-12: el modo de la etapa 9 se elige antes de «Ejecutar»; solo se ofrece si el botón va a despachar de verdad.
-        frenada_por_la_guia = False
-        if action == "run" and r["tool"] in RITUALES_CON_MODO_DE_INTERACCION:
-            _selector_de_modo_de_interaccion()
-            # #997: «Antes de arrancar». Con un bloqueante el botón no despacha: la corrida iba a cortar igual.
-            vista_de_la_guia = crear_guia_de_la_tarjeta(
-                get_store().get(STORE_KEY_CHECKLIST_ETAPA9),
-                modo=modo_de_interaccion_del_cliente(),
-                on_revisar=_ETAPA9_CALLBACKS.get("revisar"),
-                on_usar_asistido=_usar_asistido,
+            else:
+                ui.html(
+                    f'<div class="sc-ritual-estado" style="color:{style["color"]};">'
+                    f'<span aria-hidden="true"></span><span>{style["label"]}</span></div>'
+                )
+            b = (
+                ui.element("button")
+                .classes("sc-ritual-btn")
+                .style(
+                    f"padding:6px 12px; cursor:pointer; font-family:'Cinzel',serif; font-size:11.5px; font-weight:600;"
+                    f"letter-spacing:.1em; background:rgba(0,0,0,.3); border:1px solid; border-radius:4px; {btn_style}"
+                    f"{filo_de_boton(btn_style)}"
+                )
             )
-            if not vista_de_la_guia["puede_arrancar"]:
-                frenada_por_la_guia = True
-                btn_label = _e(vista_de_la_guia["boton"])
-        b = (
-            ui.element("button")
-            .classes("sc-ritual-btn")
-            .style(
-                f"margin-top:2px; padding:8px 10px; cursor:pointer; font-family:'Cinzel',serif; font-size:11.5px; font-weight:600;"
-                f"letter-spacing:.1em; background:rgba(0,0,0,.3); border:1px solid; border-radius:4px; {btn_style}"
-                f"{filo_de_boton(btn_style)}"
-            )
-        )
         if bloqueada or frenada_por_la_guia:
             # Hay un single-flight tomado: un segundo click sólo devolvería el aviso
             # «ya hay un ritual en curso». El botón lo dice sin tener que apretarlo.
@@ -2270,19 +2265,11 @@ def _ritual_card(
 
 # ── ORDEN DE CARGA ─────────────────────────────────────────────────────────────
 def _orden_carga(mods: list[dict[str, Any]], callbacks: dict[str, Callable]) -> None:
-    sec = (
-        "position:relative; border-radius:5px; background:linear-gradient(180deg, rgba(30,22,16,.5), rgba(11,14,19,.86));"
-        "border:1px solid rgba(62,39,35,.95); box-shadow:0 20px 44px -22px rgba(0,0,0,.85), inset 0 0 40px rgba(0,0,0,.4); overflow:hidden;"
-    )
-    with ui.element("section").style(sec):
-        head = (
-            "display:flex; align-items:center; gap:12px; padding:17px 20px; border-bottom:1px solid rgba(200,168,106,.16);"
-            "background:linear-gradient(180deg, rgba(62,39,35,.34), transparent);"
-        )
-        with ui.element("div").style(head):
+    with ui.element("section").classes("sc-placa sc-panel"):
+        with ui.element("div").classes("sc-panel-cab"):
             ui.html(
                 "<h2 style=\"margin:0; font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.14em; color:#ecdfc2;\">ORDEN DE CARGA</h2>"
-                f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:11px; color:#c8a86a; padding:2px 9px; border:1px solid #c8a86a; border-radius:99px; background:rgba(200,168,106,.15); box-shadow:0 0 10px rgba(200,168,106,.45);\">{_e(len(mods))}</span>"
+                f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:11px; color:#e6c98c; padding:2px 9px; border:1px solid rgba(200,168,106,.6); border-radius:99px; background:rgba(200,168,106,.12);\">{_e(len(mods))}</span>"
                 '<span style="flex:1;"></span>'
             ).style(_FRAGMENTO)
             view_all = _cb(callbacks, "on_view_all_mods")
@@ -2362,23 +2349,12 @@ def _asistente_panel(callbacks: dict[str, Callable]) -> None:
 
 
 def _asistente(chat_messages: list[dict[str, Any]], is_thinking: bool, callbacks: dict[str, Callable]) -> None:
-    sec = (
-        "position:relative; border-radius:5px; overflow:hidden; display:flex; flex-direction:column;"
-        # Superficie oscura del tema (vidrio y acero): el pergamino claro era la única
-        # pieza clara del shell y rompía el contraste del modo oscuro.
-        "background:linear-gradient(168deg, rgba(26,32,40,.9), rgba(11,14,19,.95));"
-        " border:1px solid rgba(200,168,106,.26);"
-        "box-shadow:0 20px 44px -20px rgba(0,0,0,.85), inset 0 1px 0 rgba(255,255,255,.04);"
-    )
-    with ui.element("section").style(sec):
+    with ui.element("section").classes("sc-placa sc-panel sc-panel--frio"):
         ui.html(
-            '<div style="position:absolute; inset:5px; border:1px solid rgba(200,168,106,.08); pointer-events:none; border-radius:3px;"></div>'
-            '<div style="position:relative; display:flex; align-items:center; gap:12px; padding:15px 18px; border-bottom:1px solid rgba(200,168,106,.16); background:linear-gradient(180deg, rgba(200,168,106,.07), transparent);">'
-            '<div style="width:40px; height:40px; flex-shrink:0; border-radius:50%; display:flex; align-items:center; justify-content:center; background:radial-gradient(circle at 50% 35%, #3a2c1a, #16100a); border:1.5px solid #c8a86a; box-shadow:0 0 12px rgba(200,168,106,.45);">'
-            '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#ecd9a8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 0 1 10 10c0 5.5-4.5 10-10 10S2 17.5 2 12"/><path d="M12 7v5"/><path d="M12 16h.01"/></svg></div>'
-            '<div style="flex:1;"><div style="font-family:\'Cinzel\',serif; font-weight:700; font-size:15px; letter-spacing:.06em; color:#ecdfc2;">Asistente Arcano</div>'
-            "<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:12px; color:#8a8068;\">Consejero de la forja</div></div>"
-            '<span style="font-family:\'Noto Sans Runic\',serif; font-size:15px; color:#c8a86a; opacity:.7;" aria-hidden="true">ᚺᚢᛗ</span></div>'
+            '<div class="sc-panel-cab">'
+            f'<span class="sc-ranura" aria-hidden="true">{emblema_html("cuervo", 41)}</span>'
+            "<div><div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.06em; color:#ecdfc2;\">Asistente Arcano</div>"
+            "<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:12.5px; color:#a69d88;\">Consejero de la forja</div></div></div>"
         )
         # Messages
         with (
@@ -2473,14 +2449,9 @@ def _chat_bubble(text: str, is_user: bool) -> None:
     )
 
 
-def _footer_rune() -> None:
-    ui.html(
-        '<div style="display:flex; align-items:center; justify-content:center; gap:18px; margin-top:34px; opacity:.85;">'
-        '<span style="height:1px; width:90px; background:linear-gradient(90deg,transparent,rgba(200,168,106,.4));"></span>'
-        '<span style="font-family:\'Noto Sans Runic\',serif; font-size:13px; letter-spacing:.45em; color:#c8a86a; text-shadow:0 0 10px rgba(200,168,106,.45);" aria-hidden="true">ᚦᚢ&nbsp;&nbsp;ᚠᚢᛋ&nbsp;&nbsp;ᚱᚩ&nbsp;&nbsp;ᛞᚪ</span>'
-        '<span style="height:1px; width:90px; background:linear-gradient(90deg,rgba(200,168,106,.4),transparent);"></span></div>'
-        "<div style=\"text-align:center; margin-top:10px; font-family:'EB Garamond',serif; font-style:italic; font-size:12.5px; color:#8a8270;\">«Que tu orden de carga sea estable y tu juego, eterno.»</div>"
-    )
+def _filacteria() -> None:
+    """La cita del pie, en su cinta de pergamino."""
+    ui.html('<div class="sc-filacteria">«Que tu orden de carga sea estable y tu juego, eterno.»</div>')
 
 
 def _mods_screen(mods: list[dict[str, Any]], callbacks: dict[str, Callable], search_query: str = "") -> None:
