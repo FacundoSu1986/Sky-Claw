@@ -1,14 +1,13 @@
 """Tests for ChainPreviewService — the dry-run of the LOOT->xEdit->DynDOLOD chain.
 
-The headline guarantee is **zero permanent mutation**: the chain runs inside a
-single ``SnapshotTransactionLock(force_rollback=True)`` and every target file is
-byte-identical afterwards.  We also verify rollback on a mid-stage crash and
-clean teardown (no orphan lock) on cancellation.
+La garantía principal es que el preview **no escribe el orden de carga**: ni al
+terminar, ni si una etapa falla, ni si lo cancelan. MO2 no participa de la reserva
+de load-order, así que el usuario puede guardar un orden nuevo a mitad del escaneo;
+ese cambio se conserva y el manifiesto avisa que quedó desactualizado.
 
-A3: la etapa LOOT ya NO se ejecuta (era un LOOT a ciegas, sin broker ni data root
-aislado, desde una tool sin aprobación). Para seguir probando la red de
-force-rollback, los tests que necesitan una mutación la simulan desde la etapa
-xEdit (el analizador escribe el archivo), que es la otra etapa que corre de verdad.
+A3: la etapa LOOT no se ejecuta (era un LOOT a ciegas, sin broker ni data root
+aislado, desde una tool sin aprobación). Era la única que reescribía el archivo, y
+la restauración que la cubría pisaba los cambios ajenos.
 """
 
 from __future__ import annotations
@@ -23,6 +22,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from sky_claw.app.core.event_bus import CoreEventBus
+from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
 from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 from sky_claw.app.orchestrator.preview import chain_preview_service as chain_preview_module
@@ -112,6 +112,15 @@ async def _build_service(
     return service, lock_mgr
 
 
+async def _exigir_reserva_libre(tmp_path: pathlib.Path) -> None:
+    """Otro mutador (LOOT, Grass) puede tomar la reserva durable después del preview."""
+    async with (
+        LoadOrderCoordination() as coordinacion,
+        coordinacion.transaccion(agent_id="siguiente", snapshot_manager=FileSnapshotManager(tmp_path / "snaps")) as tx,
+    ):
+        tx.acreditar_cierre()
+
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
@@ -119,20 +128,18 @@ async def _build_service(
 
 @pytest.mark.asyncio
 async def test_preview_chain_no_mutation_and_full_manifest(tmp_path: pathlib.Path) -> None:
-    """The star test: every target file is reverted and the manifest is complete.
+    """El preview no reescribe el orden de carga y el manifiesto está completo.
 
-    Una etapa que toca disco dentro de la transacción (simulada desde el scan de
-    xEdit) queda revertida byte a byte por el force_rollback. LOOT no se ejecuta
-    (A3): su etapa usa el orden actual y lo declara.
+    LOOT no se ejecuta (A3): su etapa usa el orden actual y lo declara.
     """
     plugins_txt = tmp_path / "plugins.txt"
     plugins_txt.write_text("*B.esp\n*A.esm\n", encoding="utf-8")
     original_bytes = plugins_txt.read_bytes()
+    escrito_en = plugins_txt.stat().st_mtime_ns
     vistos: list[list[str]] = []
 
     async def analyze(plugins: list[str], _runner: object) -> ConflictReport:
         vistos.append(list(plugins))
-        plugins_txt.write_text("*A.esm\n*B.esp\n", encoding="utf-8")  # mutación a revertir
         return _critical_report()
 
     event_bus = AsyncMock(spec=CoreEventBus)
@@ -148,8 +155,11 @@ async def test_preview_chain_no_mutation_and_full_manifest(tmp_path: pathlib.Pat
             run_texgen=True,
         )
 
-        # --- ZERO permanent mutation: byte-identical after the preview. ---
+        # Ni una escritura, tampoco una que repita los mismos bytes.
         assert plugins_txt.read_bytes() == original_bytes
+        assert plugins_txt.stat().st_mtime_ns == escrito_en
+        assert not list((tmp_path / "snaps").rglob("*plugins*"))
+        assert not [a for a in manifest.warnings if "cambió" in a]
 
         # --- Manifest captured the full chain. ---
         assert manifest.workflow_id == "wf-1"
@@ -185,71 +195,88 @@ async def test_preview_chain_no_mutation_and_full_manifest(tmp_path: pathlib.Pat
         await lock_mgr.close()
 
 
-@pytest.mark.asyncio
-async def test_preview_chain_reverts_when_a_stage_crashes(tmp_path: pathlib.Path) -> None:
-    """If a stage crashes after touching the load order, the file is restored."""
+async def test_un_cambio_hecho_en_mo2_durante_el_preview_se_conserva_y_se_avisa(tmp_path: pathlib.Path) -> None:
+    """El usuario guarda en MO2 mientras xEdit escanea: su orden queda y el manifiesto lo dice."""
     plugins_txt = tmp_path / "plugins.txt"
     plugins_txt.write_text("*B.esp\n*A.esm\n", encoding="utf-8")
-    original_bytes = plugins_txt.read_bytes()
+    nuevo = "*A.esm\n*B.esp\n*DelUsuario.esp\n"
 
     async def analyze(_plugins: list[str], _runner: object) -> ConflictReport:
-        plugins_txt.write_text("*A.esm\n*B.esp\n", encoding="utf-8")
-        raise RuntimeError("xEdit scan exploded")
+        plugins_txt.write_text(nuevo, encoding="utf-8")
+        return _critical_report()
 
-    event_bus = AsyncMock(spec=CoreEventBus)
-    event_bus.publish = AsyncMock()
-
-    service, lock_mgr = await _build_service(tmp_path, analyze=analyze, event_bus=event_bus)
+    service, lock_mgr = await _build_service(tmp_path, analyze=analyze, event_bus=AsyncMock(spec=CoreEventBus))
     try:
-        with pytest.raises(RuntimeError, match="xEdit scan exploded"):
-            await service.preview_chain(workflow_id="wf-2", load_order_file=plugins_txt)
-
-        # Load order restored despite the stage having rewritten it before the crash.
-        assert plugins_txt.read_bytes() == original_bytes
-        assert await lock_mgr.get_lock_info(LOAD_ORDER_RESOURCE_ID) is None
+        manifest = await service.preview_chain(workflow_id="wf-mo2", load_order_file=plugins_txt)
     finally:
         await lock_mgr.close()
 
+    assert plugins_txt.read_text(encoding="utf-8") == nuevo
+    assert [a for a in manifest.warnings if "cambió" in a and "volvé a pedirlo" in a]
+    await _exigir_reserva_libre(tmp_path)
+
+
+async def test_si_el_orden_desaparece_durante_el_preview_no_se_recrea_y_se_avisa(tmp_path: pathlib.Path) -> None:
+    """No poder releerlo al final cuenta como cambio: no se afirma que siga igual."""
+    plugins_txt = tmp_path / "plugins.txt"
+    plugins_txt.write_text("*A.esm\n", encoding="utf-8")
+
+    async def analyze(_plugins: list[str], _runner: object) -> ConflictReport:
+        plugins_txt.unlink()
+        return _critical_report()
+
+    service, lock_mgr = await _build_service(tmp_path, analyze=analyze, event_bus=AsyncMock(spec=CoreEventBus))
+    try:
+        manifest = await service.preview_chain(workflow_id="wf-borrado", load_order_file=plugins_txt)
+    finally:
+        await lock_mgr.close()
+
+    assert not plugins_txt.exists()
+    assert [a for a in manifest.warnings if "cambió" in a]
+
 
 @pytest.mark.asyncio
-async def test_preview_chain_cancellation_leaves_no_orphan(tmp_path: pathlib.Path) -> None:
-    """Cancelar mid-preview revierte el archivo y no deja lock huérfano.
+async def test_preview_chain_conserva_el_cambio_ajeno_si_una_etapa_falla(tmp_path: pathlib.Path) -> None:
+    """El camino de excepción tampoco restaura: el preview no escribió nada que deshacer."""
+    plugins_txt = tmp_path / "plugins.txt"
+    plugins_txt.write_text("*B.esp\n*A.esm\n", encoding="utf-8")
+    nuevo = "*A.esm\n*B.esp\n"
 
-    La cancelación se dispara sobre el **desenlace observado** —el scan de xEdit
-    ya entró, y entró después de que LOOT reescribiera ``plugins.txt``— y no
-    sobre una ventana de reloj. La forma anterior (``await asyncio.sleep(0.1)``
-    antes de ``cancel()``) asumía que 100 ms alcanzaban para llegar a ese punto,
-    y en el camino hay dos ``to_thread`` y la adquisición real del lock contra
-    SQLite. Medido bajo ``--cov`` en la suite completa, el scan entra a los
-    ~8 ms: el margen existía, pero es del host y no del test. Se elimina la
-    dependencia del reloj en vez de afinarla, que es la lección de #402 y #406.
+    async def analyze(_plugins: list[str], _runner: object) -> ConflictReport:
+        plugins_txt.write_text(nuevo, encoding="utf-8")
+        raise RuntimeError("xEdit scan exploded")
 
-    Además ahora se *afirman* las dos premisas que antes solo se esperaban:
-    que LOOT mutó el archivo y que la mutación seguía viva al cancelar.
+    service, lock_mgr = await _build_service(tmp_path, analyze=analyze, event_bus=AsyncMock(spec=CoreEventBus))
+    try:
+        with pytest.raises(RuntimeError, match="xEdit scan exploded"):
+            await service.preview_chain(workflow_id="wf-2", load_order_file=plugins_txt)
+    finally:
+        await lock_mgr.close()
+
+    assert plugins_txt.read_text(encoding="utf-8") == nuevo
+    await _exigir_reserva_libre(tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_preview_chain_cancelado_conserva_el_cambio_ajeno_y_suelta_la_reserva(tmp_path: pathlib.Path) -> None:
+    """Cancelar a mitad del escaneo no restaura nada ni deja la reserva tomada.
+
+    La cancelación se dispara sobre el **desenlace observado** —el escaneo de xEdit
+    ya entró y el archivo ya cambió— y no sobre una ventana de reloj (#402, #406).
     """
     plugins_txt = tmp_path / "plugins.txt"
     plugins_txt.write_text("*B.esp\n*A.esm\n", encoding="utf-8")
-    original_bytes = plugins_txt.read_bytes()
-
+    nuevo = "*A.esm\n*B.esp\n"
     escaneo_iniciado = asyncio.Event()
-    bytes_tras_loot: bytes | None = None
-    bytes_durante_el_scan: bytes | None = None
 
     async def analyze(_plugins: list[str], _runner: object) -> ConflictReport:
-        nonlocal bytes_tras_loot, bytes_durante_el_scan
-        # La etapa escribe el load order (mutación viva al cancelar).
-        plugins_txt.write_text("*A.esm\n*B.esp\n", encoding="utf-8")
-        bytes_tras_loot = plugins_txt.read_bytes()
-        bytes_durante_el_scan = plugins_txt.read_bytes()
+        plugins_txt.write_text(nuevo, encoding="utf-8")
         escaneo_iniciado.set()
         # Bloquea indefinidamente: el desenlace de este test es la cancelación.
         await asyncio.Event().wait()
         return _critical_report()
 
-    event_bus = AsyncMock(spec=CoreEventBus)
-    event_bus.publish = AsyncMock()
-
-    service, lock_mgr = await _build_service(tmp_path, analyze=analyze, event_bus=event_bus)
+    service, lock_mgr = await _build_service(tmp_path, analyze=analyze, event_bus=AsyncMock(spec=CoreEventBus))
     try:
         task = asyncio.create_task(service.preview_chain(workflow_id="wf-3", load_order_file=plugins_txt))
 
@@ -270,28 +297,19 @@ async def test_preview_chain_cancellation_leaves_no_orphan(tmp_path: pathlib.Pat
             task.result()  # relanza la causa real si preview_chain falló
             raise AssertionError("preview_chain terminó sin entrar al scan de xEdit")
 
-        task.cancel()  # LOOT ya corrió y el scan entró
+        task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-
-        # Se canceló con la mutación de LOOT viva...
-        assert bytes_tras_loot is not None
-        assert bytes_tras_loot != original_bytes
-        assert bytes_durante_el_scan == bytes_tras_loot
-        # ...y el rollback la revirtió igual, sin dejar lock huérfano.
-        assert plugins_txt.read_bytes() == original_bytes
-        assert await lock_mgr.get_lock_info(LOAD_ORDER_RESOURCE_ID) is None
     finally:
         await lock_mgr.close()
+
+    assert plugins_txt.read_text(encoding="utf-8") == nuevo
+    await _exigir_reserva_libre(tmp_path)
 
 
 @pytest.mark.asyncio
 async def test_preview_chain_fails_fast_when_load_order_missing(tmp_path: pathlib.Path) -> None:
-    """If the load-order file does not exist, preview must fail fast.
-
-    Otherwise the transaction can't snapshot it, LOOT could create it, and
-    force_rollback would not remove the new file → no-mutation violated.
-    """
+    """Sin el archivo del orden no hay nada que previsualizar: falla antes de empezar."""
     missing = tmp_path / "does_not_exist.txt"
 
     async def analyze(_plugins: list[str], _runner: object) -> ConflictReport:
@@ -622,6 +640,30 @@ def test_el_preview_no_tiene_runner_de_loot() -> None:
         for alias in n.names
     }
     assert importados <= {"LOAD_ORDER_RESOURCE_ID"}
+
+
+def test_ancla_el_preview_no_puede_escribir_el_orden_de_carga() -> None:
+    """Sin red de restauración, lo que garantiza «no escribe» es que toda etapa sea de lectura.
+
+    Congela las dos mitades: la reserva se toma sin archivos que restaurar, y cada
+    servicio que podría mutar corre con ``dry_run=True``. Una etapa nueva que use uno
+    de esos servicios sin el flag, o que vuelva a pedir una restauración, rompe acá.
+    """
+    arbol = ast.parse(pathlib.Path(chain_preview_module.__file__).read_text(encoding="utf-8"))
+    llamadas = [n for n in ast.walk(arbol) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
+
+    transacciones = [{kw.arg for kw in n.keywords} for n in llamadas if n.func.attr == "transaccion"]
+    assert transacciones == [{"snapshot_manager", "agent_id", "metadata"}]
+
+    etapas = {
+        ast.unparse(n.func): {kw.arg: ast.unparse(kw.value) for kw in n.keywords}.get("dry_run")
+        for n in llamadas
+        if ast.unparse(n.func.value) in {"self._xedit_service", "self._dyndolod_service", "self._xedit_runner"}
+    }
+    assert etapas == {"self._xedit_service.execute_patch": "True", "self._dyndolod_service.execute": "True"}
+
+    escritores = {"write_text", "write_bytes", "open", "replace", "rename", "unlink", "restore_snapshot"}
+    assert not {n.func.attr for n in llamadas} & escritores
 
 
 def test_el_provider_del_preview_no_construye_un_loot() -> None:

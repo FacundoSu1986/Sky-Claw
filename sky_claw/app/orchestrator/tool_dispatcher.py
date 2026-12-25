@@ -412,7 +412,7 @@ def build_orchestration_dispatcher(
         ),
     )
 
-    # preview_chain is READ-ONLY (reverts everything) → no HITL gate. The
+    # preview_chain is READ-ONLY (writes nothing) → no HITL gate. The
     # ChainPreviewService is built lazily so registration never needs binaries.
     dispatcher.register(
         PreviewChainStrategy(
