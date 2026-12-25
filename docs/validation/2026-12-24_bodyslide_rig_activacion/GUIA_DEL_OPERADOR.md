@@ -2,8 +2,8 @@
 
 > **Audiencia:** el propietario. No hace falta saber programar.
 >
-> **Estado:** el paso 1 se hizo el 2026-12-24, ensayo incluido ([SECO.md](SECO.md)). Falta el sello del preregistro:
-> cuando el agente te lo confirme, empezá por el paso 2.
+> **Estado:** el paso 1 está hecho y el preregistro, sellado (2026-12-24; ensayo en [SECO.md](SECO.md)). Empezá por el
+> paso 2.
 >
 > **Criterios de la prueba:** [PREREGISTRO.md](PREREGISTRO.md). Si algo no coincide, manda el preregistro.
 

@@ -2,8 +2,8 @@
 
 > **Audiencia:** quien corre el rig (el propietario con un agente en su Windows) y el auditor.
 >
-> **Estado:** **BORRADOR, sin sellar.** El [seco](SECO.md) se hizo el 2026-12-24; la serie no se corrió. Nada de
-> lo que dice este documento es un resultado.
+> **Estado:** **SELLADO el 2026-12-24**, después del [seco](SECO.md) y con el OK del propietario; su SHA-256 está en
+> `PREREGISTRO.md.sha256`. La serie no se corrió: nada de lo que dice este documento es un resultado.
 >
 > **Fuente canónica del alcance:** [plan de Activación](../../design/specs/2026-12-16-bodyslide-activacion-plan.md) §2.
 
@@ -19,17 +19,23 @@ código. Los scripts solo abren programas, cierran MO2 en el caso 5 y toman evid
 
 ## 2. Base
 
-Se completa al sellar.
+Los commits posteriores al que se prueba solo tocan esta carpeta. Si cambia algo de `sky_claw/`, `scripts/` o las
+dependencias, este sello no vale para esa versión.
 
 | Pieza | Valor |
 |---|---|
-| Commit bajo prueba (cabeza del PR C) | *(al sellar)* |
-| `SkyClawApp.exe` | *(SHA-256 al sellar)*, con `scripts/build_controlado.py --profile base`, árbol limpio |
+| Commit bajo prueba (PR C con `main` `95b0c5fa2` incorporado) | `78c767a6ae83325f4e85c883ec75cc4e228d4286` |
+| `SkyClawApp.exe` | 49.106.908 bytes, SHA-256 `50601771bd1b889d4be32502fe4394d940ed5c0cfe68eb8ab1072bff3670242b`, con `scripts/build_controlado.py --profile base`, árbol limpio |
 | Rig | `G:\SkyClaw_Rigs\BodySlide_Rig`, MO2 2.5.2, perfil `4C` |
 | `BodySlide.exe` | 6.2.0, SHA-256 `356a6b79de9efe5ecbf5cad136193dd1f29ef21e5b7976f7981c889139445a3a` |
 | Cuerpo | CBBE 2.0.3, grupo `CBBE`, preset `CBBE Curvy` |
 | Malla en conflicto y ganador | `meshes\actors\character\character assets\femalebody` → `CBBE NeverNude` |
-| `Config.xml` / `BuildSelection.xml` / `BodySlide.xml` | SHA-256 iniciales *(al sellar; referencia: §3 del preregistro 4c)* |
+| `Config.xml` | SHA-256 `decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15` |
+| `BuildSelection.xml` | SHA-256 `83be048a904f80c70cb344aa7d7d325f1a8cf1a1b7973d74e006950f8c9b45f0` |
+| `BodySlide.xml` | SHA-256 `882f4ccabbc4dec2937ff68364901931d28654de3395d0ed4659f7e02c4d666b` |
+| Puente, `bridge_config.json` | SHA-256 `7da2a2a12ce0f8d27f39b1f5efa74ab88201df8b960ee2e112877154da847733` |
+| `ModOrganizer.ini` | SHA-256 `a3077f0852f1bf5e6e1354cc8d1dc5c6b0d9e8749f920680a8c988381e3ca02b` |
+| `modlist.txt` del perfil `4C` | SHA-256 `3bc6ab72dfe1c448687fcf418f13d61e8458f535a8991e52c6efa268cde90553` |
 
 ## 3. Entorno
 
@@ -112,6 +118,8 @@ Los resultados van a `RESULTADOS.md` en esta carpeta, sin claves ni rutas person
 1. **Seco (hecho el 2026-12-24, [SECO.md](SECO.md)):** los `.cmd`, `cerrar_mo2.ps1`, el puente conectado, la captura
    de evidencia y AC-3a. Para `cerrar_mo2.ps1`: correrlo con el MO2 del rig abierto y abrir BodySlide desde ese MO2;
    tiene que cerrar ese MO2 y ningún otro programa. Lo que se corrija va al preregistro antes de sellar.
-2. **Sello:** completar §2 y guardar el SHA-256 de este archivo en `PREREGISTRO.md.sha256`. Desde ahí no se edita.
+2. **Sello (hecho el 2026-12-24):** §2 completo y el SHA-256 de este archivo en `PREREGISTRO.md.sha256`. Desde ahí no
+   se edita. El hash es el del archivo como lo guarda git, con fin de línea LF:
+   `git show HEAD:docs/validation/2026-12-24_bodyslide_rig_activacion/PREREGISTRO.md | sha256sum`.
 3. **Serie**, **informe de un auditor distinto** de quien corrió el rig, y **firma del propietario**. Recién
    después se mergea el PR C, con su autorización.

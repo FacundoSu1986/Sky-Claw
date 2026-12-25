@@ -7,10 +7,15 @@
 
 ## 1. Con qué se hizo
 
+Con dos construcciones, las dos `controlled_certifiable` y con el árbol limpio. La que se prueba en la serie es la de
+la vuelta 4, que ya incluye `main` (`95b0c5fa2`).
+
 | Pieza | Valor |
 |---|---|
-| Commit | `1ad784aa5a2619620b99d02e6ed5ad7a955fe149`, árbol limpio |
-| `SkyClawApp.exe` | 49.075.105 bytes, SHA-256 `32f9e9e8c50d20271e972a130b205ec5f60d78b82131e45c0b697e24bc9581b8`, `controlled_certifiable` |
+| Commit, vueltas 1 a 3 | `1ad784aa5a2619620b99d02e6ed5ad7a955fe149` |
+| `SkyClawApp.exe`, vueltas 1 a 3 | 49.075.105 bytes, SHA-256 `32f9e9e8c50d20271e972a130b205ec5f60d78b82131e45c0b697e24bc9581b8` |
+| Commit, vuelta 4 | `78c767a6ae83325f4e85c883ec75cc4e228d4286` |
+| `SkyClawApp.exe`, vuelta 4 | 49.106.908 bytes, SHA-256 `50601771bd1b889d4be32502fe4394d940ed5c0cfe68eb8ab1072bff3670242b` |
 | `BodySlide.exe` | SHA-256 `356a6b79de9efe5ecbf5cad136193dd1f29ef21e5b7976f7981c889139445a3a` |
 | `Config.xml` | SHA-256 `decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15` |
 | `BuildSelection.xml` | SHA-256 `83be048a904f80c70cb344aa7d7d325f1a8cf1a1b7973d74e006950f8c9b45f0` |
@@ -21,15 +26,16 @@ Los cuatro archivos de BodySlide coinciden con §3 del [preregistro 4c](../2026-
 
 ## 2. Qué se probó
 
-Tres vueltas: la segunda con los scripts corregidos y el laboratorio creado de cero, y una tercera, corta, para la
-versión final de `evidencia.ps1`.
+Cuatro vueltas: la segunda con los scripts corregidos y el laboratorio creado de cero; la tercera, corta, para la
+versión final de `evidencia.ps1`; y la cuarta con el programa que se prueba. La cuarta repitió todo lo de la tabla
+menos los programas señuelo, la comprobación de Jobs y la clave inventada, que quedaron probados en las anteriores.
 
 | Prueba | Resultado |
 |---|---|
 | `1_abrir_mo2.cmd` y `2_abrir_skyclaw.cmd` desde el Explorador | Abren. MO2 y Sky-Claw quedan fuera de todo Job |
-| Puente | Conecta en las dos vueltas con Sky-Claw, y vuelve a conectar solo al reabrir MO2 después del cierre forzado |
+| Puente | Conecta en las tres vueltas con Sky-Claw (1, 2 y 4), y vuelve a conectar solo al reabrir MO2 después del cierre forzado |
 | AC-3a (ensayo) | El mensaje nombra `femalebody` y los siete candidatos; ningún `BodySlide.exe`; mods de salida y scratch, `overwrite`, `modlist.txt`, XML y ejecutable iguales |
-| `cerrar_mo2.ps1`, con BodySlide abierto desde el MO2 del rig | Espera, cierra ese MO2 15 ms después de ver BodySlide y BodySlide sigue abierto. No toca un `ModOrganizer.exe` ni un `BodySlide.exe` de otra carpeta |
+| `cerrar_mo2.ps1`, con BodySlide abierto desde el MO2 del rig | Espera, cierra ese MO2 a los 15 ms de ver BodySlide (21 ms en la vuelta 4) y BodySlide sigue abierto. No toca un `ModOrganizer.exe` ni un `BodySlide.exe` de otra carpeta |
 | `3_recuperar.cmd` | Con un programa del rig abierto se niega (código 1). Con todo cerrado y nada pendiente corre los dos pasos: 0 y 1, porque no hay journal que confirmar |
 | `evidencia.ps1` | Fotos `antes` y `despues` en 2 s; muestras cada 200 ms con línea de comandos y título de ventana |
 | Clave en el `config.toml` | Con una clave inventada: sobrevive al guardado de una elección y no aparece en los logs ni en la evidencia |
