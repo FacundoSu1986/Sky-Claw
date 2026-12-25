@@ -123,7 +123,8 @@ y toda llamada sobrevive a un backend que falla. Un módulo nuevo que toque keyr
 rompe el ancla hasta que se decide su receta. **Excepción abierta:** la lectura de solo lectura de
 `HKCU\...\CurrentInstance` de `mo2_instance.py` (la identidad de la instancia de MO2 que el runtime
 congelado compara) **no** se aísla: figura como «exento» en el censo y la decisión de aislarla sigue
-abierta. **El hook del paquete no importa `keyring`**: solo fija
+abierta. Su otro uso sí se aísla: elegir entre varias instancias globales (`_instancia_activa_de_mo2`,
+ancla `tests/test_mo2_instancia_activa.py`). **El hook del paquete no importa `keyring`**: solo fija
 `PYTHON_KEYRING_BACKEND`, porque `import keyring` llama a `platform.system()` (en Windows lanza
 `cmd.exe /c ver`) y el worker VFS importa el paquete antes de probar su Job (H-02); lo ancla
 `test_importar_sky_claw_no_importa_keyring_ni_llama_a_platform_system`. Los descubridores de
