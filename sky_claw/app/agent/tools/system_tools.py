@@ -572,6 +572,11 @@ def _fallo_de_papelera(exc: Exception) -> str:
     return json.dumps({"success": False, "message": sanitize_for_prompt(str(exc), max_length=512)})
 
 
+def _mod_fuera_del_perfil(mod_name: str, profile: str) -> str:
+    mensaje = f"No se cambió nada: el perfil '{profile}' no tiene ningún mod '{mod_name}'."
+    return json.dumps({"success": False, "message": sanitize_for_prompt(mensaje, max_length=512)})
+
+
 def _detalle_de_desinstalacion(mod: ModADesinstalar) -> str:
     """Lo que el operador lee antes de aprobar: qué usa el mod, qué riesgo tiene y que se puede deshacer."""
     lineas = [f"Activo en: {resumir(mod.activo_en)}." if mod.activo_en else "No está activo en ningún perfil."]
@@ -695,8 +700,16 @@ async def restore_mod(mo2: Any, mod_name: str, *, lock_manager: Any | None) -> s
     )
 
 
-async def toggle_mod(mo2: Any, mod_name: str, enable: bool, *, profile: str, lock_manager: Any | None) -> str:
-    """Enable or disable an installed mod in the session's MO2 profile load order.
+async def toggle_mod(
+    mo2: Any,
+    mod_name: str,
+    enable: bool,
+    *,
+    profile: str,
+    lock_manager: Any | None,
+    crear_aprobador_de: Callable[[str, str], Aprobador],
+) -> str:
+    """Activa o desactiva un mod en el perfil de la sesión, con la aprobación del operador.
 
     Args are pre-validated by AsyncToolRegistry.execute() via ToggleModParams.
 
@@ -704,22 +717,42 @@ async def toggle_mod(mo2: Any, mod_name: str, enable: bool, *, profile: str, loc
     estas tools editaran el perfil equivocado. El perfil sale de ``AsyncToolRegistry(mo2_profile=…)``; un
     caller que no lo pase falla al invocar, no en producción. ``lock_manager`` tampoco tiene default: el
     cambio va bajo :func:`candado_de_mods`, el que LOOT toma mientras ordena.
+
+    El orden es el de :func:`uninstall_mod`: precondiciones → aprobación → candado → mutación. Si el mod no está en
+    el perfil o ya está como se pide, contesta sin preguntar. El perfil se vuelve a mirar con el candado tomado,
+    porque pudo cambiar durante la espera.
     """
+    if lock_manager is None:
+        return _sin_cambios(SIN_CANDADO)
+    respuesta = {"success": True, "message": "", "status": "enabled" if enable else "disabled", "profile": profile}
     try:
+        cambio = await mo2.inspeccionar_cambio_de_estado(mod_name, profile, enable)
+        if cambio is None:
+            return _mod_fuera_del_perfil(mod_name, profile)
+        if cambio.ya_esta:
+            return json.dumps({**respuesta, "mod_name": cambio.nombre, "sin_cambios": True})
+
+        accion = "Activar" if enable else "Desactivar"
+        rechazo = await crear_aprobador_de(
+            f"{accion} el mod '{cambio.nombre}'",
+            f"Perfil de Mod Organizer: {profile}.\nNo se borra ni se instala nada: se deshace con el cambio contrario.",
+        )()
+        if rechazo is not None:
+            return rechazo
+
         async with candado_de_mods(lock_manager, mo2.mods_dir):
-            await mo2.toggle_mod_in_modlist(mod_name, profile, enable)
-        state_str = "enabled" if enable else "disabled"
-        return json.dumps(
-            {
-                "mod_name": mod_name,
-                "status": state_str,
-                "profile": profile,
-            }
-        )
+            ahora = await mo2.inspeccionar_cambio_de_estado(cambio.nombre, profile, enable)
+            if ahora is None:
+                return _mod_fuera_del_perfil(cambio.nombre, profile)
+            if ahora.ya_esta:
+                return json.dumps({**respuesta, "mod_name": ahora.nombre, "sin_cambios": True})
+            await mo2.toggle_mod_in_modlist(cambio.nombre, profile, enable)
     except CandadoDeModsError as exc:
         return _sin_cambios(exc)
-    except Exception as exc:
-        return json.dumps({"error": str(exc)})
+    except Exception as exc:  # frontera deliberada: JSON para el LLM, nunca propagar crudo
+        logger.warning("No se cambió el estado de '%s': %s", mod_name, exc)
+        return json.dumps({"success": False, "message": sanitize_for_prompt(str(exc), max_length=512)})
+    return json.dumps({**respuesta, "mod_name": cambio.nombre})
 
 
 async def launch_game(mo2: Any, *, profile: str) -> str:

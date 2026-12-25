@@ -1,5 +1,5 @@
 """El agente LLM pide la aprobación del operador antes de correr LOOT, Pandora, BodySlide y el build headless, y de
-desinstalar un mod.
+activar, desactivar o desinstalar un mod.
 
 Propiedad: *una corrida que el agente lanza sobre el juego solo arranca con ``APPROVED``*. Sin guard,
 rechazada, vencida o con el canal caído, no corre nada (fail-closed). El pedido va después de las
@@ -43,7 +43,7 @@ from sky_claw.app.agent.tools.bodyslide_tools import GestorDeTrabajosDeBodySlide
 from sky_claw.app.security.hitl import Decision, HITLGuard
 from sky_claw.app.security.modo_local_del_pedido import modo_local_del_pedido
 from sky_claw.local.mo2.papelera import PapeleraError
-from sky_claw.local.mo2.vfs import ModADesinstalar, ModDesinstalado
+from sky_claw.local.mo2.vfs import CambioDeEstado, ModADesinstalar, ModDesinstalado
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
 
@@ -87,6 +87,7 @@ PROTECCIONES_PREVIAS: dict[str, tuple[str, ...]] = {
     "run_loot_sort": ("loot_service",),
     "run_pandora": ("lock_manager", "snapshot_manager"),
     "run_bodyslide": ("lock_manager", "snapshot_manager"),
+    "toggle_mod": ("lock_manager",),
     "uninstall_mod": ("lock_manager",),
     # El lock y los snapshots son del backend headless, que cuelga del servicio de la etapa 6.
     "generate_bashed_patch": ("wrye_bash_service",),
@@ -218,6 +219,26 @@ async def _receta_desinstalar(
     return _Corrida(resultado, mo2.desinstalar_mod.called)
 
 
+async def _receta_toggle(
+    tmp_path: pathlib.Path, hitl: Any, precondiciones: bool, quitar: tuple[str, ...] = ()
+) -> _Corrida:
+    reg = _registry(tmp_path, hitl, quitar=quitar)
+    mo2 = reg._mo2
+    # Un mod que no está en el perfil se rechaza ANTES de pedir aprobación.
+    mo2.inspeccionar_cambio_de_estado = AsyncMock(
+        return_value=CambioDeEstado(nombre="SkyUI", ya_esta=False) if precondiciones else None
+    )
+    mo2.toggle_mod_in_modlist = AsyncMock()
+
+    @contextlib.asynccontextmanager
+    async def _candado(*_args: Any, **_kwargs: Any) -> AsyncIterator[None]:
+        yield
+
+    with patch("sky_claw.local.tools_installer.bajo_lock_de_instalacion", _candado):
+        resultado = json.loads(await reg.execute("toggle_mod", {"mod_name": "SkyUI", "enable": False}))
+    return _Corrida(resultado, mo2.toggle_mod_in_modlist.called)
+
+
 async def _receta_bashed_patch(
     tmp_path: pathlib.Path, hitl: Any, precondiciones: bool, quitar: tuple[str, ...] = ()
 ) -> _Corrida:
@@ -256,6 +277,7 @@ RECETAS: dict[str, Receta] = {
     "run_loot_sort": _receta_loot,
     "run_pandora": _receta_pandora,
     "run_bodyslide": _receta_bodyslide,
+    "toggle_mod": _receta_toggle,
     "uninstall_mod": _receta_desinstalar,
     "generate_bashed_patch": _receta_bashed_patch,
 }
@@ -265,6 +287,7 @@ PLAZOS_ESPERADOS: dict[str, float | None] = {
     "run_loot_sort": PLAZO_APROBACION_EN_ROUND_S,
     "run_pandora": PLAZO_APROBACION_EN_ROUND_S,
     "run_bodyslide": None,
+    "toggle_mod": PLAZO_APROBACION_EN_ROUND_S,
     "uninstall_mod": PLAZO_APROBACION_EN_ROUND_S,
     "generate_bashed_patch": PLAZO_APROBACION_EN_ROUND_S,
 }
@@ -281,14 +304,16 @@ LIBERADAS_POR_MODO_LOCAL = sorted(HERRAMIENTAS_CON_APROBACION_DE_CORRIDA - HERRA
 
 def test_el_conjunto_de_tools_con_aprobacion_esta_congelado() -> None:
     assert (
-        frozenset({"run_loot_sort", "run_pandora", "run_bodyslide", "generate_bashed_patch", "uninstall_mod"})
+        frozenset(
+            {"run_loot_sort", "run_pandora", "run_bodyslide", "generate_bashed_patch", "toggle_mod", "uninstall_mod"}
+        )
         == HERRAMIENTAS_CON_APROBACION_DE_CORRIDA
     )
 
 
 def test_las_que_preguntan_siempre_estan_congeladas() -> None:
-    """Sacar un mod cambia lo que el operador armó a mano: «Modo local» no lo libera, igual que instalar."""
-    assert frozenset({"uninstall_mod"}) == HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE
+    """Sacar o apagar un mod cambia lo que el operador armó a mano: «Modo local» no lo libera, igual que instalar."""
+    assert frozenset({"toggle_mod", "uninstall_mod"}) == HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE
     assert HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE <= HERRAMIENTAS_CON_APROBACION_DE_CORRIDA
 
 
@@ -309,7 +334,7 @@ def test_el_plazo_en_el_round_vence_antes_que_el_round_y_deja_margen_a_la_corrid
 
 def test_las_tools_que_esperan_en_el_round_son_las_de_plazo_propio() -> None:
     assert (
-        frozenset({"run_loot_sort", "run_pandora", "generate_bashed_patch", "uninstall_mod"})
+        frozenset({"run_loot_sort", "run_pandora", "generate_bashed_patch", "toggle_mod", "uninstall_mod"})
         == HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND
     )
     # Enumera desde las recetas: una tool nueva que pida con plazo propio tiene que sumarse al presupuesto.

@@ -97,12 +97,13 @@ ON CONFLICT(nexus_id) DO UPDATE SET
 RETURNING mod_id
 """
 
+# El lote es de la importación: completa la versión si falta, pero no pisa la que el agente registró mientras tanto.
 _UPSERT_MOD_SQL_BATCH = """\
 INSERT INTO mods (nexus_id, name, version, author, category, download_url, installed, enabled_in_vfs)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(nexus_id) DO UPDATE SET
     name         = excluded.name,
-    version      = excluded.version,
+    version      = CASE WHEN mods.version = '' THEN excluded.version ELSE mods.version END,
     author       = excluded.author,
     category     = excluded.category,
     download_url = excluded.download_url,
