@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Pantalla de carga y pantalla de error.** Mientras abre, la ventana muestra en qué etapa va. Si el arranque falla, dice la causa, qué hacer y dónde está el registro; antes quedaba para siempre en «Inicializando contexto…», por ejemplo cuando no encontraba MO2. Ancla: `tests/test_pantalla_de_arranque.py`.
 - **Ícono propio** en la ventana, en la barra de tareas y en el `.exe`. Lo genera `scripts/generar_icono.py` y está declarado como arte hecho con IA en `THIRD_PARTY_NOTICES.md`. Ancla: `tests/test_icono_de_la_app.py`.
 
+### Changed
+
+- **El Panel tiene aspecto nuevo: placas de metal, emblemas propios y una fragua encendida.** Cada KPI, cada ritual, el cofre y el asistente muestran un emblema que representa lo que hacen; las runas sueltas de las tarjetas ya no están. «Estado de la Forja» es ahora una fragua: brasas quietas si está ESTABLE, más fuego cuantos más conflictos, y fuego entero con el nombre de la herramienta mientras un ritual corre. La tarjeta que corre se pone al rojo y la que falta instalar se ve en gris; el texto del estado lo sigue diciendo siempre. En pantallas anchas los ocho rituales quedan en dos filas de cuatro.
+- **«Antes de arrancar DynDOLOD» pasó de la tarjeta a un pergamino debajo de los rituales**, a todo el ancho y con el mismo contenido: antes estiraba la tarjeta y dejaba huecos en las de al lado.
+- Sin librerías, fuentes ni animaciones nuevas, y con cerca de la mitad de trabajo gráfico que el Panel anterior (medido sin placa de video); si el sistema pide menos movimiento, el fuego queda quieto y las chispas se apagan. Cuatro emblemas están declarados como arte hecho con IA en `THIRD_PARTY_NOTICES.md`. Anclas: `tests/test_gui_panel_de_la_forja.py` y `tests/test_gui_ornamentos.py`.
+
 ### Fixed
 
 - **El panel muestra los mods aunque MO2 no esté en `C:\Modding\MO2`.** El ID de cada mod se buscaba en esa ruta fija y, en cualquier otra instalación, casi todos se salteaban y el panel decía 0. Ahora se lee de la carpeta de mods que usa la instancia. La lista se guarda sin esperar a Nexus, así que un corte en el primer arranque ya no la deja incompleta, y cada mod conserva el nombre de su carpeta, que es el que usan los botones del panel y el chat. «Mods activos» ya no cuenta los apagados. Ancla: `tests/test_import_inicial_de_mods.py`.
