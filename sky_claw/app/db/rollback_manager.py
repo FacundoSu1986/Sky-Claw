@@ -13,9 +13,13 @@ from .load_order_coordination import LoadOrderCoordination
 from .locks import LockError
 
 if TYPE_CHECKING:
+    from .journal import JournalEntry
     from .snapshot_manager import CleanupResult, FileSnapshotManager, SnapshotInfo, SnapshotStats
 
 logger = logging.getLogger(__name__)
+
+#: Clave de la metadata de la operación donde queda el motivo de un deshacer que falló.
+_DESHACER_FALLIDO = "deshacer_fallido"
 
 
 class RollbackError(Exception):
@@ -40,6 +44,47 @@ class RollbackResult:
     errors: tuple[str, ...] = ()
     dry_run: bool = False
     timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+
+def _desenlace_previo(entry: JournalEntry) -> RollbackResult | None:
+    """Lo que dejó un deshacer anterior de ``entry``; ``None`` si todavía no hubo ninguno.
+
+    En los dos casos el reintento no toca el disco: la copia es vieja y una
+    operación posterior pudo cambiar el archivo (T2-02 y review del PR #257).
+    """
+    if entry.status == OperationStatus.ROLLED_BACK:
+        logger.info("La entrada %s ya estaba deshecha", entry.id)
+        return RollbackResult(success=True, transaction_id=entry.id)
+    motivo = entry.metadata.get(_DESHACER_FALLIDO) if isinstance(entry.metadata, dict) else None
+    if motivo is None:
+        return None
+    return RollbackResult(
+        success=False,
+        transaction_id=entry.id,
+        errors=(
+            f"Un intento anterior de deshacer falló ({motivo}) y no se repite para no pisar cambios posteriores. "
+            f"La copia previa de {entry.target_path} debería estar en {entry.snapshot_path}",
+        ),
+    )
+
+
+def _nunca_llego_a_crearse(entry: JournalEntry) -> bool:
+    """``FILE_CREATE`` es el único tipo que afirma que antes no había nada: si tampoco hay nada ahora, está deshecho."""
+    if entry.operation_type != OperationType.FILE_CREATE:
+        return False
+    try:
+        pathlib.Path(entry.target_path).lstat()
+    except FileNotFoundError:
+        return True
+    except OSError as exc:
+        logger.warning("No se pudo comprobar si existe %s: %s", entry.target_path, exc)
+    return False
+
+
+def _fallo(entry: JournalEntry, log_scope: str, *motivos: str) -> RollbackResult:
+    """El motivo va también al log: ``SyncEngine`` no guarda ``errors``."""
+    logger.error("Falló el rollback de %s (entry=%s): %s", log_scope, entry.id, "; ".join(motivos))
+    return RollbackResult(success=False, transaction_id=entry.id, errors=motivos)
 
 
 class RollbackManager:
@@ -71,25 +116,10 @@ class RollbackManager:
         Flujo:
         1. Consultar Journal para obtener última operación 'COMPLETED' o 'FAILED'
         2. Delegar al FileSnapshotManager para restaurar archivo original
-        3. Actualizar estado de la entrada en el Journal a 'ROLLED_BACK'
-           (SIEMPRE, incluso si el restore falló — ver T2-02)
+        3. Registrar el desenlace en el Journal (ver :meth:`_restore_and_mark`)
 
-        T2-02 — IDEMPOTENCIA: si ``restore_snapshot`` falla, NO re-lanzamos
-        como antes. En su lugar, marcamos la entry como ROLLED_BACK y
-        devolvemos ``success=False`` con los errores en ``RollbackResult.errors``.
-        Esto previene que un retry del caller re-fetch la misma entry (aún en
-        COMPLETED) y vuelva a re-intentar el restore sobre un archivo
-        posiblemente ya parcialmente restaurado — causando corrupción
-        progresiva.
-
-        **P1 review fix (PR #140 review)**: el ``FileSnapshotManager`` real
-        envuelve fallos de I/O en ``JournalSnapshotError`` (snapshot missing,
-        checksum mismatch, OSError de ``shutil.copy2`` capturados internamente).
-        Capturar solo ``OSError`` dejaba ese path sin cobertura — el except
-        nunca se ejecutaba en producción y ``mark_rolled_back`` no se llamaba.
-        Ahora capturamos ambos: ``JournalSnapshotError`` (production-realistic
-        wrapper) y ``OSError`` (defense-in-depth para futuras implementaciones
-        de SnapshotManager que no envuelvan).
+        Si el deshacer falla, la operación sigue siendo la última del agente: un
+        reintento informa ese fallo y no pasa a deshacer la anterior.
         """
         # Obtener última operación
         entry = await self._journal.get_last_operation(agent_id, [OperationStatus.COMPLETED, OperationStatus.FAILED])
@@ -110,8 +140,7 @@ class RollbackManager:
         H-1: a diferencia de :meth:`undo_last_operation` (que resuelve "la última
         del agente" y puede revertir una operación ya comprometida de otro flujo
         concurrente que comparte ``agent_id``), esto deshace exactamente la
-        operación que falló. Comparte la lógica idempotente de restore + mark
-        (ver :meth:`_restore_entry`).
+        operación que falló. Es idempotente (ver :func:`_desenlace_previo`).
         """
         entry = await self._journal.get_operation_by_id(entry_id)
 
@@ -122,26 +151,22 @@ class RollbackManager:
                 errors=(f"No journal entry found for id={entry_id}",),
             )
 
-        # T2 (review PR #257): undo_operation resuelve por id (no filtra por
-        # estado como undo_last_operation). Si la entry YA fue revertida, no
-        # re-restaurar: el snapshot es viejo y una operación posterior pudo haber
-        # modificado el target: re-restaurar pisaría trabajo más nuevo. Retorno
-        # idempotente de éxito (no-op).
-        if entry.status == OperationStatus.ROLLED_BACK:
-            logger.info("undo_operation no-op: entry %s ya estaba ROLLED_BACK", entry_id)
-            return RollbackResult(success=True, transaction_id=entry_id, entries_restored=0)
-
         return await self._restore_entry(entry, log_scope=f"entry={entry_id}")
 
-    async def _restore_entry(self, entry: Any, *, log_scope: str) -> RollbackResult:
-        """Restaura una entry del journal (best-effort) y la marca ROLLED_BACK.
+    async def _restore_entry(self, entry: JournalEntry, *, log_scope: str) -> RollbackResult:
+        """Deshace una entry del journal, con la reserva de load-order si le corresponde.
 
         Lógica compartida por ``undo_last_operation`` y ``undo_operation``.
-        Idempotente (T2-02): nunca re-lanza el fallo de restore; marca la entry
-        como ROLLED_BACK SIEMPRE para que un retry no re-procese la misma entry.
         """
+        previo = _desenlace_previo(entry)
+        if previo is not None:
+            return previo
+        target = pathlib.Path(entry.target_path)
+        if not target.is_absolute():
+            # Contra otra carpeta actual nombra otro archivo: se miraría o se escribiría el equivocado.
+            return _fallo(entry, log_scope, f"La ruta {target} es relativa y no se sabe qué archivo es; no se deshizo")
         if entry.snapshot_path:
-            target = pathlib.Path(entry.target_path)
+            resultado: RollbackResult | None = None
             try:
                 destino = target.resolve()
                 if {target.name.casefold(), destino.name.casefold()} & {"plugins.txt", "loadorder.txt"}:
@@ -152,19 +177,33 @@ class RollbackManager:
                         ) as tx,
                     ):
                         actual = await self._journal.get_operation_by_id(entry.id)
-                        if actual is None or actual.status == OperationStatus.ROLLED_BACK:
+                        if actual is None:
                             tx.acreditar_cierre()
-                            return RollbackResult(success=True, transaction_id=entry.id)
+                            resultado = _fallo(
+                                entry, log_scope, f"La entrada {entry.id} ya no está en el historial; no se deshizo"
+                            )
+                            return resultado
+                        resultado = _desenlace_previo(actual)
+                        if resultado is not None:
+                            tx.acreditar_cierre()
+                            return resultado
                         await tx.assert_owned()
                         resultado = await tx.drenar_mutacion(self._restore_and_mark(actual, log_scope=log_scope))
                         if resultado.success:
                             tx.acreditar_cierre()
                         return resultado
             except (LockError, OSError, RuntimeError) as exc:
-                return RollbackResult(success=False, transaction_id=entry.id, errors=(str(exc),))
+                # La reserva se queja al salir: la causa, si ya se sabe, va primero.
+                return _fallo(entry, log_scope, *(resultado.errors if resultado else ()), str(exc))
         return await self._restore_and_mark(entry, log_scope=log_scope)
 
-    async def _restore_and_mark(self, entry: Any, *, log_scope: str) -> RollbackResult:
+    async def _restore_and_mark(self, entry: JournalEntry, *, log_scope: str) -> RollbackResult:
+        """Restaura desde la copia y registra el desenlace; nunca re-lanza el fallo.
+
+        D-09: ``ROLLED_BACK`` y ``success=True`` significan que el archivo volvió
+        a como estaba. Un fallo queda ``FAILED`` con su motivo, y eso alcanza
+        para que el reintento no vuelva a restaurar (T2-02).
+        """
         partial_errors: list[str] = []
         restored = 0
 
@@ -186,16 +225,23 @@ class RollbackManager:
                     exc_info=True,
                 )
                 partial_errors.append(f"snapshot_restore: {e}")
+        elif not _nunca_llego_a_crearse(entry):
+            # No tocó el disco, así que no deja marca: el reintento vuelve a mirar.
+            # Tampoco borra el archivo creado: sería decidir por el usuario.
+            return _fallo(
+                entry, log_scope, f"No hay una copia de {entry.target_path} anterior a la operación; no se deshizo"
+            )
 
-        # T2-02: marcar ROLLED_BACK SIEMPRE para garantizar idempotencia.
-        # Sin esto, un retry del caller volvería a procesar la misma entry.
         try:
-            await self._journal.mark_rolled_back(entry.id)
+            if partial_errors:
+                await self._journal.fail_operation(entry.id, metadata={_DESHACER_FALLIDO: partial_errors[0]})
+            else:
+                await self._journal.mark_rolled_back(entry.id)
         except Exception as mark_exc:
             # Si no se puede marcar, futuros rollbacks van a re-intentar.
             # Es CRÍTICO porque cada retry puede empeorar el estado del archivo.
             logger.critical(
-                "CRÍTICO: no se pudo marcar entry %s como rolled_back; rollbacks futuros lo re-intentarán: %s",
+                "CRÍTICO: no se pudo registrar el desenlace del rollback de la entry %s; los futuros lo re-intentarán: %s",
                 entry.id,
                 mark_exc,
                 exc_info=True,
@@ -206,7 +252,6 @@ class RollbackManager:
             success=not partial_errors,
             transaction_id=entry.id,
             entries_restored=restored,
-            files_deleted=1 if entry.operation_type in [OperationType.FILE_CREATE, OperationType.MOD_INSTALL] else 0,
             errors=tuple(partial_errors),
         )
 
