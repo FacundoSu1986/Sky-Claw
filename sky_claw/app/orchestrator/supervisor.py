@@ -277,7 +277,9 @@ class SupervisorAgent:
             snapshot_manager=self.snapshot_manager,
             journal=self.journal,
             path_resolver=self._path_resolver,
-            path_validator=self._path_validator,
+            # El sandbox de modding, no el validador del rollback: ése sólo admite backups
+            # y snapshots, y el preview rechazaba el `plugins.txt` de todo perfil real.
+            path_validator=self._modding_validator,
             event_bus=self._event_bus,
             profile_name=self.profile_name,
             hitl_guard=hitl_guard,
