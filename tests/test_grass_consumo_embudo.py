@@ -283,11 +283,22 @@ async def test_toggle_mod_del_agente_no_habilita_gch(tmp_path: pathlib.Path) -> 
     _mod_con_gch(mo2)
     antes = modlist.read_bytes()
 
-    crudo = await system_tools.toggle_mod(mo2, NOMBRE_GCH, True, profile=PERFIL, lock_manager=GestorQueConcede())
+    def _nadie_pregunta(_motivo: str, _detalle: str) -> Any:
+        raise AssertionError("no se le pide al operador aprobar algo que se va a rechazar igual")
+
+    crudo = await system_tools.toggle_mod(
+        mo2,
+        NOMBRE_GCH,
+        True,
+        profile=PERFIL,
+        lock_manager=GestorQueConcede(),
+        crear_aprobador_de=_nadie_pregunta,
+    )
 
     salida = json.loads(crudo)
-    assert "pasto" in salida["error"]
-    assert salida.get("status") != "enabled"
+    assert salida["success"] is False
+    assert "pasto" in salida["message"]
+    assert "status" not in salida
     assert modlist.read_bytes() == antes
 
 
@@ -767,12 +778,16 @@ def test_los_metodos_que_registran_un_mod_inspeccionan_el_registro_antes_de_deci
     metodos = _metodos_de_mo2controller()
     # Se busca la REFERENCIA (``asyncio.to_thread(exigir_registro_permitido, ...)`` la pasa como
     # argumento, no la llama directamente).
-    registran = {
+    consultan = {
         nombre
         for nombre, f in metodos.items()
         if any(isinstance(n, ast.Name | ast.Attribute) and _ident(n) == _REGISTRO for n in ast.walk(f))
     }
-    assert registran == {"add_mod_to_modlist", "toggle_mod_in_modlist"}
+    registran = {"add_mod_to_modlist", "toggle_mod_in_modlist"}
+    # El que pregunta antes de activar consulta lo mismo, pero no registra nada: no puede escribir.
+    solo_consulta = "inspeccionar_cambio_de_estado"
+    assert consultan == registran | {solo_consulta}
+    assert not any(isinstance(n, ast.Call) and _nombre_llamado(n) == _EMBUDO for n in ast.walk(metodos[solo_consulta]))
     for nombre in registran:
         funcion = metodos[nombre]
         linea_registro = min(
