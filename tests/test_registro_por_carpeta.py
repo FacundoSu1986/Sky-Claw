@@ -235,6 +235,7 @@ class TestLaListaEsLaDeMO2:
             "Mis texturas": (None, "", True, True),
             "SMIM": (659, "", True, False),
         }
+        assert await registro.get_all_nexus_ids() == {12604, 659}
 
     async def test_se_pone_al_dia_sin_perder_los_datos_de_nexus(self, registro: AsyncModRegistry) -> None:
         await registro.upsert_mods_batch(

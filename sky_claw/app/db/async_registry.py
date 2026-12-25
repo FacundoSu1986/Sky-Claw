@@ -655,10 +655,10 @@ class AsyncModRegistry:
         if self._lifecycle is not None:
             async with (
                 self._lifecycle.operation(self._db_path) as conn,
-                conn.execute("SELECT nexus_id FROM mods") as cur,
+                conn.execute("SELECT nexus_id FROM mods WHERE nexus_id IS NOT NULL") as cur,
             ):
                 return {int(row[0]) for row in await cur.fetchall()}
-        async with self._conn.execute("SELECT nexus_id FROM mods") as cur:
+        async with self._conn.execute("SELECT nexus_id FROM mods WHERE nexus_id IS NOT NULL") as cur:
             return {int(row[0]) for row in await cur.fetchall()}
 
     async def get_dependencies(self, mod_id: int) -> list[tuple[int, str]]:
