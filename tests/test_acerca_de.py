@@ -49,6 +49,24 @@ def test_en_el_ejecutable_gana_la_carga_legal_propia(tmp_path: pathlib.Path, mon
     assert avisos.leer_documento("LICENSE") == "propia"
 
 
+@pytest.mark.parametrize("empaquetado", ["ejecutable", "wheel"])
+@pytest.mark.parametrize("documento", sorted(avisos.DOCUMENTOS_VISIBLES))
+def test_si_falta_el_documento_propio_no_se_muestra_el_de_otro_paquete(
+    documento: str, empaquetado: str, tmp_path: pathlib.Path, monkeypatch
+) -> None:
+    """Instalación dañada: sin el documento propio, uno suelto en la raíz compartida es de otro paquete.
+
+    La raíz ajena trae también su ``pyproject.toml``: hay paquetes que lo dejan suelto en ``site-packages``.
+    """
+    (tmp_path / documento).write_text("ajeno", encoding="utf-8")
+    (tmp_path / "pyproject.toml").write_text("", encoding="utf-8")
+    if empaquetado == "ejecutable":
+        monkeypatch.setattr("sys._MEIPASS", str(tmp_path), raising=False)
+    else:
+        monkeypatch.setattr(avisos, "__file__", str(tmp_path / "sky_claw" / "avisos_legales.py"))
+    assert avisos.leer_documento(documento) is None
+
+
 def test_un_documento_ausente_o_ajeno_no_se_muestra(tmp_path: pathlib.Path, monkeypatch) -> None:
     monkeypatch.setattr("sys._MEIPASS", str(tmp_path), raising=False)
     assert avisos.leer_documento("LICENSE") is None

@@ -56,11 +56,21 @@ def resolver_documento(raiz_origen: pathlib.Path, rel_str: str) -> pathlib.Path:
 
 
 def leer_documento(documento: str) -> str | None:
-    """Texto de uno de los ``DOCUMENTOS_VISIBLES``; ``None`` si falta o no se puede leer."""
+    """Texto de uno de los ``DOCUMENTOS_VISIBLES``; ``None`` si falta o no se puede leer.
+
+    Fuera del árbol fuente la raíz es compartida: si falta el documento propio, uno suelto ahí es de otro paquete y no
+    se muestra. ``--export-licenses`` no lo necesita, porque compara cada documento con el hash del manifiesto.
+    """
     if documento not in DOCUMENTOS_VISIBLES:
         raise ValueError(f"documento legal desconocido: {documento!r}")
+    raiz = raiz_de_documentos()
+    ruta = resolver_documento(raiz, documento)
+    # ``sky_claw.spec`` solo está en el árbol fuente: no viaja ni en el ejecutable ni en el wheel.
+    if ruta.parent == raiz and not (raiz / "sky_claw.spec").is_file():
+        logger.error("Falta el documento legal %s en esta instalación", documento)
+        return None
     try:
-        return resolver_documento(raiz_de_documentos(), documento).read_text(encoding="utf-8")
+        return ruta.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         logger.exception("No se pudo leer el documento legal %s", documento)
         return None
