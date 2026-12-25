@@ -25,6 +25,7 @@ _ARBOL = ast.parse(_FORGE)
 _MODALES = frozenset(
     {
         "_open_cerrar_dialog",
+        "_open_documento_legal_dialog",
         "_open_liberar_cuarentena_dialog",
         "_open_habilitar_orden_dialog",
         "_open_recuperar_orden_dialog",
