@@ -61,6 +61,7 @@ def test_los_modales_de_confirmacion_usan_el_constructor() -> None:
         "_open_habilitar_orden_dialog",
         "_open_recuperar_orden_dialog",
         "_open_cerrar_dialog",
+        "_open_documento_legal_dialog",
         "_open_resolve_dialog",
     }
     for nombre in modales:

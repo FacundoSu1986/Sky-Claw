@@ -60,9 +60,11 @@ from sky_claw.app.gui.icons import (
 )
 from sky_claw.app.gui.ornaments import divisor_linea_html, emblema_html, filo_de_boton, medallon_html
 from sky_claw.app.gui.state import get_store
+from sky_claw.avisos_legales import DOCUMENTOS_VISIBLES, URL_CODIGO, leer_documento
 from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 
 from .sections import create_preflight_panel
+from .sections.acerca_de import crear_tarjeta_acerca_de
 from .sections.cofre import crear_tarjeta_cofre
 from .sections.guia_etapa9 import crear_guia_antes_de_arrancar, html_del_paso, vista_de_checklist
 
@@ -2848,6 +2850,37 @@ def _entorno_html(secciones: list[tuple[str, list[tuple[str, str]]]]) -> str:
     return bloques
 
 
+def _open_documento_legal_dialog(documento: str) -> None:
+    """Muestra un texto legal completo dentro de la app; si falta, dice dónde leerlo."""
+    texto = leer_documento(documento)
+    if texto is None:
+        ui.notify(f"No se pudo abrir el documento en esta instalación. Está en {URL_CODIGO}", type="negative")
+        return
+    card = (
+        "width:min(860px,92vw); max-width:92vw; max-height:86vh; padding:22px 24px; color:#e8e2d4;"
+        "display:flex; flex-direction:column; gap:14px;"
+    )
+    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
+        ui.label(DOCUMENTOS_VISIBLES[documento]).props("role=heading aria-level=2").style(
+            "font-family:'Cinzel',serif; font-weight:700; font-size:16px; color:#f1e6cf;"
+        )
+        # ``tabindex``: sin él, el texto no se puede recorrer con el teclado.
+        with ui.element("div").classes("sc-scroll").props("tabindex=0").style("overflow:auto; min-height:0;"):
+            ui.label(texto).style(
+                "white-space:pre-wrap; overflow-wrap:anywhere; font-family:'Spline Sans Mono',monospace;"
+                "font-size:12.5px; line-height:1.5; color:#d7c9ac;"
+            )
+        cerrar = (
+            ui.element("button")
+            .classes("sc-btn sc-btn--ghost")
+            .style("align-self:flex-end; flex:none; padding:9px 18px; font-size:12px; letter-spacing:.08em;")
+        )
+        with cerrar:
+            ui.html("Cerrar")
+        cerrar.on("click", lambda _=None: dialog.close())
+    dialog.open()
+
+
 def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -> None:
     """Pantalla de Ajustes: identidad + proveedor IA + claves (persistidas).
 
@@ -2982,6 +3015,9 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
                 f'<div style="{_HINT} margin-top:3px;">Sólo lectura: lo que encontró el escaneo de arranque.</div>'
                 f"{entorno}"
             )
+
+    with ui.element("section").style(panel + "margin-top:22px;"):
+        crear_tarjeta_acerca_de(_open_documento_legal_dialog)
 
 
 # "unvalidated": descarga entregada que Nexus no pudo confirmar con md5_search (rig MVP 2026-12-07, P9).
