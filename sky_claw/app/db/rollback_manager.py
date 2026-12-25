@@ -81,6 +81,12 @@ def _nunca_llego_a_crearse(entry: JournalEntry) -> bool:
     return False
 
 
+def _fallo(entry: JournalEntry, log_scope: str, *motivos: str) -> RollbackResult:
+    """El motivo va también al log: ``SyncEngine`` no guarda ``errors``."""
+    logger.error("Falló el rollback de %s (entry=%s): %s", log_scope, entry.id, "; ".join(motivos))
+    return RollbackResult(success=False, transaction_id=entry.id, errors=motivos)
+
+
 class RollbackManager:
     """Gestiona operaciones de rollback para archivos."""
 
@@ -155,8 +161,12 @@ class RollbackManager:
         previo = _desenlace_previo(entry)
         if previo is not None:
             return previo
+        target = pathlib.Path(entry.target_path)
+        if not target.is_absolute():
+            # Contra otra carpeta actual nombra otro archivo: se miraría o se escribiría el equivocado.
+            return _fallo(entry, log_scope, f"La ruta {target} es relativa y no se sabe qué archivo es; no se deshizo")
         if entry.snapshot_path:
-            target = pathlib.Path(entry.target_path)
+            resultado: RollbackResult | None = None
             try:
                 destino = target.resolve()
                 if {target.name.casefold(), destino.name.casefold()} & {"plugins.txt", "loadorder.txt"}:
@@ -169,10 +179,8 @@ class RollbackManager:
                         actual = await self._journal.get_operation_by_id(entry.id)
                         if actual is None:
                             tx.acreditar_cierre()
-                            return RollbackResult(
-                                success=False,
-                                transaction_id=entry.id,
-                                errors=(f"La entrada {entry.id} ya no está en el historial; no se deshizo",),
+                            return _fallo(
+                                entry, log_scope, f"La entrada {entry.id} ya no está en el historial; no se deshizo"
                             )
                         previo = _desenlace_previo(actual)
                         if previo is not None:
@@ -184,7 +192,8 @@ class RollbackManager:
                             tx.acreditar_cierre()
                         return resultado
             except (LockError, OSError, RuntimeError) as exc:
-                return RollbackResult(success=False, transaction_id=entry.id, errors=(str(exc),))
+                # La reserva se queja al salir: la causa, si ya se sabe, va primero.
+                return _fallo(entry, log_scope, *(resultado.errors if resultado else ()), str(exc))
         return await self._restore_and_mark(entry, log_scope=log_scope)
 
     async def _restore_and_mark(self, entry: JournalEntry, *, log_scope: str) -> RollbackResult:
@@ -218,10 +227,8 @@ class RollbackManager:
         elif not _nunca_llego_a_crearse(entry):
             # No tocó el disco, así que no deja marca: el reintento vuelve a mirar.
             # Tampoco borra el archivo creado: sería decidir por el usuario.
-            return RollbackResult(
-                success=False,
-                transaction_id=entry.id,
-                errors=(f"No hay una copia de {entry.target_path} anterior a la operación; no se deshizo",),
+            return _fallo(
+                entry, log_scope, f"No hay una copia de {entry.target_path} anterior a la operación; no se deshizo"
             )
 
         try:
