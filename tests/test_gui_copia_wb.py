@@ -314,8 +314,10 @@ async def test_boton_copia_wb_captura_tab_id_sincrono_y_usa_fabrica_de_dialogo(t
         return sesion
 
     dialogos_creados: list[FalsoElemento] = []
+    titulos_recibidos: list[str] = []
 
-    def crear_dialogo() -> FalsoElemento:
+    def crear_dialogo(titulo: str) -> FalsoElemento:
+        titulos_recibidos.append(titulo)
         d = FalsoElemento("dialogo")
         dialogos_creados.append(d)
         return d
@@ -331,6 +333,7 @@ async def test_boton_copia_wb_captura_tab_id_sincrono_y_usa_fabrica_de_dialogo(t
     tareas.clear()
 
     assert len(dialogos_creados) == 1
+    assert titulos_recibidos == ["Preparar copia de perfil"]
     assert "open" in eventos_dialogo
     assert len(sesiones) == 1
     assert sesiones[0]._tab_id == "tab-real"

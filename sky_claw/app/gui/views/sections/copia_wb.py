@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 def boton_copia_wb(
     nueva: Callable[[], Preparacion],
     pestana: Callable[[], str | None],
-    crear_dialogo: Callable[[], ui.dialog],
+    crear_dialogo: Callable[[str], ui.dialog],
 ) -> None:
     """Se monta fuera de la grilla que se refresca al tomar el turno.
 
@@ -44,7 +44,7 @@ def boton_copia_wb(
         ocupado = False
         activo = True
 
-        dialogo = crear_dialogo().props("persistent")
+        dialogo = crear_dialogo("Preparar copia de perfil").props("persistent")
 
         def al_cerrar(_: object = None) -> None:
             nonlocal activo, plan, copia_lista
@@ -238,29 +238,33 @@ def boton_copia_wb(
                 perfil = ui.select([], label="Perfil").props("outlined dark dense").classes("w-full")
                 destino = ui.select([], label="Destino").props("outlined dark dense").classes("w-full")
             btn_alta = ui.button("Agregar biblioteca o destino", on_click=alternar_alta).props(
-                "flat dense no-caps color=amber-3"
+                "flat dense no-caps color=sc-tema text-color=sc-tema"
             )
             with ui.column().classes("w-full") as panel_alta:
                 bib_nombre = ui.input(label="Nombre de biblioteca").props("outlined dark dense").classes("w-full")
                 bib_ruta = ui.input(label="Ruta de biblioteca MO2").props("outlined dark dense").classes("w-full")
                 btn_reg_bib = ui.button("Agregar biblioteca", on_click=lambda: solicitar("reg_bib")).props(
-                    "outline dense no-caps color=amber-3"
+                    "outline dense no-caps color=sc-tema text-color=sc-tema"
                 )
                 dest_nombre = ui.input(label="Nombre de destino").props("outlined dark dense").classes("w-full")
                 dest_ruta = ui.input(label="Ruta de carpeta destino").props("outlined dark dense").classes("w-full")
                 btn_reg_dest = ui.button("Agregar destino", on_click=lambda: solicitar("reg_dest")).props(
-                    "outline dense no-caps color=amber-3"
+                    "outline dense no-caps color=sc-tema text-color=sc-tema"
                 )
             panel_alta.set_visibility(False)
             resumen = ui.label().style("white-space:pre-wrap; overflow-wrap:anywhere; max-width:100%;")
             aviso = ui.label().props("role=status").style("color:#f0d9a8; overflow-wrap:anywhere; max-width:100%;")
             with ui.row().classes("w-full justify-end"):
-                cancelar = ui.button("Cancelar", on_click=cerrar).props("flat no-caps color=white")
-                revisar = ui.button("Revisar copia", on_click=lambda: solicitar("revisar")).props("no-caps")
-                aprobar = ui.button("Aprobar copia", on_click=lambda: solicitar("aprobar")).props("no-caps")
+                cancelar = ui.button("Cancelar", on_click=cerrar).props("flat no-caps color=sc-tema text-color=sc-tema")
+                revisar = ui.button("Revisar copia", on_click=lambda: solicitar("revisar")).props(
+                    "no-caps color=sc-tema text-color=sc-tema"
+                )
+                aprobar = ui.button("Aprobar copia", on_click=lambda: solicitar("aprobar")).props(
+                    "no-caps color=sc-tema text-color=sc-tema"
+                )
                 aprobar.set_visibility(False)
                 abrir_copia = ui.button("Abrir sesión de la copia", on_click=lambda: solicitar("abrir_sesion")).props(
-                    "no-caps color=amber-7"
+                    "no-caps color=sc-tema text-color=sc-tema"
                 )
                 abrir_copia.set_visibility(False)
 
@@ -268,4 +272,4 @@ def boton_copia_wb(
         create_tracked_task(ejecutar("abrir", tab), name="gui-copia-wb-abrir")
 
     with ui.element("div").style("margin-bottom:16px;"):
-        ui.button("Preparar copia de perfil", on_click=abrir).props("outline no-caps color=amber-3")
+        ui.button("Preparar copia de perfil", on_click=abrir).props("outline no-caps color=sc-tema text-color=sc-tema")
