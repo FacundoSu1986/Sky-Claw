@@ -478,7 +478,7 @@ def _raiz_datos_instancia_para_sandbox(mo2_root: pathlib.Path) -> pathlib.Path |
 
     Trust boundary explícito:
       - fuente: SOLO la metadata de la instancia MO2 (portable INI junto al
-        ejecutable, o única instancia global bajo LOCALAPPDATA) — NO
+        ejecutable, o la instancia global elegida bajo LOCALAPPDATA) — NO
         ``base_directory`` crudo del INI sin canonicalizar;
       - exclusiones: drive root (rechazado para no ampliar el sandbox a
         una unidad completa), path inexistente o que no es directorio;
