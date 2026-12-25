@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from typing import TYPE_CHECKING, Any, Final
 
 from sky_claw.app.security.sanitize import sanitize_for_prompt
@@ -33,23 +34,25 @@ async def diagnosticar_crash(rutas: RutasDeLaSesion | None, crash_id: str | None
 
 
 def _para_el_modelo(resultado: dict[str, Any]) -> str:
+    sin_acortar = _sanear(resultado, sys.maxsize)
     # De lo que primero se pierde a lo último: a los sospechosos, antes que perderlos, se les acorta el nombre.
     for largo, recortables in zip(
         _LARGOS, (("otros_crashes", "evidencia"), ("otros_crashes", "evidencia", "sospechosos")), strict=True
     ):
-        texto = _recortar(_ordenar(_sanear(resultado, largo)), recortables)
+        saneado = _sanear(resultado, largo)
+        texto = _recortar(_ordenar(saneado, truncado=saneado != sin_acortar), recortables)
         if len(texto) <= PRESUPUESTO_DE_CARACTERES:
             break
     return texto
 
 
-def _ordenar(resultado: dict[str, Any]) -> dict[str, Any]:
+def _ordenar(resultado: dict[str, Any], *, truncado: bool) -> dict[str, Any]:
     """Avisa del recorte al lado del veredicto, para que el modelo lo lea antes que el detalle."""
     respuesta: dict[str, Any] = {}
     for clave, valor in resultado.items():
         respuesta[clave] = valor
         if clave == "resumen":
-            respuesta["truncado"] = False
+            respuesta["truncado"] = truncado
     return respuesta
 
 

@@ -241,6 +241,23 @@ async def test_la_tarjeta_del_panel_muestra_la_entrada_de_su_pestana(monkeypatch
     assert rr.diagnostico_crash_de(get_store(), "t1") is None
 
 
+async def test_despues_de_recargar_la_pagina_el_informe_vuelve_solo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """El primer dibujo no sabe qué pestaña es: recién lo sabe cuando el navegador se conecta."""
+    supervisor = _Supervisor(_bien)
+    await rr.run_diagnostico_crash(supervisor=supervisor, store=get_store(), tab_id="t1")
+    monkeypatch.setattr(fd, "current_tab_id", lambda: None)
+
+    with _pagina(monkeypatch) as cliente:
+        fd._informe_de_crash({})
+        assert "Listo." not in _dibujado(cliente)
+        monkeypatch.setattr(fd, "current_tab_id", lambda: "t1")
+        fd._refrescar_al_conectar()
+        await asyncio.sleep(0.05)  # NiceGUI redibuja en segundo plano
+        assert "Listo." in _dibujado(cliente)
+
+    assert len(supervisor.pedidos) == 1
+
+
 def test_el_panel_la_dibuja_y_se_entera_de_los_cambios() -> None:
     gui = pathlib.Path(fd.__file__).resolve().parent.parent
     assert "_informe_de_crash(callbacks)" in (gui / "views" / "forge_dashboard.py").read_text(encoding="utf-8")

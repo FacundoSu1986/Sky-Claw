@@ -1133,13 +1133,14 @@ def _refrescar_al_conectar() -> None:
 
     Antes del handshake ``current_tab_id()`` es ``None``, así que el primer render
     tras un F5 no ve ni la aprobación HITL, ni la acción de resume ni el resumen
-    estructurado de LOOT que le pertenecen a esta pestaña. El modal, la grilla de
-    rituales y el panel de LOOT son los refreshables que leen ese estado (ancla
+    estructurado de LOOT ni el informe de crash que le pertenecen a esta pestaña. El modal, la
+    grilla de rituales, el panel de LOOT y el informe son los refreshables que leen ese estado (ancla
     que los enumera en test_ritual_en_curso.py).
     """
     _hitl_modal_panel.refresh()
     _rituales.refresh()
     _ritual_loot_result_panel.refresh()
+    _informe_de_crash.refresh()
 
 
 def _refrescar_hitl_al_conectar() -> None:

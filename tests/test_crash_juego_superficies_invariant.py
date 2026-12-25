@@ -233,6 +233,20 @@ async def test_lo_que_se_recorta_es_el_detalle_y_no_el_veredicto(monkeypatch: py
     assert list(chat) == [*list(entero)[:6], "truncado", *list(entero)[6:]]
 
 
+async def test_si_acorto_un_texto_lo_avisa_aunque_no_falte_nada_mas(
+    caso: _Caso, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caso.crash()
+    entero = await _ventana(_rutas(caso))
+    entero["sospechosos"][0]["mod"] = "m" * 201
+    monkeypatch.setattr(crash_tools, "diagnosticar_crash_de_la_sesion", lambda *_a, **_k: entero)
+
+    chat = await _chat(None)
+
+    assert chat["truncado"] is True
+    assert len(chat["evidencia"]) == len(entero["evidencia"])
+
+
 async def test_primero_se_pierde_lo_menos_util(monkeypatch: pytest.MonkeyPatch, caso: _Caso) -> None:
     caso.crash()
     entero = await _ventana(_rutas(caso))
