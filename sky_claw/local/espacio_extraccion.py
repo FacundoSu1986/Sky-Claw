@@ -1,0 +1,72 @@
+"""Espacio en disco al descomprimir: un archivo chico no puede llenar el disco ni dejar una extracción a medias.
+
+El límite solo protege si TODOS los que descomprimen participan: los censa ``tests/test_limite_de_extraccion.py``.
+
+Lo que se compara es el tamaño **declarado** en el archivo, antes de escribir nada. Alcanza aunque el archivo mienta:
+``zipfile``, ``rarfile`` y ``py7zr`` dejan de escribir al llegar a lo declarado y después rechazan la suma de control.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import errno
+import os
+import pathlib
+import shutil
+from collections.abc import Iterable, Iterator
+from typing import Final
+
+#: Queda siempre libre, para no dejar a Windows sin disco mientras se instala.
+RESERVA_LIBRE_BYTES: Final[int] = 256 * 1024 * 1024
+
+
+class EspacioInsuficienteError(RuntimeError):
+    """No entra en el disco. El mensaje es para el usuario: dice cuánto falta y qué hacer."""
+
+
+def _legible(cantidad: int) -> str:
+    if cantidad >= 1024**3:
+        return f"{cantidad / 1024**3:.1f} GB".replace(".", ",")
+    return f"{cantidad / 1024**2:.0f} MB"
+
+
+def exigir_espacio(nombre: str, destino: pathlib.Path, ocupa: int) -> None:
+    """Falla si *ocupa* bytes, más la reserva, no entran en el disco de *destino* (que puede no existir todavía)."""
+    carpeta = next(c for c in (destino, *destino.parents) if c.exists())
+    necesario = ocupa + RESERVA_LIBRE_BYTES
+    libre = shutil.disk_usage(carpeta).free
+    if libre < necesario:
+        raise EspacioInsuficienteError(
+            f"Para «{nombre}» hacen falta {_legible(necesario)} libres en {carpeta.resolve().anchor} "
+            f"y hay {_legible(libre)}. Liberá espacio y volvé a intentar."
+        )
+
+
+@contextlib.contextmanager
+def extraccion_acotada(
+    archivo: pathlib.Path, destino: pathlib.Path, nombres: Iterable[str], ocupa: int
+) -> Iterator[None]:
+    """Extrae *archivo* solo si sus *ocupa* bytes entran en *destino*; si falla a mitad, borra lo que haya escrito.
+
+    *nombres* son los miembros ya validados contra zip-slip. Lo que estaba antes en *destino* no se borra.
+    """
+    exigir_espacio(archivo.name, destino, ocupa)
+    nuevos = [ruta for ruta in (destino / nombre for nombre in nombres) if not os.path.lexists(ruta)]
+    try:
+        yield
+    except BaseException as exc:
+        for ruta in nuevos:
+            with contextlib.suppress(OSError):
+                ruta.unlink()
+        if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+            raise EspacioInsuficienteError(
+                f"El disco {destino.resolve().anchor} se llenó mientras se descomprimía «{archivo.name}». "
+                "Liberá espacio y volvé a intentar."
+            ) from exc
+        raise
+
+
+def copiar_si_entra(origen: str | pathlib.Path, destino: str | pathlib.Path) -> str:
+    """``shutil.copy2`` que no llena el disco. Sirve como ``copy_function`` de ``shutil.copytree``."""
+    exigir_espacio(pathlib.Path(origen).name, pathlib.Path(destino).parent, os.path.getsize(origen))
+    return str(shutil.copy2(origen, destino))

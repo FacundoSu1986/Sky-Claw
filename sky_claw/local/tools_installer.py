@@ -52,6 +52,7 @@ from sky_claw.local.discovery.scanner import (
     read_skyrim_version,
     skyrim_version_matches,
 )
+from sky_claw.local.espacio_extraccion import EspacioInsuficienteError, extraccion_acotada
 from sky_claw.local.thread_bridge import esperar_hilo_ininterrumpible as _esperar_hilo_ininterrumpible
 from sky_claw.local.tools.skse_catalog import SkseRelease, SkseSource, resolve_skse_release
 from sky_claw.sin_consola import creationflags_sin_consola
@@ -777,13 +778,15 @@ def _extract_zip_safe(archive: pathlib.Path, dest: pathlib.Path) -> None:
     """
     dest_resuelto = dest.resolve()
     with zipfile.ZipFile(archive, "r") as zf:
-        for info in zf.infolist():
-            if info.is_dir():
-                continue
+        miembros = [info for info in zf.infolist() if not info.is_dir()]
+        for info in miembros:
             if not _is_safe_path(info.filename):
                 raise PathViolationError(f"Zip-slip detected: {info.filename!r}")
             _validar_destino_resuelto(info.filename, dest, dest_resuelto)
-            zf.extract(info, dest)
+        nombres = [info.filename for info in miembros]
+        with extraccion_acotada(archive, dest, nombres, sum(info.file_size for info in miembros)):
+            for info in miembros:
+                zf.extract(info, dest)
 
 
 #: Forma ``Clave = valor`` de cada línea del listado ``-slt``. Todo lo que no
@@ -879,6 +882,15 @@ def _parse_7z_listing(stdout: str) -> list[str]:
     return members
 
 
+def _tamano_total_7z(stdout: str, miembros: int, nombre: str) -> int:
+    """Suma los ``Size = N`` del listado ``-slt``. Fail-closed: sin un tamaño por miembro no se extrae."""
+    cuerpo = stdout.partition("----------")[2]
+    tamanos = re.findall(r"^Size = (\d+)\r?$", cuerpo, re.MULTILINE)
+    if len(tamanos) < miembros:
+        raise ToolInstallError(f"7z no dice cuánto ocupa todo lo que trae {nombre}: no se extrae.")
+    return sum(map(int, tamanos))
+
+
 def _extract_7z_via_system(archive: pathlib.Path, dest: pathlib.Path) -> None:
     """Extrae un ``.7z`` con el binario ``7z`` del sistema, validando las rutas primero.
 
@@ -939,14 +951,16 @@ def _extract_7z_via_system(archive: pathlib.Path, dest: pathlib.Path) -> None:
             raise PathViolationError(f"Zip-slip detectado en el listado de 7z: {name!r}")
         _validar_destino_resuelto(name, dest, dest_resuelto)
 
+    ocupa = _tamano_total_7z(stdout, len(miembros), archive.name)
     try:
-        subprocess.run(
-            ["7z", "x", f"-o{dest}", "-y", str(archive)],
-            check=True,
-            capture_output=True,
-            timeout=_SEVENZIP_TIMEOUT_SECONDS,
-            creationflags=creationflags_sin_consola(),
-        )
+        with extraccion_acotada(archive, dest, miembros, ocupa):
+            subprocess.run(
+                ["7z", "x", f"-o{dest}", "-y", str(archive)],
+                check=True,
+                capture_output=True,
+                timeout=_SEVENZIP_TIMEOUT_SECONDS,
+                creationflags=creationflags_sin_consola(),
+            )
     except subprocess.TimeoutExpired as exc:
         raise ToolInstallError(f"La extracción con 7z de {archive.name} superó el timeout.") from exc
     except subprocess.CalledProcessError as exc:
@@ -967,17 +981,21 @@ def _extract_7z_safe(archive: pathlib.Path, dest: pathlib.Path) -> None:
         import py7zr
 
         with py7zr.SevenZipFile(archive, "r") as szf:
-            for member in szf.list():
+            miembros = szf.list()
+            for member in miembros:
                 name = member.filename
                 if not _is_safe_path(name):
                     raise PathViolationError(f"Zip-slip detected in 7z: {name!r}")
                 if member.is_symlink:
                     raise PathViolationError(f"El archive 7z contiene un enlace simbólico: {name!r}")
                 _validar_destino_resuelto(name, dest, dest_resuelto)
-            szf.extractall(dest)
-    except PathViolationError:
+            nombres = [str(member.filename) for member in miembros if not member.is_directory]
+            with extraccion_acotada(archive, dest, nombres, sum(member.uncompressed for member in miembros)):
+                szf.extractall(dest)
+    except (PathViolationError, EspacioInsuficienteError):
         # Una falla de SEGURIDAD nunca degrada a fallback: reintentar con otro
         # extractor sería exactamente el bypass del sandbox que se está atajando.
+        # Sin espacio tampoco: el 7z del sistema escribe en el mismo disco.
         raise
     except Exception as exc:
         logger.warning("La extracción con py7zr falló (%s). Cayendo al 7z del sistema.", exc)
@@ -3328,10 +3346,13 @@ class ToolsInstaller:
     def _extract(self, archive: pathlib.Path, dest: pathlib.Path) -> None:
         """Extract archive into *dest* with zip-slip protection."""
         suffix = archive.suffix.lower()
-        if suffix == ".zip":
-            _extract_zip_safe(archive, dest)
-        elif suffix == ".7z":
-            _extract_7z_safe(archive, dest)
-        else:
-            raise ToolInstallError(f"Unsupported archive format: {suffix}")
+        try:
+            if suffix == ".zip":
+                _extract_zip_safe(archive, dest)
+            elif suffix == ".7z":
+                _extract_7z_safe(archive, dest)
+            else:
+                raise ToolInstallError(f"Unsupported archive format: {suffix}")
+        except EspacioInsuficienteError as exc:
+            raise ToolInstallError(str(exc)) from exc
         logger.info("Extracted %s → %s", archive.name, dest)
