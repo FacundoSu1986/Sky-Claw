@@ -919,6 +919,17 @@ def test_la_ultima_partida_es_la_mas_nueva_de_todas_las_ediciones(caso: _Caso) -
     assert caso.diagnosticar().motivo is MotivoInconcluso.SESION_ANTERIOR
 
 
+def test_una_partida_posterior_alcanza_aunque_no_se_pueda_leer_otra_edicion(caso: _Caso) -> None:
+    """Ya se sabe que el crash es viejo: lo que diga la otra edición no lo cambia."""
+    caso.crash()
+    caso.skse_arranco(_CUANDO + timedelta(minutes=1))
+    otra = caso.skse.parents[1] / "Skyrim Special Edition GOG" / "SKSE"
+    otra.mkdir(parents=True)
+    caso.guardar(otra / "skse64.log", "cualquier cosa\n", _CUANDO)
+
+    assert caso.diagnosticar().motivo is MotivoInconcluso.SESION_ANTERIOR
+
+
 @symlink_guard
 def test_si_una_carpeta_no_se_puede_abrir_no_se_sabe_cual_es_el_ultimo(caso: _Caso) -> None:
     caso.crash()

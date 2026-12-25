@@ -92,7 +92,7 @@ def _explicar(
     """Primero, si el log vale para lo que pasó recién. Recién después, a quién señala."""
     if lectura.motivo is not None:
         return inconcluso(lectura.motivo, lectura.detalle, [falla(crash)])
-    sesion = ultima_sesion(documentos)
+    sesion, es_seguro = ultima_sesion(documentos)
     if (problema := por_que_no_vale(crash, sesion)) is not None:
         return inconcluso(*problema, [falla(crash)])
     try:
@@ -109,7 +109,7 @@ def _explicar(
     diagnostico = juzgar(crash, vista)
     evidencia = list(diagnostico.evidencia)
     confianza = diagnostico.confianza
-    if sesion is None and confianza is Confianza.MEDIUM:
+    if not es_seguro and confianza is Confianza.MEDIUM:
         # No hay con qué comprobar que sea de la última partida.
         confianza = Confianza.LOW
     if confianza is not Confianza.MEDIUM:
@@ -117,7 +117,7 @@ def _explicar(
     if not crash.plugins:
         texto = "Skyrim se cerró al arrancar, antes de cargar los plugins"
         evidencia.append(Evidencia(fuente=Fuente.CRASH_LOG, texto=texto))
-    if sesion is None:
+    if not es_seguro:
         texto = "No pude leer cuándo abriste Skyrim por última vez"
         evidencia.append(Evidencia(fuente=Fuente.SKSE_LOG, texto=texto))
     return diagnostico.con(confianza=confianza, evidencia=tuple(evidencia))

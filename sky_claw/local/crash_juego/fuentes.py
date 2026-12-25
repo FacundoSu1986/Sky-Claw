@@ -57,20 +57,22 @@ def buscar_crash_logs(documentos: pathlib.Path, carpetas: CarpetasDelPerfil) -> 
     return tuple(encontrados[:TOPE_DE_CRASH_LOGS])
 
 
-def ultima_sesion(documentos: pathlib.Path) -> SesionDeSkse | None:
-    """La última vez que SKSE arrancó, o ``None`` si no se sabe.
+def ultima_sesion(documentos: pathlib.Path) -> tuple[SesionDeSkse | None, bool]:
+    """La última vez que se sabe que SKSE arrancó, y si es seguro que fue la última.
 
-    Que una edición no tenga ``skse64.log`` es normal. Si lo tiene y no se pudo leer, la última partida pudo ser esa.
+    Que una edición no tenga ``skse64.log`` es normal. Si lo tiene y no se pudo leer, la última partida pudo ser esa. Las que sí
+    se leyeron valen igual: si una ya es posterior al crash, alcanza.
     """
     sesiones = []
+    es_seguro = True
     for skse in _carpetas_de_skse(documentos):
         try:
             sesiones.append(leer_skse_log(skse / "skse64.log"))
         except LogInexistenteError:
             continue
         except LogNoLeidoError:
-            return None
-    return max(sesiones, key=lambda sesion: sesion.inicio, default=None)
+            es_seguro = False
+    return max(sesiones, key=lambda sesion: sesion.inicio, default=None), es_seguro and bool(sesiones)
 
 
 def por_que_no_vale(crash: CrashLog, sesion: SesionDeSkse | None) -> tuple[MotivoInconcluso, str] | None:
