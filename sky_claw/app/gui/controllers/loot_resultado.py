@@ -19,6 +19,7 @@ from sky_claw.app.gui.controllers.ritual_runner import (
     _seleccionar_resultado_owned,
     clear_ritual_result_owned,
 )
+from sky_claw.local.tools.tool_result import aviso_de_historial
 
 if TYPE_CHECKING:
     from sky_claw.app.gui.state.reactive_store import ReactiveStore
@@ -40,6 +41,7 @@ CLAVES_ESTRUCTURADAS_LOOT: frozenset[str] = frozenset(
         "masterlist_telemetria",
         "cutover_requerido",
         "reserva_pendiente",
+        "aviso_historial",
     }
 )
 
@@ -91,6 +93,8 @@ class ResumenResultadoLoot:
     cutover_requerido: bool = False
     #: Una corrida anterior dejó la reserva de load-order pendiente: el panel ofrece recuperarla (rig MVP 10/12, P24).
     reserva_pendiente: bool = False
+    #: El orden quedó aplicado, pero el historial no lo registró (H-3).
+    aviso_historial: str | None = None
 
 
 def _extraer_snapshots(raw: object) -> tuple[tuple[str, str], ...]:
@@ -245,13 +249,15 @@ def extraer_resumen_loot(resultado: object) -> ResumenResultadoLoot | None:
     )
     fatales, errores = _extraer_loot_log(resultado.get("loot_log"))
     testigo, reescrito, preservados = _extraer_verificacion(resultado.get("verification"))
+    aviso_historial = aviso_de_historial(resultado)
 
     if rollback_vetado:
         tono: TonoResumenLoot = "critical"
     elif outcome in ("changed", "no_change") and resultado.get("success", False) is True:
         # Fail-closed (P2-1): sin ``success=True`` explícito nunca es verde; con avisos,
         # errores en el log de LOOT o plugins sucios confirmados se degrada a ``warning``.
-        tono = "warning" if (avisos_ml or avisos_telemetria or plugins_sucios or fatales or errores) else "positive"
+        con_avisos = avisos_ml or avisos_telemetria or plugins_sucios or fatales or errores or aviso_historial
+        tono = "warning" if con_avisos else "positive"
     else:
         tono = "negative"
 
@@ -287,6 +293,7 @@ def extraer_resumen_loot(resultado: object) -> ResumenResultadoLoot | None:
         # Sólo un ``True`` explícito: cualquier otro valor no ofrece habilitar (fail-closed).
         cutover_requerido=cutover_requerido,
         reserva_pendiente=reserva_pendiente,
+        aviso_historial=aviso_historial,
     )
 
 

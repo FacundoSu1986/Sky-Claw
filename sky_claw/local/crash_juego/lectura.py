@@ -57,6 +57,10 @@ class LogNoLeidoError(Exception):
         self.detalle = detalle
 
 
+class LogInexistenteError(LogNoLeidoError):
+    """No está, que no es lo mismo que no poder leerlo."""
+
+
 @dataclass(frozen=True, slots=True)
 class CrashLogEncontrado:
     ruta: pathlib.Path
@@ -176,7 +180,7 @@ def _leer_bytes(ruta: pathlib.Path, tope: int) -> tuple[bytes, os.stat_result]:
     try:
         tipo, info = link_kind_and_identity_or_raise(ruta)
         if info is None:
-            raise LogNoLeidoError(MotivoInconcluso.ILEGIBLE, "El archivo no existe.")
+            raise LogInexistenteError(MotivoInconcluso.ILEGIBLE, "El archivo no existe.")
         if tipo is not None or not stat.S_ISREG(info.st_mode):
             raise LogNoLeidoError(MotivoInconcluso.ILEGIBLE, "No es un archivo común: es una carpeta o un enlace.")
         with open(ruta, "rb", opener=_abrir_sin_seguir_enlaces) as archivo:

@@ -49,6 +49,7 @@ from sky_claw.app.db.rollback_veto import exception_forbids_rollback
 from sky_claw.app.security.links import link_kind_or_raise_with_retry
 from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
 from sky_claw.local.tools._dir_rollback import DirectoryRollback, mutar_hasta_terminal
+from sky_claw.local.tools.cierre_historial import commitear_o_avisar
 from sky_claw.local.tools.output_targets import (
     SYNTHESIS_MANAGED_MOD_NAME,
     raiz_de_mods_de_synthesis,
@@ -1245,6 +1246,7 @@ class SynthesisPipelineService:
         result: SynthesisResult
         rolled_back = False
         manifest_failed = False
+        aviso_historial: str | None = None
         mutation_started = False
         outputs_cleanup_completed = False
         tx_id: int | None = None
@@ -1438,9 +1440,10 @@ class SynthesisPipelineService:
                         )
                     raise
 
-            # Commit journal. Un fallo del commit conserva el camino de "rollback
-            # honesto" (#295): propaga a ``except Exception`` → resultado fallido
-            # + TX pendiente (la mutación quedó aplicada sin restauración).
+            # Commit journal. Acá la salida ya es definitiva y el lock se liberó: un
+            # fallo del commit no la deshace. Se reintenta y, si no entra, el
+            # resultado sigue siendo un éxito que lo avisa (H-3), con la TX
+            # pendiente y sin declarar un rollback que no ocurrió (#295).
             #
             # T-28 (FlightReport) NO se emite acá: Synthesis corre SIEMPRE en
             # sandbox (tool_dispatcher: "corre SIEMPRE en sandbox") con un
@@ -1458,7 +1461,7 @@ class SynthesisPipelineService:
                     f"({dir_rollback.backup}); la transacción queda pendiente."
                 )
             if tx_id is not None:
-                await self._journal.commit_transaction(tx_id)
+                aviso_historial = await commitear_o_avisar(self._journal, tx_id, herramienta="Synthesis")
 
         except _ActionManifestError as exc:
             # La caja negra no se pudo emitir: ningún patcher corrió. __aexit__ ya
@@ -1618,6 +1621,8 @@ class SynthesisPipelineService:
         out = self._result_to_dict(result)
         if manifest_failed:
             out["reason"] = "ActionManifestFailed"
+        if aviso_historial is not None:
+            out["aviso_historial"] = aviso_historial
         return _attach_preflight(out, preflight_report)
 
     async def _liberar_shims(

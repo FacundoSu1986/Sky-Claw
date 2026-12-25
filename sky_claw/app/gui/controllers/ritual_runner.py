@@ -35,7 +35,7 @@ from sky_claw.local.discovery.registry import (
 )
 from sky_claw.local.mo2.candado_de_mods import CandadoDeModsError, candado_de_mods
 from sky_claw.local.tools.dyndolod_uia_contrato import ModoDeInteraccion
-from sky_claw.local.tools.tool_result import es_etapa_pendiente, normalize_tool_result
+from sky_claw.local.tools.tool_result import aviso_de_historial, es_etapa_pendiente, normalize_tool_result
 from sky_claw.local.tools.wrye_bash_asistida import (
     BASHED_PATCH_NAME,
     FASE_VERIFICAR,
@@ -751,6 +751,10 @@ def summarize_ritual_result(tool_key: str, result: dict[str, Any]) -> tuple[str,
     """
     normalized = normalize_tool_result(result)
     if normalized["success"]:
+        # H-3: salió bien, pero el historial no lo registró. Es un éxito con aviso, no un cartel verde.
+        aviso = aviso_de_historial(result)
+        if aviso is not None:
+            return (f"Ritual «{tool_key}» completado. {aviso}", "warning")
         return (f"Ritual «{tool_key}» completado.", "positive")
 
     if es_etapa_pendiente(result):
@@ -1841,7 +1845,13 @@ def _precondiciones_de_lanzamiento(supervisor: Any, store: ReactiveStore, tab_id
 async def _despachar_bodyslide(
     supervisor: Any, store: ReactiveStore, tab_id: str, nombre: str, payload: dict[str, Any]
 ) -> dict[str, Any]:
-    """Despacha una tool de BodySlide con el dueño de pestaña armado; devuelve ``success``/``message``. Nunca levanta.
+    return await _despachar_con_dueno(supervisor, store, tab_id, nombre, payload, de="BodySlide")
+
+
+async def _despachar_con_dueno(
+    supervisor: Any, store: ReactiveStore, tab_id: str, nombre: str, payload: dict[str, Any], *, de: str
+) -> dict[str, Any]:
+    """Despacha una tool de ``de`` con el dueño de pestaña armado; devuelve ``success``/``message``. Nunca levanta.
 
     Mismo trato que todo lanzador de este módulo (P1-7): la identidad de pestaña y el seguimiento de la aprobación
     pendiente se arman por task. Hoy estas tools no piden aprobación, pero si algún día se las gateara, la aprobación
@@ -1856,8 +1866,8 @@ async def _despachar_bodyslide(
             reset_guardrail()
         resultado = await supervisor.dispatch_tool(nombre, payload)
     except Exception as exc:  # noqa: BLE001 — task fire-and-forget: no puede tumbar el loop
-        logger.exception("BodySlide: la tool %s falló", nombre)
-        return {"success": False, "message": f"La operación de BodySlide falló: {type(exc).__name__}"}
+        logger.exception("%s: la tool %s falló", de, nombre)
+        return {"success": False, "message": f"La operación de {de} falló: {type(exc).__name__}"}
     finally:
         pending_request_id = _gui_pending_request_id.get()
         _gui_pending_request_id.reset(pending_token)
@@ -1865,9 +1875,62 @@ async def _despachar_bodyslide(
         if pending_request_id is not None:
             clear_owned_hitl(store, tab_id, request_id=pending_request_id)
     if not isinstance(resultado, dict):
-        return {"success": False, "message": "BodySlide devolvió una respuesta inválida."}
+        return {"success": False, "message": f"{de} devolvió una respuesta inválida."}
     normalizado = normalize_tool_result(resultado)
     return {**resultado, "success": normalizado["success"], "message": normalizado["message"]}
+
+
+# ── «¿Por qué se cerró Skyrim?» ──────────────────────────────────────────────────────────────────────────────────────
+# Solo lectura: no pide aprobación ni usa el single-flight de los rituales. El estado es por PESTAÑA, igual que el de arriba.
+STORE_KEY_DIAGNOSTICO_CRASH = "crash_diagnostico"
+
+#: Se llama igual que en el agente (``tests/test_crash_juego_superficies_invariant.py``).
+NOMBRE_TOOL_DIAGNOSTICO_CRASH = "diagnosticar_crash"
+
+
+def diagnostico_crash_de(store: ReactiveStore, tab_id: str | None) -> dict[str, Any] | None:
+    """``{"resultado": …}`` de esta pestaña, con ``None`` adentro mientras se está mirando. ``None`` si no pidió nada."""
+    return (store.get(STORE_KEY_DIAGNOSTICO_CRASH) or {}).get(tab_id)
+
+
+def _guardar_diagnostico_crash(store: ReactiveStore, tab_id: str | None, entrada: dict[str, Any] | None) -> None:
+    """ÚNICO punto que escribe ``STORE_KEY_DIAGNOSTICO_CRASH``. ``None`` lo cierra."""
+    de_las_demas = {
+        clave: valor for clave, valor in (store.get(STORE_KEY_DIAGNOSTICO_CRASH) or {}).items() if clave != tab_id
+    }
+    store.set(STORE_KEY_DIAGNOSTICO_CRASH, {**de_las_demas, tab_id: entrada} if entrada else de_las_demas)
+
+
+def limpiar_diagnostico_crash(store: ReactiveStore, tab_id: str | None) -> None:
+    _guardar_diagnostico_crash(store, tab_id, None)
+
+
+async def run_diagnostico_crash(
+    crash_id: str | None = None, *, supervisor: Any, store: ReactiveStore, tab_id: str | None = None
+) -> None:
+    """Averigua por qué se cerró Skyrim: el último crash, o el de ``crash_id``. Nunca levanta."""
+    if not _precondiciones_de_lanzamiento(supervisor, store, tab_id) or tab_id is None:
+        return
+    anterior = diagnostico_crash_de(store, tab_id)
+    if anterior is not None and anterior["resultado"] is None:
+        return  # Ya está mirando: el segundo clic no abre otra lectura.
+    mirando: dict[str, Any] = {"resultado": None}
+    _guardar_diagnostico_crash(store, tab_id, mirando)
+    entrada = None
+    try:
+        entrada = {
+            "resultado": await _despachar_con_dueno(
+                supervisor,
+                store,
+                tab_id,
+                NOMBRE_TOOL_DIAGNOSTICO_CRASH,
+                {} if crash_id is None else {"crash_id": crash_id},
+                de="Sky-Claw",
+            )
+        }
+    finally:
+        # Con ``finally``: si cancelan la tarea, la tarjeta no puede quedar «mirando» para siempre.
+        _guardar_diagnostico_crash(store, tab_id, entrada)
 
 
 async def run_eleccion_bodyslide(

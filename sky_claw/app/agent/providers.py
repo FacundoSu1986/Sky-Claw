@@ -19,7 +19,7 @@ import json
 import logging
 import uuid
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, ClassVar
 
 import aiohttp
 from tenacity import (
@@ -68,6 +68,19 @@ _LOCAL_RETRY: dict[str, Any] = {
 class LLMProvider(ABC):
     """Base class for LLM API providers."""
 
+    #: Modelo que se pide cuando el usuario no eligió ninguno.
+    DEFAULT_MODEL: ClassVar[str] = ""
+    #: Nombres que Sky-Claw propuso antes y que el proveedor cerró o anunció que cierra. El asistente inicial
+    #: los dejaba guardados en la config con solo apretar Enter: pedir uno equivale a no haber elegido modelo.
+    MODELOS_ANTERIORES: ClassVar[frozenset[str]] = frozenset()
+
+    def _modelo_vigente(self, modelo: str) -> str:
+        """Devuelve ``modelo``, o el predeterminado si falta o es uno que Sky-Claw propuso antes."""
+        if modelo in self.MODELOS_ANTERIORES:
+            logger.warning("El modelo %s ya no está vigente: se usa %s.", modelo, self.DEFAULT_MODEL)
+            return self.DEFAULT_MODEL
+        return modelo or self.DEFAULT_MODEL
+
     @abstractmethod
     async def chat(
         self,
@@ -91,17 +104,44 @@ class LLMProvider(ABC):
 # ------------------------------------------------------------------
 
 
+_BLOQUES_DE_RAZONAMIENTO = frozenset({"thinking", "redacted_thinking"})
+
+
+def _convert_messages_to_anthropic(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Adapta el historial a lo que acepta la Messages API, sin modificar la lista recibida.
+
+    - ``role: "system"`` (el resumen que arma ``TokenBudgetManager`` cuando la charla crece) pasa a ``user``:
+      queda primero, y ahí la API no lo acepta con ningún modelo (Sonnet 5, en ninguna posición). Además lleva
+      texto del usuario y de herramientas, al que no le corresponde la autoridad del prompt de sistema.
+    - Los bloques de razonamiento se quitan: van firmados contra el pedido exacto que los generó, y el router
+      recorta y resume el historial y cambia el prompt entre un mensaje y el siguiente.
+    - Un mensaje que queda sin contenido se omite: la API lo rechaza.
+    """
+    resultado: list[dict[str, Any]] = []
+    for mensaje in messages:
+        contenido = mensaje["content"]
+        if isinstance(contenido, list):
+            contenido = [bloque for bloque in contenido if bloque.get("type") not in _BLOQUES_DE_RAZONAMIENTO]
+        if contenido:
+            rol = "user" if mensaje["role"] == "system" else mensaje["role"]
+            resultado.append({**mensaje, "role": rol, "content": contenido})
+    return resultado
+
+
 class AnthropicProvider(LLMProvider):
     """Anthropic Messages API provider."""
 
     API_URL = "https://api.anthropic.com/v1/messages"
-    DEFAULT_MODEL = "claude-3-5-sonnet-20240620"
+    # Sonnet 5 y no uno más nuevo: desde el 5.5 la API puede negarse a responder si el prompt pide escribir el
+    # razonamiento, y el de Sky-Claw lo pide (la regla <thought>).
+    DEFAULT_MODEL = "claude-sonnet-5"
+    MODELOS_ANTERIORES = frozenset({"claude-3-5-sonnet-20240620"})
 
     def __init__(self, api_key: str, model: str = "") -> None:
         # Eliminamos la dependencia del entorno. Guardamos la llave inyectada.
         self._api_key = api_key
         #: Effective default model (config-driven; public for AppContext logging).
-        self.model = model or self.DEFAULT_MODEL
+        self.model = self._modelo_vigente(model)
 
     @retry(**_PAID_API_RETRY)
     async def chat(
@@ -114,13 +154,17 @@ class AnthropicProvider(LLMProvider):
         system_prompt: str = "",
         model: str = "",
     ) -> dict[str, Any]:
-        model = model or self.model
+        model = self._modelo_vigente(model or self.model)
         body: dict[str, Any] = {
             "model": model,
             "max_tokens": 4096,
-            "messages": messages,
+            "messages": _convert_messages_to_anthropic(messages),
             "tools": tools,
         }
+        if model == self.DEFAULT_MODEL:
+            # Sonnet 5 razona aparte salvo que se lo apague, y Sky-Claw ya le pide el razonamiento en <thought>.
+            # Desde el 5.5 la API rechaza este valor: con otro modelo no se manda.
+            body["thinking"] = {"type": "disabled"}
         if system_prompt:
             body["system"] = system_prompt
 
@@ -303,21 +347,29 @@ class DeepSeekProvider(LLMProvider):
     """DeepSeek API provider (OpenAI-compatible)."""
 
     API_URL = "https://api.deepseek.com/v1/chat/completions"
-    DEFAULT_MODEL = "deepseek-chat"
+    DEFAULT_MODEL = "deepseek-flash"
+    MODELOS_ANTERIORES = frozenset({"deepseek-chat"})
 
     def __init__(self, api_key: str, model: str = "") -> None:
         # Eliminamos la dependencia del entorno. Guardamos la llave inyectada.
         self._api_key = api_key
         #: Effective default model (config-driven; public for AppContext logging).
-        self.model = model or self.DEFAULT_MODEL
+        self.model = self._modelo_vigente(model)
 
     @retry(**_PAID_API_RETRY)
     async def chat(self, messages, tools, session, gateway, *, system_prompt="", model=""):
-        model = model or self.model
+        model = self._modelo_vigente(model or self.model)
         oai_messages = _convert_messages_to_openai(messages)
         if system_prompt:
             oai_messages.insert(0, {"role": "system", "content": system_prompt})
-        body = {"model": model, "messages": oai_messages, "max_tokens": 4096}
+        body = {
+            "model": model,
+            "messages": oai_messages,
+            "max_tokens": 4096,
+            # Los modelos vigentes razonan salvo que se lo apague, y razonando la API exige que se le devuelva
+            # ``reasoning_content`` junto a cada llamada a herramientas; Sky-Claw no lo guarda.
+            "thinking": {"type": "disabled"},
+        }
         oai_tools = _convert_tools_to_openai(tools)
         if oai_tools:
             body["tools"] = oai_tools
@@ -352,7 +404,7 @@ class OpenAIProvider(LLMProvider):
     and routed through the ``NetworkGateway`` (``api.openai.com`` is already on
     the egress allowlist).
 
-    ``DEFAULT_MODEL`` is ``gpt-5``. The effective model resolves as
+    The effective model resolves as
     ``per-call model=`` → ``self.model`` (injected at construction from the
     provider-scoped ``config.openai_model``) → ``DEFAULT_MODEL``. If the model
     is unavailable on the caller's account the API returns a 4xx that is logged
@@ -360,21 +412,27 @@ class OpenAIProvider(LLMProvider):
     """
 
     API_URL = "https://api.openai.com/v1/chat/completions"
-    DEFAULT_MODEL = "gpt-5"
+    # gpt-6-sol y no uno más nuevo: los siguientes solo aceptan herramientas por la API Responses.
+    DEFAULT_MODEL = "gpt-6-sol"
+    MODELOS_ANTERIORES = frozenset({"gpt-5", "gpt-4o"})
 
     def __init__(self, api_key: str, model: str = "") -> None:
         self._api_key = api_key
         #: Effective default model for this instance (config-driven, public so
         #: AppContext can surface it via ``getattr(provider, "model", ...)``).
-        self.model = model or self.DEFAULT_MODEL
+        self.model = self._modelo_vigente(model)
 
     @retry(**_PAID_API_RETRY)
     async def chat(self, messages, tools, session, gateway, *, system_prompt="", model=""):
-        model = model or self.model
+        model = self._modelo_vigente(model or self.model)
         oai_messages = _convert_messages_to_openai(messages)
         if system_prompt:
             oai_messages.insert(0, {"role": "system", "content": system_prompt})
-        body = {"model": model, "messages": oai_messages, "max_tokens": 4096}
+        # Los modelos que razonan rechazan ``max_tokens``; todos aceptan ``max_completion_tokens``.
+        body = {"model": model, "messages": oai_messages, "max_completion_tokens": 4096}
+        if model == self.DEFAULT_MODEL:
+            # Con herramientas, Chat Completions le exige «none». Otros modelos no aceptan el campo o ese valor.
+            body["reasoning_effort"] = "none"
         oai_tools = _convert_tools_to_openai(tools)
         if oai_tools:
             body["tools"] = oai_tools
@@ -412,7 +470,7 @@ class OllamaProvider(LLMProvider):
     def __init__(self, base_url="http://localhost:11434", model: str = "", timeout: float = DEFAULT_TIMEOUT_SECONDS):
         self._base_url = base_url.rstrip("/")
         #: Effective default model (config-driven; public for AppContext logging).
-        self.model = model or self.DEFAULT_MODEL
+        self.model = self._modelo_vigente(model)
         #: Presupuesto de la request HTTP (público: LLMRouter lo lee vía
         #: getattr para que su wait_for externo no corte la inferencia local
         #: legítima antes de que este timeout tenga oportunidad de disparar).
@@ -420,7 +478,7 @@ class OllamaProvider(LLMProvider):
 
     @retry(**_LOCAL_RETRY)
     async def chat(self, messages, tools, session, gateway, *, system_prompt="", model=""):
-        model = model or self.model
+        model = self._modelo_vigente(model or self.model)
         oai_messages = _convert_messages_to_openai(messages)
         if system_prompt:
             oai_messages.insert(0, {"role": "system", "content": system_prompt})

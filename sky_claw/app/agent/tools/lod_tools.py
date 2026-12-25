@@ -55,6 +55,7 @@ from sky_claw.local.tools.dyndolod_progreso import progreso_en_hechos
 from sky_claw.local.tools.dyndolod_uia_contrato import CodigoDesatendido, modo_de_interaccion_desde
 from sky_claw.local.tools.dyndolod_uia_gate import ResultadoConfirmacion
 from sky_claw.local.tools.stage_readiness import StageReadinessState
+from sky_claw.local.tools.tool_result import aviso_de_historial
 from sky_claw.local.validators.etapas_previas_lods import (
     EvidenciaDeEtapasPrevias,
     estados_para_publicar,
@@ -127,6 +128,8 @@ class TrabajoDeLods:
                 for clave in (
                     "success",
                     "message",
+                    # H-3: la corrida terminó bien pero el historial no la registró.
+                    "aviso_historial",
                     "interaction_mode",
                     "unattended_error_codes",
                     "texgen_mod_path",
@@ -162,9 +165,11 @@ def resumen_para_el_operador(trabajo: TrabajoDeLods) -> str:
     duracion = round(((trabajo.terminado_en or time.time()) - trabajo.iniciado_en) / 60, 1)
     modo = resultado.get("interaction_mode") or trabajo.parametros.get("interaction_mode")
     if trabajo.estado == "exitoso":
+        aviso = aviso_de_historial(resultado)
         return (
             f"✅ Etapa 9 ({modo}) terminada en {duracion} min: LODs generados y empaquetados "
             f"(TexGen: {resultado.get('texgen_mod_path') or '-'}; DynDOLOD: {resultado.get('dyndolod_mod_path') or '-'})."
+            + (f"\n⚠️ {aviso}" if aviso is not None else "")
         )
     if trabajo.estado == "cancelado":
         return f"⏹️ Etapa 9 ({modo}) cancelada tras {duracion} min."

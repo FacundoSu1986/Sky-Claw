@@ -7,6 +7,13 @@ import warnings
 # Add parent directory to path to import sky_claw
 sys.path.append(str(pathlib.Path(__file__).parent.parent))
 
+from sky_claw.app.agent.providers import (
+    AnthropicProvider,
+    DeepSeekProvider,
+    LLMProvider,
+    OllamaProvider,
+    OpenAIProvider,
+)
 from sky_claw.config import Config
 from sky_claw.local.auto_detect import AutoDetector, juego_declarado_por_la_instancia_mo2_async
 
@@ -30,6 +37,16 @@ def _prompt_for_secret(label: str, saved: str) -> str:
         # evita que una terminal sin control de eco exponga el valor nuevo.
         warnings.simplefilter("error", getpass.GetPassWarning)
         return getpass.getpass(f"{label} [{_mask_secret(saved)}]: ").strip() or saved
+
+
+def _preguntar_modelo(proveedor: type[LLMProvider], guardado: str) -> str:
+    """Pregunta el modelo. Enter conserva el que el usuario eligió o deja el campo vacío.
+
+    Vacío significa «el predeterminado de Sky-Claw». Guardar su nombre lo congelaría, y el usuario seguiría
+    pidiendo ese modelo después de que el proveedor lo cierre.
+    """
+    elegido = "" if guardado in proveedor.MODELOS_ANTERIORES else guardado
+    return input(f"Modelo [{elegido or proveedor.DEFAULT_MODEL}]: ").strip() or elegido
 
 
 def _validate_path(value: str, *, label: str, require_file: str | None = None) -> tuple[bool, str]:
@@ -110,14 +127,10 @@ async def first_run_wizard() -> None:
 
     if provider == "openai":
         api_key = _prompt_for_secret("API Key para OpenAI", config.openai_api_key)
-        model = input(f"Modelo (ej: gpt-4o) [{config.openai_model}]: ").strip() or config.openai_model or "gpt-4o"
+        model = _preguntar_modelo(OpenAIProvider, config.openai_model)
     elif provider == "deepseek":
         api_key = _prompt_for_secret("API Key para DeepSeek", config.deepseek_api_key)
-        model = (
-            input(f"Modelo (ej: deepseek-chat) [{config.deepseek_model}]: ").strip()
-            or config.deepseek_model
-            or "deepseek-chat"
-        )
+        model = _preguntar_modelo(DeepSeekProvider, config.deepseek_model)
     elif provider == "ollama":
         # P6 (docs/pending_ooda_status.md): el gateway de red bloquea localhost, así
         # que el chat con Ollama falla. Avisar acá, donde el usuario elige.
@@ -126,14 +139,10 @@ async def first_run_wizard() -> None:
             "       Te recomendamos elegir anthropic, openai o deepseek con su API key."
         )
         api_key = ""
-        model = input(f"Modelo (ej: llama3.1) [{config.ollama_model}]: ").strip() or config.ollama_model or "llama3.1"
+        model = _preguntar_modelo(OllamaProvider, config.ollama_model)
     else:  # anthropic default
         api_key = _prompt_for_secret("API Key para Anthropic", config.anthropic_api_key)
-        model = (
-            input(f"Modelo (ej: claude-3-5-sonnet-20240620) [{config.anthropic_model}]: ").strip()
-            or config.anthropic_model
-            or "claude-3-5-sonnet-20240620"
-        )
+        model = _preguntar_modelo(AnthropicProvider, config.anthropic_model)
 
     nexus_key = _prompt_for_secret("API Key de Nexus Mods (opcional)", config.nexus_api_key)
 
@@ -156,6 +165,12 @@ async def first_run_wizard() -> None:
     chat_id = input(f"Telegram Chat ID [{config.telegram_chat_id}]: ").strip() or config.telegram_chat_id
 
     # Update config data
+    # Si la clave global quedara en el archivo, el próximo arranque la copiaría al campo vacío del proveedor recién
+    # elegido (Config._migrate_llm_model), que recibiría el modelo de otro. Config ya la pasó al campo del proveedor
+    # anterior, pero solo en memoria: reasignarlo hace que también se guarde.
+    campo_anterior = f"{config.llm_provider}_model".lower()
+    if config._data.pop("llm_model", None) and campo_anterior in config._data:
+        config._data[campo_anterior] = config._data[campo_anterior]
     config._data["llm_provider"] = provider
     # Provider-scoped: store the model under the active provider's slot, not the
     # legacy global llm_model (which would leak across provider switches).

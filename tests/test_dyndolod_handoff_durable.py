@@ -15,12 +15,15 @@ Los únicos que pueden pasar por construcción son los anclas de contrato puro
 
 from __future__ import annotations
 
+import asyncio
 import os
 import pathlib
 import shutil
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiosqlite
@@ -39,7 +42,10 @@ from sky_claw.app.db.handoffs import (
 from sky_claw.app.db.journal import JournalTransactionError, OperationJournal, OperationType, TransactionStatus
 from sky_claw.app.db.locks import DistributedLockManager, LockInfo
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager, SnapshotInfo
+from sky_claw.app.gui.controllers.ritual_runner import summarize_ritual_result
+from sky_claw.local.tools import cierre_historial
 from sky_claw.local.tools.artifact_digest import TreeDigest, digest_arbol
+from sky_claw.local.tools.cierre_historial import AVISO_HISTORIAL
 from sky_claw.local.tools.dyndolod_runner import (
     DynDOLODConfig,
     DynDOLODRunner,
@@ -1866,6 +1872,130 @@ async def test_regen_desde_indeterminate_exitosa_terminaliza_con_completed(
     )
     fila = await cur.fetchone()
     assert fila is not None and fila[0] == HandoffState.SUPERSEDED.value
+
+
+#: Cada cierre que confirma el disco antes que la base, con el método del journal que lo registra.
+_CIERRES_CON_HANDOFF = {
+    "resume": "completar_handoff_de_resume",
+    "supersede": "crear_handoff_de_deployment",
+    "indeterminado": "crear_handoff_de_deployment",
+}
+
+
+@dataclass
+class _CorridaConHandoff:
+    svc: DynDOLODPipelineService
+    ejecutar: Callable[[], Awaitable[dict[str, Any]]]
+    mod_texgen: pathlib.Path
+    salida: pathlib.Path
+    tx_previa: int
+
+
+async def _corrida_que_cierra(cierre: str, tmp_path: pathlib.Path, journal: OperationJournal) -> _CorridaConHandoff:
+    """Siembra el handoff y deja lista una corrida que termina bien y lo cierra."""
+    config, runner = _runner_real(tmp_path)
+    assert config.data_dir is not None and config.output_layout is not None
+    config.data_dir.mkdir(parents=True, exist_ok=True)
+    mod_texgen = config.mo2_mods_path / DynDOLODRunner.TEXGEN_MOD_NAME
+    staging = config.texgen_root / DynDOLODRunner.TEXGEN_OUTPUT_NAME
+    _escribir_mod(mod_texgen, contenido=b"GEN-1")
+    rutas = {"mod_texgen": mod_texgen, "game": config.game_path, "mods": config.mo2_mods_path, "data": config.data_dir}
+    sembrar = _sembrar_indeterminado if cierre == "indeterminado" else _sembrar_awaiting
+    previa, _viejo = await sembrar(journal, **rutas)
+    if cierre == "resume":
+        _mirror_a_data(mod_texgen / "textures", config.data_dir)
+    else:
+        _preparar_data_para_generacion(config.data_dir, marca=b"GEN-2")
+    svc = _svc(journal, runner=runner)
+
+    async def _ejecutar() -> dict[str, Any]:
+        genera = _texgen_que_genera(tmp_path, staging, marca=b"GEN-2")
+        dyndolod = _dyndolod_ok(config.dyndolod_root / DynDOLODRunner.DYNDOLLOD_OUTPUT_NAME)
+        with (
+            patch.object(runner, "_execute_process", _ProcesoFalso(al_ejecutar=genera)),
+            patch.object(runner, "run_dyndolod", dyndolod),
+        ):
+            return await svc.execute(preset="Medium", run_texgen=cierre != "resume", create_snapshot=True)
+
+    salida = config.mo2_mods_path / DynDOLODRunner.DYNDOLLOD_MOD_NAME / "DynDOLOD.esp"
+    return _CorridaConHandoff(svc, _ejecutar, mod_texgen, salida, previa)
+
+
+@pytest.mark.parametrize("fallos", [1, 99], ids=["falla-una-vez", "falla-siempre"])
+@pytest.mark.parametrize("cierre", sorted(_CIERRES_CON_HANDOFF))
+@pytest.mark.asyncio
+async def test_si_el_historial_falla_al_cerrar_el_handoff_la_corrida_no_falla(
+    cierre: str,
+    fallos: int,
+    tmp_path: pathlib.Path,
+    journal_tmp,  # noqa: ANN001
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """H-3: estos cierres confirman el disco ANTES que la base (principio 10), así que cuando el journal falla los
+    LODs nuevos ya están en su lugar. Decir «falló» haría repetir una corrida de horas que salió bien."""
+    monkeypatch.setattr(cierre_historial, "PAUSA_ANTES_DE_REINTENTAR_S", 0.0)
+    journal, _ = journal_tmp
+    corrida = await _corrida_que_cierra(cierre, tmp_path, journal)
+    metodo = _CIERRES_CON_HANDOFF[cierre]
+    real = getattr(journal, metodo)
+    intentos = 0
+
+    async def _cierre_roto(*args: object, **kwargs: object) -> object:
+        nonlocal intentos
+        intentos += 1
+        if intentos <= fallos:
+            raise JournalTransactionError("database or disk is full")
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(journal, metodo, _cierre_roto)
+    resultado = await corrida.ejecutar()
+
+    assert resultado["success"] is True, resultado
+    assert resultado["message"] == ""
+    assert intentos == 2
+    assert corrida.salida.is_file()
+    (tx,) = [t for t in await journal.list_recent_transactions(limit=10) if t.transaction_id != corrida.tx_previa]
+    _texto, tipo = summarize_ritual_result("dyndolod", resultado)
+    if fallos == 1:
+        assert "aviso_historial" not in resultado
+        assert tx.status is TransactionStatus.COMMITTED
+        assert await journal.consultar_handoff_activo(clave_de_artifact(corrida.mod_texgen)) is None
+        assert tipo == "positive"
+    else:
+        assert resultado["aviso_historial"] == AVISO_HISTORIAL
+        assert tx.status is TransactionStatus.PENDING  # y no una reversión que nunca ocurrió
+        assert tipo == "warning"
+
+
+@pytest.mark.parametrize("momento", ["en-el-cierre", "despues-del-aviso"])
+@pytest.mark.parametrize("cierre", sorted(_CIERRES_CON_HANDOFF))
+@pytest.mark.asyncio
+async def test_cancelar_con_la_salida_ya_confirmada_no_publica_un_fallo(
+    cierre: str,
+    momento: str,
+    tmp_path: pathlib.Path,
+    journal_tmp,  # noqa: ANN001
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """La salida quedó firme antes de tocar el journal: aunque la transacción siga pendiente, el evento terminal no
+    puede decir que las herramientas no terminaron."""
+    monkeypatch.setattr(cierre_historial, "PAUSA_ANTES_DE_REINTENTAR_S", 0.0)
+    journal, _ = journal_tmp
+    corrida = await _corrida_que_cierra(cierre, tmp_path, journal)
+    en_el_cierre = momento == "en-el-cierre"
+    fallo = asyncio.CancelledError() if en_el_cierre else JournalTransactionError("database or disk is full")
+    monkeypatch.setattr(journal, _CIERRES_CON_HANDOFF[cierre], AsyncMock(side_effect=fallo))
+    if not en_el_cierre:
+        monkeypatch.setattr(corrida.svc, "_emit_flight_report", AsyncMock(side_effect=asyncio.CancelledError()))
+
+    with pytest.raises(asyncio.CancelledError):
+        await corrida.ejecutar()
+
+    assert corrida.salida.is_file()
+    evento = corrida.svc._event_bus.publish.await_args_list[-1].args[0].payload  # type: ignore[attr-defined]
+    assert (evento["success"], evento["dyndolod_success"], evento["rolled_back"]) == (True, True, False)
+    (tx,) = [t for t in await journal.list_recent_transactions(limit=10) if t.transaction_id != corrida.tx_previa]
+    assert tx.status is TransactionStatus.PENDING
 
 
 @pytest.mark.asyncio

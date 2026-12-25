@@ -66,8 +66,12 @@ class ContextManager:
             # FASE 1.5.1: Encapsulate mod metadata as external data
             mod_lines: list[str] = []
             for mod in mod_results:
-                status: str = "✅ Installed/Active" if mod["enabled_in_vfs"] else "⏳ Inactive"
-                mod_lines.append(f"- [{mod['nexus_id']}] {mod['name']} v{mod['version']} | {status}")
+                if not mod["installed"]:
+                    status = "❌ Not in MO2"
+                else:
+                    status = "✅ Installed/Active" if mod["enabled_in_vfs"] else "⏳ Inactive"
+                nexus_id = "no Nexus ID" if mod["nexus_id"] is None else mod["nexus_id"]
+                mod_lines.append(f"- [{nexus_id}] {mod['name']} v{mod['version']} | {status}")
             mod_text = "\n".join(mod_lines)
             context_block += (
                 self._armor.encapsulate_external_data(

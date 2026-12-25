@@ -31,7 +31,9 @@ JSON Schema y ejecuta handlers async. Su inventario incorporado verificado es:
 `generate_bashed_patch`, `uninstall_mod`, `restore_mod`, `toggle_mod`, `launch_game`,
 `close_game`, `setup_tools` y `diagnosticar_parallax_perfil` (NP-A0h: solo lectura; el LLM solo manda
 `mod`, el perfil es el de la sesión y lo que sale del disco se sanea antes de llegar al modelo; es el
-hermano de la tool homónima del dispatcher de la GUI).
+hermano de la tool homónima del dispatcher de la GUI). `diagnosticar_crash` también es de solo lectura: explica por qué se
+cerró Skyrim, acepta un `crash_id` opcional y es hermana de la homónima del dispatcher
+([ADR 0021](../adr/0021-lectura-de-crash-logs-del-juego.md) §2.13).
 
 La allowlist de sesión filtra tanto la enumeración visible como la ejecución.
 
@@ -78,6 +80,10 @@ lo inyecta `AsyncToolRegistry`, así que `check_load_order`, `detect_conflicts`,
 modelo mande igual se ignora: esas tools ya no declaran ese campo en su schema. El
 nombre se valida al construir el registry, que es el único punto por el que entra.
 Ancla enumerativa: `tests/test_perfil_sesion_invariante.py`.
+
+`toggle_mod` pide aprobación siempre (también con «Modo local») y dice qué mod y en qué perfil. No pregunta si no hay
+nada que cambiar: un mod que ya está así (o que quedó así mientras esperaba la respuesta) responde `sin_cambios: true`, y uno que no está en el perfil responde
+`success: false`. Ancla: `tests/test_toggle_mod_aprobacion.py`.
 
 `uninstall_mod` y `restore_mod` no usan el perfil de la sesión: `mods/` es de la instancia, así que
 editan todos los perfiles. `uninstall_mod` pide aprobación siempre (también con «Modo local»), se niega si
@@ -161,7 +167,8 @@ nombres comprobados son:
 `diagnosticar_parallax_perfil` (NP-A0h, solo lectura, sin gate HITL: qué gana en el perfil de
 MO2 para un mod del generador nativo de parallax; el perfil es el de la sesión y el payload
 solo lleva `mod`). La GUI lo invoca desde el botón de lupa de cada fila de la lista de mods
-(NP-A0i, `run_diagnostico_parallax` en `ritual_runner.py`).
+(NP-A0i, `run_diagnostico_parallax` en `ritual_runner.py`). `diagnosticar_crash` tampoco lleva gate: contesta por qué se
+cerró Skyrim, desde la tarjeta del Panel (`run_diagnostico_crash`).
 
 El dispatcher devuelve un dict. Una tool desconocida conserva
 `{"status": "error", "reason": "ToolNotFound"}`. El middleware cubre HITL,
