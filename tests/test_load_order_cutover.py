@@ -529,7 +529,10 @@ def test_el_panel_ofrece_habilitar_y_el_modal_exige_evidencia(
 
     boton.on.call_args_list[0].args[1]()  # clic en «Habilitar orden de carga»: abre el modal
     ui_falso.dialog.return_value.__enter__.return_value.open.assert_called_once()
-    evidencia = ui_falso.textarea.return_value.props.return_value.style.return_value
+    # El campo se devuelve a sí mismo, como en NiceGUI: el test no depende de qué se encadena ni en qué orden.
+    evidencia = ui_falso.textarea.return_value
+    for encadenable in (evidencia.props, evidencia.classes, evidencia.style):
+        encadenable.return_value = evidencia
     evidencia.value = escrito
     confirmar = boton.on.call_args_list[-1].args[1]
     confirmar()
