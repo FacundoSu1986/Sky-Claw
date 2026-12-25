@@ -37,6 +37,7 @@ from sky_claw.local.frozen_runtime.errors import FrozenRuntimeError, RuntimeSetu
 from sky_claw.local.frozen_runtime.independence import descripcion_de_enlace
 from sky_claw.local.frozen_runtime.provisioning import verificar_runtime_setup
 from sky_claw.local.frozen_runtime.storage_models import GenerationVerificationState, RuntimeCloneLifecycle
+from sky_claw.local.runtime_vault.inventory import MemoriaDeLecturas, lecturas_compartidas
 from sky_claw.local.runtime_vault.runtime_observation import RuntimeObservationError, observe_runtime_identity_from_root
 
 if TYPE_CHECKING:
@@ -59,6 +60,10 @@ _SIN_TELEGRAM = "Conectá Telegram y configurá al propietario para aprobar los 
 _COPIA_CON_CAMBIOS = "La copia necesita revisión"
 #: No cambian nada en disco: no necesitan Telegram ni esperan a una solicitud abierta.
 _ACCIONES_DE_LECTURA = ("abrir", "verificar")
+_TRABAJO_DE_LECTURA = "Se está revisando el cofre. Puede tardar varios minutos."
+_TRABAJO_APROBADO = (
+    "Sky-Claw está trabajando en el cofre. Puede tardar varios minutos: no lo cierres hasta que termine."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +78,9 @@ class EstadoCofre:
     puede_configurar: bool = False
     ruta_copia: str | None = None
     revision: str = ""
+    #: Hay un paso en marcha o esperando respuesta: la tarjeta vuelve a consultar sola.
+    en_curso: bool = False
+    aviso: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -235,6 +243,12 @@ def _revisar_copia(objetivo: ObjetivoTransicionGoldenMaster) -> _Revision:
         if not intacta:
             logger.warning("La revisión del cofre encontró diferencias: %s", verificacion.message)
     return _Revision(identificador, intacta, time.strftime("%d/%m a las %H:%M"))
+
+
+def _comprobar_sellado(objetivo: ObjetivoTransicionGoldenMaster, lecturas: MemoriaDeLecturas) -> None:
+    """Comprueba que se pueda sellar. «Ver solicitud» reusa estas *lecturas*; después del sí se relee todo."""
+    with lecturas_compartidas(lecturas):
+        derivar_evidencia_transicion(**objetivo.to_sesion_kwargs())
 
 
 def _texto_revision(revision: _Revision | None, identificador: str) -> str:
@@ -431,10 +445,15 @@ class ControladorCofre:
         self._comprobaciones = _EjecutorDaemonUnico(thread_name="skyclaw-cofre")
         self._revision: _Revision | None = None
         self._revisando = False
+        self._comprobando = False
 
     async def _comprobar(self, trabajo: Callable[[], _T]) -> _T:
         """Corre una lectura de varios minutos sin que cerrar Sky-Claw tenga que esperarla."""
-        return await asyncio.wrap_future(self._comprobaciones.submit(trabajo))
+        self._comprobando = True
+        try:
+            return await asyncio.wrap_future(self._comprobaciones.submit(trabajo))
+        finally:
+            self._comprobando = False
 
     async def estado(self) -> EstadoCofre:
         objetivo = self._objetivo()
@@ -454,19 +473,27 @@ class ControladorCofre:
             logger.info("No se pudo comprobar el estado del cofre", exc_info=True)
             return EstadoCofre("El cofre necesita revisión", detalle="No se pudo comprobar la copia en disco.")
 
-        if self._revisando:
+        coordinador = self._coordinador()
+        if coordinador and coordinador.desenlace_cofre:
+            estado = replace(estado, aviso=coordinador.desenlace_cofre)
+        abierta = coordinador is not None and coordinador.tiene_solicitud_abierta
+        ocupado = _TRABAJO_DE_LECTURA if self._revisando or self._comprobando else ""
+        if not ocupado and coordinador and coordinador.trabajando and not abierta:
+            ocupado = _TRABAJO_APROBADO
+        if ocupado:
             return replace(
                 estado,
                 acciones=tuple(a for a in estado.acciones if a == "abrir"),
-                detalle="Se está revisando el cofre. Puede tardar varios minutos.",
+                detalle=ocupado,
+                en_curso=True,
             )
-        coordinador = self._coordinador()
         lecturas = tuple(a for a in estado.acciones if a in _ACCIONES_DE_LECTURA)
         if estado.acciones and (coordinador is None or not coordinador.cofre_disponible):
             return replace(estado, acciones=lecturas, detalle=_SIN_TELEGRAM)
-        if coordinador and coordinador.tiene_solicitud_abierta:
+        if abierta:
             return replace(
                 estado,
+                en_curso=True,
                 acciones=lecturas,
                 detalle=(
                     "Hay una solicitud abierta. Revisá tu chat privado de Telegram. "
@@ -545,9 +572,11 @@ class ControladorCofre:
                     propuesta=PropuestaCofre(_PASOS[paso], propuesta.resumen, partial(preparacion.ejecutar, propuesta)),
                 )
             if accion == "sellar":
-                await self._comprobar(partial(derivar_evidencia_transicion, **objetivo.to_sesion_kwargs()))
+                lecturas = MemoriaDeLecturas()
+                await self._comprobar(partial(_comprobar_sellado, objetivo, lecturas))
                 if self._objetivo() != objetivo or self._coordinador() is not coordinador:
                     return "La configuración cambió. Actualizá el estado del cofre."
+                return await coordinador.solicitar_desde_cofre(accion, lecturas=lecturas)
             return await coordinador.solicitar_desde_cofre(accion)
         except EntregaPresentacionError as exc:
             return str(exc)
