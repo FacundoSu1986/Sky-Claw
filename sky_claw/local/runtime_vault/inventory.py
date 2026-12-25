@@ -19,6 +19,12 @@ observación sólo se acepta si demuestra haber sido estable — misma identidad
 de entrada, bytes leídos igual al tamaño final y mtime sin cambios durante la
 captura. El mtime actúa acá como evidence gate de captura, NO como identidad.
 
+**Lecturas compartidas.** Sellar el cofre inventaría varias veces los mismos árboles de más de 15 GB. Dentro
+de :func:`lecturas_compartidas` un archivo ya leído no se relee mientras su ``lstat`` completo (volumen, file id,
+tamaño, mtime y ctime) no cambie: es el mismo gate que sella cada lectura. El recorrido, los enlaces y la pasada
+final se repiten siempre. La memoria no se persiste y la abre quien define la operación: fuera de ese bloque cada
+inventario lee todo.
+
 Límites declarados: la inspección es best-effort ante mutación concurrente del
 filesystem — se inspecciona entrada por entrada sin handles ``O_NOFOLLOW`` y se
 revalida la identidad de cada directorio tras abrirlo, pero no se promete una
@@ -34,7 +40,11 @@ import hashlib
 import os
 import pathlib
 import stat
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 
 from sky_claw.app.security.links import link_kind_and_identity_or_raise, same_file_identity
 from sky_claw.local.runtime_vault.models import FileIdentity, InventoryError, InventoryLinkError
@@ -51,6 +61,50 @@ _CHUNK = 1024 * 1024
 _HOOK_ANTES_DE_ABRIR: Callable[[pathlib.Path], None] | None = None
 _HOOK_DURANTE_LA_LECTURA: Callable[[pathlib.Path], None] | None = None
 _HOOK_TRAS_LA_LECTURA: Callable[[pathlib.Path], None] | None = None
+
+
+#: Un archivo tocado hace menos que esto no se recuerda: otro cambio podría caer en la misma marca de tiempo.
+_MARGEN_MTIME_NS = 2_000_000_000
+
+_Sello = tuple[int, int, int, int, int]
+
+
+@dataclass(slots=True)
+class MemoriaDeLecturas:
+    """Digest de cada archivo leído durante UNA operación, con el ``lstat`` que lo respalda."""
+
+    _leidos: dict[str, tuple[_Sello, str]] = field(default_factory=dict)
+
+    @staticmethod
+    def _sello(identidad: os.stat_result) -> _Sello:
+        return (identidad.st_dev, identidad.st_ino, identidad.st_size, identidad.st_mtime_ns, identidad.st_ctime_ns)
+
+    def recordar(self, ruta: pathlib.Path, identidad: os.stat_result, size: int, digest: str) -> None:
+        if size != identidad.st_size or not identidad.st_ino:
+            return
+        if time.time_ns() - identidad.st_mtime_ns < _MARGEN_MTIME_NS:
+            return
+        self._leidos[os.path.abspath(ruta)] = (self._sello(identidad), digest)
+
+    def digest_vigente(self, ruta: pathlib.Path, identidad: os.stat_result) -> str | None:
+        leido = self._leidos.get(os.path.abspath(ruta))
+        return leido[1] if leido is not None and leido[0] == self._sello(identidad) else None
+
+
+_MEMORIA_ACTIVA: ContextVar[MemoriaDeLecturas | None] = ContextVar("lecturas_del_inventario", default=None)
+
+
+@contextmanager
+def lecturas_compartidas(memoria: MemoriaDeLecturas | None = None) -> Iterator[None]:
+    """No relee, dentro del bloque, los archivos que ya se leyeron y no cambiaron.
+
+    Con *memoria* usa esa. Sin ella sigue con la del bloque que lo contiene o, si no hay, abre una vacía.
+    """
+    ficha = _MEMORIA_ACTIVA.set(memoria or _MEMORIA_ACTIVA.get() or MemoriaDeLecturas())
+    try:
+        yield
+    finally:
+        _MEMORIA_ACTIVA.reset(ficha)
 
 
 def _digest_estable(ruta: pathlib.Path, identidad_pre: os.stat_result) -> tuple[int, str, int]:
@@ -229,6 +283,7 @@ def inventory_tree(root: pathlib.Path) -> tuple[FileIdentity, ...]:
     if not stat.S_ISDIR(identidad_raiz.st_mode):
         raise InventoryError(f"La raíz '{root}' no es un directorio: no hay árbol que inventariar")
 
+    memoria = _MEMORIA_ACTIVA.get()
     encontrados: list[FileIdentity] = []
     archivos_capturados: dict[str, tuple[int, int]] = {}
     dirs_capturados: dict[str, int] = {}
@@ -244,10 +299,16 @@ def inventory_tree(root: pathlib.Path) -> tuple[FileIdentity, ...]:
                 "árbol deja de ser autorizable"
             )
         if stat.S_ISREG(identidad.st_mode):
-            try:
-                size, digest, mtime_post = _digest_estable(actual, identidad)
-            except OSError as exc:
-                raise InventoryError(f"No se pudo leer '{actual}' para el inventario: {exc}") from exc
+            conocido = memoria.digest_vigente(actual, identidad) if memoria is not None else None
+            if conocido is not None:
+                size, digest, mtime_post = identidad.st_size, conocido, identidad.st_mtime_ns
+            else:
+                try:
+                    size, digest, mtime_post = _digest_estable(actual, identidad)
+                except OSError as exc:
+                    raise InventoryError(f"No se pudo leer '{actual}' para el inventario: {exc}") from exc
+                if memoria is not None:
+                    memoria.recordar(actual, identidad, size, digest)
             rel = actual.relative_to(root).as_posix()
             encontrados.append(FileIdentity(rel_path=rel, size=size, digest=digest))
             # Evidencia efímera para la pasada estructural final: (size, mtime)
@@ -290,4 +351,4 @@ def inventory_tree(root: pathlib.Path) -> tuple[FileIdentity, ...]:
     return tuple(sorted(encontrados, key=lambda f: f.rel_path))
 
 
-__all__ = ["inventory_tree"]
+__all__ = ["MemoriaDeLecturas", "inventory_tree", "lecturas_compartidas"]
