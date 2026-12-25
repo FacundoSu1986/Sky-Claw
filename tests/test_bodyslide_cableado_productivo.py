@@ -23,6 +23,7 @@ from sky_claw.local.mo2 import brokered_bodyslide
 from sky_claw.local.mo2.brokered_bodyslide import BrokeredBodySlideLanzador, VfsRequiredBodySlideLanzador
 from sky_claw.local.tools import bodyslide_binarios, bodyslide_service
 from sky_claw.local.tools.bodyslide_cableado import MOD_SCRATCH_DE_BODYSLIDE
+from sky_claw.local.tools.bodyslide_journal import ARCHIVOS_JOURNALEADOS
 from sky_claw.local.tools.bodyslide_salida import NOMBRE_DEL_MOD_DE_SALIDA
 
 _RAIZ = pathlib.Path(__file__).resolve().parents[1]
@@ -48,11 +49,20 @@ def _atestiguar(exe: pathlib.Path) -> object:
     return patch.object(bodyslide_binarios, "BODYSLIDE_BINARIOS_ATESTIGUADOS", frozenset({entrada}))
 
 
+_MOD_DE_BODYSLIDE = "BodySlide and Outfit Studio"
+_RELATIVA_DE_BODYSLIDE = pathlib.Path("CalienteTools") / "BodySlide"
+
+
+def _modlist(*de_mayor_a_menor: str) -> str:
+    """``modlist.txt`` como lo escribe MO2: la primera línea es la de mayor prioridad."""
+    return "".join(f"+{mod}\n" for mod in de_mayor_a_menor)
+
+
 def _registry(tmp_path: pathlib.Path, *, broker: object | None) -> tuple[object, pathlib.Path]:
     from sky_claw.app.agent.tools import AsyncToolRegistry
 
     mods = tmp_path / "mo2" / "mods"
-    exe = mods / "BodySlide and Outfit Studio" / "CalienteTools" / "BodySlide" / "BodySlide.exe"
+    exe = mods / _MOD_DE_BODYSLIDE / _RELATIVA_DE_BODYSLIDE / "BodySlide.exe"
     exe.parent.mkdir(parents=True)
     exe.write_bytes(b"bodyslide de prueba")
     (tmp_path / "game" / "Data").mkdir(parents=True)
@@ -73,7 +83,7 @@ def _registry(tmp_path: pathlib.Path, *, broker: object | None) -> tuple[object,
 
 def _poner_scratch(
     tmp_path: pathlib.Path,
-    modlist: str | None = f"+{MOD_SCRATCH_DE_BODYSLIDE}\n",
+    modlist: str | None = _modlist(_MOD_DE_BODYSLIDE, MOD_SCRATCH_DE_BODYSLIDE),
     *,
     carpeta: str = MOD_SCRATCH_DE_BODYSLIDE,
 ) -> pathlib.Path:
@@ -144,6 +154,7 @@ async def test_el_lanzador_rechaza_un_binario_sin_atestiguar_antes_de_pedir_el_j
     from sky_claw.local.tools.bodyslide_lanzador import PedidoDeLanzamiento
 
     registry, exe = _registry(tmp_path, broker=MagicMock())
+    _poner_scratch(tmp_path)
     broker = MagicMock()
     lanzador = BrokeredBodySlideLanzador(
         broker=broker,
@@ -305,7 +316,7 @@ async def test_con_el_scratch_sin_habilitar_no_se_pide_el_job(tmp_path: pathlib.
 def test_el_modlist_con_otras_mayusculas_nombra_al_mismo_mod(tmp_path: pathlib.Path) -> None:
     """MO2 busca los mods del ``modlist.txt`` sin distinguir mayúsculas: está habilitado y no se rechaza."""
     registry, _ = _registry(tmp_path, broker=MagicMock())
-    _poner_scratch(tmp_path, f"+{MOD_SCRATCH_DE_BODYSLIDE.lower()}\n")
+    _poner_scratch(tmp_path, _modlist(_MOD_DE_BODYSLIDE.upper(), MOD_SCRATCH_DE_BODYSLIDE.lower()))
     with patch.object(bodyslide_service, "_CONTENCION_BODYSLIDE_VERIFICADA", True):
         lanzador = _runner(registry).config.lanzador  # type: ignore[attr-defined]
     assert isinstance(lanzador, BrokeredBodySlideLanzador)
@@ -381,3 +392,116 @@ def test_solo_bodyslide_fuerza_una_carpeta_de_escritura_en_produccion() -> None:
         # El puente reconstruye el pedido que recibió del broker: tampoco elige.
         ("sky_claw/local/mo2/plugin_bundle/skyclaw_bridge/runtime.py", "LaunchRequest", "overwrite"),
     }
+
+
+# --- La config que Sky-Claw prepara tiene que ser la que MO2 le muestra a BodySlide ---
+#
+# El journal siembra y restaura sus archivos junto al exe. Bajo USVFS gana la capa de mayor prioridad: con otra
+# copia encima, BodySlide no lee la siembra (el ganador elegido no se aplica) y escribe en un archivo que nadie
+# restaura. No es un caso raro: si faltan, BodySlide los crea en el overwrite (C4-3) o en Scratch (C4-4).
+
+
+def _copia_de_config(tmp_path: pathlib.Path, capa: str, nombre: str) -> pathlib.Path:
+    base = tmp_path / "mo2"
+    raiz = base / "overwrite" if capa == "overwrite" else base / "mods" / capa
+    archivo = raiz / _RELATIVA_DE_BODYSLIDE / nombre
+    archivo.parent.mkdir(parents=True, exist_ok=True)
+    archivo.write_bytes(b"<otra-copia/>")
+    return archivo
+
+
+_CAPAS_QUE_TAPAN = {
+    "overwrite": (_modlist(_MOD_DE_BODYSLIDE, MOD_SCRATCH_DE_BODYSLIDE), "overwrite"),
+    "scratch_encima": (_modlist(MOD_SCRATCH_DE_BODYSLIDE, _MOD_DE_BODYSLIDE), MOD_SCRATCH_DE_BODYSLIDE),
+    "otro_mod_encima": (_modlist("Otro", _MOD_DE_BODYSLIDE, MOD_SCRATCH_DE_BODYSLIDE), "Otro"),
+}
+
+
+@pytest.mark.parametrize("nombre", ARCHIVOS_JOURNALEADOS)
+@pytest.mark.parametrize(("modlist", "capa"), _CAPAS_QUE_TAPAN.values(), ids=_CAPAS_QUE_TAPAN.keys())
+async def test_una_copia_que_tapa_la_config_se_rechaza_al_resolver_y_al_lanzar(
+    tmp_path: pathlib.Path, modlist: str, capa: str, nombre: str
+) -> None:
+    registry, exe = _registry(tmp_path, broker=MagicMock())
+    _poner_scratch(tmp_path, modlist)
+    copia = _copia_de_config(tmp_path, capa, nombre)
+    # Scratch solo hay que subirlo en la lista; de cualquier otra capa, el archivo va a la carpeta de BodySlide.
+    es_scratch = capa == MOD_SCRATCH_DE_BODYSLIDE
+    que_hacer = [capa, "arriba de todo"] if es_scratch else [str(copia.parent), str(exe.parent)]
+    with patch.object(bodyslide_service, "_CONTENCION_BODYSLIDE_VERIFICADA", True):
+        guardia = _runner(registry).config.lanzador  # type: ignore[attr-defined]
+    assert isinstance(guardia, VfsRequiredBodySlideLanzador)
+    for dato in (nombre, *que_hacer):
+        assert dato in guardia.reason
+    broker = MagicMock()
+    with _atestiguar(exe), pytest.raises(RuntimeError, match=f"{nombre}.*BodySlide no se lanza"):
+        await _lanzador_de(tmp_path, broker=broker).lanzar(_pedido_de(tmp_path, exe))  # type: ignore[arg-type]
+    broker.submit.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("modlist", "capa"),
+    [
+        (_modlist(_MOD_DE_BODYSLIDE, MOD_SCRATCH_DE_BODYSLIDE), MOD_SCRATCH_DE_BODYSLIDE),
+        (_modlist(_MOD_DE_BODYSLIDE, MOD_SCRATCH_DE_BODYSLIDE, "Otro"), "Otro"),
+        (_modlist(_MOD_DE_BODYSLIDE, MOD_SCRATCH_DE_BODYSLIDE) + "-Otro\n", "Otro"),
+        (_modlist(_MOD_DE_BODYSLIDE, MOD_SCRATCH_DE_BODYSLIDE), _MOD_DE_BODYSLIDE),
+    ],
+    ids=["scratch_debajo", "otro_mod_debajo", "mod_deshabilitado", "la_propia"],
+)
+def test_una_copia_que_no_tapa_la_config_no_frena(tmp_path: pathlib.Path, modlist: str, capa: str) -> None:
+    """Scratch guarda lo que BodySlide creó en la corrida anterior: rechazarlo frenaría la segunda construcción."""
+    registry, _ = _registry(tmp_path, broker=MagicMock())
+    _poner_scratch(tmp_path, modlist)
+    for nombre in ARCHIVOS_JOURNALEADOS:
+        _copia_de_config(tmp_path, capa, nombre)
+    with patch.object(bodyslide_service, "_CONTENCION_BODYSLIDE_VERIFICADA", True):
+        lanzador = _runner(registry).config.lanzador  # type: ignore[attr-defined]
+    assert isinstance(lanzador, BrokeredBodySlideLanzador)
+
+
+def test_con_bodyslide_en_el_data_del_juego_lo_tapa_cualquier_mod(tmp_path: pathlib.Path) -> None:
+    _registry(tmp_path, broker=MagicMock())
+    _poner_scratch(tmp_path, _modlist("Otro", MOD_SCRATCH_DE_BODYSLIDE))
+    exe = tmp_path / "game" / "Data" / _RELATIVA_DE_BODYSLIDE / "BodySlide.exe"
+    lanzador = _lanzador_de(tmp_path, broker=MagicMock())
+    assert lanzador.motivo_de_entorno_invalido(exe) is None
+    copia = _copia_de_config(tmp_path, "Otro", "BuildSelection.xml")
+    assert str(copia.parent) in (lanzador.motivo_de_entorno_invalido(exe) or "")
+
+
+def test_si_no_se_puede_mirar_una_capa_hay_un_motivo_y_no_un_visto_bueno(tmp_path: pathlib.Path) -> None:
+    _, exe = _registry(tmp_path, broker=MagicMock())
+    _poner_scratch(tmp_path, _modlist(_MOD_DE_BODYSLIDE, MOD_SCRATCH_DE_BODYSLIDE))
+    with patch.object(brokered_bodyslide, "_existe_o_falla", side_effect=PermissionError("acceso denegado")):
+        motivo = _lanzador_de(tmp_path, broker=MagicMock()).motivo_de_entorno_invalido(exe)
+    assert motivo is not None
+    assert "acceso denegado" in motivo
+
+
+def test_si_hay_varias_copias_las_nombra_todas_en_un_solo_aviso(tmp_path: pathlib.Path) -> None:
+    """Una por intento obligaría a construir varias veces. La que hoy se usa va última: es la que queda al mover."""
+    _, exe = _registry(tmp_path, broker=MagicMock())
+    _poner_scratch(tmp_path, _modlist("Otro", _MOD_DE_BODYSLIDE, MOD_SCRATCH_DE_BODYSLIDE))
+    otra = _copia_de_config(tmp_path, "Otro", "BuildSelection.xml")
+    del_overwrite = [_copia_de_config(tmp_path, "overwrite", n) for n in ("BodySlide.xml", "BuildSelection.xml")]
+    motivo = _lanzador_de(tmp_path, broker=MagicMock()).motivo_de_entorno_invalido(exe)
+    assert motivo is not None
+    assert "BodySlide.xml, BuildSelection.xml" in motivo
+    assert motivo.index(str(otra.parent)) < motivo.index(str(del_overwrite[0].parent))
+
+
+async def test_con_el_mod_de_bodyslide_deshabilitado_no_se_pide_el_job(tmp_path: pathlib.Path) -> None:
+    """Bajo MO2 el exe de un mod deshabilitado no está en el ``Data`` virtual, y no se sabe qué copia gana."""
+    _, exe = _registry(tmp_path, broker=MagicMock())
+    _poner_scratch(tmp_path, f"-{_MOD_DE_BODYSLIDE}\n+{MOD_SCRATCH_DE_BODYSLIDE}\n")
+    broker = MagicMock()
+    with _atestiguar(exe), pytest.raises(RuntimeError, match="donde está BodySlide, no está habilitado"):
+        await _lanzador_de(tmp_path, broker=broker).lanzar(_pedido_de(tmp_path, exe))  # type: ignore[arg-type]
+    broker.submit.assert_not_called()
+
+
+def test_la_guia_pone_a_scratch_arriba_de_todo() -> None:
+    """Un mod nuevo nace abajo de todo, con la mayor prioridad: ahí tapa la config desde la segunda construcción."""
+    guia = " ".join((_RAIZ / "docs" / "user" / "bodyslide.md").read_text(encoding="utf-8").split())
+    assert f"`{MOD_SCRATCH_DE_BODYSLIDE}` **arriba de todo**" in guia

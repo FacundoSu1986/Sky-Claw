@@ -428,11 +428,11 @@ class AsyncToolRegistry:
                 game_path=game_path,
                 # D7: no se declara; sale del registro cerrado de binarios. Lee el exe: bloqueante.
                 quiet_verified=es_binario_atestiguado(exe),
-                lanzador=self._resolve_bodyslide_lanzador(game_path),
+                lanzador=self._resolve_bodyslide_lanzador(game_path, exe),
             )
         )
 
-    def _resolve_bodyslide_lanzador(self, game_path: pathlib.Path | None) -> Any:
+    def _resolve_bodyslide_lanzador(self, game_path: pathlib.Path | None, exe: pathlib.Path) -> Any:
         """Lanzador productivo de BodySlide: bajo MO2 o guardia fail-closed, nunca standalone."""
         lanzador = resolve_bodyslide_lanzador(
             backend=BODYSLIDE_BACKEND_BROKERED,
@@ -447,7 +447,7 @@ class AsyncToolRegistry:
         )
         if isinstance(lanzador, BrokeredBodySlideLanzador):
             # Misma comprobación que repite el lanzador al lanzar; acá solo adelanta el motivo al operador.
-            motivo = lanzador.motivo_de_entorno_invalido()
+            motivo = lanzador.motivo_de_entorno_invalido(exe)
             if motivo is not None:
                 return VfsRequiredBodySlideLanzador(motivo)
         return lanzador

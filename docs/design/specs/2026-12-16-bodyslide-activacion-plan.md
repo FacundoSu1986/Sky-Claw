@@ -104,6 +104,12 @@ El rig del 2026-12-25 midió que MO2 2.5.2 **no** acepta como «overwrite person
 ([AC-1](../../validation/2026-12-24_bodyslide_rig_activacion/RESULTADOS.md)). `motivo_de_entorno_invalido` exige ahora que la
 carpeta exista, sea propia, esté habilitada y tenga el nombre exacto: MO2 lo compara letra por letra.
 
+La misma función rechaza ahora una copia de `Config.xml`, `BodySlide.xml` o `BuildSelection.xml` en una capa de mayor
+prioridad que la de `BodySlide.exe`. El brief del PR 2 (§13, D4) pide sembrar y restaurar sobre el ganador físico, y el
+journal lo hace siempre junto al exe: con otra copia encima, BodySlide no lee el ganador elegido. C4-3 midió que construir
+a mano desde MO2 deja dos de esos archivos en el `overwrite`. El rig no lo mostró porque sus tres XML están en el mod de
+BodySlide y nada los tapa; el rechazo está cubierto por tests, no por el rig. Scratch va arriba de todo en la lista de MO2.
+
 La rama quedaba atrás de `main` (que avanza solo): se sincroniza con merge antes de mergear.
 
 ## 7. PR B, tal como quedó (2026-12-22)

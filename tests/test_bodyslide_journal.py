@@ -1352,6 +1352,8 @@ def test_los_importadores_del_journal_estan_congelados() -> None:
         "sky_claw/local/tools/grass_activacion.py",
         # PR 2d-2c-2b: el servicio toma ``JournalError`` para clasificar el journal de publicación.
         "sky_claw/local/tools/bodyslide_service.py",
+        # #1265: el lanzador solo lee ``ARCHIVOS_JOURNALEADOS``, para rechazar una copia que tape lo que el journal siembra.
+        "sky_claw/local/mo2/brokered_bodyslide.py",
     }
 
 

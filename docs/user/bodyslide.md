@@ -43,8 +43,9 @@
    | `Sky-Claw BodySlide Output` | Ahí quedan los cuerpos y la ropa construidos | Sí |
    | `Sky-Claw BodySlide Scratch` | Recibe los archivos sueltos que escribe BodySlide, como su log | Sí |
 
-4. Poné `Sky-Claw BodySlide Output` **debajo** de los mods de cuerpo y de ropa en
-   la lista de MO2, para que gane sobre ellos.
+4. Acomodalos en la lista de MO2: `Sky-Claw BodySlide Scratch` **arriba de todo**,
+   para que no tape nada, y `Sky-Claw BodySlide Output` **debajo** de los mods de
+   cuerpo y de ropa, para que gane sobre ellos.
 
 ## Construir desde la ventana
 
@@ -83,6 +84,7 @@ El mensaje dice qué falta. Los más comunes:
 | Que tu `BodySlide.exe` no es uno de los probados | Instalá la 6.2.0 |
 | Que hay un conflicto en el grupo | Elegí qué prenda gana en **Forjar Cuerpos** |
 | Que otro mod tapa lo construido | Bajá `Sky-Claw BodySlide Output` en la lista de MO2 |
+| Que hay otra copia de la configuración de BodySlide | Mové los archivos que nombra a la carpeta que te indica. Pasa si antes usaste BodySlide a mano: MO2 los deja en su carpeta `overwrite` |
 
 ### Si MO2 se cerró mientras construía
 

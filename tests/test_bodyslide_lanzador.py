@@ -24,6 +24,7 @@ import asyncio
 import json
 import pathlib
 import re
+import shlex
 from typing import Any
 
 import pytest
@@ -157,7 +158,8 @@ async def test_sin_terminalidad_el_mensaje_nombra_los_dos_pasos_para_volver_a_co
     """Perder el bridge deja DOS trabas: la instancia MO2 en cuarentena y el journal en ``LANZADO``.
 
     El mensaje nombraba solo la segunda: con esa sola, la próxima construcción volvía a rechazarse. Cada comando que
-    nombra tiene que existir en la CLI: se parsea, no se compara texto.
+    nombra tiene que existir en la CLI: se parsea, no se compara texto. Y tiene que traer la evidencia: sin ella los
+    dos se niegan, así que copiarlos del mensaje no destrababa nada (review CodeRabbit #1265).
     """
     from sky_claw.__main__ import _build_parser
 
@@ -168,13 +170,14 @@ async def test_sin_terminalidad_el_mensaje_nombra_los_dos_pasos_para_volver_a_co
     resultado = await runner.run_batch("CBBE", str(destino), manifest=_MANIFIESTO)
 
     mensaje = resultado.message
-    pasos = {tuple(p.split()) for p in re.findall(r"`([^`]+)`", mensaje)}
-    assert pasos == {
-        ("--mode", "vfs-quarantine", "--vfs-quarantine-action", "release"),
-        ("--mode", "bodyslide-recovery", "--bodyslide-recovery-action", "confirm-terminal"),
-    }
-    for paso in pasos:
-        assert _build_parser().parse_args(list(paso)).mode == paso[1]
+    pasos = [_build_parser().parse_args(shlex.split(p)) for p in re.findall(r"`([^`]+)`", mensaje)]
+    evidencia = "<qué verificaste>"
+    assert [(p.mode, p.vfs_quarantine_action, p.vfs_evidence) for p in pasos[:1]] == [
+        ("vfs-quarantine", "release", evidencia)
+    ]
+    assert [(p.mode, p.bodyslide_recovery_action, p.bodyslide_evidence) for p in pasos[1:]] == [
+        ("bodyslide-recovery", "confirm-terminal", evidencia)
+    ]
     assert "cerrá Sky-Claw" in mensaje
     # AC-1 del rig (2026-12-25): MO2 rechazó el lanzamiento y el mensaje afirmaba que BodySlide se había lanzado.
     assert "se lanzó" not in mensaje

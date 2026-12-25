@@ -975,9 +975,10 @@ class BodySlideRunner:
                 message = (
                     "Sky-Claw le pidió a MO2 que abriera BodySlide y no puede confirmar si se abrió ni si terminó "
                     f"({exc}). No se publicó nada y la configuración de BodySlide todavía no se restauró. Para volver a "
-                    "construir: cerrá Sky-Claw, MO2 y BodySlide, y confirmalo con estos dos comandos (cada uno pide que "
-                    "escribas qué verificaste): `--mode vfs-quarantine --vfs-quarantine-action release` y "
-                    "`--mode bodyslide-recovery --bodyslide-recovery-action confirm-terminal`."
+                    "construir: cerrá Sky-Claw, MO2 y BodySlide, y confirmalo con estos dos comandos, escribiendo entre "
+                    "las comillas qué verificaste: `--mode vfs-quarantine --vfs-quarantine-action release "
+                    '--vfs-evidence "<qué verificaste>"` y `--mode bodyslide-recovery --bodyslide-recovery-action '
+                    'confirm-terminal --bodyslide-evidence "<qué verificaste>"`.'
                 )
                 logger.error("BodySlide: %s", message)
                 resultado = resultado_de_fallo("HOLD_TERMINALITY_UNKNOWN", message)
