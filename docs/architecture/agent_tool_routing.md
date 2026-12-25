@@ -31,8 +31,8 @@ flowchart LR
 `AsyncToolRegistry` anuncia schemas, aplica el `params_model`, allowlist por
 sesión y timeout del round. No tiene un middleware HITL general: la política
 base es lock-only, aunque handlers concretos como `download_mod` reciben un
-`HITLGuard` explícito, y `run_loot_sort`, `run_pandora`, `run_bodyslide` y el build
-headless de `generate_bashed_patch` piden aprobación de corrida propia (`aprobacion_corridas.py`, #1187).
+`HITLGuard` explícito, y `run_loot_sort`, `run_pandora`, `run_bodyslide`, `uninstall_mod` y el build
+headless de `generate_bashed_patch` piden aprobación propia (`aprobacion_corridas.py`, #1187).
 
 ## Ruta de rituales
 

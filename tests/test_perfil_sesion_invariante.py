@@ -121,7 +121,8 @@ FAMILIA_DEL_PERFIL = {
     "launch_game",
     "run_loot_sort",
     "toggle_mod",
-    "uninstall_mod",
+    # ``uninstall_mod`` SALIÓ a propósito: ``mods/`` es de la instancia, así que quita la entrada de TODOS
+    # los perfiles y no recibe ninguno (``test_desinstalar_mod_papelera.py`` lo prueba sobre disco).
 }
 
 
@@ -149,12 +150,6 @@ class _FakeMO2:
 
     async def toggle_mod_in_modlist(self, mod_name: str, profile: str, enable: bool) -> None:
         self.perfiles_vistos.append(("toggle_mod_in_modlist", profile))
-
-    async def remove_mod_from_modlist(self, mod_name: str, profile: str) -> None:
-        self.perfiles_vistos.append(("remove_mod_from_modlist", profile))
-
-    async def delete_mod_files(self, mod_name: str) -> None:
-        return None
 
     async def launch_game(self, profile: str) -> dict[str, str]:
         self.perfiles_vistos.append(("launch_game", profile))
@@ -212,7 +207,6 @@ RECETAS: dict[str, dict[str, Any]] = {
     "launch_game": {},
     "run_loot_sort": {},
     "toggle_mod": {"mod_name": "TestMod", "enable": True},
-    "uninstall_mod": {"mod_name": "TestMod"},
 }
 
 
