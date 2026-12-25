@@ -37,6 +37,7 @@ _RAIZ_REPO = Path(__file__).resolve().parents[1]
 if str(_RAIZ_REPO) not in sys.path:
     sys.path.insert(0, str(_RAIZ_REPO))
 
+from scripts import sqlite_fijado  # noqa: E402
 from scripts.inventario_ejecutable import (  # noqa: E402
     PREFIJOS_DATAS_ESPERADOS_SPEC,
     CategoriaComponente,
@@ -1056,6 +1057,8 @@ def reconciliar(
     stdlib_presente = False
     openssl_files: list[str] = []
     sqlite_files: list[str] = []
+    huellas_sqlite: set[str] = set()
+    usa_sqlite = False
     libffi_files: list[str] = []
     tcl_tk_files: list[str] = []
     fuentes_ofl_por_familia: dict[str, list[str]] = {}
@@ -1135,6 +1138,8 @@ def reconciliar(
             continue
         if orig == OrigenTecnico.SQLITE_EMBEDDED.value:
             sqlite_files.append(nombre)
+            huellas_sqlite.add(str(e.get("extracted_sha256", "")))
+            usa_sqlite = True
             continue
         if orig == OrigenTecnico.LIBFFI_EMBEDDED.value:
             libffi_files.append(nombre)
@@ -1148,6 +1153,7 @@ def reconciliar(
             continue
         if orig == OrigenTecnico.CPYTHON_STDLIB.value:
             stdlib_presente = True
+            usa_sqlite = usa_sqlite or nombre.casefold() == "_sqlite3.pyd"
             continue
         if e.get("typecode") == "z" or nombre == "base_library.zip":
             continue
@@ -1439,6 +1445,10 @@ def reconciliar(
             }
         )
 
+    # H-7: la única DLL de SQLite admitida es la fijada. Se mira la que quedó DENTRO del .exe, no la que la spec quiso
+    # poner; un ``_sqlite3.pyd`` sin su DLL tampoco pasa, porque entonces no se sabe qué SQLite usaría.
+    sqlite_sin_fijar = usa_sqlite and huellas_sqlite != {sqlite_fijado.SHA256_DLL}
+
     # F03: Bibliotecas nativas separadas (OpenSSL, SQLite, libffi, Tcl/Tk, Microsoft runtime)
     nativos_especificos: tuple[tuple[list[str], str, str, str, str, str], ...] = (
         (
@@ -1484,20 +1494,22 @@ def reconciliar(
     )
     for archivos_nat, sid, nombre_nat, url_nat, lic_decl_nat, copy_nat in nativos_especificos:
         if archivos_nat:
+            version_nat = "NOASSERTION"
+            certeza_nat = "version_uncertainty=TRUE (DLLs binarias sin extracción PE de versión)"
+            if archivos_nat is sqlite_files and not sqlite_sin_fijar:
+                version_nat = sqlite_fijado.VERSION
+                certeza_nat = f"version_uncertainty=False (sha256 fijado); origen={sqlite_fijado.URL_PAQUETE}"
             _agregar_paquete_spdx(
                 {
                     "SPDXID": sid,
                     "name": nombre_nat,
-                    "versionInfo": "NOASSERTION",
+                    "versionInfo": version_nat,
                     "downloadLocation": url_nat,
                     "filesAnalyzed": False,
                     "licenseDeclared": lic_decl_nat,
                     "licenseConcluded": "NOASSERTION",
                     "copyrightText": copy_nat,
-                    "comment": (
-                        f"version_uncertainty=TRUE (DLLs binarias sin extracción PE de versión); "
-                        f"files={', '.join(sorted(set(archivos_nat))[:12])}"
-                    ),
+                    "comment": f"{certeza_nat}; files={', '.join(sorted(set(archivos_nat))[:12])}",
                 }
             )
 
@@ -1690,6 +1702,8 @@ def reconciliar(
         blockers.append(f"environment_mismatch={len(environment_mismatch)}")
     if cpython_version_uncertainty:
         blockers.append("cpython_version_unverified=1")
+    if sqlite_sin_fijar:
+        blockers.append("sqlite_sin_fijar=1")
     # El bridge MO2 corre dentro de MO2 (GPL) y no empaqueta mobase/PyQt6: no es un bloqueante (PR-LIC-05).
     if hash_mismatches:
         blockers.append(f"hash_mismatches={len(hash_mismatches)}")
