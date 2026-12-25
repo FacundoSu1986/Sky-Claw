@@ -57,11 +57,9 @@ async def test_poison_delivery_doesnt_deadlock_when_workers_die() -> None:
         semaphore,
         result,
         *,
-        enrich_remote: bool = True,
         solo: object = None,
     ) -> None:  # noqa: ANN001
         """Worker que falla sin drenar la cola."""
-        assert enrich_remote is True
         raise RuntimeError("worker died")
 
     engine._produce = _filling_produce  # type: ignore[method-assign]
@@ -97,10 +95,8 @@ async def test_poison_delivery_succeeds_when_queue_has_space() -> None:
         semaphore,
         result,
         *,
-        enrich_remote: bool = True,
         solo: object = None,
     ) -> None:  # noqa: ANN001
-        assert enrich_remote is True
         item = await queue.get()
         poison_received.append(item)  # should be None (_POISON)
 
@@ -143,7 +139,6 @@ async def test_poison_delivery_cancelado_no_pisa_cancellederror_con_timeout() ->
         semaphore,
         result,
         *,
-        enrich_remote: bool = True,
         solo: object = None,
     ) -> None:  # noqa: ANN001
         raise RuntimeError("worker died")  # dispara la cancelación del TaskGroup

@@ -439,51 +439,9 @@ class TestSyncEngineRun:
         assert len(result.errors) >= 1
 
 
-class TestSyncEngineLocalOnly:
-    @pytest.mark.asyncio
-    async def test_sin_enriquecimiento_persiste_identidad_y_no_llama_masterlist(
-        self,
-        tmp_path: pathlib.Path,
-        adb: AsyncModRegistry,
-    ) -> None:
-        mo2 = _make_mo2(
-            tmp_path,
-            "+LocalUno-9001-v1\n-LocalDos-9002-v1\n",
-        )
-        masterlist = MasterlistClient(gateway=NetworkGateway(), api_key="")
-        fetch = AsyncMock(side_effect=AssertionError("Masterlist no debe ejecutarse"))
-        engine = SyncEngine(
-            mo2=mo2,
-            masterlist=masterlist,
-            registry=adb,
-            config=SyncConfig(worker_count=1, batch_size=10, max_retries=1),
-            fetch_retry_wait=wait_none(),
-        )
+class TestImportarLista:
+    """La lista de mods sale de MO2, sin red; Nexus sólo la completa."""
 
-        with patch.object(masterlist, "fetch_mod_info", fetch):
-            result = await engine.run(
-                MagicMock(spec=aiohttp.ClientSession),
-                profile="Default",
-                enrich_remote=False,
-            )
-
-        fetch.assert_not_awaited()
-        assert result.processed == 2
-        assert result.failed == 0
-        assert result.skipped == 0
-        mods = {mod["nexus_id"]: mod for mod in await adb.search_mods("")}
-        assert mods[9001]["name"] == "LocalUno-9001-v1"
-        assert mods[9001]["version"] == ""
-        assert mods[9001]["installed"] is True
-        assert mods[9001]["enabled_in_vfs"] is True
-        assert mods[9002]["name"] == "LocalDos-9002-v1"
-        assert mods[9002]["enabled_in_vfs"] is False
-        task_log = await adb.get_task_log()
-        assert len(task_log) == 2
-        assert all(row["action"] == "sync" for row in task_log)
-        assert all(row["status"] == "degraded" for row in task_log)
-
-    @pytest.mark.asyncio
     async def test_importa_los_mods_de_la_carpeta_que_usa_la_instancia(
         self,
         tmp_path: pathlib.Path,
@@ -492,12 +450,15 @@ class TestSyncEngineLocalOnly:
         """Los nombres de carpeta de MO2 casi nunca traen el ID: sin leer ESA carpeta, el panel mostraba 0 mods."""
         mods_dir = tmp_path / "otro_disco" / "Mis Mods"
         _instalar_mod(mods_dir, "SkyUI", 12604)
+        _instalar_mod(mods_dir, "SkyUI - parche", 12604)
         _instalar_mod(mods_dir, "Static Mesh Improvement Mod", 659)
         _instalar_mod(mods_dir, "Salida de herramienta", 0)
+        _instalar_mod(mods_dir, "01 - INTERFAZ_separator", 0)
         data_root = tmp_path / "instancia"
         (data_root / "profiles" / "Default").mkdir(parents=True)
         (data_root / "profiles" / "Default" / "modlist.txt").write_text(
-            "+SkyUI\n-Static Mesh Improvement Mod\n+Salida de herramienta\n", encoding="utf-8"
+            "+SkyUI\n+SkyUI - parche\n-01 - INTERFAZ_separator\n-Static Mesh Improvement Mod\n+Salida de herramienta\n",
+            encoding="utf-8",
         )
         (tmp_path / "MO2").mkdir()
         mo2 = MO2Controller(
@@ -506,29 +467,41 @@ class TestSyncEngineLocalOnly:
             data_root=data_root,
             mods_dir=mods_dir,
         )
-        engine = SyncEngine(
-            mo2=mo2,
-            masterlist=MasterlistClient(gateway=NetworkGateway(), api_key=""),
-            registry=adb,
-        )
+        masterlist = MasterlistClient(gateway=NetworkGateway(), api_key="fake")
+        engine = SyncEngine(mo2=mo2, masterlist=masterlist, registry=adb)
 
-        result = await engine.run(MagicMock(spec=aiohttp.ClientSession), profile="Default", enrich_remote=False)
+        with patch.object(masterlist, "fetch_mod_info", AsyncMock(side_effect=AssertionError("no consulta a Nexus"))):
+            await engine.importar_lista("Default")
 
-        assert (result.processed, result.skipped, result.failed) == (2, 1, 0)
-        assert {(m["nexus_id"], m["name"], m["enabled_in_vfs"]) for m in await adb.search_mods("")} == {
-            (12604, "SkyUI", True),
-            (659, "Static Mesh Improvement Mod", False),
+        # Los mismos que cuenta MO2: también los que no son de Nexus, y no los separadores con los que agrupa la lista.
+        assert {(m["nexus_id"], m["name"], m["installed"], m["enabled_in_vfs"]) for m in await adb.search_mods("")} == {
+            (12604, "SkyUI", True, True),
+            (12604, "SkyUI - parche", True, True),
+            (659, "Static Mesh Improvement Mod", True, False),
+            (None, "Salida de herramienta", True, True),
         }
 
-    @pytest.mark.asyncio
-    async def test_batch_local_sobrevive_fallo_remoto_y_se_enriquece_despues(
+    async def test_a_nexus_no_se_le_pregunta_por_un_separador(
+        self, tmp_path: pathlib.Path, adb: AsyncModRegistry
+    ) -> None:
+        mo2 = _make_mo2(tmp_path, "-01 - INTERFAZ_separator\n+SkyUI-12604-5-2\n")
+        masterlist = MasterlistClient(gateway=NetworkGateway(), api_key="fake")
+        fetch = AsyncMock(return_value=_fake_mod_info(12604))
+        engine = SyncEngine(mo2=mo2, masterlist=masterlist, registry=adb, fetch_retry_wait=wait_none())
+
+        with patch.object(masterlist, "fetch_mod_info", fetch):
+            await engine.run(MagicMock(spec=aiohttp.ClientSession), profile="Default")
+
+        assert [llamada.args[0] for llamada in fetch.await_args_list] == [12604]
+        assert [m["name"] for m in await adb.search_mods("")] == ["SkyUI-12604-5-2"]
+
+    async def test_la_lista_sobrevive_a_un_fallo_de_nexus_y_se_completa_despues(
         self,
         tmp_path: pathlib.Path,
         adb: AsyncModRegistry,
     ) -> None:
         mo2 = _make_mo2(tmp_path, "+Reanudable-9101-v1\n")
         masterlist = MasterlistClient(gateway=NetworkGateway(), api_key="fake")
-        fetch = AsyncMock(side_effect=AssertionError("Masterlist no debe ejecutarse"))
         engine = SyncEngine(
             mo2=mo2,
             masterlist=masterlist,
@@ -537,40 +510,17 @@ class TestSyncEngineLocalOnly:
             fetch_retry_wait=wait_none(),
         )
         session = MagicMock(spec=aiohttp.ClientSession)
+        await engine.importar_lista("Default")
 
-        with patch.object(masterlist, "fetch_mod_info", fetch):
-            local_result = await engine.run(
-                session,
-                profile="Default",
-                enrich_remote=False,
-            )
-            assert local_result.processed == 1
-            fetch.assert_not_awaited()
+        with patch.object(masterlist, "fetch_mod_info", AsyncMock(side_effect=MasterlistFetchError("no disponible"))):
+            assert (await engine.run(session, profile="Default")).failed == 1
+        assert [(m["name"], m["version"]) for m in await adb.search_mods("")] == [("Reanudable-9101-v1", "")]
 
-            fetch.side_effect = MasterlistFetchError("Nexus no disponible")
-            remote_failure = await engine.run(session, profile="Default")
-            assert remote_failure.failed == 1
-
-            persisted = await adb.search_mods("")
-            assert len(persisted) == 1
-            assert persisted[0]["name"] == "Reanudable-9101-v1"
-            assert persisted[0]["version"] == ""
-
-            fetch.side_effect = None
-            fetch.return_value = _fake_mod_info(9101, "Reanudable remoto")
-            remote_success = await engine.run(session, profile="Default")
-
-        assert remote_success.processed == 1
-        enriched = await adb.search_mods("")
-        assert len(enriched) == 1
+        respuesta = AsyncMock(return_value=_fake_mod_info(9101, "Reanudable remoto"))
+        with patch.object(masterlist, "fetch_mod_info", respuesta):
+            assert (await engine.run(session, profile="Default")).processed == 1
         # El nombre es el de la carpeta: con el título de Nexus, el panel y el agente no encuentran el mod en MO2.
-        assert enriched[0]["name"] == "Reanudable-9101-v1"
-        assert enriched[0]["version"] == "1.0"
-
-
-# ------------------------------------------------------------------
-# Fail-fast: TaskGroup propagation (lines 664-676)
-# ------------------------------------------------------------------
+        assert [(m["name"], m["version"]) for m in await adb.search_mods("")] == [("Reanudable-9101-v1", "1.0")]
 
 
 class TestSyncEngineBatchError:
@@ -695,6 +645,22 @@ class TestCheckForUpdates:
         payload = await engine.check_for_updates(session)
 
         assert payload.total_checked == 0
+
+    async def test_por_un_mod_que_no_es_de_nexus_no_se_pregunta(self) -> None:
+        """Las dos búsquedas de actualizaciones: la del panel y la automática."""
+        mock_registry = AsyncMock()
+        mock_registry.search_mods.return_value = [
+            {"name": "Mis texturas", "nexus_id": None, "version": "", "installed": True},
+        ]
+        mock_masterlist = AsyncMock()
+        engine = SyncEngine(
+            mo2=AsyncMock(), masterlist=mock_masterlist, registry=mock_registry, fetch_retry_wait=wait_none()
+        )
+        session = MagicMock(spec=aiohttp.ClientSession)
+
+        assert (await engine.check_for_updates(session)).total_checked == 0
+        assert (await engine.detect_pending_updates(session)).checked == 0
+        mock_masterlist.fetch_mod_info.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_up_to_date_mod_in_payload(self) -> None:

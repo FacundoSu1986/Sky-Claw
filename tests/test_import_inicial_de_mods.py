@@ -1,8 +1,8 @@
-"""El primer arranque muestra los mods de MO2 enseguida, responda Nexus o no.
+"""Cada arranque muestra los mods que hay en MO2, responda Nexus o no.
 
 Propiedad: *la lista de mods sale de MO2; Nexus sólo la completa*. Antes el arranque esperaba a Nexus y no guardaba los
-mods que fallaban. Como la base ya no quedaba vacía, tampoco se volvía a intentar: un corte a mitad del primer arranque
-dejaba el panel incompleto para siempre.
+mods que fallaban. Y como la lista sólo se leía con la base vacía, lo que se instalaba, apagaba o quitaba después en MO2
+no se veía nunca.
 """
 
 from __future__ import annotations
@@ -180,6 +180,55 @@ async def test_cerrar_mientras_nexus_responde_no_cuelga_y_el_proximo_arranque_co
         assert not [t for t in ctx._background_tasks if t.get_name() == "completar-mods-con-nexus"]
 
 
+async def test_cada_arranque_pone_la_lista_al_dia_con_mo2(
+    arrancar, mo2_con_mods_en_otra_carpeta: pathlib.Path, tmp_path: pathlib.Path
+) -> None:
+    pedidos: list[int] = []
+
+    async def fetch(mod_id: int, _session: object) -> dict[str, Any]:
+        pedidos.append(mod_id)
+        return {"mod_id": mod_id, "name": "Título en Nexus", "version": "5.2"}
+
+    async with arrancar(fetch) as ctx:
+        await _esperar_a_nexus(ctx)
+    pedidos.clear()
+
+    nuevo = tmp_path / "otro disco" / "mods" / "Nuevo"
+    nuevo.mkdir()
+    (nuevo / "meta.ini").write_text("[General]\nmodid=200\n", encoding="utf-8")
+    (mo2_con_mods_en_otra_carpeta / "profiles" / "Default" / "modlist.txt").write_text(
+        "+Nuevo\n+Mis texturas\n-ARMADURAS_separator\n-SkyUI\n+Un mod apagado\n", encoding="utf-8"
+    )
+
+    async with arrancar(fetch) as ctx:
+        await _esperar_a_nexus(ctx)
+        en_mo2 = [m for m in await ctx.registry.search_mods("") if m["installed"]]
+
+    assert {(m["nexus_id"], m["name"], m["enabled_in_vfs"], m["version"]) for m in en_mo2} == {
+        (200, "Nuevo", True, "5.2"),
+        (None, "Mis texturas", True, ""),
+        (12604, "SkyUI", False, "5.2"),
+        (3038, "Un mod apagado", True, "5.2"),
+    }
+    # Ni por los que ya tienen datos, ni por el que no es de Nexus, ni por el que ya no está.
+    assert pedidos == [200]
+
+
+async def test_si_no_se_puede_leer_la_lista_queda_la_que_habia(
+    arrancar, mo2_con_mods_en_otra_carpeta: pathlib.Path
+) -> None:
+    async def fetch(mod_id: int, _session: object) -> dict[str, Any]:
+        return {"mod_id": mod_id, "name": "Título en Nexus", "version": "5.2"}
+
+    async with arrancar(fetch):
+        pass
+    (mo2_con_mods_en_otra_carpeta / "profiles" / "Default" / "modlist.txt").unlink()
+
+    async with arrancar(fetch) as ctx:
+        assert await _registrados(ctx) == _IDENTIDAD_LOCAL
+        assert all(m["installed"] for m in await ctx.registry.search_mods(""))
+
+
 async def test_sin_clave_de_nexus_no_se_consulta_nada(arrancar) -> None:
     async def fetch(mod_id: int, _session: object) -> dict[str, Any]:
         raise AssertionError("sin clave no se consulta a Nexus")
@@ -241,6 +290,16 @@ def _en_la_base(**versiones: str) -> list[dict[str, Any]]:
 async def test_mods_activos_no_cuenta_los_apagados(monkeypatch: pytest.MonkeyPatch) -> None:
     """La placa dice «MODS ACTIVOS»: los apagados están en la lista, no en ese número."""
     activos, listas = await _publicar(monkeypatch, [(False, _en_la_base())])
+
+    assert activos == [2]
+    assert listas == [_en_la_base()]
+
+
+async def test_el_panel_no_muestra_los_que_ya_no_estan_en_mo2(monkeypatch: pytest.MonkeyPatch) -> None:
+    """La base los recuerda por si vuelven, pero en MO2 no hay nada que prender ni apagar."""
+    quitado = {"name": "Quitado", "nexus_id": 1, "installed": False, "enabled_in_vfs": False, "version": "1.0"}
+
+    activos, listas = await _publicar(monkeypatch, [(False, [*_en_la_base(), quitado])])
 
     assert activos == [2]
     assert listas == [_en_la_base()]
