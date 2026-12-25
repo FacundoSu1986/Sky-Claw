@@ -39,7 +39,7 @@ los 15 segundos.
 | Mods | Inventario y selección |
 | Conflictos | Conflictos detectados y resoluciones |
 | Descargas | Pedir un mod de Nexus por número o enlace, aprobaciones pendientes e historial |
-| Ajustes | Configuración visible de la aplicación |
+| Ajustes | Configuración visible de la aplicación y «Acerca de Sky-Claw»: versión, licencia y componentes de terceros |
 
 La disponibilidad de un ritual deriva del escaneo real; no se debe interpretar
 una tarjeta visible como prueba de que el ejecutable o el perfil sean válidos.
