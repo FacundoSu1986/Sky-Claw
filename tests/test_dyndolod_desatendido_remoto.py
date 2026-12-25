@@ -107,6 +107,16 @@ class Avisos:
         self.mensajes.append(mensaje)
 
 
+async def _aprobado() -> None:
+    """Aprobador de la corrida que dice que sí.
+
+    Desde SEC-01 la etapa 9 **asistida** exige la aprobación del operador antes de lanzar. Los casos
+    de este archivo que no son sobre esa compuerta la dan por aprobada para seguir midiendo lo suyo
+    (la compuerta tiene su archivo: ``tests/test_etapa9_pide_aprobacion.py``).
+    """
+    return None
+
+
 async def _esperar(gestor: GestorDeTrabajosDeLods) -> None:
     assert gestor.actual is not None and gestor.actual.tarea is not None
     await asyncio.wait_for(gestor.actual.tarea, timeout=5)
@@ -198,7 +208,9 @@ async def test_un_fallo_desatendido_llega_al_operador_con_su_codigo():
 async def test_un_servicio_que_lanza_no_deja_el_trabajo_colgado():
     avisos = Avisos()
     gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: ServicioFalso(lanzar=True), notificar=avisos)
-    await gestor.iniciar(preset="Medium", run_texgen=True, create_snapshot=True, interaction_mode="asistido")
+    await gestor.iniciar(
+        preset="Medium", run_texgen=True, create_snapshot=True, interaction_mode="asistido", aprobar=_aprobado
+    )
     await _esperar(gestor)
     assert gestor.actual.estado == "fallido"
     assert avisos.mensajes and avisos.mensajes[0].startswith("❌")
@@ -466,7 +478,9 @@ async def test_el_backend_no_listo_corta_sin_preguntar_y_deja_un_registro(monkey
     aprobador = AsyncMock(return_value=ResultadoConfirmacion.APROBADA)
     gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: servicio, aprobar_sin_etapas_previas=aprobador)
 
-    await gestor.iniciar(preset="Medium", run_texgen=True, create_snapshot=False, interaction_mode="asistido")
+    await gestor.iniciar(
+        preset="Medium", run_texgen=True, create_snapshot=False, interaction_mode="asistido", aprobar=_aprobado
+    )
     await _esperar(gestor)
 
     assert gestor.actual.estado == "fallido"
@@ -482,7 +496,9 @@ async def test_el_error_del_aprobador_conserva_el_traceback_en_un_solo_registro(
     aprobador = AsyncMock(side_effect=error)
     gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: servicio, aprobar_sin_etapas_previas=aprobador)
 
-    await gestor.iniciar(preset="Medium", run_texgen=True, create_snapshot=False, interaction_mode="asistido")
+    await gestor.iniciar(
+        preset="Medium", run_texgen=True, create_snapshot=False, interaction_mode="asistido", aprobar=_aprobado
+    )
     await _esperar(gestor)
 
     assert gestor.actual.estado == "fallido"

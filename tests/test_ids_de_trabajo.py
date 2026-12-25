@@ -55,6 +55,16 @@ async def test_dos_gestores_distintos_no_generan_el_mismo_id() -> None:
     assert ids[0] != ids[1] and all(FORMATO.match(i) for i in ids)
 
 
+async def _corrida_aprobada() -> None:
+    """Aprobador de la corrida de la etapa 9 que dice que sí.
+
+    Desde SEC-01 la etapa 9 **asistida** exige la autorización del operador antes de lanzar; este
+    archivo mide la superficie, no la compuerta (esa vive en ``tests/test_etapa9_pide_aprobacion.py``),
+    así que aprueba para poder llegar a lo suyo.
+    """
+    return None
+
+
 async def test_dos_gestores_de_lods_distintos_no_generan_el_mismo_id() -> None:
     """Hermano de la admisión (#920): ``lods-N`` salía del mismo contador por proceso."""
     ids = []
@@ -66,7 +76,12 @@ async def test_dos_gestores_de_lods_distintos_no_generan_el_mismo_id() -> None:
         )
         gestor._correr = AsyncMock(return_value=None)  # type: ignore[method-assign]  # noqa: SLF001
         respuesta = await gestor.iniciar(
-            preset="Medium", run_texgen=False, create_snapshot=False, interaction_mode="asistido"
+            preset="Medium",
+            run_texgen=False,
+            create_snapshot=False,
+            interaction_mode="asistido",
+            # SEC-01: la corrida asistida pide autorización; acá se aprueba para medir el id.
+            aprobar=_corrida_aprobada,
         )
         ids.append(respuesta["trabajo_id"])
         await asyncio.gather(*[t for t in (gestor.actual.tarea,) if t])  # type: ignore[union-attr]

@@ -40,12 +40,14 @@ from sky_claw.app.agent.tools.aprobacion_corridas import (
     crear_aprobador,
 )
 from sky_claw.app.agent.tools.bodyslide_tools import GestorDeTrabajosDeBodySlide
+from sky_claw.app.agent.tools.lod_tools import GestorDeTrabajosDeLods
 from sky_claw.app.security.hitl import Decision, HITLGuard
 from sky_claw.app.security.modo_local_del_pedido import modo_local_del_pedido
 from sky_claw.local.mo2.papelera import PapeleraError
 from sky_claw.local.mo2.vfs import CambioDeEstado, ModADesinstalar, ModDesinstalado
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
+from sky_claw.local.validators.etapas_previas_lods import EvidenciaDeEtapasPrevias
 
 
 class _Guard:
@@ -91,6 +93,8 @@ PROTECCIONES_PREVIAS: dict[str, tuple[str, ...]] = {
     "uninstall_mod": ("lock_manager",),
     # El lock y los snapshots son del backend headless, que cuelga del servicio de la etapa 6.
     "generate_bashed_patch": ("wrye_bash_service",),
+    # Sin el gestor publicado no hay etapa 9 remota: la tool corta antes de preguntar.
+    "generate_lods": ("lod_jobs",),
 }
 
 
@@ -273,6 +277,45 @@ async def _receta_bashed_patch(
     return _Corrida(resultado, backend.called)
 
 
+class _ServicioDeEtapa9:
+    """Servicio de etapa 9 mínimo: lo que el gestor consulta antes de lanzar, y ``execute``.
+
+    ``verificar_checklist`` y ``rechazo_si_hay_corrida_en_curso`` no existen a propósito: las dos
+    consultas tempranas son best-effort (``dyndolod_guia``), así que su ausencia no bloquea y el caso
+    queda en el camino que importa acá, que es la autorización.
+    """
+
+    def __init__(self) -> None:
+        self.llamadas: list[dict[str, Any]] = []
+
+    def verificar_etapas_previas(self) -> EvidenciaDeEtapasPrevias:
+        return EvidenciaDeEtapasPrevias(faltantes=())
+
+    async def execute(self, **kwargs: Any) -> dict[str, Any]:
+        self.llamadas.append(kwargs)
+        return {"success": True, "message": ""}
+
+
+async def _receta_generate_lods(
+    tmp_path: pathlib.Path, hitl: Any, precondiciones: bool, quitar: tuple[str, ...] = ()
+) -> _Corrida:
+    """Etapa 9 en modo ``asistido``: el único modo en el que esta capa es la última palabra."""
+    servicio = _ServicioDeEtapa9()
+    reg = _registry(
+        tmp_path,
+        hitl,
+        quitar=quitar,
+        # Sin gestor la tool responde "no disponible" ANTES de pedir aprobación.
+        lod_jobs=GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: servicio) if precondiciones else None,
+    )
+    resultado = json.loads(await reg.execute("generate_lods", {"interaction_mode": "asistido"}))
+    gestor = reg._lod_jobs
+    if gestor is not None and gestor.actual is not None and gestor.actual.tarea is not None:
+        # El trabajo corre en segundo plano: se espera para que «corrió» sea determinista.
+        await asyncio.wait_for(gestor.actual.tarea, timeout=5)
+    return _Corrida(resultado, bool(servicio.llamadas))
+
+
 RECETAS: dict[str, Receta] = {
     "run_loot_sort": _receta_loot,
     "run_pandora": _receta_pandora,
@@ -280,6 +323,7 @@ RECETAS: dict[str, Receta] = {
     "toggle_mod": _receta_toggle,
     "uninstall_mod": _receta_desinstalar,
     "generate_bashed_patch": _receta_bashed_patch,
+    "generate_lods": _receta_generate_lods,
 }
 
 #: Plazo que cada tool pasa al guard: las que corren dentro del round vencen antes que él.
@@ -290,6 +334,8 @@ PLAZOS_ESPERADOS: dict[str, float | None] = {
     "toggle_mod": PLAZO_APROBACION_EN_ROUND_S,
     "uninstall_mod": PLAZO_APROBACION_EN_ROUND_S,
     "generate_bashed_patch": PLAZO_APROBACION_EN_ROUND_S,
+    # SEC-01: la etapa 9 asistida pregunta DENTRO del round, antes de lanzar el trabajo.
+    "generate_lods": PLAZO_APROBACION_EN_ROUND_S,
 }
 
 HERRAMIENTAS = sorted(HERRAMIENTAS_CON_APROBACION_DE_CORRIDA)
@@ -305,7 +351,16 @@ LIBERADAS_POR_MODO_LOCAL = sorted(HERRAMIENTAS_CON_APROBACION_DE_CORRIDA - HERRA
 def test_el_conjunto_de_tools_con_aprobacion_esta_congelado() -> None:
     assert (
         frozenset(
-            {"run_loot_sort", "run_pandora", "run_bodyslide", "generate_bashed_patch", "toggle_mod", "uninstall_mod"}
+            {
+                "run_loot_sort",
+                "run_pandora",
+                "run_bodyslide",
+                "generate_bashed_patch",
+                "toggle_mod",
+                "uninstall_mod",
+                # SEC-01: paridad de autorización con la GUI (``HitlGateMiddleware``).
+                "generate_lods",
+            }
         )
         == HERRAMIENTAS_CON_APROBACION_DE_CORRIDA
     )
@@ -334,7 +389,9 @@ def test_el_plazo_en_el_round_vence_antes_que_el_round_y_deja_margen_a_la_corrid
 
 def test_las_tools_que_esperan_en_el_round_son_las_de_plazo_propio() -> None:
     assert (
-        frozenset({"run_loot_sort", "run_pandora", "generate_bashed_patch", "toggle_mod", "uninstall_mod"})
+        frozenset(
+            {"run_loot_sort", "run_pandora", "generate_bashed_patch", "toggle_mod", "uninstall_mod", "generate_lods"}
+        )
         == HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND
     )
     # Enumera desde las recetas: una tool nueva que pida con plazo propio tiene que sumarse al presupuesto.

@@ -29,9 +29,23 @@ Si falta algo, la etapa 9 no arranca sola: el override es una aprobación del
 OPERADOR por el canal remoto (``aprobar_sin_etapas_previas``), no un parámetro de
 la tool que el modelo pueda poner. Sin canal, se corta antes de lanzar.
 
-**Política HITL de esta capa**: lock-only, sin middleware general (#217). La
-aprobación que importa en modo desatendido la pide el propio pipeline con una
-categoría no auto-aprobable, por el canal remoto.
+**Autorización de la corrida (SEC-01).** Antes de ocupar el lugar del trabajo, el
+gestor le pide al operador que autorice ESTA corrida
+(:data:`MOTIVO_DE_APROBACION_DE_LA_CORRIDA`), con el plazo del round y el mismo
+``Aprobador`` de :mod:`sky_claw.app.agent.tools.aprobacion_corridas` que usan LOOT,
+Pandora y BodySlide. Sin canal de aprobación no arranca: falla cerrado, igual que
+ellas. La corrida muta el perfil (snapshot, move-aside de los mods de salida,
+publicación) y un modelo puede pedirla por un texto que leyó, no por el operador;
+la GUI ya la preguntaba por su ``HitlGateMiddleware`` y esta capa no.
+
+La excepción es el modo ``desatendido``: ahí la aprobación la pide el propio
+pipeline, con la configuración EXACTA y una categoría no auto-aprobable
+(``dyndolod_desatendido``), y preguntar dos veces lo mismo sería ruido. La
+condición vive en el gestor (:meth:`GestorDeTrabajosDeLods._rechazo_de_aprobacion`)
+y no en el cableado, para que un segundo caller de ``iniciar`` no la saltee.
+
+El resto de la política de esta capa sigue siendo lock-only, sin middleware
+general (#217): lo que se mudó a la compuerta es la autorización de la corrida.
 """
 
 from __future__ import annotations
@@ -52,7 +66,11 @@ from sky_claw.local.tools.dyndolod_guia import (
     rechazo_temprano_por_corrida_en_curso,
 )
 from sky_claw.local.tools.dyndolod_progreso import progreso_en_hechos
-from sky_claw.local.tools.dyndolod_uia_contrato import CodigoDesatendido, modo_de_interaccion_desde
+from sky_claw.local.tools.dyndolod_uia_contrato import (
+    CodigoDesatendido,
+    ModoDeInteraccion,
+    modo_de_interaccion_desde,
+)
 from sky_claw.local.tools.dyndolod_uia_gate import ResultadoConfirmacion
 from sky_claw.local.tools.stage_readiness import StageReadinessState
 from sky_claw.local.tools.tool_result import aviso_de_historial
@@ -82,6 +100,59 @@ _SKIPPED_EXPLICIT = StageReadinessState.SKIPPED_EXPLICIT.value
 
 #: Override humano del guard de etapas previas: recibe las etapas faltantes.
 AprobadorDeEtapasPrevias = Callable[[tuple[str, ...]], Awaitable[ResultadoConfirmacion]]
+
+#: Autorización humana de la corrida. Contrato idéntico al de
+#: :mod:`sky_claw.app.agent.tools.aprobacion_corridas`: ``None`` = aprobada, o el
+#: JSON de rechazo (``success: false``, ``status: denied``, ``message``) que se le
+#: devuelve al modelo tal cual.
+AprobadorDeLaCorrida = Callable[[], Awaitable[str | None]]
+
+
+def detalle_de_la_corrida(*, preset: str, run_texgen: bool, create_snapshot: bool) -> str:
+    """Lo que el operador necesita para decidir, armado con los argumentos ya validados.
+
+    Texto fijo + parámetros: el modelo NO aporta prosa acá. Lo que el operador tiene que ver es
+    qué va a pasar con el perfil si dice que sí, incluida la reversibilidad.
+    """
+    snapshot = (
+        "se apartan los mods de LOD previos (se puede revertir)"
+        if create_snapshot
+        else "SIN snapshot: los mods de LOD previos no se apartan y la corrida no se puede revertir"
+    )
+    return (
+        f"Preset: {preset!r}  |  TexGen: {'sí' if run_texgen else 'no'}  |  Snapshot: {snapshot}. "
+        "La corrida escribe los mods de salida en el perfil y opera TexGen/DynDOLOD; en modo "
+        "asistido alguien tiene que estar en la PC para operar la ventana."
+    )
+
+
+def _dict_de_rechazo(crudo: str) -> dict[str, Any]:
+    """El rechazo del aprobador como dict, que es lo que devuelve el gestor.
+
+    ``crear_aprobador`` siempre devuelve JSON válido. Si un aprobador hecho a mano devolviera otra
+    cosa, se degrada a un rechazo legible con el texto crudo adentro: nunca se le propaga una
+    excepción al modelo, y nunca se deja correr por un contrato roto (fail-closed).
+    """
+    try:
+        datos = json.loads(crudo)
+    except (TypeError, ValueError):
+        datos = None
+    if not isinstance(datos, dict):
+        return {"success": False, "status": "denied", "message": str(crudo)}
+    return datos
+
+
+#: Lo que el operador lee si la corrida asistida no tiene a quién pedirle la aprobación.
+#: Falla cerrado: sin canal humano la etapa 9 no muta el perfil.
+MOTIVO_SIN_APROBACION = (
+    "La etapa 9 (TexGen/DynDOLOD) no se ejecutó: en modo asistido necesita la aprobación del operador "
+    "y no hay canal de aprobación configurado. La corrida mueve los mods de salida y escribe en el "
+    "perfil, así que no arranca sin que alguien la autorice."
+)
+
+#: El pedido de aprobación de ESTA corrida (SEC-01). Contiene «lods» a propósito: el ancla de
+#: ``tests/test_aprobacion_corridas_agente.py`` exige que el motivo nombre la herramienta.
+MOTIVO_DE_APROBACION_DE_LA_CORRIDA = "Generar los LODs de distancia (etapa 9: TexGen + DynDOLOD)"
 
 #: Lo que el operador lee cuando la etapa 9 no tiene servicio en esta sesión.
 MOTIVO_SIN_SERVICIO = (
@@ -247,6 +318,7 @@ class GestorDeTrabajosDeLods:
         run_texgen: bool,
         create_snapshot: bool,
         interaction_mode: str,
+        aprobar: AprobadorDeLaCorrida | None = None,
     ) -> dict[str, Any]:
         """Lanza el trabajo y responde YA. Nunca espera una decisión humana en el round del router."""
         try:
@@ -297,6 +369,15 @@ class GestorDeTrabajosDeLods:
                         evidencia, run_texgen=run_texgen, interaction_mode="remoto"
                     ),
                 }
+            # SEC-01: la autorización de ESTA corrida, después de las precondiciones (no se le pide al
+            # operador aprobar algo que va a cortar igual) y ANTES de ocupar el lugar del trabajo y de
+            # que el servicio abra su transacción. Sin canal, no corre (fail-closed).
+            rechazo = await self._rechazo_de_aprobacion(interaction_mode=interaction_mode, aprobar=aprobar)
+            if rechazo is not None:
+                logger.warning(
+                    "la etapa 9 remota no se lanza: %s", rechazo.get("message", ""), extra=_EXTRA_DE_LA_ETAPA
+                )
+                return rechazo
             parametros = {
                 "preset": preset,
                 "run_texgen": run_texgen,
@@ -336,6 +417,32 @@ class GestorDeTrabajosDeLods:
         if checklist is not None and checklist.avisos():
             respuesta["avisos"] = [f"{aviso.titulo} {aviso.arreglo}" for aviso in checklist.avisos()]
         return respuesta
+
+    async def _rechazo_de_aprobacion(
+        self, *, interaction_mode: str, aprobar: AprobadorDeLaCorrida | None
+    ) -> dict[str, Any] | None:
+        """Pide autorización para ESTA corrida; devuelve el JSON de rechazo o ``None`` si va.
+
+        **Desatendido no pregunta acá.** Ese modo ya pide la configuración EXACTA en el pipeline
+        (``dyndolod_desatendido``, categoría no auto-aprobable): preguntar dos veces lo mismo entrena
+        al operador a aprobar sin leer. La condición vive en el gestor —dueño del recurso— y no en el
+        cableado, para que un segundo caller de :meth:`iniciar` tampoco la saltee.
+
+        **Asistido sí, y falla cerrado.** Es el modo en el que nadie aprueba nada aguas abajo: la
+        corrida mueve los mods de salida, snapshotea el perfil y publica. Sin canal humano no arranca.
+
+        Si además faltan etapas previas, esta pregunta va primero y la del override llega después,
+        dentro del trabajo: por eso esa segunda puede esperar el plazo largo del guard y esta no.
+        """
+        if interaction_mode == ModoDeInteraccion.DESATENDIDO.value:
+            return None
+        if aprobar is None:
+            logger.warning("la etapa 9 remota no se lanza: %s", MOTIVO_SIN_APROBACION, extra=_EXTRA_DE_LA_ETAPA)
+            return {"success": False, "status": "denied", "message": MOTIVO_SIN_APROBACION}
+        crudo = await aprobar()
+        if crudo is None:
+            return None
+        return _dict_de_rechazo(crudo)
 
     async def _evidencia_de_etapas_previas(self, servicio: Any) -> EvidenciaDeEtapasPrevias:
         """Evidencia TIPADA de las etapas 6–8 del servicio. Fail-closed: no poder verificar es ``STALE``."""
@@ -533,6 +640,7 @@ async def generate_lods(
     run_texgen: bool,
     create_snapshot: bool,
     interaction_mode: str,
+    aprobar: AprobadorDeLaCorrida | None = None,
 ) -> str:
     """Handler de la tool ``generate_lods`` del agente (JSON con ``success``/``message``)."""
     if gestor is None:
@@ -544,6 +652,7 @@ async def generate_lods(
             run_texgen=run_texgen,
             create_snapshot=create_snapshot,
             interaction_mode=interaction_mode,
+            aprobar=aprobar,
         ),
         ensure_ascii=False,
         default=str,

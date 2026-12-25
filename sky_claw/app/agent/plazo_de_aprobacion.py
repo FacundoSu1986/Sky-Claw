@@ -17,7 +17,16 @@ PLAZO_APROBACION_EN_ROUND_S = 60.0
 #: Las tools que piden aprobación DENTRO del round (BodySlide pregunta en su trabajo en segundo plano y no
 #: está). Congelado por igualdad en ``tests/test_aprobacion_corridas_agente.py`` contra las recetas.
 HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND: frozenset[str] = frozenset(
-    {"run_loot_sort", "run_pandora", "generate_bashed_patch", "toggle_mod", "uninstall_mod"}
+    {
+        "run_loot_sort",
+        "run_pandora",
+        "generate_bashed_patch",
+        "toggle_mod",
+        "uninstall_mod",
+        # SEC-01: la etapa 9 asistida pregunta antes de lanzar el trabajo, dentro del round. Ya no es
+        # «lock-only» (#217) para esa corrida; el modo desatendido sigue preguntando en el pipeline.
+        "generate_lods",
+    }
 )
 
 #: Límite del job que construye el Bashed Patch (``timeout_seconds`` del backend headless; igualdad anclada en
