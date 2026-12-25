@@ -48,7 +48,7 @@ arranque siguiente restauró los tres XML byte a byte, sin journals pendientes, 
 
 ## Evidencia y estado
 
-En `G:\Tests_Agentes\claude\bodyslide-rig-activacion\evidencia` (`AC-3a`, `AC-1`, `AC-1-recuperacion`), con índice
+En `G:\Tests_Agentes\claude\bodyslide-rig-activacion-serie1\evidencia` (`AC-3a`, `AC-1`, `AC-1-recuperacion`), con índice
 `SHA256SUMS.txt`: SHA-256 `d00e926ae595796efc58d96b94f5b606551ac1e994356e68b741ecd1bec04022`. No contiene la clave.
 
 El rig quedó cerrado, con el perfil, los XML y `BodySlide.exe` iguales a la copia, y salida, Scratch y `overwrite` vacíos. No

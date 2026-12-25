@@ -2,13 +2,17 @@
 
 > **Audiencia:** quien corre el rig (el propietario con un agente en su Windows) y el auditor.
 >
-> **Estado:** **SELLADO el 2026-12-25**, después del [seco](SECO.md) y con el OK del propietario; su SHA-256 está en
-> `PREREGISTRO.md.sha256`. La serie no se corrió: nada de lo que dice este documento es un resultado.
+> **Estado:** **SELLADO el 2026-12-25 (tercer sello)**, después del [seco](SECO.md) y con el OK del propietario; su
+> SHA-256 está en `PREREGISTRO.md.sha256`. La serie de este sello no se corrió: nada de lo que dice este documento es
+> un resultado.
 >
-> **Reemplaza al sello del 2026-12-24** (`101d067c…`, commit `9e90de32a`), que se retiró **sin haber corrido ningún
-> caso**: entraron a `main` cambios en el modelo de IA del chat (#1270), el panel (#1274) y el despacho de la ventana
-> (#1281), que son parte de lo que se prueba. Los criterios de PASS de §4 son los mismos. Cambian §2, §3.7, §4 (quién
-> toca los botones), §5 (M5) y §6.7.
+> **Reemplaza al segundo sello** (`eb20b22f…`, commit `47f54ba46`), con el que se corrió la primera serie: AC-3a PASS,
+> **AC-1 FAIL** y el resto sin correr ([RESULTADOS.md](RESULTADOS.md)). Ese FAIL queda como está. Esta es una serie nueva
+> y completa, con otro programa: los seis casos se corren de cero. **Los criterios de PASS de §4 son los mismos.**
+> Cambian §2 (commit, programa y `modlist.txt`), §3.5 (`Scratch` habilitado y arriba de todo, y los XML después de AC-4),
+> §4 (qué no es una carpeta de corrida), §5 (M1, M6 y M7), §7 (`archives.txt`, la carpeta de una corrida cortada y dónde
+> está la evidencia anterior) y §8. El primer sello (`101d067c…`, commit `9e90de32a`) se había retirado sin correr ningún
+> caso.
 >
 > **Fuente canónica del alcance:** [plan de Activación](../../design/specs/2026-12-16-bodyslide-activacion-plan.md) §2.
 
@@ -24,13 +28,16 @@ código. Los scripts solo abren programas, cierran MO2 en el caso 5 y toman evid
 
 ## 2. Base
 
-Los commits posteriores al que se prueba solo tocan esta carpeta. Si cambia algo de `sky_claw/`, `scripts/` o las
+Los commits posteriores al que se prueba solo tocan documentación. Si cambia algo de `sky_claw/`, `scripts/` o las
 dependencias, este sello no vale para esa versión.
+
+`main` siguió avanzando y el programa no lo incluye. Al sellar es un solo commit, `4050df8ea` (#1286), que en el programa
+cambia `rollback_manager.py`: ningún módulo de BodySlide lo usa.
 
 | Pieza | Valor |
 |---|---|
-| Commit bajo prueba (PR C con `main` `4625b4e16` incorporado) | `eeb481486c506cc63047efb1c9e9766b85adc11b` |
-| `SkyClawApp.exe` | 49.248.866 bytes, SHA-256 `951b20974fca3cc90f5d44bc8dab2bbd92373d03f8d0a5617a25c9292014c683`, con `scripts/build_controlado.py --profile base`, árbol limpio |
+| Commit bajo prueba (PR C con `main` `4625b4e16` incorporado) | `a279d2f23f0831357929feba6d2d462a91eb4725` |
+| `SkyClawApp.exe` | 49.252.634 bytes, SHA-256 `f9955f93804d489b4decba3ccb7a415ee000d2329c524780e2672edd006f4735`, con `scripts/build_controlado.py --profile base`, árbol limpio |
 | Rig | `G:\SkyClaw_Rigs\BodySlide_Rig`, MO2 2.5.2, perfil `4C` |
 | `BodySlide.exe` | 6.2.0, SHA-256 `356a6b79de9efe5ecbf5cad136193dd1f29ef21e5b7976f7981c889139445a3a` |
 | Cuerpo | CBBE 2.0.3, grupo `CBBE`, preset `CBBE Curvy` |
@@ -40,7 +47,7 @@ dependencias, este sello no vale para esa versión.
 | `BodySlide.xml` | SHA-256 `882f4ccabbc4dec2937ff68364901931d28654de3395d0ed4659f7e02c4d666b` |
 | Puente, `bridge_config.json` | SHA-256 `7da2a2a12ce0f8d27f39b1f5efa74ab88201df8b960ee2e112877154da847733` |
 | `ModOrganizer.ini` (con la respuesta de §3.7) | SHA-256 `b190f8f476eba5ba31532502f1e904629720ce414bef924df479059b1e7e02bd` |
-| `modlist.txt` del perfil `4C` | SHA-256 `3bc6ab72dfe1c448687fcf418f13d61e8458f535a8991e52c6efa268cde90553` |
+| `modlist.txt` del perfil `4C`, con los dos mods de Sky-Claw habilitados y `Scratch` arriba de todo | SHA-256 `8d31cfe2ae172f7bf6c54aeac19b1c02f6bcc1e595e4249843aa91957448930f` |
 
 ## 3. Entorno
 
@@ -53,10 +60,11 @@ dependencias, este sello no vale para esa versión.
 4. MO2 y Sky-Claw se abren con doble clic en los `.cmd` de [`driver/`](driver/), desde el Explorador: así MO2 no
    queda dentro del Job de una terminal (F-02 del smoke de LOOT). En el rig se usa la copia
    `G:\SkyClaw_Rigs\BodySlide_Rig\driver`.
-5. **Al empezar la serie:** mods `Sky-Claw BodySlide Output` (habilitado, vacío) y `Sky-Claw BodySlide Scratch`
-   (deshabilitado, vacío), `overwrite` vacío, cero journals pendientes. **Entre casos:** el agente pasa a la
-   evidencia lo que BodySlide dejó en `overwrite` y `Scratch` (`Log_BS.txt`), los vacía y repone
-   `archives.txt` del perfil si MO2 lo dejó vacío (§7); el mod de salida queda como lo dejó el caso anterior.
+5. **Al empezar la serie:** mods `Sky-Claw BodySlide Output` y `Sky-Claw BodySlide Scratch` **habilitados** y
+   vacíos, el segundo arriba de todo en la lista de MO2, `overwrite` vacío, cero journals pendientes. **Entre casos:** el
+   agente pasa a la evidencia lo que BodySlide dejó en `overwrite` y `Scratch` (`Log_BS.txt`), los vacía y repone
+   `archives.txt` del perfil si MO2 lo dejó vacío (§7). Después de AC-4, además, repone desde la copia los XML que
+   BodySlide haya reescrito al cerrarse, y lo anota. El mod de salida queda como lo dejó el caso anterior.
 6. La clave del proveedor de IA del caso 2 es de prueba. Va solo en el `config.toml` del laboratorio, no se
    copia a la evidencia y se borra al cerrar. Se escribe **antes** de abrir Sky-Claw: con la clave vacía, el
    primer guardado borra esa línea.
@@ -68,7 +76,8 @@ dependencias, este sello no vale para esa versión.
 
 Se corren en este orden, una vez cada uno. Los `.cmd` y la secuencia exacta están en la
 [guía del operador](GUIA_DEL_OPERADOR.md). Las «capas de MO2» son `mods\`, `overwrite` y el perfil: la carpeta
-vacía `mo2\.skyclaw\bodyslide`, que Sky-Claw crea fuera de ellas al intentar construir, no cuenta como cambio.
+vacía `mo2\.skyclaw\bodyslide`, que Sky-Claw crea fuera de ellas al intentar construir, no cuenta como cambio. Adentro,
+`backups` guarda la versión anterior del mod de salida mientras se publica: vacía, no es una carpeta de corrida.
 
 A pedido del propietario (2026-12-25), los botones los toca el agente, en la misma ventana de Sky-Claw
 (`http://localhost:8080`) y en el MO2 del rig. No llama a Sky-Claw por otro camino. La aprobación de AC-2 también la da
@@ -88,9 +97,8 @@ no se mergea. Los criterios no se tocan después del sello.
 
 ## 5. Mediciones, sin efecto en el veredicto
 
-- **M1.** ¿MO2 acepta como carpeta de escritura un mod **deshabilitado**? AC-1 corre con
-  `Sky-Claw BodySlide Scratch` deshabilitado: anotar dónde quedó `Log_BS.txt`. Si AC-1 falla por esto, la
-  guía de usuario tiene que pedir el mod habilitado.
+- **M1.** Contestada en la primera serie: MO2 2.5.2 **no** acepta como carpeta de escritura un mod deshabilitado. En
+  esta, con `Sky-Claw BodySlide Scratch` habilitado, anotar dónde queda `Log_BS.txt`.
 - **M2.** ¿BodySlide reescribe `Config.xml` por su cuenta? Hash del archivo justo antes de que BodySlide cierre y
   justo después, en AC-1 y AC-2. Sirve para decidir si se puede detectar un BodySlide que se abre y se cierra
   durante la construcción.
@@ -98,6 +106,12 @@ no se mergea. Los criterios no se tocan después del sello.
 - **M4.** Duración de AC-1 y AC-2.
 - **M5.** Después de AC-6 y con el `BodySlide.exe` original repuesto: con Steam cerrado y **sin** la respuesta guardada
   de §3.7, forjar una vez y anotar qué muestra MO2 y qué dice Sky-Claw. Es lo que vería un usuario con Steam cerrado.
+- **M6.** Con `Sky-Claw BodySlide Scratch` **deshabilitado** en MO2: forjar una vez y anotar si Sky-Claw avisa antes de pedirle
+  nada a MO2. Es el arreglo de lo que hizo fallar AC-1 en la primera serie.
+- **M7.** Con una copia de `BuildSelection.xml` en `overwrite\CalienteTools\BodySlide`: forjar una vez y anotar si Sky-Claw se
+  niega, nombra el archivo y dice adónde moverlo. Es lo que encuentra quien antes usó BodySlide a mano desde MO2.
+
+M5, M6 y M7 van después de AC-6, en este orden: M7, M6 y M5. M5 va última porque puede dejar una corrida por recuperar.
 
 ## 6. Corrida inválida
 
@@ -120,19 +134,29 @@ del journal en `LANZADO` **antes** de recuperar (faltó en el rig del 2026-12-04
 toma [`driver/evidencia.ps1`](driver/evidencia.ps1) (`antes`, `vigilar`, `despues`), que solo lee el rig. Su columna
 `del_rig` separa los programas del rig de los que se llaman igual y están en otra carpeta.
 
-MO2 vacía `archives.txt` del perfil mientras corre un programa y lo repone cuando el programa se cierra; si a MO2 se
-lo cierra a la fuerza (AC-5), queda vacío. Es de MO2, no de Sky-Claw: se anota, no decide ningún caso.
+MO2 vacía `archives.txt` del perfil al correr un programa. En el seco no lo repuso después de una construcción, ni cuando
+se lo cerró a la fuerza (AC-5). Es de MO2, no de Sky-Claw: se anota, no decide ningún caso.
+
+BodySlide se abre y se cierra en uno o dos segundos. En AC-5 puede durar menos de los 200 ms que hay entre dos muestras: que
+estaba abierto al cerrar MO2 lo prueba la salida de `cerrar_mo2.ps1`, que mira cada 50 ms y va con la evidencia.
+
+Después de AC-5 queda en `mo2\.skyclaw\bodyslide` la carpeta de la corrida cortada, de unos 29 MB: Sky-Claw no la borra. Ya
+se había visto en la primera serie. Es un límite de Sky-Claw que se anota en los resultados; tampoco decide ningún caso.
 
 Al cerrar: `ModOrganizer.ini`, el perfil `4C` y `bridge_config.json` vuelven a la copia de
 `G:\SkyClaw_Rigs\BodySlide_Rig\backup_antes_activacion`, los mods de salida y scratch quedan vacíos,
 `BodySlide.exe` y los tres XML con su SHA-256 inicial, cero journals, cero procesos y sin `config.toml` con claves.
-Los resultados van a `RESULTADOS.md` en esta carpeta, sin claves ni rutas personales.
+Los resultados van a `RESULTADOS.md` en esta carpeta, debajo de los de la primera serie, sin claves ni rutas personales.
+La evidencia de la primera serie está en `G:\Tests_Agentes\claude\bodyslide-rig-activacion-serie1`: el laboratorio
+arranca vacío otra vez.
 
 ## 8. Seco, sello y firma
 
-1. **Seco (hecho el 2026-12-24 y repetido el 2026-12-25 con el programa que se prueba, [SECO.md](SECO.md)):** los `.cmd`, `cerrar_mo2.ps1`, el puente conectado, la captura
-   de evidencia y AC-3a. Para `cerrar_mo2.ps1`: correrlo con el MO2 del rig abierto y abrir BodySlide desde ese MO2;
-   tiene que cerrar ese MO2 y ningún otro programa. Lo que se corrija va al preregistro antes de sellar.
+1. **Seco (repetido el 2026-12-25 con el programa que se prueba, [SECO.md](SECO.md)):** los `.cmd`, `cerrar_mo2.ps1`, el
+   puente conectado, la captura de evidencia, AC-3a y, desde este sello, **una construcción completa** y la recuperación
+   después de cerrar MO2. El seco de la primera serie no construyó, y por eso el problema recién apareció en AC-1.
+   `cerrar_mo2.ps1` tiene que cerrar el MO2 del rig y ningún otro programa. Lo que se corrija va al preregistro antes de
+   sellar.
 2. **Sello (hecho el 2026-12-25):** §2 completo y el SHA-256 de este archivo en `PREREGISTRO.md.sha256`. Desde ahí no
    se edita. El hash es el del archivo como lo guarda git, con fin de línea LF:
    `git show HEAD:docs/validation/2026-12-24_bodyslide_rig_activacion/PREREGISTRO.md | sha256sum`.

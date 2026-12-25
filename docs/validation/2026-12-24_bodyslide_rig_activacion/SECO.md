@@ -3,12 +3,13 @@
 > **Audiencia:** el propietario, quien corra la serie y el auditor.
 >
 > **Estado:** hecho el 2026-12-24 y el 2026-12-25 en el Windows del propietario, por un agente. **No es la serie:** ningún caso del
-> [preregistro](PREREGISTRO.md) quedó aprobado ni desaprobado, y no se construyó ningún cuerpo.
+> [preregistro](PREREGISTRO.md) quedó aprobado ni desaprobado. Las vueltas 1 a 5 son de antes de la
+> [primera serie](RESULTADOS.md) y no construyeron ningún cuerpo; la 6 y la 7 son de antes de la segunda y sí construyeron (§6).
 
 ## 1. Con qué se hizo
 
-Con tres construcciones, todas `controlled_certifiable` y con el árbol limpio. La que se prueba en la serie es la de
-la vuelta 5, que ya incluye `main` (`4625b4e16`).
+Con cinco construcciones, todas `controlled_certifiable` y con el árbol limpio. La primera serie probó la de la vuelta 5; la
+segunda prueba la de la vuelta 7. Las dos incluyen `main` (`4625b4e16`).
 
 | Pieza | Valor |
 |---|---|
@@ -18,6 +19,10 @@ la vuelta 5, que ya incluye `main` (`4625b4e16`).
 | `SkyClawApp.exe`, vuelta 4 | 49.106.908 bytes, SHA-256 `50601771bd1b889d4be32502fe4394d940ed5c0cfe68eb8ab1072bff3670242b` |
 | Commit, vuelta 5 | `eeb481486c506cc63047efb1c9e9766b85adc11b` |
 | `SkyClawApp.exe`, vuelta 5 | 49.248.866 bytes, SHA-256 `951b20974fca3cc90f5d44bc8dab2bbd92373d03f8d0a5617a25c9292014c683` |
+| Commit, vuelta 6 | `a7eef6b0e03ef55bacf5f20e28e58c8ff0b8e15e` |
+| `SkyClawApp.exe`, vuelta 6 | 49.248.869 bytes, SHA-256 `a73631a5015a06860fa0a28bc37c1b212bc40faa6036e8edd285d454341dd815` |
+| Commit, vuelta 7 | `a279d2f23f0831357929feba6d2d462a91eb4725` |
+| `SkyClawApp.exe`, vuelta 7 | 49.252.634 bytes, SHA-256 `f9955f93804d489b4decba3ccb7a415ee000d2329c524780e2672edd006f4735` |
 | `BodySlide.exe` | SHA-256 `356a6b79de9efe5ecbf5cad136193dd1f29ef21e5b7976f7981c889139445a3a` |
 | `Config.xml` | SHA-256 `decc27d42134e45af8172bb1ef9c7aadcd57f1483be46468a6fd97f7bbf0aa15` |
 | `BuildSelection.xml` | SHA-256 `83be048a904f80c70cb344aa7d7d325f1a8cf1a1b7973d74e006950f8c9b45f0` |
@@ -28,9 +33,9 @@ Los cuatro archivos de BodySlide coinciden con §3 del [preregistro 4c](../2026-
 
 ## 2. Qué se probó
 
-Cinco vueltas: la segunda con los scripts corregidos y el laboratorio creado de cero; la tercera, corta, para la
-versión final de `evidencia.ps1`; la cuarta con la segunda construcción, y la quinta, el 2026-12-25, con el programa que
-se prueba. La cuarta y la quinta repitieron todo lo de la tabla menos los programas señuelo, la comprobación de Jobs y la clave inventada, que quedaron probados en las anteriores.
+Las primeras cinco vueltas: la segunda con los scripts corregidos y el laboratorio creado de cero; la tercera, corta, para la
+versión final de `evidencia.ps1`; la cuarta con la segunda construcción, y la quinta, el 2026-12-25, con el programa de
+la primera serie. La cuarta y la quinta repitieron todo lo de la tabla menos los programas señuelo, la comprobación de Jobs y la clave inventada, que quedaron probados en las anteriores.
 
 | Prueba | Resultado |
 |---|---|
@@ -65,16 +70,45 @@ se prueba. La cuarta y la quinta repitieron todo lo de la tabla menos los progra
 
 Los criterios de PASS de §4 no se tocaron.
 
-## 4. Qué no se probó
+## 4. Qué no probaron las vueltas 1 a 5
 
 - Una construcción real, el pedido desde el chat (la clave del ensayo era inventada) y el bloqueo de AC-4.
 - `3_recuperar.cmd` con una cuarentena y un journal de verdad: los códigos 0 y 0 se ven recién en AC-5.
 - Que el puente lance su proceso con la respuesta de Steam guardada: se probó abriendo BodySlide desde MO2, y con el
   puente se ve recién en AC-1.
 
+Las vueltas 6 y 7 cubrieron la construcción, la recuperación y el lanzamiento con esa respuesta (§6).
+
 ## 5. Cómo quedó el rig
 
 Restaurado desde `G:\SkyClaw_Rigs\BodySlide_Rig\backup_antes_activacion`, con los hashes comparados: `overwrite` y los
-mods de salida y scratch vacíos, sin journals ni procesos, y el laboratorio solo con su `config.toml`. La vuelta 5 usó uno
-sin clave; el del propietario quedó como estaba. La
-evidencia del seco está en `G:\Tests_Agentes\claude\bodyslide-rig-activacion-seco`.
+mods de salida y scratch vacíos, sin journals ni procesos, y el laboratorio solo con su `config.toml`. Desde la vuelta 5 se
+usa uno sin clave; el del propietario quedó como estaba. Después de la vuelta 7, `modlist.txt` y `ModOrganizer.ini` son los de
+§2 del preregistro. La evidencia del seco está en `G:\Tests_Agentes\claude\bodyslide-rig-activacion-seco`.
+
+## 6. Vueltas 6 y 7, con una construcción completa
+
+Son del 2026-12-25, después de la primera serie, con `Scratch` habilitado y los botones tocados por el agente en la ventana de
+Sky-Claw. La vuelta 6 probó el arreglo de AC-1. Mientras corría entró a la rama otro cambio del programa (`590e9e713`: no
+construir si otra copia tapa la configuración de BodySlide), así que se rearmó y la vuelta 7 repitió todo.
+
+| Prueba | Vuelta 6 | Vuelta 7 |
+|---|---|---|
+| AC-3a | Nombra `femalebody` y los siete candidatos; ningún `BodySlide.exe`; nada cambió | Igual |
+| AC-1 | Cumple el criterio entero: 14 `.nif`, las tres formas, XML repuestos, sin journals ni carpeta de corrida | Igual |
+| AC-5 | MO2 cerrado 17 ms después de ver BodySlide; aviso a los 30 s; journal en `LANZADO` y MO2 en cuarentena | 11 ms; lo demás, igual |
+| Recuperación | `3_recuperar.cmd` dio 0 y 0; los tres XML volvieron al abrir; la construcción siguiente salió completa | Igual |
+| `Scratch` deshabilitado (M6) | Se niega antes de pedirle nada a MO2, nombra el mod y dice cómo habilitarlo | Igual |
+| Copia de `BuildSelection.xml` en `overwrite` (M7) | No se probó | Se niega, nombra el archivo y dice de dónde sacarlo y adónde llevarlo |
+
+Qué se vio de nuevo:
+
+1. El aviso de AC-5 mostraba los dos comandos sin el programa ni la evidencia, y la CLI los rechaza sin ella. Lo señaló
+   CodeRabbit; se corrigió antes de la vuelta 6, que ya lo mostró completo en la ventana.
+2. Después de AC-5 queda la carpeta de la corrida cortada, de unos 29 MB. Sky-Claw no la borra.
+3. MO2 dejó `archives.txt` vacío después de cada construcción.
+4. En AC-5 de la vuelta 7, `evidencia.ps1` no llegó a ver a BodySlide entre dos muestras. Lo vio `cerrar_mo2.ps1`, que mira más
+   seguido y anotó que seguía abierto.
+
+Los scripts de `driver/` no cambiaron. Sin probar todavía: el pedido desde el chat, que necesita la clave del propietario, el
+bloqueo de AC-4, AC-6 y M5.

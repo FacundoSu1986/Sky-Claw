@@ -2,10 +2,9 @@
 
 > **Audiencia:** el propietario. No hace falta saber programar.
 >
-> **Serie del 2026-12-25: FAIL en AC-1** ([RESULTADOS.md](RESULTADOS.md)). No sigas esta guía hasta que haya un sello nuevo.
->
-> **Estado:** el paso 1 está hecho y el preregistro, sellado (2026-12-25; ensayo en [SECO.md](SECO.md)). A pedido del
-> propietario, los pasos 2 y 3 los hace el agente; quedan escritos para quien quiera repetirlos a mano.
+> **Estado:** el paso 1 está hecho y el preregistro, sellado por tercera vez (2026-12-25; ensayo en [SECO.md](SECO.md)). La
+> primera serie dio FAIL en AC-1 ([RESULTADOS.md](RESULTADOS.md)); esta es la segunda, con el problema corregido. A pedido
+> del propietario, los pasos 2 y 3 los hace el agente; quedan escritos para quien quiera repetirlos a mano.
 >
 > **Criterios de la prueba:** [PREREGISTRO.md](PREREGISTRO.md). Si algo no coincide, manda el preregistro.
 
@@ -25,11 +24,12 @@ docs/validation/2026-12-24_bodyslide_rig_activacion/PREREGISTRO.md, en la rama c
    copia de ModOrganizer.ini, bridge_config.json y los tres XML de BodySlide.
 2. Construí SkyClawApp.exe con scripts/build_controlado.py --profile base y copialo a
    G:\SkyClaw_Rigs\BodySlide_Rig\exe_activacion. Instalá el puente con --mode install-vfs-bridge, con el
-   entorno de driver/entorno.cmd. Dejá el mod "Sky-Claw BodySlide Scratch" deshabilitado y el de salida habilitado.
+   entorno de driver/entorno.cmd. Dejá habilitados y vacíos los dos mods de Sky-Claw: "Sky-Claw BodySlide Output" y
+   "Sky-Claw BodySlide Scratch", este arriba de todo en la lista. Con Scratch deshabilitado, MO2 no abre BodySlide.
 3. Escribí el config.toml del laboratorio con mo2_root, skyrim_path, bodyslide_exe y first_run = false.
    La clave de IA la pongo yo: decime en qué archivo y en qué línea.
-4. Hacé el ensayo en seco (punto 8 del preregistro), cerrar_mo2.ps1 incluido. Los scripts de driver/ nunca corrieron en Windows: si alguno
-   falla, corregilo. Después mostrame qué cambió, sellá el preregistro y avisame que puedo empezar.
+4. Hacé el ensayo en seco (punto 8 del preregistro), con cerrar_mo2.ps1 y una construcción completa. Si un script de
+   driver/ falla, corregilo. Después mostrame qué cambió, sellá el preregistro y avisame que puedo empezar.
 No mergees nada, no cambies código de sky_claw/ y no toques mi MO2 ni mi Skyrim reales.
 ```
 

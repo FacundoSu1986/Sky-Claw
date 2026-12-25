@@ -154,9 +154,10 @@ las demás herramientas.
 **Hallazgo al escribir la guía:** cerrar MO2 a mitad deja **dos** trabas, el journal en `LANZADO` y la instancia
 MO2 en cuarentena del broker. El mensaje nombraba solo la primera. Ahora nombra las dos.
 
-**Rig:** [preregistro](../../validation/2026-12-24_bodyslide_rig_activacion/PREREGISTRO.md) en borrador y
-[guía del operador](../../validation/2026-12-24_bodyslide_rig_activacion/GUIA_DEL_OPERADOR.md). La construcción dura unos
-9 s en ese rig, así que el caso 5 cierra MO2 con un script.
+**Rig:** [preregistro](../../validation/2026-12-24_bodyslide_rig_activacion/PREREGISTRO.md) sellado y
+[guía del operador](../../validation/2026-12-24_bodyslide_rig_activacion/GUIA_DEL_OPERADOR.md). La primera serie dio FAIL en AC-1
+([resultados](../../validation/2026-12-24_bodyslide_rig_activacion/RESULTADOS.md)). La construcción dura unos 9 s en ese rig, así
+que el caso 5 cierra MO2 con un script.
 
 **Límites (🟡):**
 
