@@ -117,9 +117,9 @@ class HogarDeSesion:
     @classmethod
     def aislar(cls) -> HogarDeSesion:
         """Crea el hogar aislado, mueve a él el entorno del proceso y deja puesta la guarda."""
-        # ``resolve``: en los runners de CI ``TEMP`` llega en formato 8.3 (``RUNNER~1``) y no compara igual que el largo.
-        base = pathlib.Path(tempfile.gettempdir()).resolve()
-        hogar = cls(pathlib.Path(tempfile.mkdtemp(prefix="skyclaw-hogar-", dir=base)))
+        # En la raíz del repo, junto a ``.pytest-tmp`` (``.gitignore`` ya cubre ``/.pytest-*/``), y no bajo ``TEMP``: el
+        # estado durable no puede vivir en la carpeta descartable, y hay tests que lo comprueban sobre este hogar.
+        hogar = cls(pathlib.Path(tempfile.mkdtemp(prefix=".pytest-hogar-", dir=_REPO)))
         for carpeta in _CARPETAS_DEL_PERFIL:
             (hogar.raiz / carpeta).mkdir(parents=True)
         # Git rechaza un checkout de otro dueño («dubious ownership») salvo que la configuración global lo autorice, y la

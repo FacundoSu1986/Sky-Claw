@@ -9,9 +9,11 @@ escritor que ya apareció:
   receta la mete en los dos tests de comportamiento: el hijo nace en el hogar aislado y la guarda lo ve.
 * **Un uso nuevo del hogar real rompe** ``test_los_que_usan_el_hogar_real_son_estos``: es una excepción y se decide.
 
-Límite: la guarda no ve un proceso creado con ``ctypes``, que no emite evento de auditoría. Hoy el único de la suite es el
-``CreateProcessWithTokenW`` de W01 (``test_runtime_vault_operator_verifier.py``): arranca con el perfil de la cuenta, pero
-solo corre ``cmd.exe /c exit 0``.
+Límite: la guarda no ve un proceso creado con ``ctypes``, que no emite evento de auditoría. Hoy la suite tiene dos:
+
+* ``usvfsCreateProcessHooked`` (``tests/_usvfs_native_fixture.py``, solo en la VM del gate) recibe el entorno aislado;
+* ``CreateProcessWithTokenW`` (W01 de ``test_runtime_vault_operator_verifier.py``) arranca con el perfil de la cuenta, pero
+  solo corre ``cmd.exe /c exit 0``.
 """
 
 from __future__ import annotations
@@ -288,6 +290,7 @@ def test_el_hogar_por_fuera_de_system_paths():
 
 def test_una_ruta_congelada_al_importar():
     _dejar_huella(Config.DEFAULT_CONFIG_DIR)
+    pathlib.Path("hogar.txt").write_text(str(pathlib.Path.home()), encoding="utf-8")
 """
 
 
@@ -318,4 +321,4 @@ def test_una_sesion_entera_no_toca_el_hogar_que_recibe_ni_deja_el_suyo(tmp_path:
 
     assert "4 passed" in corrida.stdout, corrida.stdout + corrida.stderr
     assert list(canario.iterdir()) == []
-    assert list(temporal.glob("skyclaw-hogar-*")) == []
+    assert not pathlib.Path((sesion / "hogar.txt").read_text(encoding="utf-8")).exists()
