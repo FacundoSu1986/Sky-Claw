@@ -245,3 +245,4 @@ async def test_el_modelo_global_viejo_no_pasa_a_otro_proveedor(
     _, config = await _correr_asistente(monkeypatch, tmp_path, toml, proveedor=proveedor)
     assert config.llm_provider == proveedor
     assert getattr(config, campo) == esperado
+    assert config.anthropic_model == "elegido", "el que eligió para Anthropic se conserva aunque cambie de proveedor"

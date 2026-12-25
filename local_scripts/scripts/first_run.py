@@ -165,13 +165,16 @@ async def first_run_wizard() -> None:
     chat_id = input(f"Telegram Chat ID [{config.telegram_chat_id}]: ").strip() or config.telegram_chat_id
 
     # Update config data
+    # Si la clave global quedara en el archivo, el próximo arranque la copiaría al campo vacío del proveedor recién
+    # elegido (Config._migrate_llm_model), que recibiría el modelo de otro. Config ya la pasó al campo del proveedor
+    # anterior, pero solo en memoria: reasignarlo hace que también se guarde.
+    campo_anterior = f"{config.llm_provider}_model".lower()
+    if config._data.pop("llm_model", None) and campo_anterior in config._data:
+        config._data[campo_anterior] = config._data[campo_anterior]
     config._data["llm_provider"] = provider
     # Provider-scoped: store the model under the active provider's slot, not the
     # legacy global llm_model (which would leak across provider switches).
     config._data[f"{provider}_model"] = model
-    # Si la clave global quedara en el archivo, el próximo arranque la copiaría a este campo cuando esté vacío
-    # (Config._migrate_llm_model) y el proveedor recién elegido recibiría el modelo de otro.
-    config._data.pop("llm_model", None)
 
     if provider == "openai":
         config._data["openai_api_key"] = api_key
