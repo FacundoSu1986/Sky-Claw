@@ -39,8 +39,10 @@ from sky_claw.app.gui.controllers.ritual_runner import (
     RITUALES_CON_MODO_DE_INTERACCION,
     STORE_KEY_RITUAL_FEEDBACK,
     STORE_KEY_RITUAL_PREFLIGHT,
+    diagnostico_crash_de,
     diagnostico_parallax_de,
     eleccion_bodyslide_de,
+    limpiar_diagnostico_crash,
     limpiar_diagnostico_parallax,
     limpiar_eleccion_bodyslide,
     lineas_del_diagnostico_parallax,
@@ -66,6 +68,7 @@ from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 from .sections import create_preflight_panel
 from .sections.acerca_de import crear_tarjeta_acerca_de
 from .sections.cofre import crear_tarjeta_cofre
+from .sections.crash_juego import crear_informe_de_crash
 from .sections.guia_etapa9 import crear_guia_antes_de_arrancar, html_del_paso, vista_de_checklist
 
 # Stash for the HITL respond callback so the module-level modal refreshable can
@@ -548,6 +551,7 @@ def render_forge_dashboard(
                             _cb(callbacks, "on_cofre_accion"),
                             _cb(callbacks, "on_cofre_configurar"),
                         )
+                        _informe_de_crash(callbacks)
                         _rituales(callbacks)
                         with ui.element("div").classes("sc-dos"):
                             _orden_carga(mods, callbacks)
@@ -1131,13 +1135,14 @@ def _refrescar_al_conectar() -> None:
 
     Antes del handshake ``current_tab_id()`` es ``None``, así que el primer render
     tras un F5 no ve ni la aprobación HITL, ni la acción de resume ni el resumen
-    estructurado de LOOT que le pertenecen a esta pestaña. El modal, la grilla de
-    rituales y el panel de LOOT son los refreshables que leen ese estado (ancla
+    estructurado de LOOT ni el informe de crash que le pertenecen a esta pestaña. El modal, la
+    grilla de rituales, el panel de LOOT y el informe son los refreshables que leen ese estado (ancla
     que los enumera en test_ritual_en_curso.py).
     """
     _hitl_modal_panel.refresh()
     _rituales.refresh()
     _ritual_loot_result_panel.refresh()
+    _informe_de_crash.refresh()
 
 
 def _refrescar_hitl_al_conectar() -> None:
@@ -1622,6 +1627,15 @@ def _parallax_diagnostico_panel() -> None:
         )
         with x:
             ui.html("&times;")
+
+
+@ui.refreshable
+def _informe_de_crash(callbacks: dict[str, Callable]) -> None:
+    crear_informe_de_crash(
+        diagnostico_crash_de(get_store(), current_tab_id()),
+        on_diagnosticar=_cb(callbacks, "on_crash_diagnosticar"),
+        on_cerrar=lambda: limpiar_diagnostico_crash(get_store(), current_tab_id()),
+    )
 
 
 def _bodyslide_choques(vista: dict[str, Any], texto: str) -> None:

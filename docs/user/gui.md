@@ -63,6 +63,25 @@ instalado. Tocá «Revisar» y te dice qué está listo, qué falta y cómo arre
 falta, el botón de la tarjeta queda frenado hasta que lo resuelvas. Durante la corrida, el
 paso actual se lee arriba de los rituales.
 
+## Si Skyrim se cierra solo
+
+En **Panel → ¿Por qué se cerró Skyrim?**, tocá **Averiguar**. Sky-Claw lee el registro del
+último crash y tus mods, y te dice qué pasó, qué tan seguro es y qué podés probar. Solo mira:
+no desactiva ni borra nada. También se lo podés preguntar al asistente: «¿por qué se cerró
+Skyrim?».
+
+Hace falta un mod que guarde ese registro: Crash Logger, Trainwreck o .NET Script Framework.
+Sin ninguno, la tarjeta te lo avisa.
+
+| Lo que dice | Cómo tomarlo |
+|---|---|
+| «Es lo más probable» | El registro dice dónde falló. Empezá por ahí |
+| «Es solo una pista» | Ese mod pudo estar de paso. Probá, pero no lo des por culpable |
+| No señala a ninguno | No alcanza para saberlo. Te dice por qué y qué hacer para la próxima |
+
+**Ver detalle técnico** tiene lo que te van a pedir si buscás ayuda en un foro. Si hubo otros
+crashes, podés abrirlos por su fecha.
+
 ## Guardar Skyrim en el cofre
 
 En **Panel → Guardar en el cofre**, elegí una copia de Skyrim que ya tenga el
