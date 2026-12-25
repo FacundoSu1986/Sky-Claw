@@ -318,6 +318,10 @@ COMPARACION_POR_MUTADOR = {
     "aplicar_transicion_grass": "clave",
 }
 
+#: Funciones de ``vfs.py`` con las que la papelera quita y repone la entrada de un mod: misma identidad.
+#: Los métodos que las usan (``_perfiles_con_el_mod``, ``_reponer_en_perfil``) no comparan nombres por su cuenta.
+FUNCIONES_DE_LA_PAPELERA = {"_separar_mod", "_reponer_mod"}
+
 #: Callers de producción de la primitiva (no hay que cablear nada nuevo: el cambio
 #: vive en ella). Igualdad literal: una superficie nueva rompe el ancla.
 #: - ``external_tools``: NGIO y Community Shaders por el agente LLM;
@@ -410,6 +414,17 @@ def test_todo_mutador_del_modlist_compara_con_la_misma_clave() -> None:
             assert "add_mod_to_modlist" in cargados
 
 
+def test_la_papelera_identifica_el_mod_con_la_misma_clave() -> None:
+    arbol = ast.parse((_RAIZ_DEL_REPO / _VFS).read_text(encoding="utf-8"))
+    funciones = {n.name: n for n in arbol.body if isinstance(n, ast.FunctionDef)}
+    for nombre in FUNCIONES_DE_LA_PAPELERA:
+        assert "_clave_de_nombre_de_mod" in _llamadas_del_nodo(funciones[nombre]), nombre
+    assert _compara_por_clave(funciones["_separar_mod"])
+    metodos = _metodos_de_mo2controller()
+    usan = {n for n, nodo in metodos.items() if _llamadas_del_nodo(nodo) & FUNCIONES_DE_LA_PAPELERA}
+    assert usan == {"_apagar_antes_de_devolver", "_perfiles_con_el_mod", "_reponer_en_perfil"}
+
+
 def test_los_metodos_que_leen_el_modlist_estan_enumerados() -> None:
     """Un método nuevo que parsee ``modlist.txt`` rompe el ancla hasta que se lo clasifique.
 
@@ -421,6 +436,8 @@ def test_los_metodos_que_leen_el_modlist_estan_enumerados() -> None:
     leen_el_modlist = {nombre for nombre, nodo in metodos.items() if "modlist.txt" in _literales(nodo)}
 
     assert leen_el_modlist == {
+        "_perfiles_con_el_mod",
+        "_reponer_en_perfil",
         "read_modlist",
         "add_mod_to_modlist",
         "aplicar_transicion_grass",

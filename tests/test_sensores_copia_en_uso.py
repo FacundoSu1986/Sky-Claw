@@ -7,7 +7,7 @@ falso rojo al revés. #1243 lo corrigió para el límite de 254 plugins; estos e
 
 La propiedad: *el resultado de un sensor depende de la copia en uso, no de qué otras haya en disco*.
 Por eso se cruza cada sensor (``SENSORES``) con cada forma productiva de armar las fuentes (``FUENTES``):
-LOOT arma las suyas aparte y es el único que corre la validación post-run.
+LOOT arma las suyas aparte, distintas dentro y fuera de MO2, y es el único que corre la validación post-run.
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ Resolver = Callable[[], PluginSources]
 
 
 # =============================================================================
-# Las dos formas productivas de armar las fuentes
+# Las formas productivas de armar las fuentes
 # =============================================================================
 
 
@@ -52,8 +52,25 @@ def _fuentes_del_perfil(perfil: PerfilSintetico, _monkeypatch: pytest.MonkeyPatc
     return resolver
 
 
-def _fuentes_de_loot(perfil: PerfilSintetico, monkeypatch: pytest.MonkeyPatch) -> Resolver:
-    """LOOT une orígenes y ``%LOCALAPPDATA%`` va primero: ahí no hay ``modlist.txt`` al lado."""
+class _RunnerPorPerfil:
+    """Runner que liga el perfil, como los que corren LOOT dentro de MO2."""
+
+    def for_profile(self, _perfil: str) -> _RunnerPorPerfil:
+        return self
+
+
+def _fuentes_de_loot_en_mo2(perfil: PerfilSintetico, monkeypatch: pytest.MonkeyPatch) -> Resolver:
+    """La lista sale del perfil, con su ``modlist.txt`` al lado."""
+    return _fuentes_de_loot(perfil, monkeypatch, _RunnerPorPerfil())
+
+
+def _fuentes_de_loot_fuera_de_mo2(perfil: PerfilSintetico, monkeypatch: pytest.MonkeyPatch) -> Resolver:
+    """La lista sale de ``%LOCALAPPDATA%``, donde no hay ``modlist.txt``: hay que buscarlo en el perfil."""
+    return _fuentes_de_loot(perfil, monkeypatch, MagicMock())
+
+
+def _fuentes_de_loot(perfil: PerfilSintetico, monkeypatch: pytest.MonkeyPatch, runner: object) -> Resolver:
+    """Servicio de LOOT con *runner* y la misma lista en ``%LOCALAPPDATA%`` y en el perfil."""
     local_app_data = perfil.raiz / "LocalAppData"
     del_juego = local_app_data / "Skyrim Special Edition"
     del_juego.mkdir(parents=True)
@@ -67,7 +84,7 @@ def _fuentes_de_loot(perfil: PerfilSintetico, monkeypatch: pytest.MonkeyPatch) -
         lock_manager=MagicMock(),
         snapshot_manager=MagicMock(),
         path_resolver=perfil.resolver(),
-        loot_runner=MagicMock(),
+        loot_runner=runner,
     )
     servicio._ensure_preflight()
     assert servicio._sources_resolver is not None
@@ -76,7 +93,8 @@ def _fuentes_de_loot(perfil: PerfilSintetico, monkeypatch: pytest.MonkeyPatch) -
 
 FUENTES: dict[str, Callable[[PerfilSintetico, pytest.MonkeyPatch], Resolver]] = {
     "perfil_mo2": _fuentes_del_perfil,
-    "loot": _fuentes_de_loot,
+    "loot_en_mo2": _fuentes_de_loot_en_mo2,
+    "loot_fuera_de_mo2": _fuentes_de_loot_fuera_de_mo2,
 }
 
 

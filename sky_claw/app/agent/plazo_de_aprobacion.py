@@ -1,6 +1,6 @@
 """Cuánto puede esperar una tool del agente la aprobación del operador DENTRO del round del router.
 
-LOOT y Pandora corren dentro del round de tools, que el router corta a ``DEFAULT_TOOL_ROUND_TIMEOUT``
+LOOT, Pandora y ``uninstall_mod`` corren dentro del round de tools, que el router corta a ``DEFAULT_TOOL_ROUND_TIMEOUT``
 CANCELANDO la llamada. Su pedido de aprobación vence a :data:`PLAZO_APROBACION_EN_ROUND_S`, y el router
 les suma ese mismo plazo al presupuesto del round (``presupuesto_del_round``): la espera de la
 aprobación no le come tiempo a la corrida. Sin esa suma, aprobar tarde dejaba a LOOT con menos tiempo
@@ -17,7 +17,7 @@ PLAZO_APROBACION_EN_ROUND_S = 60.0
 #: Las tools que piden aprobación DENTRO del round (BodySlide pregunta en su trabajo en segundo plano y no
 #: está). Congelado por igualdad en ``tests/test_aprobacion_corridas_agente.py`` contra las recetas.
 HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND: frozenset[str] = frozenset(
-    {"run_loot_sort", "run_pandora", "generate_bashed_patch"}
+    {"run_loot_sort", "run_pandora", "generate_bashed_patch", "uninstall_mod"}
 )
 
 #: Límite del job que construye el Bashed Patch (``timeout_seconds`` del backend headless; igualdad anclada en

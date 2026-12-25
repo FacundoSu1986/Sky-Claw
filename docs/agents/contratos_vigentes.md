@@ -25,15 +25,26 @@ veces (#214, #216) antes del fix de raíz.*
 **Capa del agente LLM**: política base lock-only, **sin middleware HITL
 general** (decisión documentada en #217). Los handlers que reciben un
 `HITLGuard` explícito, como `download_mod`, conservan su aprobación específica.
-`run_loot_sort`, `run_pandora`, `run_bodyslide` y `generate_bashed_patch` piden
+`run_loot_sort`, `run_pandora`, `run_bodyslide`, `generate_bashed_patch` y `uninstall_mod` piden
 aprobación propia vía `crear_aprobador` (`aprobacion_corridas.py`); el conjunto está
 congelado por igualdad en `tests/test_aprobacion_corridas_agente.py`.
 `generate_bashed_patch` pregunta sólo cuando va a construir (`headless_experimental` +
 `preparar`, ADR 0020): lo exige el punto único `ejecutar_fase_asistida`, para la GUI, el
-supervisor y el agente, y sin canal falla cerrado (`tests/test_stage6_aprobacion_headless.py`). «Modo local» las deja correr
+supervisor y el agente, y sin canal falla cerrado (`tests/test_stage6_aprobacion_headless.py`). «Modo local» las deja correr,
+menos a `uninstall_mod` (está en `HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE`),
 sin preguntar solo en el turno del chat de la GUI que lo trae prendido (ContextVar de
 `sky_claw/app/security/modo_local_del_pedido.py`); el único que lo arma es `/ws/ui`,
 congelado por AST en `tests/test_modo_local_del_pedido.py`.
+
+**Papelera de mods.** *Desinstalar nunca borra*: `uninstall_mod` escribe la ficha y mueve la
+carpeta con un rename a `<padre de mods>/.skyclaw/papelera/<carpeta de mods>/` (`sky_claw/local/mo2/papelera.py`), y
+`restore_mod` la devuelve con su estado y prioridad por perfil. Las dos toman `candado_de_mods`, el que LOOT
+también toma mientras ordena (sin él fallan cerrado), y editan TODOS los perfiles, porque `mods/` es de la
+instancia: por eso no reciben `profile`. Con Skyrim abierto se rechazan; con MO2 abierto se desinstala con aviso, pero no se restaura
+(MO2 reescribiría el `modlist.txt`). Se mueve solo lo que se aprobó: `desinstalar_mod` recibe la inspección, no un
+nombre, y la compara bajo el candado. La ficha dura hasta usarse en cada perfil: una restauración incompleta se termina
+pidiéndola de nuevo. `papelera.py` no borra árboles y nada vacía la papelera solo. Ancla:
+`tests/test_desinstalar_mod_papelera.py`.
 
 **Persistencia de config.** Hay **dos** clases de config y no son
 intercambiables: `Config` (`sky_claw/config.py`, TOML, estado en `_data`, la que
