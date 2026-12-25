@@ -1111,7 +1111,8 @@ class TestDownloadModSchema:
         # BodySlide PR 4a: save_bodyslide_preset (preset elegido por el operador, con HITL): 30 -> 31.
         # BodySlide PR 4c-2: save_bodyslide_winner (ganador de un choque, con HITL): 31 -> 32.
         # Papelera de mods: restore_mod (deshacer de uninstall_mod): 32 -> 33.
-        assert len(tool_registry.tools) == 33
+        # diagnosticar_crash (por qué se cerró Skyrim, solo lee): 33 -> 34.
+        assert len(tool_registry.tools) == 34
 
 
 # ---------------------------------------------------------------------------
