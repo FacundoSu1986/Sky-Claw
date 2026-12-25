@@ -878,7 +878,7 @@ _PREFLIGHT_EN_ROJO = _explicacion(
 )
 _ETAPA_EN_CURSO = _explicacion(
     "Ya hay una etapa 9 corriendo.",
-    "Esperá a que termine: el paso actual se ve en la tarjeta de DynDOLOD (o pedí lods_status por Telegram). "
+    "Esperá a que termine: el paso actual se ve en el Panel, arriba de los rituales (o pedí lods_status por Telegram). "
     "Después volvé a lanzarla.",
 )
 _PASO_PENDIENTE = _explicacion(

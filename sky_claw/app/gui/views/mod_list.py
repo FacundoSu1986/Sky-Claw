@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING, Any
 
 from nicegui import ui
 
+from sky_claw.app.gui.gui_helpers import _FRAGMENTO
+from sky_claw.app.gui.ornaments import medallon_html
 from sky_claw.app.gui.task_tracking import create_tracked_task
 
 if TYPE_CHECKING:
@@ -56,18 +58,14 @@ def build_mod_list(
         on_evaluate_eligibility: Callback(mod_name) del botón «Evaluar elegibilidad de parallax».
     """
     # ── Header ────────────────────────────────────────────────────────
-    with (
-        ui.element("div").classes("sky-modlist-header"),
-        ui.row().classes("items-center justify-between w-full"),
-    ):
+    with ui.element("div").classes("sky-modlist-header"):
+        ui.html(medallon_html("mods", lado=52)).style(_FRAGMENTO)
         ui.label("MODS INSTALADOS").classes("sky-section-title")
-        ui.badge(str(len(mods))).classes("sky-badge-count")
+        ui.label(str(len(mods))).classes("sky-badge-count")
 
     # ── Search Bar ────────────────────────────────────────────────────
     search_input = (
-        ui.input(placeholder="Buscar mod…", value=initial_query)
-        .classes("sky-modlist-search w-full")
-        .props("dense outlined dark")
+        ui.input(placeholder="Buscar mod…", value=initial_query).classes("sc-campo w-full").props("dense outlined dark")
     )
     # Ícono de Quasar en el slot prepend en vez del emoji 🔍 del placeholder: el
     # emoji se pinta con la pila de color del SO y rompe el tema (misma regla

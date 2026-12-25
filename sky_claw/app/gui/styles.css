@@ -338,8 +338,8 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
 }
 
 /* ── Botón de cierre (×) de los avisos — receta única .sc-dismiss (#996) ──
-   La usan las cuatro × de los avisos: resultado del ritual, resumen de LOOT, semáforo
-   de preflight e informe de parallax. El censo está congelado en tests/test_gui_cierre_de_avisos.py.
+   La usan las cinco × de los avisos: resultado del ritual, resumen de LOOT, semáforo de
+   preflight, informe de parallax y elección de BodySlide. El censo está congelado en tests/test_gui_cierre_de_avisos.py.
    La × es el último ítem de una fila flex: no se encoge, y la fila parte las palabras
    largas de sus hermanos. Antes, una ruta sin espacios la empujaba fuera del recuadro.
    La caja de 28×28 supera el objetivo mínimo de WCAG 2.5.8 (24×24). En reposo, el
@@ -401,22 +401,22 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
    8. LISTA DE MODS — ORDEN DE CARGA
    ═══════════════════════════════════════════════════════════════════════════════════ */
 
-.sky-modlist-header { padding: 0.8rem 0; }
+.sky-modlist-header { display: flex; align-items: center; gap: 14px; }
 .sky-section-title {
     font-family: var(--sky-font-display); font-size: 1.1rem; font-weight: 700;
     color: var(--sky-gold-bright); letter-spacing: 0.16em; text-transform: uppercase;
-    text-shadow: 0 0 10px var(--sky-glow);
 }
+/* Cantidad de mods: la misma pastilla que los contadores del menú. */
 .sky-badge-count {
-    background: var(--sky-glow) !important; color: #1c130a !important;
-    border: 1px solid var(--sky-gold) !important; font-family: var(--sky-font-mono);
-    box-shadow: 0 0 10px var(--sky-glow);
+    margin-left: auto; padding: 2px 11px; border-radius: 99px;
+    font: 12px/1.5 var(--sky-font-mono); color: #ecd9a8;
+    background: rgba(0, 0, 0, 0.34); border: 1px solid rgba(200, 168, 106, 0.45);
 }
-.sky-modlist-search .q-field__control {
-    background: rgba(62, 39, 35, 0.5) !important; border-color: var(--sky-border) !important;
+.sky-modlist-container {
+    max-height: max(320px, calc(100vh - 370px)); overflow-y: auto; padding: 0.3rem 0;
+    scrollbar-width: thin; scrollbar-color: #8a6c38 transparent;
 }
-.sky-modlist-container { max-height: 50vh; overflow-y: auto; padding: 0.3rem 0; }
-.sky-modlist-empty { color: var(--sky-text-muted); font-style: italic; padding: 2rem; text-align: center; }
+.sky-modlist-empty { color: #b3a88f; font-style: italic; padding: 2rem; text-align: center; }
 
 .sky-mod-row {
     display: flex; align-items: center; gap: 0.8rem;
@@ -424,14 +424,15 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
     transition: background var(--sky-transition);
 }
 .sky-mod-row:hover { background: rgba(200, 168, 106, 0.06); }
-.sky-mod-row--disabled { opacity: 0.5; }
+/* Deshabilitado se atenúa el nombre, no la fila entera: con opacity los botones y la versión no se leían. */
+.sky-mod-row--disabled .sky-mod-name { color: #a39a85; }
 .sky-mod-info { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .sky-mod-name { font-family: var(--sky-font-display); font-size: 0.92rem; color: var(--sky-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sky-mod-version { font-family: var(--sky-font-mono); font-size: 0.7rem; color: var(--sky-text-muted); }
+.sky-mod-version { font-family: var(--sky-font-mono); font-size: 0.7rem; color: #a69d88; }
 .sky-mod-status-ok { color: var(--sky-green) !important; }
 .sky-mod-status-off { color: var(--sky-text-muted) !important; }
 /* NP-A0i (#817): botón «Diagnosticar parallax» de la fila — discreto hasta el hover, en el oro de la paleta. */
-.q-btn.sky-mod-diagnose { color: var(--sky-text-muted) !important; }
+.q-btn.sky-mod-diagnose { color: #a69d88 !important; }
 .q-btn.sky-mod-diagnose:hover { color: var(--sky-gold) !important; }
 
 /* Toggle de mod → riel de oro. Quasar 2 marca el estado con
@@ -986,8 +987,8 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
     --sc-tinta-w: #f7e3b0;
 }
 
-/* Pergamino ahumado, con bordes rasgados: es la superficie de lo que se lee (la guía de DynDOLOD y
-   la cita del pie), nunca de una lista larga. La máscara rasga los cuatro lados y el clip-path
+/* Pergamino ahumado, con bordes rasgados: es la superficie de lo que se lee (la guía de DynDOLOD, la
+   solicitud de aprobación y la cita del pie), nunca de una lista larga. La máscara rasga los cuatro lados y el clip-path
    muerde las esquinas, que una máscara de cuatro tiras no alcanza. */
 .sc-pergamino {
     position: relative;
@@ -1918,4 +1919,305 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
     .sc-cofre { grid-template-columns: minmax(0, 1fr); }
     .sc-guia { grid-template-columns: minmax(0, 1fr); padding: 22px 24px; }
     .sc-guia .sc-emblema { display: none; }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════════════
+    19. LAS DEMÁS PANTALLAS — menú lateral, encabezado, campos, solicitudes, listas y avisos
+    Descargas, Mods, Conflictos y Ajustes usan el mismo metal que el Panel. Una lista es UNA placa con
+    renglones: una placa por renglón repetiría el recorte y la sombra cientos de veces.
+    ═══════════════════════════════════════════════════════════════════════════════════ */
+
+/* ── Menú lateral ── Si no entra todo, scrollea entero. Antes scrolleaba sólo la navegación, que además
+   absorbía toda la falta de alto: con 640 px no quedaba ninguna sección a la vista. */
+.sc-lateral {
+    position: relative;
+    z-index: 3;
+    width: 266px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #8a6c38 transparent;
+    background:
+        linear-gradient(180deg, transparent, rgba(200, 168, 106, 0.55), transparent) 100% 0 / 1px 100% no-repeat,
+        linear-gradient(176deg, #241710 0%, #1a120c 46%, #0d0907 100%);
+    border-right: 1px solid rgba(200, 168, 106, 0.32);
+    box-shadow: 14px 0 40px -20px rgba(0, 0, 0, 0.9);
+}
+.sc-lateral-nav {
+    flex: 1 0 auto;
+    padding: 6px 14px;
+}
+.sc-lateral-marca {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 9px;
+    padding: 22px 20px 16px;
+    border-bottom: 1px solid rgba(200, 168, 106, 0.16);
+    text-align: center;
+}
+.sc-lateral-emblema {
+    width: 100px;
+    filter: drop-shadow(0 0 14px rgba(200, 168, 106, 0.4)) drop-shadow(0 4px 8px rgba(0, 0, 0, 0.7));
+}
+/* Ventana baja: el emblema cede el lugar a la navegación. */
+@media (max-height: 880px) {
+    .sc-lateral-marca {
+        flex-direction: row;
+        justify-content: center;
+        gap: 12px;
+        padding: 12px 16px 10px;
+        text-align: left;
+    }
+    .sc-lateral-emblema { width: 100px; margin: -22px; transform: scale(0.52); }
+    .sc-lateral .sc-trenza { margin-top: 8px; }
+    .sc-lateral-nav .sc-nav { margin-bottom: 0; }
+}
+
+/* ── Encabezado ── */
+.sc-cabecera-texto {
+    min-width: 0;
+    overflow: hidden;
+}
+.sc-cabecera-titulo {
+    font: 700 16px/1.15 var(--sky-font-display);
+    letter-spacing: 0.1em;
+    color: #f1e6cf;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.sc-cabecera-bajada {
+    margin-top: 2px;
+    font-size: 12px;
+    font-style: italic;
+    color: #a69d88;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.sc-cabecera-buscador {
+    position: relative;
+    flex: 1 1 160px;
+    min-width: 140px;
+    max-width: 400px;
+    margin: 0 16px;
+}
+.sc-identity {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding-left: 16px;
+    border-left: 1px solid rgba(200, 168, 106, 0.16);
+}
+/* El título dice en qué pantalla estás: en una ventana angosta ceden el avatar y la bajada. */
+@media (max-width: 940px) {
+    .sc-identity,
+    .sc-cabecera-bajada { display: none; }
+    .sc-cabecera-texto { flex: 1 0 130px; }
+    .sc-cabecera-titulo {
+        font-size: 14px;
+        letter-spacing: 0.05em;
+        white-space: normal;
+    }
+    .sc-cabecera-buscador {
+        flex-basis: 96px;
+        min-width: 96px;
+        margin: 0;
+    }
+}
+
+/* ── Campos ── Hierro hundido con filo de oro, en lugar del borde blanco de Quasar. */
+.sc-campo .q-field__control {
+    background: rgba(5, 4, 3, 0.46);
+    box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+.sc-campo .q-field__control::before { border-color: rgba(200, 168, 106, 0.42); }
+.sc-campo:hover .q-field__control::before { border-color: rgba(236, 217, 168, 0.75); }
+.sc-campo.q-field--focused .q-field__control::after { border-color: #ecd9a8; }
+.sc-campo :is(input, textarea)::placeholder { color: #b3a88f; opacity: 1; }
+
+/* ── Foco ── Quasar les saca el outline a sus botones con !important: el anillo va adentro. Dos tonos, para que
+   se vea también sobre la opción elegida, que es de oro. */
+.sc-toggle .q-btn:focus-visible,
+.q-btn.sky-mod-diagnose:focus-visible {
+    box-shadow: inset 0 0 0 2px #fff3d2, inset 0 0 0 4px #1c130a;
+}
+
+/* ── Placa de sección ── */
+.sc-seccion {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    max-width: 860px;
+    margin-bottom: 22px;
+    padding: 18px 24px 22px;
+}
+.sc-seccion--ancha { max-width: none; }
+.sc-seccion-cab {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+.sc-seccion-titulo {
+    margin: 0;
+    font: 700 14px/1.3 var(--sky-font-display);
+    letter-spacing: 0.14em;
+    color: #ecd9a8;
+}
+
+/* ── Lista ── Una placa con renglones. Sin drop-shadow: puede ser larga. */
+.sc-lista {
+    margin-bottom: 22px;
+    padding: 5px 20px;
+    filter: none;
+}
+.sc-fila {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 46px;
+    padding: 11px 0;
+    border-top: 1px solid rgba(200, 168, 106, 0.13);
+}
+.sc-lista > :first-child > .sc-fila,
+.sc-lista > .sc-fila:first-child { border-top: 0; }
+
+/* ── Nada que mostrar ── */
+.sc-vacio {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    padding: 34px 20px 40px;
+    font-size: 16px;
+    font-style: italic;
+    text-align: center;
+    color: #b8b1a0;
+}
+.sc-vacio .sc-emblema { opacity: 0.6; }
+
+/* ── Solicitud de aprobación ── Un edicto: pergamino con su sello de lacre. El color de la cera acompaña al
+   rótulo (azul, sale a internet; roja, toca tu instalación) y nunca lo reemplaza. */
+.sc-edicto {
+    padding: 26px 32px 24px;
+}
+.sc-edicto-titulo {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 16px;
+    font: 700 16px/1.3 var(--sky-font-display);
+    letter-spacing: 0.1em;
+    color: #f3d596;
+}
+.sc-edicto-cuerpo {
+    display: flex;
+    align-items: flex-start;
+    gap: 22px;
+}
+.sc-edicto-texto {
+    flex: 1;
+    min-width: 0;
+}
+.sc-edicto-rotulo {
+    font: 700 12px/1.4 var(--sky-font-display);
+    letter-spacing: 0.14em;
+    color: #f0c98a;
+}
+.sc-edicto-motivo {
+    margin-top: 5px;
+    font-size: 16.5px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+.sc-edicto-detalle {
+    margin-top: 12px;
+    padding: 10px 13px;
+    font: 12px/1.6 var(--sky-font-mono);
+    color: #e4d8bd;
+    background: rgba(10, 5, 1, 0.5);
+    border-left: 2px solid rgba(226, 190, 128, 0.45);
+    overflow-wrap: anywhere;
+}
+.sc-edicto-origen { color: #a9d3e8; }
+.sc-edicto-tip {
+    margin-top: 14px;
+    font-size: 14px;
+    font-style: italic;
+    line-height: 1.4;
+    color: #dfcfac;
+}
+.sc-edicto-pie {
+    display: flex;
+    justify-content: flex-end;
+    gap: 12px;
+    margin-top: 18px;
+}
+.sc-edicto-pie .sc-btn--danger { background: rgba(60, 14, 10, 0.72); color: #f3aaa2; }
+
+/* Lacre: la cera se derrama fuera del sello, y el emblema queda en relieve. */
+.sc-lacre {
+    --sc-cera: #a3302a;
+    position: relative;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    width: 84px;
+    height: 82px;
+    border-radius: 47% 53% 44% 56% / 54% 45% 55% 46%;
+    background:
+        radial-gradient(58% 46% at 34% 20%, rgba(255, 255, 255, 0.3), transparent 72%),
+        radial-gradient(circle at 46% 42%, color-mix(in oklab, var(--sc-cera) 92%, #fff), var(--sc-cera) 52%, color-mix(in oklab, var(--sc-cera) 48%, #0a0402));
+    box-shadow: inset 0 -5px 8px rgba(0, 0, 0, 0.42), inset 0 2px 2px rgba(255, 255, 255, 0.22), 0 5px 9px rgba(0, 0, 0, 0.55);
+}
+.sc-lacre::before {
+    content: "";
+    position: absolute;
+    inset: 9px;
+    border-radius: 50%;
+    background: color-mix(in oklab, var(--sc-cera) 74%, #0a0402);
+    box-shadow: inset 0 3px 5px rgba(0, 0, 0, 0.55), 0 1px 1px rgba(255, 255, 255, 0.24);
+}
+.sc-lacre--red { --sc-cera: #2f6f92; }
+.sc-lacre--instalacion { --sc-cera: #a3302a; }
+.sc-lacre .sc-emblema {
+    position: relative;
+    --sc-tinta-l: color-mix(in oklab, var(--sc-cera) 48%, #fff);
+    --sc-tinta-m: color-mix(in oklab, var(--sc-cera) 74%, #fff);
+    --sc-tinta-s: color-mix(in oklab, var(--sc-cera) 88%, #000);
+    --sc-tinta-n: color-mix(in oklab, var(--sc-cera) 40%, #0a0402);
+    --sc-tinta-b: color-mix(in oklab, var(--sc-cera) 40%, #fff);
+    --sc-tinta-w: color-mix(in oklab, var(--sc-cera) 24%, #fff);
+}
+
+/* ── Avisos ── Opacos: van encima del contenido. */
+.sc-aviso {
+    --sc-bisel: 9px;
+    --sc-fondo: var(--sc-brillo), linear-gradient(166deg, #28221b, #181410 55%, #110e0b);
+}
+.sc-preflight-veredicto {
+    margin: 9px 0 6px;
+    padding: 8px 12px;
+    font-size: 15px;
+    line-height: 1.4;
+    color: var(--sc-tono);
+    background: color-mix(in srgb, var(--sc-tono) 12%, #100c09);
+    border-left: 2px solid var(--sc-tono);
+}
+.sc-preflight-check {
+    display: flex;
+    gap: 10px;
+    padding: 6px 0;
+    font-size: 14.5px;
+    line-height: 22px;
+    color: #e8e2d4;
+}
+.sc-preflight-detalle {
+    font-size: 13.5px;
+    line-height: 1.4;
+    color: #c4bca8;
 }

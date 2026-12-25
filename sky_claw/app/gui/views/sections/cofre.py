@@ -190,7 +190,7 @@ def crear_tarjeta_cofre(
                     "grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));"
                 ):
                     campos = {
-                        clave: ui.input(etiqueta).props("dense outlined dark").classes("min-w-0")
+                        clave: ui.input(etiqueta).props("dense outlined dark").classes("sc-campo min-w-0")
                         for clave, etiqueta in _CARPETAS.items()
                     }
                 guardar = (

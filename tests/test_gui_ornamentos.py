@@ -20,8 +20,9 @@ _STYLES = (_GUI_DIR / "styles.css").read_text(encoding="utf-8")
 _FORGE = (_GUI_DIR / "views" / "forge_dashboard.py").read_text(encoding="utf-8")
 _ARBOL = ast.parse(_FORGE)
 
-#: Toda tarjeta de modal del shell: las 5 confirmaciones nacidas de
-#: ``_dialogo_fuera_de_paneles`` + el overlay HITL. Congelado por igualdad.
+#: Toda tarjeta de modal del shell: las 5 confirmaciones nacidas de ``_dialogo_fuera_de_paneles``. Congelado
+#: por igualdad. La solicitud HITL no es una de ellas: se dibuja en pergamino (``_edicto``), igual en su overlay
+#: que en la Puerta de Descargas.
 _MODALES = frozenset(
     {
         "_open_cerrar_dialog",
@@ -29,7 +30,6 @@ _MODALES = frozenset(
         "_open_habilitar_orden_dialog",
         "_open_recuperar_orden_dialog",
         "_open_resolve_dialog",
-        "_hitl_modal_panel",
     }
 )
 
@@ -79,7 +79,7 @@ def _regla(selector: str) -> str:
 
 
 def test_todo_modal_usa_la_tarjeta_compartida() -> None:
-    """Cada modal que abre ``_dialogo_fuera_de_paneles`` (y el overlay HITL) usa ``_TARJETA_MODAL``.
+    """Cada modal que abre ``_dialogo_fuera_de_paneles`` usa ``_TARJETA_MODAL``.
 
     Un sexto modal con su propio ``card`` copiado rompe por los dos lados: entra al conjunto de
     los que abren diálogo y no al de los que usan la tarjeta compartida.
@@ -92,7 +92,7 @@ def test_todo_modal_usa_la_tarjeta_compartida() -> None:
     usan_tarjeta = {n for n, f in funciones.items() if _usa_nombre(f, "_TARJETA_MODAL")}
 
     # Assert
-    assert abren_dialogo | {"_hitl_modal_panel"} == _MODALES
+    assert abren_dialogo == _MODALES
     assert usan_tarjeta == _MODALES
 
 
@@ -152,11 +152,11 @@ def test_cabeceras_de_seccion_usan_el_divisor_compartido() -> None:
     assert "flex:1; height:1px; background:linear-gradient(90deg" not in _FORGE
 
 
-def test_materiales_del_panel_congelados() -> None:
-    """Cada superficie del Panel es de metal o de pergamino, y se sabe cuál.
+def test_materiales_de_la_forja_congelados() -> None:
+    """Cada superficie de la Forja es de metal o de pergamino, y se sabe cuál.
 
-    El metal es lo que se opera (KPIs, cofre, rituales, orden de carga, asistente, y los modales); el
-    pergamino, lo que se lee (la guía de DynDOLOD y lo que pasa con su corrida).
+    El metal es lo que se opera (KPIs, cofre, rituales, listas, ajustes, avisos y modales); el pergamino, lo que
+    se lee antes de decidir (la guía de DynDOLOD, lo que pasa con su corrida y la solicitud de aprobación).
     """
 
     # Arrange
@@ -170,8 +170,17 @@ def test_materiales_del_panel_congelados() -> None:
         }
 
     # Act / Assert
-    assert _que_nombran("sc-placa") == {"_stats", "crear_tarjeta_cofre", "_ritual_card", "_orden_carga", "_asistente"}
-    assert _que_nombran("sc-pergamino") == {"_etapa9_estado_panel", "crear_guia_antes_de_arrancar"}
+    del_panel = {"_stats", "crear_tarjeta_cofre", "_ritual_card", "_orden_carga", "_asistente"}
+    pantallas = {"_mods_screen", "_conflicts_screen", "_resolved_section", "_downloads_screen", "_settings_screen"}
+    avisos = {
+        "_ritual_feedback_panel",
+        "_ritual_loot_result_panel",
+        "_ritual_preflight_panel",
+        "_parallax_diagnostico_panel",
+        "_bodyslide_eleccion_panel",
+    }
+    assert _que_nombran("sc-placa") == del_panel | pantallas | avisos
+    assert _que_nombran("sc-pergamino") == {"_etapa9_estado_panel", "crear_guia_antes_de_arrancar", "_edicto"}
     assert '_TARJETA_MODAL = "sc-placa sc-placa--modal"' in _FORGE
 
 

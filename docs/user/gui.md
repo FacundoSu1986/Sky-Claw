@@ -115,6 +115,8 @@ Nexus. El número de archivo es opcional: sin él se baja el archivo principal.
   nunca se aprueba sola, ni siquiera con la descarga automática de Ajustes,
   que es solo para las herramientas de los rituales.
 - La aprobación es de la ventana que la pidió.
+- El sello de la solicitud acompaña al rótulo: azul para «Descarga de red», rojo
+  para «Acción sobre tu instalación». Es la misma en la ventana emergente y acá.
 - El resultado final, con la ruta validada o el aviso «sin validar», aparece en
   el «Registro de la Puerta».
 

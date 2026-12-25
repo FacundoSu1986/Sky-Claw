@@ -1191,13 +1191,16 @@ _PROPIEDADES_RECETA_CENTRAL = frozenset(
 #: exacta, no muestreo: agregar, quitar o cambiar la variante de un consumidor
 #: rompe el test.
 _CONSUMIDORES_C2: dict[str, str] = {
-    "_hitl_modal_panel:deny": "danger",
-    "_hitl_modal_panel:ok": "gold",
+    # La solicitud de aprobación (modal global y Puerta de Descargas) es una sola pieza.
+    "_edicto:denegar": "danger",
+    "_edicto:aprobar": "gold",
     "_ritual_feedback_panel:r": "gold",
     "_ritual_card:fase2": "gold",
     "_hero:btn": "gold",
     "_mods_screen:upd_btn": "gold",
     "_conflicts_screen:scan_btn": "gold",
+    # Escaneo profundo (xEdit): secundario del escaneo liviano. Antes copiaba la receta en línea.
+    "_conflicts_screen:deep_btn": "ghost",
     "_conflict_row:btn": "gold",
     "_open_resolve_dialog:cancel": "ghost",
     "_open_resolve_dialog:ok": "gold",
@@ -1206,8 +1209,6 @@ _CONSUMIDORES_C2: dict[str, str] = {
     "_open_liberar_cuarentena_dialog:cancel": "ghost",
     "_open_liberar_cuarentena_dialog:ok": "gold",
     "_settings_screen:btn": "gold",
-    "_downloads_screen:deny": "danger",
-    "_downloads_screen:approve": "gold",
     "_downloads_screen:pedir": "gold",
     "_placeholder:b": "gold",
     "_bodyslide_eleccion_panel:guardar": "ghost",
@@ -1245,7 +1246,6 @@ _EXCEPCIONES_FUERA_DE_C2: dict[str, str] = {
     "_ritual_card:b": "acción de tarjeta de ritual: color/borde dinámicos por estado del tool",
     "_orden_carga:vb": "link subrayado «Ver Todo», sin caja de botón",
     "_asistente:sb": "botón icónico de envío del chat (flecha)",
-    "_conflicts_screen:deep_btn": "escaneo profundo (xEdit): secundario deliberado del escaneo liviano",
 }
 
 #: El CTA hero extiende la transición de la receta (transform/box-shadow);
