@@ -2,6 +2,8 @@
 
 > **Audiencia:** el propietario. No hace falta saber programar.
 >
+> **Serie del 2026-12-25: FAIL en AC-1** ([RESULTADOS.md](RESULTADOS.md)). No sigas esta guía hasta que haya un sello nuevo.
+>
 > **Estado:** el paso 1 está hecho y el preregistro, sellado (2026-12-25; ensayo en [SECO.md](SECO.md)). A pedido del
 > propietario, los pasos 2 y 3 los hace el agente; quedan escritos para quien quiera repetirlos a mano.
 >
