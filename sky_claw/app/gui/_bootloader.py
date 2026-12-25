@@ -345,7 +345,7 @@ async def _gui_mod_update_loop(ctx: AppContext) -> None:
         try:
             if ctx.registry:
                 mods_dicts = await ctx.registry.search_mods("")
-                get_state().active_mods.set(len(mods_dicts))
+                get_state().active_mods.set(sum(1 for mod in mods_dicts if mod["enabled_in_vfs"]))
                 get_store().set("mods_list", mods_dicts)
             await asyncio.sleep(10)
         except asyncio.CancelledError:

@@ -2163,42 +2163,16 @@ class AppContext:
             # reach-around privado que usa Telegram (_router._tools._sync_engine).
             sync_engine = SyncEngine(mo2, masterlist, self.database.registry, hitl=hitl)
 
+            # La lista de mods sale de MO2 y se guarda sin red: Nexus puede tardar minutos o cortar por límite de pedidos,
+            # y un mod que falle ahí no puede faltar en el panel. Los datos de Nexus se completan después, de fondo.
+            completar_con_nexus = False
             if await self._await_startup(self.database.registry.is_empty()):
-                enrich_remote = bool(nexus_key)
-                if enrich_remote:
-                    logger.info("Database empty, initial Sync from MO2 with Nexus enrichment")
-                else:
-                    logger.warning(
-                        "Database empty and Nexus API key missing; "
-                        "importing local MO2 identity without remote enrichment"
-                    )
+                logger.info("Database empty, importing the mod list from MO2")
                 try:
-                    result = await self._await_startup(
-                        sync_engine.run(
-                            self.network.session,
-                            profile=active_profile,
-                            enrich_remote=enrich_remote,
-                        )
+                    await self._await_startup(
+                        sync_engine.run(self.network.session, profile=active_profile, enrich_remote=False)
                     )
-                    # Fallback: si el enriquecimiento remoto no persistió NINGUNA
-                    # fila pero hubo fallos (Nexus offline/timeout en el primer
-                    # arranque), los errores de red se absorben por-mod dentro de
-                    # run() y no propagan, así que el except de abajo no corre y el
-                    # registry quedaría vacío. Reimportamos la identidad local de
-                    # MO2 sin requests a Nexus. Condición estrecha: excluye éxito
-                    # parcial (processed>0, esos fallos se reintentan en el próximo
-                    # check) y MO2 vacío (failed==0).
-                    if enrich_remote and result.processed == 0 and result.failed > 0:
-                        logger.warning(
-                            "Enriquecimiento remoto falló para todos los mods; reintentando import local-only sin Nexus"
-                        )
-                        await self._await_startup(
-                            sync_engine.run(
-                                self.network.session,
-                                profile=active_profile,
-                                enrich_remote=False,
-                            )
-                        )
+                    completar_con_nexus = bool(nexus_key)
                 except Exception as exc:
                     logger.exception("Initial synchronization failed: %s", exc)
 
@@ -3058,6 +3032,11 @@ class AppContext:
             )
             self._full_start_committed = True
             full_published = True
+            if completar_con_nexus:
+                # Recién con el arranque publicado: desde acá la cancela stop(), antes de cerrar la base y la red.
+                self._track_task(
+                    sync_engine.run(self.network.session, profile=active_profile), name="completar-mods-con-nexus"
+                )
 
         except BaseException:
             raise

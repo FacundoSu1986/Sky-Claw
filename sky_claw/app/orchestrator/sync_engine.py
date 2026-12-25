@@ -22,6 +22,7 @@ import pathlib
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import aiohttp
@@ -55,7 +56,7 @@ from sky_claw.app.security.path_validator import (
     PathViolationError,
     assert_safe_component,
 )
-from sky_claw.config import SystemPaths
+from sky_claw.local.auto_detect import run_off_loop
 
 _tracer = _get_tracer("sky_claw.sync_engine")
 
@@ -75,6 +76,9 @@ _POISON = None
 # because all workers died without consuming, the put would block forever
 # without this bound.
 _POISON_DELIVERY_TIMEOUT: float = 5.0
+
+#: Los IDs de Nexus tienen seis dígitos. Un número larguísimo no entra en SQLite y cortaría todo el import.
+_MAX_DIGITOS_NEXUS_ID = 10
 
 
 def _should_retry_masterlist_fetch(exc: BaseException) -> bool:
@@ -796,7 +800,7 @@ class SyncEngine:
             #    (M-2: si upsert/log falla, el except limpia download_path.)
             await self._registry.upsert_mod(
                 nexus_id=nexus_id,
-                name=info.get("name", mod_name),
+                name=mod_name,
                 version=nexus_version,
                 author=str(info.get("author", "")),
                 category=str(info.get("category_id", "")),
@@ -922,7 +926,7 @@ class SyncEngine:
         semaphore = asyncio.Semaphore(self._cfg.api_semaphore_limit)
         result = SyncResult()
         if not enrich_remote:
-            logger.warning("Nexus enrichment disabled; importing local MO2 identity only")
+            logger.info("Importing local MO2 identity only, without Nexus")
 
         async def _produce_then_poison() -> None:
             """Produce batches then send POISON pills — even on producer failure."""
@@ -1130,9 +1134,11 @@ class SyncEngine:
         log_rows: list[tuple[int | None, str, str, str]] = []
         batch_success_count = 0
 
-        for mod_name, enabled in batch:
+        # Un ``meta.ini`` por mod: fuera del event loop y en un hilo que un disco colgado no puede retener al cerrar.
+        nexus_ids = await run_off_loop(partial(_ids_de_nexus, [mod_name for mod_name, _ in batch], self._mo2.mods_dir))
+
+        for (mod_name, enabled), nexus_id in zip(batch, nexus_ids, strict=True):
             with _tracer.start_as_current_span("sync.mod", attributes={"mod_name": mod_name}):
-                nexus_id = _extract_nexus_id(mod_name)
                 if nexus_id is None:
                     result.skipped += 1
                     continue
@@ -1161,17 +1167,15 @@ class SyncEngine:
                     sync_status = "ok"
                     sync_detail = mod_name
                 else:
-                    info = {
-                        "mod_id": nexus_id,
-                        "name": mod_name,
-                    }
+                    info = {"mod_id": nexus_id}
                     sync_status = "degraded"
                     sync_detail = f"{mod_name}: identidad local importada sin metadatos Nexus"
 
                 mod_rows.append(
                     (
                         int(info["mod_id"]),
-                        str(info.get("name", mod_name)),
+                        # El de la carpeta, no el título de Nexus: con él actúan sobre MO2 el panel y el agente.
+                        mod_name,
                         str(info.get("version", "")),
                         str(info.get("author", "")),
                         str(info.get("category_id", "")),
@@ -1191,31 +1195,49 @@ class SyncEngine:
             record_sync_success(batch_success_count)
 
 
-def _extract_nexus_id(mod_name: str) -> int | None:
+def _ids_de_nexus(mod_names: list[str], mods_dir: pathlib.Path) -> list[int | None]:
+    return [_extract_nexus_id(mod_name, mods_dir) for mod_name in mod_names]
+
+
+def _extract_nexus_id(mod_name: str, mods_dir: pathlib.Path) -> int | None:
+    """ID de Nexus de un mod: el que MO2 guardó en su ``meta.ini`` o, si no hay, el del nombre de la carpeta.
+
+    El ``meta.ini`` va primero porque un número del nombre puede ser un año o una versión.
+    """
     try:
         assert_safe_component(mod_name, field="mod_name")
     except PathViolationError as exc:
         logger.warning("_extract_nexus_id: rejected unsafe mod_name %r — %s", mod_name, exc)
         return None
 
-    parts = mod_name.split("-")
-    for part in parts:
+    nexus_id = _modid_del_meta_ini(mods_dir / mod_name / "meta.ini")
+    if nexus_id is not None:
+        return nexus_id
+
+    for part in mod_name.split("-"):
         stripped = part.strip()
-        if stripped.isdigit() and len(stripped) >= 2:
-            return int(stripped)
-
-    # Use SystemPaths to resolve the mods directory dynamically
-    meta_path = SystemPaths.modding_root() / "MO2/mods" / mod_name / "meta.ini"
-
-    if meta_path.exists():
-        try:
-            config = configparser.ConfigParser()
-            config.read(str(meta_path), encoding="utf-8")
-            if "General" in config and "modid" in config["General"]:
-                modid = config["General"]["modid"]
-                if modid.isdigit() and modid != "0":
-                    return int(modid)
-        except (OSError, PermissionError, configparser.Error) as exc:
-            logger.debug("Failed to read meta.ini for %s: %s", mod_name, exc)
-
+        if len(stripped) >= 2:
+            nexus_id = _a_nexus_id(stripped)
+            if nexus_id is not None:
+                return nexus_id
     return None
+
+
+def _modid_del_meta_ini(meta_path: pathlib.Path) -> int | None:
+    config = configparser.ConfigParser(strict=False, interpolation=None)
+    try:
+        # ``replace``: un comentario en otra codificación no puede tapar el ``modid`` ni cortar el import.
+        config.read_string(meta_path.read_text(encoding="utf-8-sig", errors="replace"))
+    except FileNotFoundError:
+        return None
+    except (OSError, configparser.Error) as exc:
+        logger.debug("Failed to read %s: %s", meta_path, exc)
+        return None
+    return _a_nexus_id(config.get("General", "modid", fallback=""))
+
+
+def _a_nexus_id(texto: str) -> int | None:
+    """``None`` si no es un ID posible: cero, algo que no es un número o uno que no entra en la base."""
+    if not (texto.isascii() and texto.isdigit() and len(texto) <= _MAX_DIGITOS_NEXUS_ID):
+        return None
+    return int(texto) or None

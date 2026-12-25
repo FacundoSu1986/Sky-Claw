@@ -1,0 +1,191 @@
+"""El primer arranque muestra los mods de MO2 enseguida, responda Nexus o no.
+
+Propiedad: *la lista de mods sale de MO2; Nexus sólo la completa*. Antes el arranque esperaba a Nexus y no guardaba los
+mods que fallaban. Como la base ya no quedaba vacía, tampoco se volvía a intentar: un corte a mitad del primer arranque
+dejaba el panel incompleto para siempre.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import pathlib
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from typing import Any
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from sky_claw import app_context as app_context_mod
+from sky_claw.app.gui import _bootloader
+from sky_claw.app.gui.state.reactive_store import ReactiveStore
+from sky_claw.app.scraper.masterlist import MasterlistClient, MasterlistHTTPError
+from sky_claw.app_context import AppContext
+from sky_claw.config import Config
+from sky_claw.local import auto_detect as auto_detect_mod
+
+#: Carpeta del mod → (ID de Nexus, activo en MO2).
+_MODS = {"SkyUI": (12604, True), "Static Mesh Improvement Mod": (659, True), "Un mod apagado": (3038, False)}
+_IDENTIDAD_LOCAL = {(modid, nombre, activo) for nombre, (modid, activo) in _MODS.items()}
+
+_FetchModInfo = Callable[..., Awaitable[dict[str, Any]]]
+
+
+@pytest.fixture
+def mo2_con_mods_en_otra_carpeta(tmp_path: pathlib.Path) -> pathlib.Path:
+    mods_dir = tmp_path / "otro disco" / "mods"
+    for nombre, (modid, _activo) in _MODS.items():
+        (mods_dir / nombre).mkdir(parents=True)
+        (mods_dir / nombre / "meta.ini").write_text(f"[General]\nmodid={modid}\n", encoding="utf-8")
+    mo2 = tmp_path / "mo2"
+    (mo2 / "profiles" / "Default").mkdir(parents=True)
+    (mo2 / "ModOrganizer.ini").write_text(f"[Settings]\nmod_directory={mods_dir.as_posix()}\n", encoding="utf-8")
+    (mo2 / "profiles" / "Default" / "modlist.txt").write_text(
+        "".join(f"{'+' if activo else '-'}{nombre}\n" for nombre, (_modid, activo) in _MODS.items()), encoding="utf-8"
+    )
+    return mo2
+
+
+@pytest.fixture
+def arrancar(tmp_path: pathlib.Path, mo2_con_mods_en_otra_carpeta: pathlib.Path, monkeypatch: pytest.MonkeyPatch):
+    """Arranca un ``AppContext`` real; ``fetch`` hace de Nexus."""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata_vacio"))
+    monkeypatch.setattr(auto_detect_mod, "default_storage_root", lambda: tmp_path / "frozen-runtime")
+    config_toml = tmp_path / "config.toml"
+    config_toml.write_text("")
+    args = argparse.Namespace(
+        db_path=tmp_path / "test.db",
+        mo2_root=mo2_con_mods_en_otra_carpeta,
+        loot_exe=pathlib.Path("loot.exe"),
+        operator_chat_id=None,
+        staging_dir=tmp_path / "descargas",
+        provider=None,
+        xedit_exe=None,
+        install_dir=tmp_path / "tools",
+    )
+
+    @asynccontextmanager
+    async def _arrancar(fetch: _FetchModInfo, *, nexus_api_key: str | None = "clave") -> AsyncIterator[AppContext]:
+        with (
+            patch.object(Config, "DEFAULT_CONFIG_FILE", config_toml),
+            patch.object(app_context_mod.AutoDetector, "find_skyrim", AsyncMock(return_value=None)),
+            patch.object(MasterlistClient, "fetch_mod_info", side_effect=fetch),
+            patch("keyring.get_password", side_effect=lambda _svc, key: {"nexus_api_key": nexus_api_key}.get(key)),
+            patch("keyring.set_password"),
+        ):
+            ctx = AppContext(args)
+            await ctx.start_minimal()
+            try:
+                await ctx.start_full()
+                yield ctx
+            finally:
+                await ctx.stop()
+
+    return _arrancar
+
+
+async def _registrados(ctx: AppContext) -> set[tuple[int, str, bool]]:
+    return {(m["nexus_id"], m["name"], m["enabled_in_vfs"]) for m in await ctx.registry.search_mods("")}
+
+
+async def _versiones(ctx: AppContext) -> dict[int, str]:
+    return {m["nexus_id"]: m["version"] for m in await ctx.registry.search_mods("")}
+
+
+async def _esperar_a_nexus(ctx: AppContext) -> None:
+    pendientes = [t for t in ctx._background_tasks if t.get_name() == "completar-mods-con-nexus"]
+    assert len(pendientes) == 1
+    await asyncio.wait_for(asyncio.gather(*pendientes, return_exceptions=True), timeout=30)
+
+
+async def test_el_arranque_no_espera_a_nexus_y_despues_completa_los_datos(arrancar) -> None:
+    nexus_responde = asyncio.Event()
+
+    async def fetch(mod_id: int, _session: object) -> dict[str, Any]:
+        await nexus_responde.wait()
+        return {"mod_id": mod_id, "name": f"Título en Nexus {mod_id}", "version": "1.0"}
+
+    async with arrancar(fetch) as ctx:
+        assert await _registrados(ctx) == _IDENTIDAD_LOCAL
+
+        nexus_responde.set()
+        await _esperar_a_nexus(ctx)
+
+        # Los nombres siguen siendo los de las carpetas: con ellos actúan los botones del panel y el agente.
+        assert await _registrados(ctx) == _IDENTIDAD_LOCAL
+        assert await _versiones(ctx) == {12604: "1.0", 659: "1.0", 3038: "1.0"}
+
+
+@pytest.mark.parametrize("responde", [{12604}, set()], ids=["a-medias", "caido-del-todo"])
+async def test_los_mods_que_nexus_no_devuelve_siguen_en_la_lista(arrancar, responde: set[int]) -> None:
+    async def fetch(mod_id: int, _session: object) -> dict[str, Any]:
+        if mod_id in responde:
+            return {"mod_id": mod_id, "name": "Título en Nexus", "version": "5.2"}
+        raise MasterlistHTTPError(status=404, mod_id=mod_id, body="no está")
+
+    async with arrancar(fetch) as ctx:
+        await _esperar_a_nexus(ctx)
+
+        assert await _registrados(ctx) == _IDENTIDAD_LOCAL
+        assert await _versiones(ctx) == {modid: "5.2" if modid in responde else "" for modid, _activo in _MODS.values()}
+
+
+async def test_cerrar_mientras_nexus_responde_no_cuelga_ni_pierde_los_mods(arrancar) -> None:
+    pidiendo = asyncio.Event()
+
+    async def fetch(mod_id: int, _session: object) -> dict[str, Any]:
+        pidiendo.set()
+        await asyncio.Event().wait()
+        raise AssertionError("Nexus no llega a responder")
+
+    async with arrancar(fetch):
+        await asyncio.wait_for(pidiendo.wait(), timeout=30)
+
+    async def sin_red(mod_id: int, _session: object) -> dict[str, Any]:
+        raise AssertionError("la base ya no está vacía: no se vuelve a importar")
+
+    async with arrancar(sin_red) as ctx:
+        assert await _registrados(ctx) == _IDENTIDAD_LOCAL
+
+
+async def test_sin_clave_de_nexus_no_se_consulta_nada(arrancar) -> None:
+    async def fetch(mod_id: int, _session: object) -> dict[str, Any]:
+        raise AssertionError("sin clave no se consulta a Nexus")
+
+    async with arrancar(fetch, nexus_api_key=None) as ctx:
+        assert await _registrados(ctx) == _IDENTIDAD_LOCAL
+        assert not [t for t in ctx._background_tasks if t.get_name() == "completar-mods-con-nexus"]
+
+
+async def test_mods_activos_no_cuenta_los_apagados(monkeypatch: pytest.MonkeyPatch) -> None:
+    """La placa dice «MODS ACTIVOS»: los apagados están en la lista, no en ese número."""
+    mods = [
+        {"name": nombre, "nexus_id": modid, "installed": True, "enabled_in_vfs": activo}
+        for nombre, (modid, activo) in _MODS.items()
+    ]
+
+    class _Contexto:
+        registry = AsyncMock(search_mods=AsyncMock(return_value=mods))
+
+    store = ReactiveStore()
+    publicados: list[int] = []
+
+    class _ActiveMods:
+        def set(self, valor: int) -> None:
+            publicados.append(valor)
+
+    class _Estado:
+        active_mods = _ActiveMods()
+
+    async def _cortar(_segundos: float) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(_bootloader, "get_state", lambda: _Estado())
+    monkeypatch.setattr("sky_claw.app.gui.state.get_store", lambda: store)
+    monkeypatch.setattr(_bootloader.asyncio, "sleep", _cortar)
+
+    await _bootloader._gui_mod_update_loop(_Contexto())  # type: ignore[arg-type]
+
+    assert publicados == [2]
+    assert store.get("mods_list") == mods
