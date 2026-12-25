@@ -2,7 +2,8 @@
 
 > **Audiencia:** el propietario. No hace falta saber programar.
 >
-> **Estado:** lista para usar; los scripts todavía no corrieron en Windows (los prueba el ensayo del paso 1).
+> **Estado:** el paso 1 se hizo el 2026-12-24, ensayo incluido ([SECO.md](SECO.md)). Falta el sello del preregistro:
+> cuando el agente te lo confirme, empezá por el paso 2.
 >
 > **Criterios de la prueba:** [PREREGISTRO.md](PREREGISTRO.md). Si algo no coincide, manda el preregistro.
 
@@ -36,26 +37,34 @@ Cuando te avise, seguí. Dejá esa sesión abierta: toma la evidencia de cada ca
 
 Antes, cerrá tu MO2 y tu BodySlide de todos los días: con otro MO2 abierto, el de prueba puede no abrir.
 
-Desde el Explorador de Windows, en la carpeta `driver`:
+**Una sola vez, antes de abrir nada: la clave de IA.** Abrí con el Bloc de notas
+`G:\Tests_Agentes\claude\bodyslide-rig-activacion\home\.sky_claw\config.toml` y pegala en la **línea 3**, entre las
+comillas de `deepseek_api_key = ""`. Guardá y cerrá. Si tu clave no es de DeepSeek, avisale al agente antes.
+
+Desde el Explorador de Windows, en `G:\SkyClaw_Rigs\BodySlide_Rig\driver`:
 
 1. Doble clic en `1_abrir_mo2.cmd`. Esperá a que MO2 termine de abrir.
-2. Doble clic en `2_abrir_skyclaw.cmd`. Esperá unos segundos.
+2. Doble clic en `2_abrir_skyclaw.cmd`. No abre ninguna ventana: esperá unos 10 segundos.
 3. Abrí <http://localhost:8080> en tu navegador.
 
 ## Paso 3 — Los seis casos, en este orden
 
 Antes de cada uno decile al agente «voy con AC-…» y esperá su OK. Después contale qué dijo la pantalla.
 
+**Dónde está cada cosa.** En el Panel, bajá hasta la tarjeta **Forjar Cuerpos** y tocá **Elegir y forjar**. Se abre un
+recuadro con el grupo, los presets y los botones. Los ganadores (`CBBE NeverNude` y los demás) están **más abajo** de
+**Guardar y forjar**: bajá dentro del recuadro para verlos.
+
 | Caso | Qué hacés | Qué tiene que pasar |
 |---|---|---|
-| **AC-3a** | **Forjar Cuerpos** → grupo `CBBE` → preset `CBBE Curvy` → **Guardar y forjar** → aprobar. **No** elijas ganador | No construye y te dice qué prendas chocan |
+| **AC-3a** | **Elegir y forjar** → grupo `CBBE` → preset `CBBE Curvy` → **Guardar y forjar** → aprobar. **No** elijas ganador | No construye y te dice qué prendas chocan |
 | **AC-1** | Lo mismo, pero antes elegí `CBBE NeverNude` como ganador | Construye (unos 10 segundos) y dice que salió bien |
 | **AC-2** | En el chat, con «Modo local» **apagado**: `armá los cuerpos del grupo CBBE con BodySlide` | Te pide permiso, aprobás y construye |
-| **AC-4** | Abrí BodySlide desde MO2, dejalo abierto y forjá desde la ventana. Cerralo recién cuando el agente te diga que ya tomó la evidencia | No construye y te pide que cierres BodySlide |
+| **AC-4** | Abrí BodySlide desde MO2: elegí `C4-1` en la lista de programas y ejecutalo. **No** uses `calentamiento`, que construye solo. Dejalo abierto y forjá desde la ventana. Cerralo recién cuando el agente te diga que ya tomó la evidencia | No construye y te pide que cierres BodySlide |
 | **AC-5** | El agente corre `cerrar_mo2.ps1`. Forjá desde la ventana. MO2 se cierra solo: **es a propósito** | En menos de un minuto avisa que no pudo confirmar cómo terminó |
 | **AC-6** | El agente cambia el `BodySlide.exe` de prueba por una copia alterada. Forjá desde la ventana | No construye y dice que ese BodySlide no es uno de los probados |
 
-**Después de AC-5:** cerrá Sky-Claw, esperá a que el agente copie el registro, y hacé doble clic en
+**Después de AC-5:** cerrá Sky-Claw con el botón **Cerrar Sky-Claw** (a la izquierda), esperá a que el agente copie el registro, y hacé doble clic en
 `3_recuperar.cmd`. Son dos pasos y los dos tienen que decir `Codigo de salida: 0`. Volvé a abrir los programas (paso 2) y forjá una vez
 más: ahora tiene que salir bien.
 

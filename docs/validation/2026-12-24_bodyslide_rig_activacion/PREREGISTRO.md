@@ -2,8 +2,8 @@
 
 > **Audiencia:** quien corre el rig (el propietario con un agente en su Windows) y el auditor.
 >
-> **Estado:** **BORRADOR, sin sellar y sin ejecutar.** Se sella después del seco (§8). Hasta entonces, nada
-> de lo que dice este documento es un resultado.
+> **Estado:** **BORRADOR, sin sellar.** El [seco](SECO.md) se hizo el 2026-12-24; la serie no se corrió. Nada de
+> lo que dice este documento es un resultado.
 >
 > **Fuente canónica del alcance:** [plan de Activación](../../design/specs/2026-12-16-bodyslide-activacion-plan.md) §2.
 
@@ -40,16 +40,21 @@ Se completa al sellar.
 3. `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP` y `TMP` dentro del laboratorio, en `G:`. El
    laboratorio se crea vacío: sin elecciones de preset ni ganadores de corridas anteriores.
 4. MO2 y Sky-Claw se abren con doble clic en los `.cmd` de [`driver/`](driver/), desde el Explorador: así MO2 no
-   queda dentro del Job de una terminal (F-02 del smoke de LOOT).
-5. Mods `Sky-Claw BodySlide Output` (habilitado, vacío) y `Sky-Claw BodySlide Scratch` (vacío), `overwrite`
-   vacío, cero journals pendientes.
+   queda dentro del Job de una terminal (F-02 del smoke de LOOT). En el rig se usa la copia
+   `G:\SkyClaw_Rigs\BodySlide_Rig\driver`.
+5. **Al empezar la serie:** mods `Sky-Claw BodySlide Output` (habilitado, vacío) y `Sky-Claw BodySlide Scratch`
+   (deshabilitado, vacío), `overwrite` vacío, cero journals pendientes. **Entre casos:** el agente pasa a la
+   evidencia lo que BodySlide dejó en `overwrite` y `Scratch` (`Log_BS.txt`), los vacía y repone
+   `archives.txt` del perfil si MO2 lo dejó vacío (§7); el mod de salida queda como lo dejó el caso anterior.
 6. La clave del proveedor de IA del caso 2 es de prueba. Va solo en el `config.toml` del laboratorio, no se
-   copia a la evidencia y se borra al cerrar.
+   copia a la evidencia y se borra al cerrar. Se escribe **antes** de abrir Sky-Claw: con la clave vacía, el
+   primer guardado borra esa línea.
 
 ## 4. Casos
 
 Se corren en este orden, una vez cada uno. Los `.cmd` y la secuencia exacta están en la
-[guía del operador](GUIA_DEL_OPERADOR.md).
+[guía del operador](GUIA_DEL_OPERADOR.md). Las «capas de MO2» son `mods\`, `overwrite` y el perfil: la carpeta
+vacía `mo2\.skyclaw\bodyslide`, que Sky-Claw crea fuera de ellas al intentar construir, no cuenta como cambio.
 
 | ID | Qué se hace | PASS si se cumple **todo** |
 |---|---|---|
@@ -79,7 +84,7 @@ no se mergea. Los criterios no se tocan después del sello.
 No es PASS ni FAIL: se diagnostica, se restaura y se repite, con un máximo de dos repeticiones por caso.
 
 1. Falta una variable de §3, o `PYTHONUTF8` está definida.
-2. El rig no partía limpio (§3.5) o quedaba un proceso de una corrida anterior.
+2. El rig no estaba como pide §3.5 o quedaba un proceso de una corrida anterior.
 3. El `.exe` que ejecuta el puente no es el de §2.
 4. MO2 no había terminado de abrir, o el puente todavía no estaba conectado.
 5. En AC-5, BodySlide ya había terminado cuando se cerró MO2. La construcción dura unos 9 s en este rig, por eso
@@ -88,20 +93,25 @@ No es PASS ni FAIL: se diagnostica, se restaura y se repite, con un máximo de d
 
 ## 7. Evidencia y restauración
 
-Por caso: captura de pantalla del mensaje, `sky_claw.log`, procesos con su línea de comandos cada 200 ms, SHA-256
-de los tres XML e inventario con SHA-256 de `Sky-Claw BodySlide Output`, `Scratch` y `overwrite`, antes y
-después. En AC-5 además la copia del journal en `LANZADO` **antes** de recuperar (faltó en el rig del 2026-12-04).
+Por caso: captura de pantalla del mensaje, `sky_claw.log`, procesos con su línea de comandos cada 200 ms y
+SHA-256 de todos los mods (con los tres XML), `overwrite` y el perfil, antes y después. En AC-5 además la copia
+del journal en `LANZADO` **antes** de recuperar (faltó en el rig del 2026-12-04). Salvo la captura de pantalla, la
+toma [`driver/evidencia.ps1`](driver/evidencia.ps1) (`antes`, `vigilar`, `despues`), que solo lee el rig. Su columna
+`del_rig` separa los programas del rig de los que se llaman igual y están en otra carpeta.
 
-Al cerrar: `ModOrganizer.ini` y `bridge_config.json` vuelven a su copia previa, los mods de salida y scratch
-quedan vacíos, `BodySlide.exe` y los tres XML con su SHA-256 inicial, cero journals, cero procesos y sin
-`config.toml` con claves. Los resultados van a `RESULTADOS.md` en esta carpeta, sin claves ni rutas personales.
+MO2 vacía `archives.txt` del perfil mientras corre un programa y lo repone cuando el programa se cierra; si a MO2 se
+lo cierra a la fuerza (AC-5), queda vacío. Es de MO2, no de Sky-Claw: se anota, no decide ningún caso.
+
+Al cerrar: `ModOrganizer.ini`, el perfil `4C` y `bridge_config.json` vuelven a la copia de
+`G:\SkyClaw_Rigs\BodySlide_Rig\backup_antes_activacion`, los mods de salida y scratch quedan vacíos,
+`BodySlide.exe` y los tres XML con su SHA-256 inicial, cero journals, cero procesos y sin `config.toml` con claves.
+Los resultados van a `RESULTADOS.md` en esta carpeta, sin claves ni rutas personales.
 
 ## 8. Seco, sello y firma
 
-1. **Seco:** probar los `.cmd`, `cerrar_mo2.ps1`, el puente conectado, la captura de evidencia y AC-3a. Los scripts
-   de `driver/` se escribieron sin una máquina Windows a mano: **el seco es su primera ejecución**. Para
-   `cerrar_mo2.ps1`: correrlo con el MO2 del rig abierto y abrir BodySlide desde ese MO2; tiene que cerrar ese MO2 y
-   ningún otro programa. Lo que se corrija va al preregistro antes de sellar.
+1. **Seco (hecho el 2026-12-24, [SECO.md](SECO.md)):** los `.cmd`, `cerrar_mo2.ps1`, el puente conectado, la captura
+   de evidencia y AC-3a. Para `cerrar_mo2.ps1`: correrlo con el MO2 del rig abierto y abrir BodySlide desde ese MO2;
+   tiene que cerrar ese MO2 y ningún otro programa. Lo que se corrija va al preregistro antes de sellar.
 2. **Sello:** completar §2 y guardar el SHA-256 de este archivo en `PREREGISTRO.md.sha256`. Desde ahí no se edita.
 3. **Serie**, **informe de un auditor distinto** de quien corrió el rig, y **firma del propietario**. Recién
    después se mergea el PR C, con su autorización.
