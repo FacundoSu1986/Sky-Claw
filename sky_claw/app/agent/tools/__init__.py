@@ -69,6 +69,7 @@ from .schemas import (
     InstallModParams,
     PreviewInstallerParams,
     ResolveFomodParams,
+    RestoreModParams,
     RunSynthesisParams,
     SearchModParams,
     SearchNexusParams,
@@ -90,6 +91,7 @@ from .system_tools import (
     preview_mod_installer,
     resolve_fomod,
     respuesta_sin_construir_bodyslide,
+    restore_mod,
     run_bodyslide_batch,
     run_loot_sort,
     run_pandora,
@@ -983,15 +985,37 @@ class AsyncToolRegistry:
         )
         self._tools["uninstall_mod"] = ToolDescriptor(
             name="uninstall_mod",
-            description="Uninstall a mod completely.",
+            description=(
+                "Uninstall a mod: after the operator approves, move its folder to the Sky-Claw recycle bin and remove "
+                "it from every MO2 profile. Nothing is deleted; restore_mod undoes it."
+            ),
             params_model=UninstallModParams,
-            fn=lambda mod_name: uninstall_mod(self._mo2, mod_name, profile=self._mo2_profile),
+            fn=lambda mod_name: uninstall_mod(
+                self._mo2,
+                mod_name,
+                lock_manager=self._lock_manager,
+                crear_aprobador_de=lambda motivo, detalle: self._aprobador_de_corrida(
+                    "uninstall_mod", motivo=motivo, detalle=detalle, plazo=PLAZO_APROBACION_EN_ROUND_S
+                ),
+            ),
+        )
+        self._tools["restore_mod"] = ToolDescriptor(
+            name="restore_mod",
+            description=(
+                "Undo uninstall_mod: bring back the most recently uninstalled mod with that name from the Sky-Claw "
+                "recycle bin, with the same enabled state and priority in every profile. It never overwrites an "
+                "installed mod. Mod Organizer 2 must be closed."
+            ),
+            params_model=RestoreModParams,
+            fn=lambda mod_name: restore_mod(self._mo2, mod_name, lock_manager=self._lock_manager),
         )
         self._tools["toggle_mod"] = ToolDescriptor(
             name="toggle_mod",
             description="Enable or disable an installed mod.",
             params_model=ToggleModParams,
-            fn=lambda mod_name, enable: toggle_mod(self._mo2, mod_name, enable, profile=self._mo2_profile),
+            fn=lambda mod_name, enable: toggle_mod(
+                self._mo2, mod_name, enable, profile=self._mo2_profile, lock_manager=self._lock_manager
+            ),
         )
         self._tools["launch_game"] = ToolDescriptor(
             name="launch_game",
@@ -1051,6 +1075,7 @@ class AsyncToolRegistry:
                 mods_dir=getattr(self._mo2, "mods_dir", None),
                 mo2=self._mo2,
                 profile=self._mo2_profile,
+                lock_manager=self._lock_manager,
                 # PR-4b2: `synthesis` se instala como trabajo en el MISMO gestor de run_synthesis.
                 synthesis_jobs=self._synthesis_jobs,
             ),
@@ -1074,6 +1099,7 @@ __all__ = [
     "LOOTRunner",
     "PreviewInstallerParams",
     "ResolveFomodParams",
+    "RestoreModParams",
     # re-exports
     "SearchModParams",
     "SearchNexusParams",
@@ -1097,6 +1123,7 @@ __all__ = [
     "launch_game",
     "preview_mod_installer",
     "resolve_fomod",
+    "restore_mod",
     "run_bodyslide_batch",
     "run_loot_sort",
     "run_pandora",

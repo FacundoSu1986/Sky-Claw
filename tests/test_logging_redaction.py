@@ -3,6 +3,8 @@ from __future__ import annotations
 import logging
 from unittest.mock import patch
 
+import pytest
+
 from sky_claw import logging_config
 from sky_claw.logging_config import SecurityRedactionFilter
 
@@ -380,3 +382,26 @@ def test_redacts_credentials_in_url_query_strings() -> None:
     # Los parámetros no sensibles deben permanecer intactos.
     assert "&state=ok" in redacted
     assert "&v=2" in redacted
+
+
+_TOKEN_DE_BOT = _token("123456789", ":", "AAH-", "x" * 31)
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        f"https://api.telegram.org/bot{_TOKEN_DE_BOT}/getUpdates",
+        f"https://api.telegram.org/file/bot{_TOKEN_DE_BOT}/documento.txt",
+        f"https://api.telegram.org/bot{_TOKEN_DE_BOT.replace(':', '%3A')}/getUpdates",
+        f"https://api.telegram.org/bot{_TOKEN_DE_BOT[:-1]}-/getUpdates",
+        f"bot_{_TOKEN_DE_BOT}",
+        _TOKEN_DE_BOT,
+    ],
+)
+def test_tacha_el_token_del_bot_pegado_a_otras_letras(texto: str) -> None:
+    """La API de Telegram lleva el token pegado a ``bot``: ahí no hay límite de palabra (prueba real, 2026-12-24)."""
+    tachado = SecurityRedactionFilter()._redact(texto)
+
+    assert "AAH-" not in tachado
+    assert "123456789" not in tachado
+    assert "[REDACTED]" in tachado

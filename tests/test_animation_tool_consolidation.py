@@ -181,6 +181,8 @@ TOOLS_CON_LAMBDA_EN_EL_REGISTRY: set[str] = {
     "lods_status",
     "preview_mod_installer",
     "resolve_fomod",
+    # Deshacer de uninstall_mod: devuelve el mod desde la papelera de Sky-Claw.
+    "restore_mod",
     "run_bodyslide",
     "run_loot_sort",
     "run_pandora",
