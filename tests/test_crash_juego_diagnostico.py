@@ -185,6 +185,22 @@ def test_si_quedo_un_mod_sin_revisar_lo_dice_y_baja_la_confianza(
     assert any("Ilegible" in evidencia.texto for evidencia in resultado.evidencia)
 
 
+@pytest.mark.parametrize("cambios", [{}, {"\tEjemploHUD.dll v1.2.0.1\n": ""}], ids=["la_cargo_skse", "no_la_lista"])
+def test_una_dll_que_no_aparece_no_es_de_afuera_si_no_se_pudo_mirar_todo(
+    caso: _Caso, cambios: Mapping[str, str]
+) -> None:
+    """Puede estar en lo que no se miró, y más todavía si el log dice que la cargó SKSE."""
+    caso.crash(mods={}, cambios=cambios)
+    (caso.carpetas.mods / "Lo demás" / "SKSE" / "Plugins" / "EjemploHUD.dll").unlink(missing_ok=True)
+    caso.carpetas.overwrite.rmdir()
+
+    resultado = caso.diagnosticar()
+
+    assert _que_dice(resultado) == (Confianza.INCONCLUSIVE, None, [])
+    assert resultado.motivo is MotivoInconcluso.SIN_SOSPECHOSO
+    assert "EjemploHUD.dll" in resultado.resumen
+
+
 @symlink_guard
 def test_si_no_pudo_revisar_muchos_mods_nombra_algunos_y_dice_cuantos_mas(caso: _Caso) -> None:
     caso.crash()

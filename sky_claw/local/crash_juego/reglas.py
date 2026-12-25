@@ -157,7 +157,10 @@ def _sin_memoria(crash: CrashLog) -> DiagnosticoDeCrash:
 def _fallo_una_dll(crash: CrashLog, dll: str, vista: VistaDelPerfil) -> DiagnosticoDeCrash:
     ubicacion = vista.ubicar_modulo(dll)
     sospechoso = _sospechoso(dll, ubicacion)
-    if ubicacion.proveedores or _la_cargo_skse(crash, dll):
+    cargada = _la_cargo_skse(crash, dll)
+    # Nadie la tiene, pero puede estar en lo que no se pudo mirar.
+    perdida = bool(ubicacion.sin_revisar) and not ubicacion.proveedores
+    if (ubicacion.proveedores or cargada) and not perdida:
         es_de_uno_solo = len(ubicacion.proveedores) == 1 and not ubicacion.sin_revisar
         return DiagnosticoDeCrash(
             confianza=Confianza.MEDIUM if es_de_uno_solo else Confianza.LOW,
@@ -167,11 +170,11 @@ def _fallo_una_dll(crash: CrashLog, dll: str, vista: VistaDelPerfil) -> Diagnost
             sospechosos=(sospechoso,),
             evidencia=(falla(crash),),
         )
-    # Es de Windows o de un driver: quien la llamó dice más que ella.
-    if pistas := _en_la_pila(crash, vista):
+    # Si no la cargó SKSE es de Windows o de un driver: quien la llamó dice más que ella.
+    if not cargada and (pistas := _en_la_pila(crash, vista)):
         return _por_una_pista(crash, CausaDeCrash.MOD_EN_LA_PILA, pistas)
     en_uso = [linea for _, linea in _en_uso(crash, vista)[:_TOPE_DE_SOSPECHOSOS]]
-    if ubicacion.sin_revisar:
+    if perdida:
         return inconcluso(
             MotivoInconcluso.SIN_SOSPECHOSO,
             f"Skyrim se cerró dentro de {dll}. No la encontré, pero no pude revisar todos tus mods: puede ser de uno de ellos.",
