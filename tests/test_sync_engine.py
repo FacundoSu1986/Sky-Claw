@@ -85,85 +85,99 @@ def _make_retry_engine(
 
 
 class TestExtractNexusId:
-    def test_standard_pattern(self) -> None:
-        assert _extract_nexus_id("SkyUI-3863-v5-2") == 3863
+    """Sin ``meta.ini``, el ID sale del nombre de la carpeta."""
 
-    def test_first_numeric_part(self) -> None:
-        assert _extract_nexus_id("SKSE-30150-v2-2-6") == 30150
-
-    def test_no_id_returns_none(self) -> None:
-        assert _extract_nexus_id("JustAName") is None
-
-    def test_single_digit_skipped(self) -> None:
-        # Single-digit parts are not considered valid Nexus IDs
-        assert _extract_nexus_id("Mod-v1-0") is None
-
-    def test_plain_number(self) -> None:
-        assert _extract_nexus_id("Mod-12345") == 12345
+    @pytest.mark.parametrize(
+        ("nombre", "esperado"),
+        [
+            ("SkyUI-3863-v5-2", 3863),
+            ("SKSE-30150-v2-2-6", 30150),
+            ("Mod-12345", 12345),
+            ("JustAName", None),
+            # Un solo dígito no alcanza para ser un ID de Nexus.
+            ("Mod-v1-0", None),
+            # ``isdigit()`` acepta estos dígitos y ``int()`` no: no pueden cortar el import.
+            ("Mod-²²", None),
+            # No entra en un INTEGER de SQLite.
+            ("Mod-99999999999999999999", None),
+        ],
+    )
+    def test_id_desde_el_nombre(self, tmp_path: pathlib.Path, nombre: str, esperado: int | None) -> None:
+        assert _extract_nexus_id(nombre, tmp_path) == esperado
 
 
 # ------------------------------------------------------------------
-# _extract_nexus_id: meta.ini path (lines 845-857)
+# _extract_nexus_id: meta.ini de MO2
 # ------------------------------------------------------------------
+
+
+#: ``meta.ini`` con la forma que escribe MO2: un valor con ``%``, otro binario y ``modid`` repetido en otra sección.
+_META_INI_DE_MO2 = """[General]
+gameName=SkyrimSE
+modid={modid}
+version=5.2.0.0
+category="54,"
+installationFile=Mi%20Mod.7z
+nexusDescription="[b]100% compatible[/b]\\nSegunda l\xednea"
+color=@Variant(\\0\\0\\0\\x43\\0\\xff\\xff\\0\\0)
+
+[installedFiles]
+1\\modid=77777
+1\\fileid=35407
+size=1
+"""
+
+
+def _instalar_mod(mods_dir: pathlib.Path, nombre: str, modid: int | str) -> None:
+    carpeta = mods_dir / nombre
+    carpeta.mkdir(parents=True)
+    (carpeta / "meta.ini").write_text(_META_INI_DE_MO2.format(modid=modid), encoding="utf-8")
 
 
 class TestExtractNexusIdMeta:
-    """Cubre el path de lectura de meta.ini en _extract_nexus_id."""
+    """El ID que MO2 guardó en el ``meta.ini`` de la carpeta de mods de la instancia."""
 
-    def test_reads_nexus_id_from_meta_ini(self, tmp_path: pathlib.Path) -> None:
-        """_extract_nexus_id lee modid desde meta.ini cuando no hay ID en el nombre."""
-        mod_name = "NoNumbersHere"
-        meta_dir = tmp_path / "MO2" / "mods" / mod_name
-        meta_dir.mkdir(parents=True)
-        (meta_dir / "meta.ini").write_text("[General]\nmodid=42001\n", encoding="utf-8")
+    def test_lee_el_modid_de_un_meta_ini_de_mo2(self, tmp_path: pathlib.Path) -> None:
+        _instalar_mod(tmp_path, "SkyUI", 12604)
 
-        with patch("sky_claw.app.orchestrator.sync_engine.SystemPaths.modding_root", return_value=tmp_path):
-            result = _extract_nexus_id(mod_name)
+        assert _extract_nexus_id("SkyUI", tmp_path) == 12604
 
-        assert result == 42001
+    def test_el_meta_ini_le_gana_a_un_numero_del_nombre(self, tmp_path: pathlib.Path) -> None:
+        """Un año en el nombre no es un ID: usarlo traería los datos de otro mod."""
+        _instalar_mod(tmp_path, "Texturas - 2024", 42001)
 
-    def test_meta_ini_zero_modid_returns_none(self, tmp_path: pathlib.Path) -> None:
-        """modid=0 en meta.ini no se considera válido → retorna None."""
-        mod_name = "ZeroIdMod"
-        meta_dir = tmp_path / "MO2" / "mods" / mod_name
-        meta_dir.mkdir(parents=True)
-        (meta_dir / "meta.ini").write_text("[General]\nmodid=0\n", encoding="utf-8")
+        assert _extract_nexus_id("Texturas - 2024", tmp_path) == 42001
 
-        with patch("sky_claw.app.orchestrator.sync_engine.SystemPaths.modding_root", return_value=tmp_path):
-            result = _extract_nexus_id(mod_name)
+    @pytest.mark.parametrize(
+        "contenido",
+        [
+            pytest.param(b"[General]\nmodid=0\n", id="modid-cero"),
+            pytest.param(b"[General]\nmodid=-1\n", id="modid-negativo"),
+            pytest.param(b"[General]\nmodid=\n", id="modid-vacio"),
+            pytest.param(b"[General]\nmodid=99999999999999999999\n", id="no-entra-en-sqlite"),
+            pytest.param(b"[OtraSeccion]\nmodid=5\n", id="sin-general"),
+            pytest.param(b"clave = valor sin seccion\n", id="corrupto"),
+            pytest.param(b"", id="archivo-vacio"),
+        ],
+    )
+    def test_meta_ini_sin_id_util_usa_el_nombre(self, tmp_path: pathlib.Path, contenido: bytes) -> None:
+        for nombre in ("SinNumero", "Mod-12345"):
+            (tmp_path / nombre).mkdir()
+            (tmp_path / nombre / "meta.ini").write_bytes(contenido)
 
-        assert result is None
+        assert _extract_nexus_id("SinNumero", tmp_path) is None
+        assert _extract_nexus_id("Mod-12345", tmp_path) == 12345
 
-    def test_meta_ini_without_general_section_returns_none(self, tmp_path: pathlib.Path) -> None:
-        """meta.ini sin sección [General] retorna None sin crash."""
-        mod_name = "NoSectionMod"
-        meta_dir = tmp_path / "MO2" / "mods" / mod_name
-        meta_dir.mkdir(parents=True)
-        (meta_dir / "meta.ini").write_text("[OtherSection]\nkey=value\n", encoding="utf-8")
+    def test_meta_ini_que_no_es_utf8_conserva_el_id(self, tmp_path: pathlib.Path) -> None:
+        (tmp_path / "Viejo").mkdir()
+        (tmp_path / "Viejo" / "meta.ini").write_bytes("[General]\ncomments=ñandú\nmodid=42001\n".encode("latin-1"))
 
-        with patch("sky_claw.app.orchestrator.sync_engine.SystemPaths.modding_root", return_value=tmp_path):
-            result = _extract_nexus_id(mod_name)
+        assert _extract_nexus_id("Viejo", tmp_path) == 42001
 
-        assert result is None
+    def test_meta_ini_que_no_se_puede_leer_no_corta(self, tmp_path: pathlib.Path) -> None:
+        (tmp_path / "Raro" / "meta.ini").mkdir(parents=True)
 
-    def test_meta_ini_parse_error_returns_none(self, tmp_path: pathlib.Path) -> None:
-        """meta.ini corrupto (sin section headers) → configparser.Error capturado → None.
-
-        Cubre el bloque ``except (OSError, PermissionError, configparser.Error,
-        UnicodeDecodeError)`` en ``_extract_nexus_id`` (líneas 852-857).
-        ``configparser.read()`` lanza ``MissingSectionHeaderError`` (subclase de
-        ``configparser.Error``) para archivos sin encabezados de sección.
-        """
-        mod_name = "BadIniMod"
-        meta_dir = tmp_path / "MO2" / "mods" / mod_name
-        meta_dir.mkdir(parents=True)
-        # Sin section header → MissingSectionHeaderError al parsear
-        (meta_dir / "meta.ini").write_text("key = value_without_section\n", encoding="utf-8")
-
-        with patch("sky_claw.app.orchestrator.sync_engine.SystemPaths.modding_root", return_value=tmp_path):
-            result = _extract_nexus_id(mod_name)
-
-        assert result is None
+        assert _extract_nexus_id("Raro", tmp_path) is None
 
 
 # ------------------------------------------------------------------
@@ -470,6 +484,43 @@ class TestSyncEngineLocalOnly:
         assert all(row["status"] == "degraded" for row in task_log)
 
     @pytest.mark.asyncio
+    async def test_importa_los_mods_de_la_carpeta_que_usa_la_instancia(
+        self,
+        tmp_path: pathlib.Path,
+        adb: AsyncModRegistry,
+    ) -> None:
+        """Los nombres de carpeta de MO2 casi nunca traen el ID: sin leer ESA carpeta, el panel mostraba 0 mods."""
+        mods_dir = tmp_path / "otro_disco" / "Mis Mods"
+        _instalar_mod(mods_dir, "SkyUI", 12604)
+        _instalar_mod(mods_dir, "Static Mesh Improvement Mod", 659)
+        _instalar_mod(mods_dir, "Salida de herramienta", 0)
+        data_root = tmp_path / "instancia"
+        (data_root / "profiles" / "Default").mkdir(parents=True)
+        (data_root / "profiles" / "Default" / "modlist.txt").write_text(
+            "+SkyUI\n-Static Mesh Improvement Mod\n+Salida de herramienta\n", encoding="utf-8"
+        )
+        (tmp_path / "MO2").mkdir()
+        mo2 = MO2Controller(
+            tmp_path / "MO2",
+            path_validator=PathValidator(roots=[tmp_path]),
+            data_root=data_root,
+            mods_dir=mods_dir,
+        )
+        engine = SyncEngine(
+            mo2=mo2,
+            masterlist=MasterlistClient(gateway=NetworkGateway(), api_key=""),
+            registry=adb,
+        )
+
+        result = await engine.run(MagicMock(spec=aiohttp.ClientSession), profile="Default", enrich_remote=False)
+
+        assert (result.processed, result.skipped, result.failed) == (2, 1, 0)
+        assert {(m["nexus_id"], m["name"], m["enabled_in_vfs"]) for m in await adb.search_mods("")} == {
+            (12604, "SkyUI", True),
+            (659, "Static Mesh Improvement Mod", False),
+        }
+
+    @pytest.mark.asyncio
     async def test_batch_local_sobrevive_fallo_remoto_y_se_enriquece_despues(
         self,
         tmp_path: pathlib.Path,
@@ -512,7 +563,8 @@ class TestSyncEngineLocalOnly:
         assert remote_success.processed == 1
         enriched = await adb.search_mods("")
         assert len(enriched) == 1
-        assert enriched[0]["name"] == "Reanudable remoto"
+        # El nombre es el de la carpeta: con el título de Nexus, el panel y el agente no encuentran el mod en MO2.
+        assert enriched[0]["name"] == "Reanudable-9101-v1"
         assert enriched[0]["version"] == "1.0"
 
 
@@ -955,7 +1007,7 @@ class TestCheckForUpdates:
         mock_masterlist.fetch_mod_info = AsyncMock(
             return_value={
                 "mod_id": 22222,
-                "name": "OldMod",
+                "name": "Título en Nexus",
                 "version": "2.0",
                 "author": "dev",
                 "category_id": "1",
@@ -984,6 +1036,8 @@ class TestCheckForUpdates:
         assert len(payload.updated_mods) == 1
         assert payload.updated_mods[0]["name"] == "OldMod"
         assert payload.updated_mods[0]["new_version"] == "2.0"
+        # Sigue llamándose como su carpeta, no como la página de Nexus.
+        assert mock_registry.upsert_mod.await_args.kwargs["name"] == "OldMod"
 
     @pytest.mark.asyncio
     async def test_orphan_download_removed_on_db_failure(self, tmp_path: pathlib.Path) -> None:
