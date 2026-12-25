@@ -1,5 +1,5 @@
 """Aprobación humana de lo que el agente LLM corre sobre el juego: LOOT, Pandora, BodySlide, el build headless y
-desinstalar un mod.
+activar, desactivar o desinstalar un mod.
 
 **La propiedad.** Cuando el agente LLM (chat de la GUI, Telegram, ``/api/chat``, CLI) corre una de las herramientas de
 :data:`HERRAMIENTAS_CON_APROBACION_DE_CORRIDA`, la corrida solo arranca si el operador la aprueba. Sin
@@ -12,7 +12,7 @@ de protección) y ANTES de tomar el lock o mutar nada: no se le pide al operador
 va a rechazar igual (mismo criterio que la instalación de mods, review Codex #1150 P19).
 
 **El plazo del router.** El round de tools corta cada llamada CANCELÁNDOLA. LOOT, Pandora,
-``uninstall_mod`` y el build headless corren dentro del round, así que su pedido usa :data:`PLAZO_APROBACION_EN_ROUND_S` (60 s) para TODA la fase,
+``toggle_mod``, ``uninstall_mod`` y el build headless corren dentro del round, así que su pedido usa :data:`PLAZO_APROBACION_EN_ROUND_S` (60 s) para TODA la fase,
 envío del aviso incluido: una aprobación que no llega termina en un rechazo legible ("no se aprobó a
 tiempo"), nunca en una cancelación muda. El
 router les suma ese mismo plazo al round (``presupuesto_del_round``: 120 s + 60 s), así que aprobar
@@ -34,7 +34,7 @@ siempre, y nada más (la instalación de mods y el resto de ``tool_execution`` d
 ``HITLGuard`` tampoco corre: el atajo no reemplaza el fail-closed.
 
 **Las que preguntan siempre** (:data:`HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE`). «Modo local» elige no confirmar
-corridas que se rehacen solas; sacar un mod cambia lo que el operador armó a mano, y el modelo pudo leer el
+corridas que se rehacen solas; sacar, activar o desactivar un mod cambia lo que el operador armó a mano, y el modelo pudo leer el
 pedido en una página o en un archivo. Igual que instalar un mod, pregunta también con «Modo local».
 
 Los Rituales de la GUI no pasan por acá: ya tienen el ``HitlGateMiddleware``. Este módulo es de la capa del
@@ -66,12 +66,13 @@ HERRAMIENTAS_CON_APROBACION_DE_CORRIDA: frozenset[str] = frozenset(
         "run_bodyslide",
         # Pregunta sólo cuando va a construir (``headless_experimental`` + ``preparar``): la vía asistida no muta.
         "generate_bashed_patch",
+        "toggle_mod",
         "uninstall_mod",
     }
 )
 
 #: Las de arriba que NO toman el atajo de «Modo local». Congelado en el mismo test.
-HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE: frozenset[str] = frozenset({"uninstall_mod"})
+HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE: frozenset[str] = frozenset({"toggle_mod", "uninstall_mod"})
 
 #: Lo que la tool espera antes de correr: ``None`` si el operador aprobó, o el JSON de rechazo que la
 #: tool devuelve tal cual (contrato ``success``/``message``, con ``status="denied"``).

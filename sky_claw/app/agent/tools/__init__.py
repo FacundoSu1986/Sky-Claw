@@ -1013,10 +1013,17 @@ class AsyncToolRegistry:
         )
         self._tools["toggle_mod"] = ToolDescriptor(
             name="toggle_mod",
-            description="Enable or disable an installed mod.",
+            description="Enable or disable an installed mod in the session profile. Always asks the operator first.",
             params_model=ToggleModParams,
             fn=lambda mod_name, enable: toggle_mod(
-                self._mo2, mod_name, enable, profile=self._mo2_profile, lock_manager=self._lock_manager
+                self._mo2,
+                mod_name,
+                enable,
+                profile=self._mo2_profile,
+                lock_manager=self._lock_manager,
+                crear_aprobador_de=lambda motivo, detalle: self._aprobador_de_corrida(
+                    "toggle_mod", motivo=motivo, detalle=detalle, plazo=PLAZO_APROBACION_EN_ROUND_S
+                ),
             ),
         )
         self._tools["launch_game"] = ToolDescriptor(
