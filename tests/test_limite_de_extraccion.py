@@ -392,6 +392,25 @@ async def test_actualizar_un_mod_cuenta_tambien_lo_que_ya_estaba(
     assert _archivos(instalacion.mods) == {"mod/viejo.bsa": bytes(1000)}
 
 
+@pytest.mark.parametrize("al_actualizar", [False, True])
+async def test_si_el_disco_se_llena_mientras_copia_tambien_lo_explica(
+    instalacion: Any, monkeypatch: pytest.MonkeyPatch, al_actualizar: bool
+) -> None:
+    """``copytree`` (la copia del mod que ya estaba) junta los ``OSError`` y los disfraza de ``shutil.Error``."""
+    if al_actualizar:
+        (instalacion.mods / "mod").mkdir()
+        (instalacion.mods / "mod" / "viejo.txt").write_bytes(b"anterior")
+    antes = _archivos(instalacion.mods)
+    monkeypatch.setattr(
+        espacio_extraccion.shutil, "copy2", MagicMock(side_effect=OSError(errno.ENOSPC, "No space left on device"))
+    )
+
+    resultado = await instalacion.instalador.install(_zip(instalacion.raiz / "mod.zip", CONTENIDO), instalacion.mods)
+
+    assert not resultado.installed and "se llenó" in resultado.errors[0]
+    assert _archivos(instalacion.mods) == antes
+
+
 # --- Instalador de herramientas ----------------------------------------------------------------------------------
 
 

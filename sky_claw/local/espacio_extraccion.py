@@ -43,6 +43,20 @@ def exigir_espacio(nombre: str, destino: pathlib.Path, ocupa: int) -> None:
 
 
 @contextlib.contextmanager
+def _explicar_disco_lleno(nombre: str, destino: pathlib.Path) -> Iterator[None]:
+    """Otro programa puede ocupar el disco después de medirlo: el usuario ve el mismo aviso, no un errno."""
+    try:
+        yield
+    except OSError as exc:
+        if exc.errno != errno.ENOSPC:
+            raise
+        raise EspacioInsuficienteError(
+            f"El disco {destino.resolve().anchor} se llenó mientras se instalaba «{nombre}». "
+            "Liberá espacio y volvé a intentar."
+        ) from exc
+
+
+@contextlib.contextmanager
 def extraccion_acotada(
     archivo: pathlib.Path, destino: pathlib.Path, nombres: Iterable[str], ocupa: int
 ) -> Iterator[None]:
@@ -53,20 +67,18 @@ def extraccion_acotada(
     exigir_espacio(archivo.name, destino, ocupa)
     nuevos = [ruta for ruta in (destino / nombre for nombre in nombres) if not os.path.lexists(ruta)]
     try:
-        yield
-    except BaseException as exc:
+        with _explicar_disco_lleno(archivo.name, destino):
+            yield
+    except BaseException:
         for ruta in nuevos:
             with contextlib.suppress(OSError):
                 ruta.unlink()
-        if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
-            raise EspacioInsuficienteError(
-                f"El disco {destino.resolve().anchor} se llenó mientras se descomprimía «{archivo.name}». "
-                "Liberá espacio y volvé a intentar."
-            ) from exc
         raise
 
 
 def copiar_si_entra(origen: str | pathlib.Path, destino: str | pathlib.Path) -> str:
     """``shutil.copy2`` que no llena el disco. Sirve como ``copy_function`` de ``shutil.copytree``."""
-    exigir_espacio(pathlib.Path(origen).name, pathlib.Path(destino).parent, os.path.getsize(origen))
-    return str(shutil.copy2(origen, destino))
+    nombre, carpeta = pathlib.Path(origen).name, pathlib.Path(destino).parent
+    exigir_espacio(nombre, carpeta, os.path.getsize(origen))
+    with _explicar_disco_lleno(nombre, carpeta):
+        return str(shutil.copy2(origen, destino))
