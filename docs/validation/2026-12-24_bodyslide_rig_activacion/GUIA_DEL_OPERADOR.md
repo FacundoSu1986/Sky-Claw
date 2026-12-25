@@ -2,8 +2,8 @@
 
 > **Audiencia:** el propietario. No hace falta saber programar.
 >
-> **Estado:** el paso 1 está hecho y el preregistro, sellado (2026-12-24; ensayo en [SECO.md](SECO.md)). Empezá por el
-> paso 2.
+> **Estado:** el paso 1 está hecho y el preregistro, sellado (2026-12-25; ensayo en [SECO.md](SECO.md)). A pedido del
+> propietario, los pasos 2 y 3 los hace el agente; quedan escritos para quien quiera repetirlos a mano.
 >
 > **Criterios de la prueba:** [PREREGISTRO.md](PREREGISTRO.md). Si algo no coincide, manda el preregistro.
 
@@ -35,7 +35,9 @@ Cuando te avise, seguí. Dejá esa sesión abierta: toma la evidencia de cada ca
 
 ## Paso 2 — Abrir los programas
 
-Antes, cerrá tu MO2 y tu BodySlide de todos los días: con otro MO2 abierto, el de prueba puede no abrir.
+Antes, cerrá tu MO2 y tu BodySlide de todos los días: con otro MO2 abierto, el de prueba puede no abrir. Tampoco puede
+haber otro Sky-Claw abierto (por ejemplo, el de una prueba de otro agente): usan la misma dirección y verías el ajeno. El
+tuyo dice «Perfil MO2: 4C».
 
 **Una sola vez, antes de abrir nada: la clave de IA.** Abrí con el Bloc de notas
 `G:\Tests_Agentes\claude\bodyslide-rig-activacion\home\.sky_claw\config.toml` y pegala en la **línea 3**, entre las

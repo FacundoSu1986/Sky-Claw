@@ -2,8 +2,13 @@
 
 > **Audiencia:** quien corre el rig (el propietario con un agente en su Windows) y el auditor.
 >
-> **Estado:** **SELLADO el 2026-12-24**, después del [seco](SECO.md) y con el OK del propietario; su SHA-256 está en
+> **Estado:** **SELLADO el 2026-12-25**, después del [seco](SECO.md) y con el OK del propietario; su SHA-256 está en
 > `PREREGISTRO.md.sha256`. La serie no se corrió: nada de lo que dice este documento es un resultado.
+>
+> **Reemplaza al sello del 2026-12-24** (`101d067c…`, commit `9e90de32a`), que se retiró **sin haber corrido ningún
+> caso**: entraron a `main` cambios en el modelo de IA del chat (#1270), el panel (#1274) y el despacho de la ventana
+> (#1281), que son parte de lo que se prueba. Los criterios de PASS de §4 son los mismos. Cambian §2, §3.7, §4 (quién
+> toca los botones), §5 (M5) y §6.7.
 >
 > **Fuente canónica del alcance:** [plan de Activación](../../design/specs/2026-12-16-bodyslide-activacion-plan.md) §2.
 
@@ -24,8 +29,8 @@ dependencias, este sello no vale para esa versión.
 
 | Pieza | Valor |
 |---|---|
-| Commit bajo prueba (PR C con `main` `95b0c5fa2` incorporado) | `78c767a6ae83325f4e85c883ec75cc4e228d4286` |
-| `SkyClawApp.exe` | 49.106.908 bytes, SHA-256 `50601771bd1b889d4be32502fe4394d940ed5c0cfe68eb8ab1072bff3670242b`, con `scripts/build_controlado.py --profile base`, árbol limpio |
+| Commit bajo prueba (PR C con `main` `4625b4e16` incorporado) | `eeb481486c506cc63047efb1c9e9766b85adc11b` |
+| `SkyClawApp.exe` | 49.248.866 bytes, SHA-256 `951b20974fca3cc90f5d44bc8dab2bbd92373d03f8d0a5617a25c9292014c683`, con `scripts/build_controlado.py --profile base`, árbol limpio |
 | Rig | `G:\SkyClaw_Rigs\BodySlide_Rig`, MO2 2.5.2, perfil `4C` |
 | `BodySlide.exe` | 6.2.0, SHA-256 `356a6b79de9efe5ecbf5cad136193dd1f29ef21e5b7976f7981c889139445a3a` |
 | Cuerpo | CBBE 2.0.3, grupo `CBBE`, preset `CBBE Curvy` |
@@ -34,7 +39,7 @@ dependencias, este sello no vale para esa versión.
 | `BuildSelection.xml` | SHA-256 `83be048a904f80c70cb344aa7d7d325f1a8cf1a1b7973d74e006950f8c9b45f0` |
 | `BodySlide.xml` | SHA-256 `882f4ccabbc4dec2937ff68364901931d28654de3395d0ed4659f7e02c4d666b` |
 | Puente, `bridge_config.json` | SHA-256 `7da2a2a12ce0f8d27f39b1f5efa74ab88201df8b960ee2e112877154da847733` |
-| `ModOrganizer.ini` | SHA-256 `a3077f0852f1bf5e6e1354cc8d1dc5c6b0d9e8749f920680a8c988381e3ca02b` |
+| `ModOrganizer.ini` (con la respuesta de §3.7) | SHA-256 `b190f8f476eba5ba31532502f1e904629720ce414bef924df479059b1e7e02bd` |
 | `modlist.txt` del perfil `4C` | SHA-256 `3bc6ab72dfe1c448687fcf418f13d61e8458f535a8991e52c6efa268cde90553` |
 
 ## 3. Entorno
@@ -55,12 +60,19 @@ dependencias, este sello no vale para esa versión.
 6. La clave del proveedor de IA del caso 2 es de prueba. Va solo en el `config.toml` del laboratorio, no se
    copia a la evidencia y se borra al cerrar. Se escribe **antes** de abrir Sky-Claw: con la clave vacía, el
    primer guardado borra esa línea.
+7. Steam cerrado. MO2 pregunta «Launch Steam» antes de lanzar cualquier programa si Steam no está abierto, y hasta que
+   se le conteste no lanza nada. El `ModOrganizer.ini` del rig lleva guardada la respuesta «seguir sin Steam»
+   (`steamQuery=65536`), para no abrir el Steam del propietario. Qué pasa sin esa respuesta se mide aparte (M5).
 
 ## 4. Casos
 
 Se corren en este orden, una vez cada uno. Los `.cmd` y la secuencia exacta están en la
 [guía del operador](GUIA_DEL_OPERADOR.md). Las «capas de MO2» son `mods\`, `overwrite` y el perfil: la carpeta
 vacía `mo2\.skyclaw\bodyslide`, que Sky-Claw crea fuera de ellas al intentar construir, no cuenta como cambio.
+
+A pedido del propietario (2026-12-25), los botones los toca el agente, en la misma ventana de Sky-Claw
+(`http://localhost:8080`) y en el MO2 del rig. No llama a Sky-Claw por otro camino. La aprobación de AC-2 también la da
+el agente. El auditor tiene que ser otra sesión.
 
 | ID | Qué se hace | PASS si se cumple **todo** |
 |---|---|---|
@@ -84,6 +96,8 @@ no se mergea. Los criterios no se tocan después del sello.
   durante la construcción.
 - **M3.** Con `-q`, ¿aparece alguna vez la ventana «Choose output set»?
 - **M4.** Duración de AC-1 y AC-2.
+- **M5.** Después de AC-6 y con el `BodySlide.exe` original repuesto: con Steam cerrado y **sin** la respuesta guardada
+  de §3.7, forjar una vez y anotar qué muestra MO2 y qué dice Sky-Claw. Es lo que vería un usuario con Steam cerrado.
 
 ## 6. Corrida inválida
 
@@ -96,6 +110,7 @@ No es PASS ni FAIL: se diagnostica, se restaura y se repite, con un máximo de d
 5. En AC-5, BodySlide ya había terminado cuando se cerró MO2. La construcción dura unos 9 s en este rig, por eso
    se cierra con un script y no a mano.
 6. El proveedor de IA no respondió en AC-2.
+7. Otro Sky-Claw ocupaba `localhost:8080`, o MO2 quedó esperando la respuesta de una ventana suya.
 
 ## 7. Evidencia y restauración
 
@@ -115,10 +130,10 @@ Los resultados van a `RESULTADOS.md` en esta carpeta, sin claves ni rutas person
 
 ## 8. Seco, sello y firma
 
-1. **Seco (hecho el 2026-12-24, [SECO.md](SECO.md)):** los `.cmd`, `cerrar_mo2.ps1`, el puente conectado, la captura
+1. **Seco (hecho el 2026-12-24 y repetido el 2026-12-25 con el programa que se prueba, [SECO.md](SECO.md)):** los `.cmd`, `cerrar_mo2.ps1`, el puente conectado, la captura
    de evidencia y AC-3a. Para `cerrar_mo2.ps1`: correrlo con el MO2 del rig abierto y abrir BodySlide desde ese MO2;
    tiene que cerrar ese MO2 y ningún otro programa. Lo que se corrija va al preregistro antes de sellar.
-2. **Sello (hecho el 2026-12-24):** §2 completo y el SHA-256 de este archivo en `PREREGISTRO.md.sha256`. Desde ahí no
+2. **Sello (hecho el 2026-12-25):** §2 completo y el SHA-256 de este archivo en `PREREGISTRO.md.sha256`. Desde ahí no
    se edita. El hash es el del archivo como lo guarda git, con fin de línea LF:
    `git show HEAD:docs/validation/2026-12-24_bodyslide_rig_activacion/PREREGISTRO.md | sha256sum`.
 3. **Serie**, **informe de un auditor distinto** de quien corrió el rig, y **firma del propietario**. Recién
