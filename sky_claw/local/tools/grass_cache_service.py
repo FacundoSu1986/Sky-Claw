@@ -77,6 +77,7 @@ from sky_claw.local.mo2.brokered_xedit_grass import BrokeredXEditGrassRunner
 from sky_claw.local.mo2.grass_consumo import resolver_carpeta_de_mod
 from sky_claw.local.mo2.grass_overlay import CARPETA_GRASS, EXTENSIONES_BORRADAS_POR_NGIO, carpeta_grass
 from sky_claw.local.mo2.vfs_broker import vfs_instance_id
+from sky_claw.local.tools.cierre_historial import commitear_o_avisar
 from sky_claw.local.tools.grass_cache_fence import (
     Adquisicion,
     FenceAdquisicionError,
@@ -1585,7 +1586,9 @@ class GrassCacheService:
             # H6: se journaliza el veredicto RECONCILIADO, no el del runner.
             await self._journalizar_veredicto(journal_tx, resultado)
             if lo_tx.reserva_liberada:
-                await self._journal_close(journal_tx, exito=exito)
+                aviso_historial = await self._journal_close(journal_tx, exito=exito)
+                if aviso_historial is not None:
+                    resultado["aviso_historial"] = aviso_historial
         except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
             # Auditoría hostil (V-1): este cierre corre DESPUÉS de soltar los
             # locks, fuera del except de cancelación de arriba — sin este
@@ -1796,14 +1799,14 @@ class GrassCacheService:
             return ["<el teardown lanzó una excepción inesperada — revisar logs>"]
         return [str(p) for p in fallidos]
 
-    async def _journal_close(self, journal_tx: int | None, *, exito: bool) -> None:
+    async def _journal_close(self, journal_tx: int | None, *, exito: bool) -> str | None:
+        """Cierra la TX. Devuelve el aviso para el resultado si un éxito no quedó registrado (H-3)."""
         if self._journal is None or journal_tx is None:
-            return
+            return None
+        if exito:
+            return await commitear_o_avisar(self._journal, journal_tx, herramienta="Grass Cache")
         try:
-            if exito:
-                await self._journal.commit_transaction(journal_tx)
-            else:
-                await self._journal.mark_transaction_rolled_back(journal_tx)
+            await self._journal.mark_transaction_rolled_back(journal_tx)
         except Exception:  # noqa: BLE001 — cierre best-effort: nunca enmascara el resultado del ritual
             # Auditoría hostil (A-1): antes se tragaba en silencio total; un
             # fallo de BD acá desincroniza el journal sin dejar rastro.
@@ -1813,6 +1816,7 @@ class GrassCacheService:
                 exito,
                 exc_info=True,
             )
+        return None
 
     async def _journalizar_teardown_incompleto(self, journal_tx: int | None, fallos: list[str]) -> None:
         """Registra en el journal que el teardown dejó residuos en disco (U-09).

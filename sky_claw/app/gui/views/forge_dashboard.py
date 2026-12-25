@@ -1412,6 +1412,10 @@ def _ritual_loot_result_panel() -> None:
         bloques.append(
             f"<div style=\"margin-top:4px; font-family:'EB Garamond',serif; font-size:13.5px; color:#dcd4c2; line-height:1.4;\">{_e(resumen.detalle)}</div>"
         )
+    if resumen.aviso_historial:
+        bloques.append(
+            f"<div style=\"margin-top:4px; font-family:'EB Garamond',serif; font-size:12.5px; color:#e0b341; line-height:1.4;\">{_e(resumen.aviso_historial)}</div>"
+        )
     if resumen.rollback_vetado:
         bloques.append(
             "<div style=\"margin-top:6px; padding:6px 8px; border-radius:4px; background:rgba(180,35,35,.22); border:1px solid #ff4d4d66; font-family:'EB Garamond',serif; font-size:12.5px; color:#ffd1c7;\">"

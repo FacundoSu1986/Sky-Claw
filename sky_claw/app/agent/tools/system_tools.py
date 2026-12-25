@@ -28,6 +28,7 @@ from sky_claw.local.mo2.grass_consumo import GCH_DLL_REL, GrassCacheHelperSinCac
 from sky_claw.local.mo2.papelera import resumir
 from sky_claw.local.mo2.vfs import ModADesinstalar
 from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID  # noqa: F401 — re-export público
+from sky_claw.local.tools.tool_result import aviso_de_historial
 from sky_claw.local.tools.wrye_bash_asistida import FASE_PREPARAR
 
 logger = logging.getLogger(__name__)
@@ -48,6 +49,7 @@ _CLAVES_DEL_SERVICIO: tuple[str, ...] = (
     "masterlist_telemetria",
     "cutover_requerido",
     "reserva_pendiente",
+    "aviso_historial",
 )
 
 
@@ -134,6 +136,9 @@ async def run_loot_sort(loot_service: Any | None, *, profile: str, aprobar: Apro
         # Contrato success/message (AGENTS.md): el canónico del servicio,
         # vacío en éxito. Antes faltaba y el FAIL tipado llegaba sin mensaje.
         "message": res.get("message", ""),
+        # H-3: antes de las listas, porque el router corta el JSON por posición (``MAX_TOOL_RESULT_CHARS``). El bucle de
+        # abajo vuelve a escribir la misma clave y no la mueve de lugar.
+        **({"aviso_historial": aviso} if (aviso := aviso_de_historial(res)) is not None else {}),
         "return_code": res.get("return_code", -1),
         "sorted_plugins": res.get("sorted_plugins", []),
         "warnings": res.get("warnings", []),
@@ -992,6 +997,9 @@ async def run_pandora(
     out: dict[str, Any] = {
         "success": res.get("success", False),
         "message": sanitize_for_prompt(raw_message) if raw_message else "",
+        # H-3: antes de ``stdout``, que en una corrida real supera los 50.000 caracteres: el router corta el JSON por
+        # posición. Se sanea porque el de ``Settings.json`` trae una ruta y un error del sistema.
+        **({"aviso_historial": sanitize_for_prompt(aviso)} if (aviso := aviso_de_historial(res)) is not None else {}),
         "return_code": res.get("return_code", -1),
         "stdout": sanitize_for_prompt(str(res.get("stdout", ""))) if res.get("stdout") else "",
         "stderr": sanitize_for_prompt(str(res.get("stderr", ""))) if res.get("stderr") else "",

@@ -35,7 +35,7 @@ from sky_claw.local.discovery.registry import (
 )
 from sky_claw.local.mo2.candado_de_mods import CandadoDeModsError, candado_de_mods
 from sky_claw.local.tools.dyndolod_uia_contrato import ModoDeInteraccion
-from sky_claw.local.tools.tool_result import es_etapa_pendiente, normalize_tool_result
+from sky_claw.local.tools.tool_result import aviso_de_historial, es_etapa_pendiente, normalize_tool_result
 from sky_claw.local.tools.wrye_bash_asistida import (
     BASHED_PATCH_NAME,
     FASE_VERIFICAR,
@@ -751,6 +751,10 @@ def summarize_ritual_result(tool_key: str, result: dict[str, Any]) -> tuple[str,
     """
     normalized = normalize_tool_result(result)
     if normalized["success"]:
+        # H-3: salió bien, pero el historial no lo registró. Es un éxito con aviso, no un cartel verde.
+        aviso = aviso_de_historial(result)
+        if aviso is not None:
+            return (f"Ritual «{tool_key}» completado. {aviso}", "warning")
         return (f"Ritual «{tool_key}» completado.", "positive")
 
     if es_etapa_pendiente(result):

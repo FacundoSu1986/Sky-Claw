@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from sky_claw.app.agent.tools.job_ids import nuevo_id_de_trabajo
+from sky_claw.local.tools.tool_result import aviso_de_historial
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +121,8 @@ _CLAVES_DEL_ESTADO = (
     "exe_path",
     "version",
     "aviso",
+    # La corrida terminó bien pero el historial no la registró (H-3).
+    "aviso_historial",
     # Fijación del preset (PR-4b3).
     "perfil",
     "pins",
@@ -198,6 +201,9 @@ def _resultado_acotado(
         for clave in _CLAVES_DEL_ESTADO
         if clave in resultado
     }
+    # H-3: corto y escrito por Sky-Claw; no se aprieta con los escalones, que lo cortarían a la mitad.
+    if (aviso := aviso_de_historial(resultado)) is not None:
+        acotado["aviso_historial"] = aviso[:_MAXIMO_DETALLE]
     for clave in ("output_esps", "errors"):
         lista = resultado.get(clave)
         if isinstance(lista, list):
@@ -210,7 +216,8 @@ def _estado_serializado(trabajo: TrabajoDeSynthesis | None, limite: int = PRESUP
     """JSON VÁLIDO del estado que entra en ``limite``: aprieta las cotas por escalones.
 
     Se mide DESPUÉS de serializar (lo que corta el router es el texto). Si ni el escalón más chico entra,
-    queda el veredicto mínimo —``success``/``reason`` y el estado del trabajo—, que nunca se pierde.
+    queda el veredicto mínimo —``success``/``reason``, el aviso de historial y el estado del trabajo—, que nunca se
+    pierde.
     """
     if trabajo is None:
         return json.dumps({"success": True, "message": "", "trabajo": None}, ensure_ascii=False)
@@ -235,6 +242,8 @@ def _estado_serializado(trabajo: TrabajoDeSynthesis | None, limite: int = PRESUP
             "reason": str(crudo.get("reason") or "")[:120],
             "message": str(crudo.get("message") or "")[:300],
         }
+        if (aviso := aviso_de_historial(crudo)) is not None:
+            minimo["resultado"]["aviso_historial"] = aviso[:_MAXIMO_DETALLE]
     return json.dumps({"success": True, "message": "", "trabajo": minimo}, ensure_ascii=False, default=str)
 
 
@@ -242,7 +251,8 @@ def _aviso_de_fin(trabajo: TrabajoDeSynthesis) -> str:
     duracion = round(((trabajo.terminado_en or time.time()) - trabajo.iniciado_en) / 60, 1)
     nombre = _NOMBRE_DEL_TRABAJO[trabajo.tipo]
     if trabajo.estado == "exitoso":
-        return f"✅ {nombre} terminó en {duracion} min."
+        aviso = aviso_de_historial(trabajo.resultado)
+        return f"✅ {nombre} terminó en {duracion} min." + (f"\n⚠️ {aviso}" if aviso is not None else "")
     if trabajo.estado == "cancelado":
         return f"⏹️ {nombre} se canceló tras {duracion} min (Sky-Claw se cerró)."
     detalle = str((trabajo.resultado or {}).get("message") or "error sin detalle")[:_MAXIMO_DETALLE]
