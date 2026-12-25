@@ -85,7 +85,7 @@ class GenerateLodsStrategy:
         interacción: el backend le hace falta a cualquier corrida.
 
         #997: antes del backend, el checklist del operador. Con un ❌ la corrida va a cortar igual en el servicio, así
-        que no se le pide aprobarla: el motivo llega en criollo al cartel (la tarjeta muestra la lista completa).
+        que no se le pide aprobarla: el motivo llega en criollo al cartel (la guía del Panel muestra la lista completa).
         """
         filtrado = self._filter_payload(payload_dict, warn=False)
         # Una etapa 9 a la vez (GUI y agente): con otra corriendo, no se pide aprobar algo que se va a rechazar.
