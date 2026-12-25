@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from sky_claw import app_context as app_context_mod
+from sky_claw.app.agent.tools.db_tools import install_mod
 from sky_claw.app.gui import _bootloader
 from sky_claw.app.gui.state.reactive_store import ReactiveStore
 from sky_claw.app.scraper.masterlist import MasterlistClient, MasterlistHTTPError
@@ -132,6 +133,22 @@ async def test_los_mods_que_nexus_no_devuelve_siguen_en_la_lista(arrancar, respo
 
         assert await _registrados(ctx) == _IDENTIDAD_LOCAL
         assert await _versiones(ctx) == {modid: "5.2" if modid in responde else "" for modid, _activo in _MODS.values()}
+
+
+async def test_nexus_no_pisa_la_version_que_registro_el_agente(arrancar) -> None:
+    """Completar los datos tarda minutos, y mientras tanto el chat ya funciona."""
+    nexus_responde = asyncio.Event()
+
+    async def fetch(mod_id: int, _session: object) -> dict[str, Any]:
+        await nexus_responde.wait()
+        return {"mod_id": mod_id, "name": "Título en Nexus", "version": "5.2"}
+
+    async with arrancar(fetch) as ctx:
+        await install_mod(ctx.registry, 12604, "1.2.3")
+        nexus_responde.set()
+        await _esperar_a_nexus(ctx)
+
+        assert await _versiones(ctx) == {12604: "1.2.3", 659: "5.2", 3038: "5.2"}
 
 
 async def test_cerrar_mientras_nexus_responde_no_cuelga_ni_pierde_los_mods(arrancar) -> None:
