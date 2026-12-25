@@ -380,6 +380,7 @@ def test_exigir_escrituras_admite_cache_solo_de_bsa_materializado(tmp_path: Path
     }
     despues = {
         **antes,
+        "installers/BSA Cache/": "directory",
         cache_base: "directory",
         cache_base + "Strings/": "directory",
         **{cache_base + "Strings/" + k: v for k, v in copia.RECURSOS["tables"].items()},

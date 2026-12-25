@@ -193,7 +193,7 @@ def exigir_escrituras(
         if k in antes:
             continue
         k_low = k.lower()
-        if not k_low.startswith("installers/bsa cache/"):
+        if not k_low.startswith("installers/bsa cache/") or k_low == "installers/bsa cache/":
             continue
         es_dir = resto[k] == "directory"
         if k_low in bsa_cache_vistos or not _es_extraccion_strings_bsa_materializado(k, bsas_en_data, es_dir=es_dir):
