@@ -8,6 +8,9 @@ from typing import TYPE_CHECKING
 
 from nicegui import ui
 
+from sky_claw.app.gui.gui_helpers import _FRAGMENTO
+from sky_claw.app.gui.ornaments import medallon_html
+
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
@@ -35,9 +38,8 @@ _SIN_LECTURA = "Sin confirmar"
 
 
 def _dato(etiqueta: str) -> ui.label:
-    with ui.column().classes("gap-0 min-w-0"):
-        ui.label(etiqueta).style("color:#bcaa88; font-size:14px;")
-        return ui.label(_SIN_LECTURA).style("color:#efe3c6; font-size:16px; overflow-wrap:anywhere;")
+    ui.label(etiqueta).style("color:#bcaa88; font-size:13.5px;")
+    return ui.label(_SIN_LECTURA).style("color:#efe3c6; font-size:15px; overflow-wrap:anywhere;")
 
 
 def crear_tarjeta_cofre(
@@ -150,74 +152,69 @@ def crear_tarjeta_cofre(
             return
         await pedir(partial(configurar, **rutas))
 
-    with (
-        ui.element("section")
-        .classes("sc-card sc-placa")
-        .props('aria-label="Guardar en el cofre"')
-        .style("display:grid; gap:14px; padding:18px 20px; margin:0 0 22px; --sc-filo:rgba(200,168,106,.46);")
-    ):
+    with ui.element("section").classes("sc-placa sc-cofre").props('aria-label="Guardar en el cofre"'):
+        ui.html(medallon_html("cofre", lado=84)).style(_FRAGMENTO)
         with ui.column().classes("gap-1"):
             ui.label("Guardar en el cofre").props("role=heading aria-level=2").style(
                 "font-family:'Cinzel',serif; font-weight:700; font-size:18px; color:#ecd9a8;"
             )
             ui.label("Steam puede actualizar Skyrim. Con el cofre sellado, MO2 sigue usando la versión guardada").style(
-                "color:#d7c9ac; font-size:16px;"
+                "color:#d7c9ac; font-size:15.5px; line-height:1.4;"
             )
-        with ui.column().classes("gap-0").props("role=status"):
-            titulo = ui.label("Consultando el cofre…" if consultar is not None else "Cofre sin configurar").style(
-                "font-family:'Cinzel',serif; font-size:14px; color:#ecd9a8;"
-            )
-            detalle = ui.label("").style("color:#d7c9ac; font-size:15px; overflow-wrap:anywhere;")
-            aviso = ui.label("").style("color:#d7c9ac; font-size:15px;")
-        with ui.element("div").style(
-            "display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));"
-        ):
+            with ui.column().classes("gap-0").props("role=status"):
+                titulo = ui.label("Consultando el cofre…" if consultar is not None else "Cofre sin configurar").style(
+                    "font-family:'Cinzel',serif; font-size:14px; color:#ecd9a8;"
+                )
+                detalle = ui.label("").style("color:#d7c9ac; font-size:15px; overflow-wrap:anywhere;")
+                aviso = ui.label("").style("color:#d7c9ac; font-size:15px;")
+        with ui.element("div").classes("sc-cofre-datos"):
             version = _dato("Versión en el cofre")
             ruta = _dato("MO2 arranca desde")
             steam = _dato("Versión de Steam")
-        with (
-            ui.column()
-            .classes("gap-0")
-            .style("border-inline-start:1px solid #c8a86a; padding-inline-start:12px;") as detalles
-        ):
-            ruta_guardada = _dato("Ruta de la copia guardada")
-        actualizacion = ui.label("").style("color:#d7c9ac; font-size:15px;")
-        revision = ui.label("").style("color:#d7c9ac; font-size:15px;")
-        with ui.column().classes("w-full gap-3") as formulario:
-            ui.label(
-                "Indicá las rutas completas a las cinco carpetas. La instancia de MO2 contiene ModOrganizer.ini. "
-                "Por ahora tiene que arrancar Skyrim desde una carpeta separada de Steam."
-            ).style("color:#d7c9ac; font-size:15px;")
-            with ui.element("div").style(
-                "display:grid; width:100%; gap:12px; "
-                "grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));"
+        with ui.element("div").classes("sc-cofre-resto"):
+            with (
+                ui.column()
+                .classes("gap-0")
+                .style("border-inline-start:1px solid #c8a86a; padding-inline-start:12px;") as detalles
             ):
-                campos = {
-                    clave: ui.input(etiqueta).props("dense outlined dark").classes("min-w-0")
-                    for clave, etiqueta in _CARPETAS.items()
-                }
-            guardar = (
-                ui.button("Usar estas carpetas", on_click=guardar_carpetas)
-                .classes("sc-btn sc-btn--gold")
-                .props("flat no-caps color=sc-tema text-color=sc-tema")
-            )
-        with ui.row().classes("gap-2 items-center"):
-            for accion, texto in _ACCIONES.items():
-                botones[accion] = (
-                    ui.button(texto, on_click=partial(enviar, accion))
-                    .classes("sc-btn sc-btn--ghost" if accion == "verificar" else "sc-btn sc-btn--gold")
+                ruta_guardada = _dato("Ruta de la copia guardada")
+            actualizacion = ui.label("").style("color:#d7c9ac; font-size:15px;")
+            revision = ui.label("").style("color:#d7c9ac; font-size:15px;")
+            with ui.column().classes("w-full gap-3") as formulario:
+                ui.label(
+                    "Indicá las rutas completas a las cinco carpetas. La instancia de MO2 contiene ModOrganizer.ini. "
+                    "Por ahora tiene que arrancar Skyrim desde una carpeta separada de Steam."
+                ).style("color:#d7c9ac; font-size:15px;")
+                with ui.element("div").style(
+                    "display:grid; width:100%; gap:12px; "
+                    "grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));"
+                ):
+                    campos = {
+                        clave: ui.input(etiqueta).props("dense outlined dark").classes("min-w-0")
+                        for clave, etiqueta in _CARPETAS.items()
+                    }
+                guardar = (
+                    ui.button("Usar estas carpetas", on_click=guardar_carpetas)
+                    .classes("sc-btn sc-btn--gold")
                     .props("flat no-caps color=sc-tema text-color=sc-tema")
                 )
-            abrir = (
-                ui.button("Volver a abrir", on_click=abrir_detalles)
-                .classes("sc-btn sc-btn--gold")
-                .props("flat no-caps color=sc-tema text-color=sc-tema")
-            )
-            refrescar = (
-                ui.button("Actualizar estado", on_click=actualizar)
-                .classes("sc-btn sc-btn--ghost")
-                .props("flat no-caps color=sc-tema text-color=sc-tema")
-            )
+            with ui.row().classes("gap-2 items-center"):
+                for accion, texto in _ACCIONES.items():
+                    botones[accion] = (
+                        ui.button(texto, on_click=partial(enviar, accion))
+                        .classes("sc-btn sc-btn--ghost" if accion == "verificar" else "sc-btn sc-btn--gold")
+                        .props("flat no-caps color=sc-tema text-color=sc-tema")
+                    )
+                abrir = (
+                    ui.button("Volver a abrir", on_click=abrir_detalles)
+                    .classes("sc-btn sc-btn--gold")
+                    .props("flat no-caps color=sc-tema text-color=sc-tema")
+                )
+                refrescar = (
+                    ui.button("Actualizar estado", on_click=actualizar)
+                    .classes("sc-btn sc-btn--ghost")
+                    .props("flat no-caps color=sc-tema text-color=sc-tema")
+                )
         actualizar_botones()
         refrescar.set_visibility(consultar is not None)
         if consultar is not None:
