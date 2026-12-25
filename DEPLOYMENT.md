@@ -328,7 +328,7 @@ grep '<correlation_id>' ~/.sky_claw/logs/sky_claw.log
 
 | Mecanismo | Comportamiento |
 |---|---|
-| **Rollback automático** | Si una operación falla bajo transacción, `sync_engine` invoca `rollback_manager.undo_last_operation()` y restaura los archivos desde snapshot. No requiere acción manual. |
+| **Rollback de una operación de `sync_engine`** | **No está conectado en producción:** `AppContext` arma `SyncEngine` sin `rollback_manager`, así que por esta vía nada se deshace solo. Con uno conectado, la operación que falla se deshace con `rollback_manager.undo_operation()`; si no se puede, queda `failed` con el motivo en el log y hay que restaurar el archivo a mano. |
 | **Snapshots de archivos** | `SnapshotTransactionLock` crea snapshots **antes** de mutar el VFS; el rollback restaura en orden inverso. Recuperación manual: `snapshot_manager.restore_snapshot()` (API async, no CLI). |
 | **Journal de transacciones** | Filas PENDING huérfanas de una sesión previa se barren al arrancar (`journal.sweep_stale_pending()`); `rollback_transaction()` marca ROLLED_BACK. |
 | **Locks distribuidos** | TTL con heartbeat (renovación a TTL/3). Si se pierde el lease mid-operación, `LockLeaseLostError` aborta en salida limpia en vez de competir con otro escritor. |

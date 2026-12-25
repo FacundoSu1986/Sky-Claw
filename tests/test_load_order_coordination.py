@@ -538,6 +538,7 @@ async def test_undo_en_conflicto_conserva_el_orden_y_la_entrada_para_reintento(t
             snapshot_path=str(original),
             target_path=str(target),
             operation_type=OperationType.FILE_MODIFY,
+            metadata=None,
         )
         for index, target in enumerate((plugins, esp), 1)
     }
