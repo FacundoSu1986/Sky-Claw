@@ -150,10 +150,25 @@ def comprobar_textos(valores: object) -> None:
         raise ValueError("las tres tablas deben provenir del BSA sellado")
 
 
+def _es_extraccion_strings_bsa_materializado(ruta: str, bsas_en_data: set[str], *, es_dir: bool) -> bool:
+    """Admite carpetas y tablas extraídas en `BSA Cache/<bsa>/Strings/` solo si `<bsa>` existía en `antes`."""
+    partes = ruta.rstrip("/").split("/") if es_dir else ruta.split("/")
+    if len(partes) < 3 or partes[0].lower() != "installers" or partes[1].lower() != "bsa cache":
+        return False
+    nombre_bsa = partes[2].lower()
+    if not nombre_bsa.endswith(".bsa") or nombre_bsa not in bsas_en_data:
+        return False
+    if es_dir:
+        return len(partes) == 3 or (len(partes) == 4 and partes[3].lower() == "strings")
+    return len(partes) == 5 and partes[3].lower() == "strings" and partes[4].lower().endswith(
+        (".strings", ".dlstrings", ".ilstrings")
+    )
+
+
 def exigir_escrituras(
     antes: tx.Inventory, despues: tx.Inventory, origen: Path, *, lista: Seleccion | None = None
 ) -> None:
-    """Misma política del motor y sólo las dos salidas privadas y las tres tablas extraídas."""
+    """Misma política del motor, las dos salidas privadas, las tres tablas selladas y strings de BSAs en Data."""
     cache = f"installers/BSA Cache/{_BSA}/"
     rutas = {cache: "directory", cache + "Strings/": "directory"}
     rutas.update({cache + "Strings/" + n: h for n, h in _TABLAS.items()})
@@ -166,6 +181,23 @@ def exigir_escrituras(
         halladas = [k for k in despues if k.lower() == ruta.lower()]
         if len(halladas) != 1 or halladas[0] in antes or resto.pop(halladas[0]) != huella:
             raise ValueError("salida de la copia o tabla de recursos inesperada")
+    bsas_en_data = {
+        k.removeprefix("game/Data/").lower()
+        for k in antes
+        if k.startswith("game/Data/") and "/" not in k.removeprefix("game/Data/") and k.lower().endswith(".bsa")
+    }
+    bsa_cache_vistos: set[str] = set()
+    for k in list(resto):
+        if k in antes:
+            continue
+        k_low = k.lower()
+        if not k_low.startswith("installers/bsa cache/"):
+            continue
+        es_dir = resto[k] == "directory"
+        if k_low in bsa_cache_vistos or not _es_extraccion_strings_bsa_materializado(k, bsas_en_data, es_dir=es_dir):
+            raise ValueError("salida de la copia o tabla de recursos inesperada")
+        bsa_cache_vistos.add(k_low)
+        del resto[k]
     if isinstance(lista, ListaPerfil):
         _comprobar_local(lista, antes, resto)
     if not tx.run_inputs_unchanged(antes, resto, original=origen):

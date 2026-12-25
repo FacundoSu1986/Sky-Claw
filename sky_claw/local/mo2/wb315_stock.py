@@ -178,7 +178,13 @@ def receta(raiz: Path, ident: str, perfil: str, *, entregado: str | None = None)
         directorio = perfiles.carpeta(mo, perfil)
         orden = perfiles.leer_orden(directorio)
         habilitados = vista.habilitados(mo, perfil)
-        fuentes = vista.resolver(mo, run / "game/Data", perfil=perfil)
+        fuentes = vista.resolver(
+            mo,
+            run / "game/Data",
+            perfil=perfil,
+            solo_wb315=vista_stock.es_de_calculo(raiz),
+            inis_juego=(run / copia._INI,),
+        )
         if vista_stock.es_de_calculo(raiz):
             lista = auto.admitir(raiz, ident, perfil, orden, habilitados, mods, fuentes)
         else:

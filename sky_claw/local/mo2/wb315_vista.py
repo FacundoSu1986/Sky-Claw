@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import shutil
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -47,13 +48,31 @@ def habilitados(mo: Path, perfil: str) -> tuple[str, ...]:
     return _exigir_enabled(read_enabled_mods(_path(carpeta(mo, perfil) / "modlist.txt")))
 
 
-def resolver(mo: Path, data: Path, *, entregado: str | None = None, perfil: str = "WB315RC") -> dict[str, Entrada]:
-    """Incluye Data físico y las capas activas, de menor a mayor prioridad."""
+def resolver(
+    mo: Path,
+    data: Path,
+    *,
+    entregado: str | None = None,
+    perfil: str = "WB315RC",
+    solo_wb315: bool = False,
+    inis_juego: Sequence[Path] = (),
+) -> dict[str, Entrada]:
+    """Incluye Data físico y las capas activas, de menor a mayor prioridad.
+
+    Con ``solo_wb315=True`` delega a ``wb315_recursos`` para seleccionar solo
+    plugins raíz, tablas ``Strings/``, ``<plugin>.ini`` y BSAs requeridos.
+    """
     enabled = habilitados(mo, perfil)
     if inventory(mo / "overwrite") != ({} if entregado is None else {PATCH_NAME: entregado}):
         raise ValueError("Overwrite ocupado")
+    mods_dir = mo / "mods"
+    if solo_wb315:
+        from sky_claw.local.mo2.wb315_recursos import seleccionar_recursos_wb315
+
+        capas = [(nombre, mods_dir / nombre) for nombre in enabled]
+        return seleccionar_recursos_wb315(data, capas, bsas_ini_paths=inis_juego).ganadores
     archivos: dict[str, Entrada] = {}
-    for origen in (data, *(mo / "mods" / nombre for nombre in enabled)):
+    for origen in (data, *(mods_dir / nombre for nombre in enabled)):
         capa: set[str] = set()
         for ruta, huella in inventory(origen, include_directories=False).items():
             if any(parte.lower().endswith(".mohidden") for parte in ruta.split("/")):

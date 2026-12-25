@@ -1576,6 +1576,11 @@ class TestAnclaConstructoresManualesDeMods:
         ("sky_claw/local/mo2/wb315_stock.py", "receta"): 2,
         ("sky_claw/local/mo2/wb315_stock.py", "_consultar"): 2,
         ("sky_claw/local/mo2/wb315_vista.py", "resolver"): 1,
+        # G57/G58: el asistente opera sobre bibliotecas y copias aisladas explícitas, no sobre la instancia activa.
+        ("sky_claw/local/mo2/wb315_preparacion.py", "registrar_biblioteca"): 1,
+        ("sky_claw/local/mo2/wb315_preparacion.py", "_seleccion"): 3,
+        ("sky_claw/local/mo2/wb315_preparacion.py", "_validar_copia"): 1,
+        ("sky_claw/local/mo2/wb315_sesion.py", "entorno_sesion_aislada"): 1,
         # sOblivionMods apunta al directorio privado vacío del motor, no a los mods de una instancia.
         ("sky_claw/local/mo2/wb315_copia.py", "preparar"): 1,
         ("sky_claw/local/mo2/wb315_candidate_lab.py", "execute"): 2,

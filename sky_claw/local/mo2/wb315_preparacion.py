@@ -388,6 +388,8 @@ def _archivos_mod(raiz: Path) -> dict[str, str]:
 
 
 def _seleccion(mo: Path, perfil: str) -> tuple[perfil_mo.Orden, tuple[str, ...], dict[str, str]]:
+    from sky_claw.local.mo2.wb315_recursos import seleccionar_recursos_wb315
+
     carpeta = perfil_mo.carpeta(mo, perfil)
     orden = perfil_mo.leer_orden(carpeta)
     if portable.regular(carpeta / "modlist.txt").stat().st_size > 1024**2:
@@ -395,16 +397,22 @@ def _seleccion(mo: Path, perfil: str) -> tuple[perfil_mo.Orden, tuple[str, ...],
     activos = vista.habilitados(mo, perfil)
     if not activos or tx.inventory(mo / "overwrite"):
         raise ValueError("Se requiere una colección con mods y Overwrite vacío.")
-    data = _exigir_kit() / "base/game/Data"
+    kit = _exigir_kit()
+    data = kit / "base/game/Data"
     inventario = {f"profiles/{perfil}/{n}": lab.digest(portable.regular(carpeta / n)) for n in _LISTAS}
     disponibles = _carpetas(mo / "mods")
     for mod in activos:
         if puente.validar_nombre(mod) not in disponibles:
             raise ValueError("Falta un mod habilitado con su nombre exacto.")
-        archivos = _archivos_mod(mo / "mods" / mod)
-        inventario[f"mods/{mod}/"] = "directory"
-        inventario.update({f"mods/{mod}/{k}": h for k, h in archivos.items()})
-    entradas = vista.resolver(mo, data, perfil=perfil)
+    resultado = seleccionar_recursos_wb315(
+        data,
+        [(mod, mo / "mods" / mod) for mod in activos],
+        bsas_ini_paths=(kit / "base/Skyrim.ini",),
+        validar_formatos=frozenset(_FORMATOS),
+        incluir_inventario_mods=True,
+    )
+    inventario.update(resultado.inventario_mods)
+    entradas = resultado.ganadores
     bsa = entradas.get(str(copia.RECURSOS["archive"]).lower())
     if (
         bsa is None
