@@ -42,20 +42,23 @@ async def commitear_o_avisar(
     tx_id: int,
     *,
     herramienta: str,
-    commit: Callable[[], Awaitable[None]] | None = None,
+    commit: Callable[[], Awaitable[object]] | None = None,
 ) -> str | None:
     """Confirma ``tx_id`` con un reintento. ``None`` si quedó confirmada; si no, el aviso para el resultado.
 
-    Se llama con la corrida ya terminada y su lock liberado. No lanza por un fallo del journal; una cancelación sí
-    propaga y la resuelve el caller, igual que antes.
+    Se llama con la corrida ya terminada y sus cambios confirmados en disco. No lanza por un fallo del journal; una
+    cancelación sí propaga y la resuelve el caller, igual que antes.
 
     Args:
         journal: el journal REAL, donde se confirma y se consulta el estado.
         tx_id: transacción a confirmar.
         herramienta: nombre para el log.
-        commit: cómo confirmar cuando no es ``journal.commit_transaction(tx_id)`` (el commit diferido del sandbox).
+        commit: cómo confirmar cuando no es ``journal.commit_transaction(tx_id)``: el commit diferido del sandbox o el
+            cierre de un handoff de DynDOLOD. Se llama hasta dos veces.
     """
-    confirmar = commit if commit is not None else functools.partial(journal.commit_transaction, tx_id)
+    confirmar: Callable[[], Awaitable[object]] = (
+        commit if commit is not None else functools.partial(journal.commit_transaction, tx_id)
+    )
     try:
         await confirmar()
         return None

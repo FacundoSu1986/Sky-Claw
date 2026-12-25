@@ -277,6 +277,9 @@ tocar el área.
   (`sky_claw/local/tools/tool_result.py`) conoce las claves legacy; "error desconocido" sale
   únicamente de su fallback. Anclas: `tests/test_tool_result.py` y
   `tests/test_tool_result_contract.py`.
+- **Aviso de historial.** Una corrida exitosa nunca calla que el journal no la registró: el commit
+  de cambios ya aplicados pasa por `commitear_o_avisar` y, si falla dos veces, el resultado sigue
+  siendo un éxito y lleva `aviso_historial`. Ancla: `tests/test_commit_de_historial.py`.
 - **Capa del agente LLM.** Lock-only, **sin middleware HITL general** (#217). `run_loot_sort`,
   `run_pandora`, `run_bodyslide`, `toggle_mod`, `uninstall_mod` y el build headless de `generate_bashed_patch`
   (no su vía asistida) piden aprobación propia vía `crear_aprobador`; «Modo local» las libera, menos

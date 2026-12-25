@@ -8822,11 +8822,11 @@ async def test_fallo_de_commit_restaura_la_salida_previa(
     service: DynDOLODPipelineService,
     tmp_path: pathlib.Path,
 ) -> None:
-    """H-3: DynDOLOD commitea ANTES de confirmar los move-aside, así que un commit
-    fallido revierte de verdad: el historial que diga «deshecha» no miente.
+    """H-3: el cierre SIN handoff commitea ANTES de confirmar los move-aside, así que un
+    commit fallido revierte de verdad: el historial que diga «deshecha» no miente.
 
-    Por eso no usa ``commitear_o_avisar`` como sus hermanos
-    (``tests/test_commit_de_historial.py`` enumera los dos grupos).
+    Por eso no usa ``commitear_o_avisar``. Los dos cierres CON handoff confirman el disco
+    primero y sí lo usan: ``test_dyndolod_handoff_durable.py``.
     """
     mods = tmp_path / "mods"
     output_dir = mods / "DynDOLOD Output"

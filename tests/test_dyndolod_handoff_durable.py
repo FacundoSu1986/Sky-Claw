@@ -39,7 +39,10 @@ from sky_claw.app.db.handoffs import (
 from sky_claw.app.db.journal import JournalTransactionError, OperationJournal, OperationType, TransactionStatus
 from sky_claw.app.db.locks import DistributedLockManager, LockInfo
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager, SnapshotInfo
+from sky_claw.app.gui.controllers.ritual_runner import summarize_ritual_result
+from sky_claw.local.tools import cierre_historial
 from sky_claw.local.tools.artifact_digest import TreeDigest, digest_arbol
+from sky_claw.local.tools.cierre_historial import AVISO_HISTORIAL
 from sky_claw.local.tools.dyndolod_runner import (
     DynDOLODConfig,
     DynDOLODRunner,
@@ -1866,6 +1869,81 @@ async def test_regen_desde_indeterminate_exitosa_terminaliza_con_completed(
     )
     fila = await cur.fetchone()
     assert fila is not None and fila[0] == HandoffState.SUPERSEDED.value
+
+
+@pytest.mark.parametrize("fallos", [1, 99], ids=["falla-una-vez", "falla-siempre"])
+@pytest.mark.parametrize(
+    ("cierre", "metodo"),
+    [
+        ("resume", "completar_handoff_de_resume"),
+        ("supersede", "crear_handoff_de_deployment"),
+        ("indeterminado", "crear_handoff_de_deployment"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_si_el_historial_falla_al_cerrar_el_handoff_la_corrida_no_falla(
+    cierre: str,
+    metodo: str,
+    fallos: int,
+    tmp_path: pathlib.Path,
+    journal_tmp,  # noqa: ANN001
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """H-3: estos cierres confirman el disco ANTES que la base (principio 10), así que cuando el journal falla los
+    LODs nuevos ya están en su lugar. Decir «falló» haría repetir una corrida de horas que salió bien."""
+    monkeypatch.setattr(cierre_historial, "PAUSA_ANTES_DE_REINTENTAR_S", 0.0)
+    journal, _ = journal_tmp
+    config, runner = _runner_real(tmp_path)
+    assert config.data_dir is not None and config.output_layout is not None
+    config.data_dir.mkdir(parents=True, exist_ok=True)
+    mod_texgen = config.mo2_mods_path / DynDOLODRunner.TEXGEN_MOD_NAME
+    staging = config.texgen_root / DynDOLODRunner.TEXGEN_OUTPUT_NAME
+    _escribir_mod(mod_texgen, contenido=b"GEN-1")
+    rutas = {"mod_texgen": mod_texgen, "game": config.game_path, "mods": config.mo2_mods_path, "data": config.data_dir}
+    sembrar = _sembrar_indeterminado if cierre == "indeterminado" else _sembrar_awaiting
+    previa, _viejo = await sembrar(journal, **rutas)
+    if cierre == "resume":
+        _mirror_a_data(mod_texgen / "textures", config.data_dir)
+    else:
+        _preparar_data_para_generacion(config.data_dir, marca=b"GEN-2")
+    svc = _svc(journal, runner=runner)
+
+    real = getattr(journal, metodo)
+    intentos = 0
+
+    async def _cierre_roto(*args: object, **kwargs: object) -> object:
+        nonlocal intentos
+        intentos += 1
+        if intentos <= fallos:
+            raise JournalTransactionError("database or disk is full")
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(journal, metodo, _cierre_roto)
+    with (
+        patch.object(
+            runner,
+            "_execute_process",
+            _ProcesoFalso(al_ejecutar=_texgen_que_genera(tmp_path, staging, marca=b"GEN-2")),
+        ),
+        patch.object(runner, "run_dyndolod", _dyndolod_ok(config.dyndolod_root / DynDOLODRunner.DYNDOLLOD_OUTPUT_NAME)),
+    ):
+        resultado = await svc.execute(preset="Medium", run_texgen=cierre != "resume", create_snapshot=True)
+
+    assert resultado["success"] is True, resultado
+    assert resultado["message"] == ""
+    assert intentos == 2
+    assert (config.mo2_mods_path / DynDOLODRunner.DYNDOLLOD_MOD_NAME / "DynDOLOD.esp").is_file()
+    (tx,) = [t for t in await journal.list_recent_transactions(limit=10) if t.transaction_id != previa]
+    _texto, tipo = summarize_ritual_result("dyndolod", resultado)
+    if fallos == 1:
+        assert "aviso_historial" not in resultado
+        assert tx.status is TransactionStatus.COMMITTED
+        assert await journal.consultar_handoff_activo(clave_de_artifact(mod_texgen)) is None
+        assert tipo == "positive"
+    else:
+        assert resultado["aviso_historial"] == AVISO_HISTORIAL
+        assert tx.status is TransactionStatus.PENDING  # y no una reversión que nunca ocurrió
+        assert tipo == "warning"
 
 
 @pytest.mark.asyncio

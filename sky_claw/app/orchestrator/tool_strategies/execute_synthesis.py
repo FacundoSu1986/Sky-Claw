@@ -198,10 +198,26 @@ class ExecuteSynthesisPipelineStrategy:
 
         try:
             result = await flow.run(ritual_name="synthesis", ritual=ritual)
+
+            # Capturar la TX diferida ANTES de resolver el staged journal
+            # (commit_staged/rollback_staged la resetean a None).
+            tx_id = staging_journal.staged_transaction_id
+            sandbox_info = result.get("sandbox", {}) if isinstance(result, dict) else {}
+            reason = result.get("reason") if isinstance(result, dict) else None
+            promoted = bool(sandbox_info.get("promoted"))
+            if promoted and tx_id is not None:
+                # Los cambios ya están en el perfil real: un commit que falla no puede salir como
+                # excepción («falló») ni quedar callado (H-3). Va adentro del ``try`` para que
+                # cancelar justo acá también termine en la resolución de abajo.
+                aviso_historial = await commitear_o_avisar(
+                    real_journal, tx_id, herramienta="Synthesis", commit=staging_journal.commit_staged
+                )
+                if aviso_historial is not None:
+                    result["aviso_historial"] = aviso_historial
         except asyncio.CancelledError:
             # Review Codex #320 (P1): si la cancelación llegó durante un promote
             # aprobado que terminó COMPLETANDO, los archivos reales quedan
-            # aplicados pero este método ya no llega al commit_staged de abajo:
+            # aplicados pero este método no completó el commit_staged de arriba:
             # la TX diferida quedaba sin estado final en el journal real. Se
             # resuelve acá — commit si el promote aplicó cambios, rollback si
             # no — bajo shield para sobrevivir una segunda cancelación, y la
@@ -215,22 +231,7 @@ class ExecuteSynthesisPipelineStrategy:
                     await asyncio.shield(resolucion)
             raise
 
-        # Capturar la TX diferida ANTES de resolver el staged journal
-        # (commit_staged/rollback_staged la resetean a None).
-        tx_id = staging_journal.staged_transaction_id
-        sandbox_info = result.get("sandbox", {}) if isinstance(result, dict) else {}
-        reason = result.get("reason") if isinstance(result, dict) else None
-        promoted = bool(sandbox_info.get("promoted"))
-        if promoted:
-            # Los cambios ya están en el perfil real: un commit que falla no puede salir como
-            # excepción («falló») ni quedar callado (H-3).
-            if tx_id is not None:
-                aviso_historial = await commitear_o_avisar(
-                    real_journal, tx_id, herramienta="Synthesis", commit=staging_journal.commit_staged
-                )
-                if aviso_historial is not None:
-                    result["aviso_historial"] = aviso_historial
-        else:
+        if not promoted:
             await staging_journal.rollback_staged()
 
         if reason == "SandboxRollbackFailed":

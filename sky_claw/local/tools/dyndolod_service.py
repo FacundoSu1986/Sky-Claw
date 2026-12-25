@@ -48,6 +48,7 @@ from sky_claw.app.security.links import exigir_contencion_fisica, link_kind_or_r
 from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
 from sky_claw.local.tools._dir_rollback import DirectoryRollback, _commit_directory_rollbacks, mutar_hasta_terminal
 from sky_claw.local.tools.artifact_digest import TreeDigest, digest_arbol
+from sky_claw.local.tools.cierre_historial import commitear_o_avisar
 from sky_claw.local.tools.dyndolod_guia import (
     RAZON_ETAPA_EN_CURSO,
     CambioDeFase,
@@ -2905,10 +2906,22 @@ class DynDOLODPipelineService:
                 # un boundary (viejo→SUPERSEDED, nuevo→COMPLETED). El camino sin
                 # handoff conserva su orden histórico, anclado por los tests
                 # preexistentes de cancelación post-commit.
+                #
+                # H-3: los dos cierres con handoff llegan al journal con la salida
+                # ya confirmada en disco. Un fallo ahí no revierte nada, así que se
+                # reintenta y, si no entra, el éxito lo avisa.
+                aviso_historial: str | None = None
                 if handoff_resume is not None:
                     await _commit_directory_rollbacks(dir_rollbacks)
-                    await self._journal.completar_handoff_de_resume(tx_id, handoff_resume.handoff_id)
-                    journal_committed = True
+                    aviso_historial = await commitear_o_avisar(
+                        self._journal,
+                        tx_id,
+                        herramienta="DynDOLOD",
+                        commit=functools.partial(
+                            self._journal.completar_handoff_de_resume, tx_id, handoff_resume.handoff_id
+                        ),
+                    )
+                    journal_committed = aviso_historial is None
                 elif handoff_en_supersede is not None or handoff_previo_indeterminado is not None:
                     # R-002B: el MISMO boundary cierra tanto al SUPERSEDING
                     # real como al INDETERMINATE previo (que nunca pre-transicionó):
@@ -2940,13 +2953,19 @@ class DynDOLODPipelineService:
                         superseded_by=None,
                     )
                     await _commit_directory_rollbacks(dir_rollbacks)
-                    await self._journal.crear_handoff_de_deployment(
+                    aviso_historial = await commitear_o_avisar(
+                        self._journal,
                         tx_id,
-                        descripcion=None,
-                        registro=registro_completado,
-                        viejo=handoff_previo,
+                        herramienta="DynDOLOD",
+                        commit=functools.partial(
+                            self._journal.crear_handoff_de_deployment,
+                            tx_id,
+                            descripcion=None,
+                            registro=registro_completado,
+                            viejo=handoff_previo,
+                        ),
                     )
-                    journal_committed = True
+                    journal_committed = aviso_historial is None
                 else:
                     # Commit en journal
                     await self._journal.commit_transaction(tx_id)
@@ -3010,6 +3029,7 @@ class DynDOLODPipelineService:
                         "message": "",
                         **result_dict,
                         "duration_seconds": duration,
+                        **({"aviso_historial": aviso_historial} if aviso_historial is not None else {}),
                     },
                     preflight_report,
                     modo_de_interaccion,

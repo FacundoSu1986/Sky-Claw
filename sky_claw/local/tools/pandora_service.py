@@ -93,6 +93,14 @@ def _lista_no_copiable(origen: pathlib.Path, causa: str) -> str:
     )
 
 
+#: Se suma al aviso de ``Settings.json`` cuando la TX queda PENDING a propósito (#1215): el historial tampoco la
+#: registró y el operador tiene que saberlo (H-3).
+_SIN_REGISTRAR = (
+    "Por eso esta corrida no quedó anotada en el historial: más adelante puede figurar como deshecha "
+    "aunque siga aplicada."
+)
+
+
 def _aviso_de_settings(runner: object) -> str | None:
     """Aviso del runner si ``Settings.json`` no volvió a su estado previo (ver ``PandoraRunner``)."""
     aviso = getattr(runner, "aviso_de_settings", None)
@@ -800,6 +808,9 @@ class PandoraPipelineService:
                     aviso_tras_exito,
                     extra={"pipeline_stage": ETAPA_DE_PANDORA, "tx_id": journal_tx_id},
                 )
+                aviso_historial = aviso_tras_exito
+                if journal_tx_id is not None:
+                    aviso_historial = f"{aviso_tras_exito} {_SIN_REGISTRAR}"
             elif journal_tx_id is not None and self._journal is not None:
                 # El run ya terminó y el lock se liberó; un fallo de commit es de
                 # estado (el manifiesto ya quedó persistido) y no rompe el contrato
