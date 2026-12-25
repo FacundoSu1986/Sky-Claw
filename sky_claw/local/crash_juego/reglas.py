@@ -171,6 +171,12 @@ def _fallo_una_dll(crash: CrashLog, dll: str, vista: VistaDelPerfil) -> Diagnost
     if pistas := _en_la_pila(crash, vista):
         return _por_una_pista(crash, CausaDeCrash.MOD_EN_LA_PILA, pistas)
     en_uso = [linea for _, linea in _en_uso(crash, vista)[:_TOPE_DE_SOSPECHOSOS]]
+    if ubicacion.sin_revisar:
+        return inconcluso(
+            MotivoInconcluso.SIN_SOSPECHOSO,
+            f"Skyrim se cerró dentro de {dll}. No la encontré, pero no pude revisar todos tus mods: puede ser de uno de ellos.",
+            [falla(crash), *en_uso],
+        )
     return DiagnosticoDeCrash(
         confianza=Confianza.LOW,
         causa=CausaDeCrash.FUERA_DE_LOS_MODS,

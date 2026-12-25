@@ -16,6 +16,7 @@ from sky_claw.local.crash_juego.correlacion import CarpetasDelPerfil
 from sky_claw.local.crash_juego.lectura import (
     TOPE_DE_CRASH_LOGS,
     CrashLogEncontrado,
+    LogInexistenteError,
     LogNoLeidoError,
     leer_skse_log,
     listar_crash_logs,
@@ -31,6 +32,8 @@ _DE_NET_SCRIPT_FRAMEWORK: Final = ("NetScriptFramework", "Crash")
 
 #: Lo que puede tardar un logger entre el crash y terminar de escribirlo.
 _TOLERANCIA: Final = timedelta(minutes=5)
+#: La fecha del log no trae fracciones: el crash fue en algún momento de ese segundo.
+_UN_SEGUNDO: Final = timedelta(seconds=1)
 _EPOCA: Final = datetime(1970, 1, 1, tzinfo=UTC)
 
 
@@ -55,13 +58,18 @@ def buscar_crash_logs(documentos: pathlib.Path, carpetas: CarpetasDelPerfil) -> 
 
 
 def ultima_sesion(documentos: pathlib.Path) -> SesionDeSkse | None:
-    """La última vez que SKSE arrancó, o ``None`` si ningún ``skse64.log`` lo dice."""
+    """La última vez que SKSE arrancó, o ``None`` si no se sabe.
+
+    Que una edición no tenga ``skse64.log`` es normal. Si lo tiene y no se pudo leer, la última partida pudo ser esa.
+    """
     sesiones = []
     for skse in _carpetas_de_skse(documentos):
         try:
             sesiones.append(leer_skse_log(skse / "skse64.log"))
-        except LogNoLeidoError:
+        except LogInexistenteError:
             continue
+        except LogNoLeidoError:
+            return None
     return max(sesiones, key=lambda sesion: sesion.inicio, default=None)
 
 
@@ -75,12 +83,14 @@ def por_que_no_vale(crash: CrashLog, sesion: SesionDeSkse | None) -> tuple[Motiv
         horas = (_en_hora_local(guardado), guardado.replace(tzinfo=None))
     except (OverflowError, OSError, ValueError):
         return MotivoInconcluso.FECHA_DUDOSA, "El archivo tiene una fecha imposible: no sé si es de tu última partida."
-    if all(abs(hora - crash.fecha) > _TOLERANCIA for hora in horas):
+    # Cuánto antes o después de guardar el archivo fue el crash, según en qué hora esté la fecha del log.
+    diferencias = [crash.fecha - hora for hora in horas if abs(crash.fecha - hora) <= _TOLERANCIA]
+    if not diferencias:
         return MotivoInconcluso.FECHA_DUDOSA, (
             f"El log dice que el crash fue el {crash.fecha:%d/%m/%Y a las %H:%M}, pero el archivo es del "
             f"{horas[0]:%d/%m/%Y a las %H:%M}: no sé si es de tu última partida."
         )
-    if sesion is not None and sesion.inicio > guardado:
+    if sesion is not None and sesion.inicio >= guardado + max(diferencias) + _UN_SEGUNDO:
         return MotivoInconcluso.SESION_ANTERIOR, (
             f"El crash log es del {crash.fecha:%d/%m/%Y a las %H:%M}. Después abriste Skyrim otra vez, el "
             f"{_en_hora_local(sesion.inicio):%d/%m/%Y a las %H:%M}, así que no explica lo último que pasó."

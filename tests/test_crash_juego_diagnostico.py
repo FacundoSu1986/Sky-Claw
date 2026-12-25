@@ -16,7 +16,7 @@ import pydantic
 import pytest
 
 from sky_claw.aislamiento import ENV_PERFIL_AISLADO
-from sky_claw.local.crash_juego import fuentes, leer_crash_log, reglas
+from sky_claw.local.crash_juego import fuentes, leer_crash_log, leer_skse_log, reglas
 from sky_claw.local.crash_juego.diagnostico import CausaDeCrash, Confianza, DiagnosticoDeCrash, Lugar
 from sky_claw.local.crash_juego.modelos import CrashLog, MotivoInconcluso
 from sky_claw.local.crash_juego.servicio import diagnosticar_crash
@@ -177,7 +177,11 @@ def test_si_quedo_un_mod_sin_revisar_lo_dice_y_baja_la_confianza(
 
     resultado = caso.diagnosticar()
 
-    assert resultado.confianza is Confianza.LOW
+    if modulo == "EjemploHUD.dll":
+        assert (resultado.confianza, resultado.causa) == (Confianza.LOW, CausaDeCrash.DLL_DE_UN_MOD)
+    else:  # Nadie la tiene, pero no se miró en todos: no se puede decir que sea de Windows.
+        assert (resultado.motivo, resultado.sospechosos) == (MotivoInconcluso.SIN_SOSPECHOSO, ())
+        assert "driver" not in " ".join((resultado.resumen, *resultado.guia))
     assert any("Ilegible" in evidencia.texto for evidencia in resultado.evidencia)
 
 
@@ -515,6 +519,8 @@ def test_si_no_se_pudo_mirar_todo_lo_dice_cualquier_respuesta(
 
     resultado = caso.diagnosticar()
 
+    if respuesta is CausaDeCrash.FUERA_DE_LOS_MODS:
+        respuesta = MotivoInconcluso.SIN_SOSPECHOSO  # la DLL podría estar en lo que no se pudo mirar
     assert (resultado.causa or resultado.motivo) is respuesta
     avisos = [e.texto for e in resultado.evidencia if e.texto.startswith(("Al log le falta", "No pude revisar"))]
     assert avisos == (
@@ -760,6 +766,39 @@ def test_cinco_minutos_de_diferencia_no_son_otra_fecha(caso: _Caso, minutos: int
 
 
 @pytest.mark.parametrize(
+    ("archivo", "partida", "motivo"),
+    [
+        pytest.param(
+            timedelta(minutes=4), timedelta(minutes=2), MotivoInconcluso.SESION_ANTERIOR, id="tardo_en_escribir"
+        ),
+        pytest.param(timedelta(minutes=-3), timedelta(minutes=-1), None, id="archivo_de_antes"),
+        pytest.param(timedelta(), timedelta(milliseconds=900), None, id="mismo_segundo"),
+        pytest.param(timedelta(), timedelta(seconds=1), MotivoInconcluso.SESION_ANTERIOR, id="un_segundo_despues"),
+    ],
+)
+@pytest.mark.parametrize("huso", [0, 9], ids=["log_en_UTC", "log_en_hora_local"])
+def test_la_partida_se_compara_con_el_momento_del_crash_y_no_con_el_del_archivo(
+    caso: _Caso,
+    monkeypatch: pytest.MonkeyPatch,
+    archivo: timedelta,
+    partida: timedelta,
+    motivo: MotivoInconcluso | None,
+    huso: int,
+) -> None:
+    """El archivo puede quedar escrito minutos después. La fecha del log no trae fracciones de segundo."""
+    monkeypatch.setattr(fuentes, "_en_hora_local", lambda momento: momento.replace(tzinfo=None) + timedelta(hours=9))
+    crash = caso.crash()
+    momento = _CUANDO.replace(tzinfo=UTC) - timedelta(hours=huso)
+    crash = replace(crash, modificado_ns=int((momento + archivo).timestamp()) * 10**9)
+    caso.skse_arranco(_CUANDO)
+    sesion = replace(leer_skse_log(caso.skse / "skse64.log"), inicio=momento + partida)
+
+    problema = fuentes.por_que_no_vale(crash, sesion)
+
+    assert (problema and problema[0]) == motivo
+
+
+@pytest.mark.parametrize(
     ("escrita_en", "motivo"),
     [
         pytest.param(9, None, id="hora_local"),
@@ -790,6 +829,22 @@ def test_sin_saber_cuando_fue_la_ultima_partida_no_pasa_de_una_pista(caso: _Caso
     resultado = caso.diagnosticar()
 
     assert (resultado.confianza, resultado.causa) == (Confianza.LOW, CausaDeCrash.DLL_DE_UN_MOD)
+
+
+@pytest.mark.parametrize("texto", ["", "cualquier cosa\n"], ids=["vacio", "otro_formato"])
+@pytest.mark.parametrize("edicion", ["Skyrim Special Edition GOG", "Skyrim Special Edition EPIC"])
+def test_si_no_se_puede_leer_el_log_de_otra_edicion_la_ultima_partida_pudo_ser_esa(
+    caso: _Caso, edicion: str, texto: str
+) -> None:
+    caso.crash()
+    otra = caso.documentos / "My Games" / edicion / "SKSE"
+    otra.mkdir(parents=True)
+    caso.guardar(otra / "skse64.log", texto, _CUANDO + timedelta(hours=1))
+
+    resultado = caso.diagnosticar()
+
+    assert (resultado.confianza, resultado.causa) == (Confianza.LOW, CausaDeCrash.DLL_DE_UN_MOD)
+    assert resultado.evidencia[-1].texto == "No pude leer cuándo abriste Skyrim por última vez"
 
 
 def test_sin_saber_cuando_fue_la_ultima_partida_un_empate_sigue_siendo_un_empate(caso: _Caso) -> None:
