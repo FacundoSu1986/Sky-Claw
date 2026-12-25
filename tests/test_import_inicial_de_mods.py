@@ -151,7 +151,7 @@ async def test_nexus_no_pisa_la_version_que_registro_el_agente(arrancar) -> None
         assert await _versiones(ctx) == {12604: "1.2.3", 659: "5.2", 3038: "5.2"}
 
 
-async def test_cerrar_mientras_nexus_responde_no_cuelga_ni_pierde_los_mods(arrancar) -> None:
+async def test_cerrar_mientras_nexus_responde_no_cuelga_y_el_proximo_arranque_completa_lo_que_falta(arrancar) -> None:
     pidiendo = asyncio.Event()
 
     async def fetch(mod_id: int, _session: object) -> dict[str, Any]:
@@ -159,14 +159,25 @@ async def test_cerrar_mientras_nexus_responde_no_cuelga_ni_pierde_los_mods(arran
         await asyncio.Event().wait()
         raise AssertionError("Nexus no llega a responder")
 
-    async with arrancar(fetch):
+    async with arrancar(fetch) as ctx:
         await asyncio.wait_for(pidiendo.wait(), timeout=30)
+        await install_mod(ctx.registry, 12604, "1.2.3")
 
-    async def sin_red(mod_id: int, _session: object) -> dict[str, Any]:
-        raise AssertionError("la base ya no está vacía: no se vuelve a importar")
+    pedidos: list[int] = []
 
-    async with arrancar(sin_red) as ctx:
+    async def nexus_vuelve(mod_id: int, _session: object) -> dict[str, Any]:
+        pedidos.append(mod_id)
+        return {"mod_id": mod_id, "name": "Título en Nexus", "version": "5.2"}
+
+    async with arrancar(nexus_vuelve) as ctx:
+        await _esperar_a_nexus(ctx)
         assert await _registrados(ctx) == _IDENTIDAD_LOCAL
+        assert await _versiones(ctx) == {12604: "1.2.3", 659: "5.2", 3038: "5.2"}
+    # Sólo los que quedaron sin versión: volver a pedir la lista entera gastaría el cupo de Nexus en cada arranque.
+    assert sorted(pedidos) == [659, 3038]
+
+    async with arrancar(nexus_vuelve) as ctx:
+        assert not [t for t in ctx._background_tasks if t.get_name() == "completar-mods-con-nexus"]
 
 
 async def test_sin_clave_de_nexus_no_se_consulta_nada(arrancar) -> None:

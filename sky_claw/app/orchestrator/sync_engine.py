@@ -61,7 +61,7 @@ from sky_claw.local.auto_detect import run_off_loop
 _tracer = _get_tracer("sky_claw.sync_engine")
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Coroutine
+    from collections.abc import Callable, Collection, Coroutine
 
     from sky_claw.app.db.async_registry import AsyncModRegistry
     from sky_claw.app.db.journal import OperationType
@@ -916,11 +916,13 @@ class SyncEngine:
         profile: str = "Default",
         *,
         enrich_remote: bool = True,
+        solo: Collection[int] | None = None,
     ) -> SyncResult:
         """Sincroniza el load order local y opcionalmente consulta Nexus.
 
         ``enrich_remote=False`` importa identidad MO2 sin requests Masterlist.
         Los callers existentes conservan el enriquecimiento remoto por default.
+        ``solo`` limita la corrida a esos IDs de Nexus; ``None`` los recorre todos.
         """
         queue: asyncio.Queue[list[tuple[str, bool]] | None] = asyncio.Queue(maxsize=self._cfg.queue_maxsize)
         semaphore = asyncio.Semaphore(self._cfg.api_semaphore_limit)
@@ -965,6 +967,7 @@ class SyncEngine:
                         semaphore,
                         result,
                         enrich_remote=enrich_remote,
+                        solo=solo,
                     ),
                     name=f"sync-worker-{i}",
                 )
@@ -1066,6 +1069,7 @@ class SyncEngine:
         result: SyncResult,
         *,
         enrich_remote: bool = True,
+        solo: Collection[int] | None = None,
     ) -> None:
         while True:
             batch = await queue.get()
@@ -1082,6 +1086,7 @@ class SyncEngine:
                         semaphore,
                         result,
                         enrich_remote=enrich_remote,
+                        solo=solo,
                     )
             except asyncio.CancelledError:
                 raise
@@ -1111,6 +1116,7 @@ class SyncEngine:
         result: SyncResult,
         *,
         enrich_remote: bool = True,
+        solo: Collection[int] | None = None,
     ) -> None:
         with _tracer.start_as_current_span("sync.batch", attributes={"batch_size": len(batch)}):
             await self._process_batch_inner(
@@ -1119,6 +1125,7 @@ class SyncEngine:
                 semaphore,
                 result,
                 enrich_remote=enrich_remote,
+                solo=solo,
             )
 
     async def _process_batch_inner(
@@ -1129,6 +1136,7 @@ class SyncEngine:
         result: SyncResult,
         *,
         enrich_remote: bool = True,
+        solo: Collection[int] | None = None,
     ) -> None:
         mod_rows: list[tuple[int, str, str, str, str, str, bool, bool]] = []
         log_rows: list[tuple[int | None, str, str, str]] = []
@@ -1139,7 +1147,7 @@ class SyncEngine:
 
         for (mod_name, enabled), nexus_id in zip(batch, nexus_ids, strict=True):
             with _tracer.start_as_current_span("sync.mod", attributes={"mod_name": mod_name}):
-                if nexus_id is None:
+                if nexus_id is None or (solo is not None and nexus_id not in solo):
                     result.skipped += 1
                     continue
 
