@@ -210,3 +210,34 @@ def test_modlist_filtrada_mantiene_habilitados_y_fingerprint_estable_tras_mo2(tm
     (pf / "modlist.txt").write_bytes(prep._modlist_copia((pf / "modlist.txt").read_bytes()))
     c2 = build_attestation_challenge(data_root=mo, mods_dir=mo / "mods", profile=perfil, physical_data_dir=data)
     assert c1.profile_fingerprint == c2.profile_fingerprint
+
+
+def test_solapamiento_destino_registrado_antes_que_biblioteca_se_rechaza(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Registrar `<lib>/mods` como destino primero no permite luego registrar `<lib>` como biblioteca."""
+    home = tmp_path / "home"
+    home.mkdir()
+    kit = tmp_path / "kit"
+    kit.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("SKYCLAW_ISOLATED", "1")
+    monkeypatch.setattr(prep, "_kit_dir", lambda: kit)
+    monkeypatch.setattr(prep.shutil, "disk_usage", lambda _p: type("U", (), {"free": 100 * 1024**3})())
+
+    mo = _crear_biblioteca_realista(tmp_path)
+    prep.registrar_destino("DestinoDentro", mo / "mods")
+    with pytest.raises(ValueError, match="solaparse"):
+        prep.registrar_biblioteca("BibPadre", mo)
+
+    # También falla si el solapamiento ya estuviera persistido al llamar `_plan`.
+    cat = prep._leer_catalogo()
+    cat["bibliotecas"]["BibPreexistente"] = str(mo)
+    prep._guardar_catalogo(cat)
+    with pytest.raises(ValueError, match="solaparse"):
+        prep._plan(
+            "BibPreexistente",
+            "Bosque Ñire Real",
+            "DestinoDentro",
+            mo / "mods/wb315-00000000-0000-4000-8000-000000000001",
+        )

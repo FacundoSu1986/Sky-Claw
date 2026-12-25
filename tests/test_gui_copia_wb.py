@@ -356,3 +356,50 @@ async def test_boton_copia_wb_captura_tab_id_sincrono_y_usa_fabrica_de_dialogo(t
     assert len(lanzadas) == 1
     assert lanzadas[0][0] == tmp_path / "copia-gui"
     assert cierres == [True]
+
+
+async def test_abrir_sesion_rechaza_si_no_puede_cerrar_sin_lanzar_hijo(tmp_path):
+    """Codex P2: con ritual u operación externa activa, o si cerrar() devuelve False, no se finge traspaso."""
+    from sky_claw.app.gui.controllers.ritual_runner import (
+        soltar_single_flight_de_rituales,
+        tomar_single_flight_de_rituales,
+    )
+
+    puerto = Puerto(tmp_path / "copia-guard")
+    store = ReactiveStore()
+    lanzadas: list[tuple[Path, int]] = []
+    cierres: list[bool] = []
+    motivo = ["un sort de LOOT"]
+    respuesta_cierre = [False]
+
+    sesion = Preparacion(
+        "A",
+        store,
+        puerto,
+        cerrar=lambda: (cierres.append(True), respuesta_cierre[0])[1],
+        puede_cerrar=lambda: motivo[0],
+        lanzador=lambda raiz, pid: (lanzadas.append((raiz, pid)), 7777)[1],
+    )
+    plan = await sesion.revisar("A", *OPCIONES)
+    raiz = await sesion.aprobar("A", plan)
+
+    # 1. Operación externa activa -> no lanza hijo ni llama cerrar().
+    with pytest.raises(ValueError, match="un sort de LOOT"):
+        await sesion.abrir_sesion("A", raiz)
+    assert lanzadas == [] and cierres == []
+
+    # 2. Ritual en curso -> no lanza hijo ni llama cerrar().
+    motivo[0] = ""
+    assert tomar_single_flight_de_rituales(store, "loot")
+    try:
+        with pytest.raises(ValueError, match="ritual en curso"):
+            await sesion.abrir_sesion("A", raiz)
+    finally:
+        soltar_single_flight_de_rituales(store)
+    assert lanzadas == [] and cierres == []
+
+    # 3. cerrar() devuelve False -> propaga ValueError en vez de éxito silencioso.
+    with pytest.raises(ValueError, match="No se pudo cerrar"):
+        await sesion.abrir_sesion("A", raiz)
+    assert len(lanzadas) == 1 and cierres == [True]
+    assert ritual_en_curso(store) is None

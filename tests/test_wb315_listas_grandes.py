@@ -461,3 +461,34 @@ def test_preparacion_seleccion_pasa_paginas_con_mas_de_3000_assets(
     assert "ModAssetsMasivos" in activos
     assert inventario["mods/ModAssetsMasivos/"] == "directory"
     assert not any(k.endswith((".dds", ".nif", ".wav", ".pex", ".txt")) for k in inventario if k.startswith("mods/"))
+
+
+def test_mohidden_valida_extension_subyacente_en_seleccion_estricta(tmp_path: Path) -> None:
+    """Con `validar_formatos`, `*.esp.mohidden`/`*.bsa.mohidden` se admiten y omiten; prohibidos siguen rechazados."""
+    from sky_claw.local.mo2 import wb315_preparacion as prep
+    from sky_claw.local.mo2 import wb315_recursos as recursos
+
+    mo, data, perfil = _crear_perfil_base(tmp_path, extra_assets=0)
+    alto = mo / "mods/ModConflictoAlto"
+    (alto / "ModA.esp").rename(alto / "ModA.esp.mohidden")
+    (alto / "ModA.bsa").rename(alto / "ModA.bsa.mohidden")
+    activos = vista.habilitados(mo, perfil)
+
+    res = recursos.seleccionar_recursos_wb315(
+        data,
+        [(n, mo / "mods" / n) for n in activos],
+        validar_formatos=frozenset(prep._FORMATOS),
+        incluir_inventario_mods=True,
+    )
+    assert res.ganadores["moda.esp"].archivo == mo / "mods/ModConflictoBajo/ModA.esp"
+
+    for oculto_malo in ("script.exe.mohidden", "Bashed Patch, 0.esp.mohidden"):
+        mo_bad, data_bad, perfil_bad = _crear_perfil_base(tmp_path / oculto_malo.replace(" ", "_"), extra_assets=0)
+        (mo_bad / "mods/ModConflictoAlto" / oculto_malo).write_bytes(b"mal")
+        with pytest.raises(ValueError, match="fuera del alcance"):
+            recursos.seleccionar_recursos_wb315(
+                data_bad,
+                [(n, mo_bad / "mods" / n) for n in vista.habilitados(mo_bad, perfil_bad)],
+                validar_formatos=frozenset(prep._FORMATOS),
+                incluir_inventario_mods=True,
+            )

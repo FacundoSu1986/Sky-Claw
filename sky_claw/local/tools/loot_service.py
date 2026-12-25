@@ -1534,6 +1534,18 @@ class LootSortingService:
                         ) from exc
                 else:
                     after_order = _read_plugin_order(_primary_load_order_file(target_files))
+                if verdict.success and callable(getattr(type(runner), "asentar_tras_sort", None)):
+                    try:
+                        await runner.asentar_tras_sort()
+                    except Exception as exc:  # noqa: BLE001 — mantener el fallo dentro de los locks y TX
+                        logger.error("Falló el asentamiento de MO2 original tras LOOT: %s", exc, exc_info=True)
+                        raise _LootSortFailedError(
+                            result,
+                            LootSortVerdict.fail(
+                                LootSortFailureReason.STATE_UNOBSERVABLE,
+                                f"El sort de LOOT terminó, pero el asentamiento de MO2 original falló: {exc}",
+                            ),
+                        ) from exc
                 # T-21: validar DENTRO del lock — con el lock liberado, otro
                 # Ritual concurrente podría mutar el load order antes de la
                 # lectura y el reporte quedaría atribuido a este sort (review
@@ -1682,15 +1694,6 @@ class LootSortingService:
         # Invariante: toda ruta que llega acá produjo un veredicto (éxito dentro
         # del lock o _LootSortFailedError). Nunca se infiere éxito por omisión.
         assert verdict is not None
-        if verdict.success and callable(getattr(type(runner), "asentar_tras_sort", None)):
-            try:
-                await runner.asentar_tras_sort()
-            except Exception as exc:  # noqa: BLE001 — contrato: sort_load_order SIEMPRE devuelve dict
-                logger.error("Falló el asentamiento de MO2 original tras LOOT: %s", exc, exc_info=True)
-                return _respuesta_de_fallo(
-                    LootSortFailureReason.STATE_UNOBSERVABLE,
-                    f"El sort de LOOT terminó, pero el asentamiento de MO2 original falló: {exc}",
-                )
         # Contrato compartido (deuda #5): ``message`` canónico junto a los campos
         # estructurados; en éxito queda vacío (el consumidor arma su copy). En
         # fallo, incluir raw_stderr: LOOT puede salir non-zero con el error solo

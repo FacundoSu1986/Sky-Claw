@@ -25,6 +25,9 @@ def area(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "origenes/Bosque/overwrite",
     ]:
         (tmp_path / d).mkdir(parents=True)
+    (tmp_path / "home").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("SKYCLAW_ISOLATED", "1")
     monkeypatch.setattr(prep, "disponible", lambda: True)
     return tmp_path
 

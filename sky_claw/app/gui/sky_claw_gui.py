@@ -846,17 +846,21 @@ def _loot_local_only_en_config(config_path: Path) -> bool:
         return False
 
 
-def _cerrar_sky_claw() -> None:
+def _operacion_externa_en_curso() -> str | None:
+    consulta = getattr(get_store().get(_APP_CONTEXT_KEY), "operacion_externa_en_curso", None)
+    return consulta() if callable(consulta) else None
+
+
+def _cerrar_sky_claw() -> bool:
     """P21 (rig MVP 11/12): «Cerrar Sky-Claw», en el sidebar y en la pantalla de arranque que falló.
 
     Pide el MISMO apagado que el ExitWatchdog, pero nunca a mitad de un ritual ni de una corrida del agente
     (``pedir_cierre`` se niega y dice por qué).
     """
-    consulta = getattr(get_store().get(_APP_CONTEXT_KEY), "operacion_externa_en_curso", None)
-    pedir_cierre(
+    return pedir_cierre(
         store=get_store(),
         apagar=app.shutdown,
-        operacion_en_curso=consulta if callable(consulta) else (lambda: None),
+        operacion_en_curso=_operacion_externa_en_curso,
     )
 
 
@@ -1120,7 +1124,12 @@ def main_page() -> None:
     )
 
     if copia_wb_disponible():
-        callbacks["on_copia_wb"] = lambda: Preparacion(current_tab_id(), get_store(), cerrar=_cerrar_sky_claw)
+        callbacks["on_copia_wb"] = lambda: Preparacion(
+            current_tab_id(),
+            get_store(),
+            cerrar=_cerrar_sky_claw,
+            puede_cerrar=_operacion_externa_en_curso,
+        )
 
     callbacks["on_cerrar"] = _cerrar_sky_claw
 

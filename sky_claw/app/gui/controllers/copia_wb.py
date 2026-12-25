@@ -50,8 +50,9 @@ class Preparacion:
         store: ReactiveStore,
         puerto: _Puerto | None = None,
         *,
-        cerrar: Callable[[], None] | None = None,
+        cerrar: Callable[[], bool | None] | None = None,
         lanzador: Callable[[Path, int], int] | None = None,
+        puede_cerrar: Callable[[], str | None] | None = None,
     ) -> None:
         if puerto is None:
             from sky_claw.local.mo2 import wb315_preparacion
@@ -61,6 +62,7 @@ class Preparacion:
         self._tab_id = tab_id
         self._store = store
         self._cerrar = cerrar
+        self._puede_cerrar = puede_cerrar
         self._lanzador = lanzador if lanzador is not None else _lanzador_por_defecto
         self._plan: Plan | None = None
         self._copia_preparada: Path | None = None
@@ -79,7 +81,7 @@ class Preparacion:
 
     def _comprobar(self, tab_id: str | None) -> None:
         if not tab_id or not tab_id.strip() or tab_id != self._tab_id or not self._puerto.disponible():
-            raise ValueError("Se requiere la pestaña de origen y un entorno de copias habilitado.")
+            raise ValueError("Se requiere la ventana de origen y un entorno de copias habilitado.")
 
     def _origenes(self, tab_id: str | None) -> tuple[str, ...]:
         self._comprobar(tab_id)
@@ -163,6 +165,17 @@ class Preparacion:
             raise ValueError("Solo podés abrir la sesión de la copia recién preparada.")
         if self._cerrar is None:
             raise ValueError("No está disponible el cierre limpio de esta sesión.")
-        pid = await fenced_io(self._lanzador, raiz, os.getpid())
-        self._cerrar()
+        if not tomar_single_flight_de_rituales(self._store, "traspaso_copia_wb"):
+            raise ValueError("Hay un ritual en curso. Esperá a que termine antes de abrir la sesión de la copia.")
+        try:
+            motivo = self._puede_cerrar() if self._puede_cerrar is not None else None
+            if motivo:
+                raise ValueError(f"No se puede abrir la sesión de la copia mientras hay {motivo} en curso.")
+            self._comprobar(tab_id)
+            pid = await fenced_io(self._lanzador, raiz, os.getpid())
+        finally:
+            soltar_single_flight_de_rituales(self._store)
+        admitido = self._cerrar()
+        if admitido is False:
+            raise ValueError("No se pudo cerrar la sesión actual porque hay otra operación en curso.")
         return pid

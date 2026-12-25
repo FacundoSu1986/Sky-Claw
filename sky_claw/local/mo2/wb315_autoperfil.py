@@ -104,6 +104,9 @@ def admitir(
     )
 
 
+admitir_autoperfil = admitir
+
+
 def referencia(raiz: Path, lista: ListaCalculada) -> EstructuraPlugin:
     if (
         not puente.es_de_calculo(raiz)

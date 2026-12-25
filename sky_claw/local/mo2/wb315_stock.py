@@ -186,7 +186,7 @@ def receta(raiz: Path, ident: str, perfil: str, *, entregado: str | None = None)
             inis_juego=(run / copia._INI,),
         )
         if vista_stock.es_de_calculo(raiz):
-            lista = auto.admitir(raiz, ident, perfil, orden, habilitados, mods, fuentes)
+            lista = auto.admitir_autoperfil(raiz, ident, perfil, orden, habilitados, mods, fuentes)
         else:
             lista = perfiles.admitir_lista(
                 lab.read(raiz / "candidate/fixtures/wb315-primary.json"), ident, perfil, orden, habilitados, mods

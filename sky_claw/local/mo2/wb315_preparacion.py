@@ -210,6 +210,11 @@ def _en_sistema_windows(ruta: Path) -> bool:
     return any(normal == s or normal.is_relative_to(s) for s in puente._rutas_sistema_windows())
 
 
+def _exigir_sin_solapamiento(origen_dir: Path, destino_dir: Path) -> None:
+    if destino_dir.is_relative_to(origen_dir) or origen_dir.is_relative_to(destino_dir):
+        raise ValueError("El destino no puede solaparse con una biblioteca de origen.")
+
+
 def registrar_biblioteca(nombre: str, ruta: Path | str) -> str:
     """Registra una biblioteca MO2 de usuario solo tras validación estricta de solo lectura."""
     _sesion()
@@ -244,6 +249,8 @@ def registrar_biblioteca(nombre: str, ruta: Path | str) -> str:
     ]
     if not perfiles_validos:
         raise ValueError("La biblioteca no tiene perfiles con modlist.txt, plugins.txt y loadorder.txt.")
+    for dest_nombre in destinos():
+        _exigir_sin_solapamiento(carpeta, _padre(dest_nombre))
     catalogo["bibliotecas"][etiqueta] = str(carpeta)
     _guardar_catalogo(catalogo)
     return etiqueta
@@ -273,9 +280,7 @@ def registrar_destino(nombre: str, ruta: Path | str) -> str:
     if kit is not None and (carpeta.is_relative_to(kit) or kit.is_relative_to(carpeta)):
         raise ValueError("El destino no puede solaparse con el kit de Sky-Claw.")
     for origen_nombre in origenes():
-        bib = _ruta_origen(origen_nombre)
-        if carpeta.is_relative_to(bib) or bib.is_relative_to(carpeta):
-            raise ValueError("El destino no puede solaparse con una biblioteca de origen.")
+        _exigir_sin_solapamiento(_ruta_origen(origen_nombre), carpeta)
     if shutil.disk_usage(carpeta).free < _RESERVA_BYTES:
         raise ValueError("El destino necesita al menos 30 GiB libres.")
     catalogo["destinos"][etiqueta] = str(carpeta)
@@ -472,6 +477,7 @@ def _plan(origen: str, perfil: str, destino: str, raiz: Path, *, reservar: bool 
         if not puente.es_de_calculo(raiz):
             raise ValueError("Destino ajeno a esta edición.")
     mo = _ruta_origen(origen)
+    _exigir_sin_solapamiento(mo, padre)
     kit = _exigir_kit()
     plantilla, aux_sha = _plantilla()
     if raiz.parent not in puente.DESTINOS_PREPARADOS and aux_sha != stock._AUXILIAR_G58:

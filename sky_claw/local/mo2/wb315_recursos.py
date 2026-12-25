@@ -242,8 +242,13 @@ def _validar_componente_y_formato(
     if es_directorio:
         return
     nombre = partes[-1]
-    _, ext = os.path.splitext(nombre)
-    if ext.lower() not in validar_formatos or _es_ruta_prohibida_wb315(partes):
+    nombre_validado = nombre[: -len(".mohidden")] if nombre.lower().endswith(".mohidden") else nombre
+    _, ext = os.path.splitext(nombre_validado)
+    if (
+        not nombre_validado
+        or ext.lower() not in validar_formatos
+        or _es_ruta_prohibida_wb315((*partes[:-1], nombre_validado))
+    ):
         raise ValueError("Contenido de mod fuera del alcance de listas niveladas.")
 
 
