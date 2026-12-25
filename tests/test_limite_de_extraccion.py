@@ -138,6 +138,10 @@ class _RarFalso:
     def open(self, info: SimpleNamespace) -> Any:
         return self._zf.open(info.filename)
 
+    def getinfo(self, nombre: str) -> SimpleNamespace:
+        """Con nombres repetidos devuelve la última entrada, igual que ``rarfile`` y que ``read``."""
+        return SimpleNamespace(file_size=self._zf.getinfo(nombre).file_size)
+
     def read(self, nombre: str) -> bytes:
         return self._zf.read(nombre)
 
@@ -215,26 +219,30 @@ def test_si_no_entra_no_escribe_nada_y_dice_cuanto_falta(caso: Any, monkeypatch:
     assert list(caso.destino.iterdir()) == []
 
 
-def test_si_el_disco_se_llena_a_mitad_borra_solo_lo_que_escribio(caso: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Otro programa puede ocupar el disco después de medirlo."""
-    if caso.extraer is _extract_7z_via_system:
-        pytest.skip("El 7z del sistema informa el fallo por su código de salida: lo cubre el test siguiente")
-    # Uno que el archivo no trae y otro que sí trae, pero al que la extracción no llegó.
-    antes = {"propio.txt": b"del usuario", "mod/sub/b.esp": b"anterior"}
-    for nombre, datos in antes.items():
-        (caso.destino / nombre).parent.mkdir(parents=True, exist_ok=True)
-        (caso.destino / nombre).write_bytes(datos)
-
+def _llenar_el_disco_a_mitad(monkeypatch: pytest.MonkeyPatch) -> None:
     def copiar(origen: Any, salida: Any, *_: Any) -> None:
         salida.write(origen.read(2))
         raise OSError(errno.ENOSPC, "No space left on device")
 
     def extraer_todo(_szf: Any, path: Any = None, **_: Any) -> None:
+        (pathlib.Path(path) / "mod" / "sub").mkdir(parents=True, exist_ok=True)
         (pathlib.Path(path) / "mod" / "a.txt").write_bytes(b"al")
         raise OSError(errno.ENOSPC, "No space left on device")
 
     monkeypatch.setattr(shutil, "copyfileobj", copiar)
     monkeypatch.setattr(py7zr.SevenZipFile, "extractall", extraer_todo)
+
+
+def test_si_el_disco_se_llena_a_mitad_borra_solo_lo_que_escribio(caso: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Otro programa puede ocupar el disco después de medirlo."""
+    if caso.extraer is _extract_7z_via_system:
+        pytest.skip("El 7z del sistema informa el fallo por su código de salida: tiene sus propios tests abajo")
+    # Uno que el archivo no trae y otro que sí trae, pero al que la extracción no llegó.
+    antes = {"propio.txt": b"del usuario", "mod/sub/b.esp": b"anterior"}
+    for nombre, datos in antes.items():
+        (caso.destino / nombre).parent.mkdir(parents=True, exist_ok=True)
+        (caso.destino / nombre).write_bytes(datos)
+    _llenar_el_disco_a_mitad(monkeypatch)
     del_sistema = MagicMock()
     monkeypatch.setattr("sky_claw.local.tools_installer._extract_7z_via_system", del_sistema)
 
@@ -245,21 +253,81 @@ def test_si_el_disco_se_llena_a_mitad_borra_solo_lo_que_escribio(caso: Any, monk
     del_sistema.assert_not_called()
 
 
-def test_si_falla_el_7z_del_sistema_tampoco_quedan_archivos_a_medias(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+def test_si_falla_a_mitad_tampoco_quedan_carpetas_nuevas(caso: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Las herramientas se extraen directo en su carpeta: nadie más limpia lo que quede."""
+    if caso.extraer is _extract_7z_via_system:
+        pytest.skip("El 7z del sistema informa el fallo por su código de salida: tiene sus propios tests abajo")
+    (caso.destino / "del_usuario").mkdir()
+    _llenar_el_disco_a_mitad(monkeypatch)
+
+    with pytest.raises(EspacioInsuficienteError):
+        caso.extraer(caso.archivo, caso.destino)
+
+    assert list(caso.destino.rglob("*")) == [caso.destino / "del_usuario"]
+
+
+@pytest.mark.parametrize("extraer", [_extract_7z, _extract_7z_safe])
+def test_los_nombres_repetidos_de_un_7z_tampoco_quedan_a_medias(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, extraer: Extractor
 ) -> None:
+    """``py7zr`` escribe el segundo ``a.bin`` como ``a.bin_0`` y el tercero como ``a.bin_1``."""
+    archivo, destino = tmp_path / "repetidos.7z", tmp_path / "destino"
+    destino.mkdir()
+    (destino / "a.bin_1").write_bytes(b"del usuario")
+    with py7zr.SevenZipFile(archivo, "w") as szf:
+        for datos in (b"uno", b"dos"):
+            szf.writestr(datos, "a.bin")
+    extraer_todo, escritos = py7zr.SevenZipFile.extractall, []
+
+    def llenar_al_final(szf: Any, *args: Any, **kwargs: Any) -> None:
+        extraer_todo(szf, *args, **kwargs)
+        escritos.extend(_archivos(destino))
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(py7zr.SevenZipFile, "extractall", llenar_al_final)
+
+    with pytest.raises(EspacioInsuficienteError):
+        extraer(archivo, destino)
+
+    assert sorted(escritos) == ["a.bin", "a.bin_0", "a.bin_1"]
+    assert _archivos(destino) == {"a.bin_1": b"del usuario"}
+
+
+@pytest.mark.parametrize(
+    ("libre_al_fallar", "error", "mensaje"),
+    [
+        (RESERVA_LIBRE_BYTES + 8, EspacioInsuficienteError, "«x.7z».*Liberá espacio"),
+        (RESERVA_LIBRE_BYTES + 9, ToolInstallError, "La extracción con 7z falló: Data Error"),
+    ],
+)
+def test_si_falla_el_7z_del_sistema_limpia_y_dice_si_fue_por_espacio(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    libre_al_fallar: int,
+    error: type[Exception],
+    mensaje: str,
+) -> None:
+    """El texto de 7z depende del idioma de Windows: si fue el disco, se sabe volviendo a medirlo."""
+    destino = tmp_path / "destino"
+    destino.mkdir()
+    libre = RESERVA_LIBRE_BYTES + 9
+
     def correr(cmd: list[str], **_: Any) -> SimpleNamespace:
+        nonlocal libre
         if cmd[1] == "l":
-            return SimpleNamespace(stdout=b"7-Zip\n----------\nPath = a.txt\nSize = 9\n\n", stderr=b"")
-        (tmp_path / "a.txt").write_bytes(b"al")
-        raise subprocess.CalledProcessError(2, cmd, stderr=b"There is not enough space on the disk.")
+            return SimpleNamespace(stdout=b"7-Zip\n----------\nPath = nueva/a.txt\nSize = 9\n\n", stderr=b"")
+        (destino / "nueva").mkdir()
+        (destino / "nueva" / "a.txt").write_bytes(b"al")
+        libre = libre_al_fallar
+        raise subprocess.CalledProcessError(2, cmd, stderr=b"Data Error")
 
     monkeypatch.setattr(subprocess, "run", correr)
+    _disco_con(monkeypatch, lambda _ruta: libre)
 
-    with pytest.raises(ToolInstallError, match="not enough space"):
-        _extract_7z_via_system(tmp_path / "x.7z", tmp_path)
+    with pytest.raises(error, match=mensaje):
+        _extract_7z_via_system(tmp_path / "x.7z", destino)
 
-    assert not (tmp_path / "a.txt").exists()
+    assert list(destino.iterdir()) == []
 
 
 @pytest.mark.parametrize("tamano", ["", "Size = \n", "Size = muchos\n"])
@@ -440,6 +508,20 @@ def test_un_xml_de_fomod_enorme_no_se_carga_en_memoria(
     assert instalacion.instalador.read_fomod_xml(normal) == FOMOD.decode()
     with pytest.raises(FomodParseError, match="demasiado grande"):
         instalacion.instalador.read_fomod_xml(enorme)
+
+
+@pytest.mark.filterwarnings("ignore:Duplicate name")
+def test_un_rar_con_el_xml_repetido_no_esquiva_el_limite(instalacion: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``rarfile`` lista las dos entradas, pero al leer por nombre abre la última: se mide esa."""
+    monkeypatch.setattr("rarfile.RarFile", _RarFalso)
+    monkeypatch.setattr(fomod_installer, "MAX_FOMOD_XML_BYTES", len(FOMOD))
+    archivo = instalacion.raiz / "repetido.rar"
+    with zipfile.ZipFile(archivo, "w") as zf:
+        for datos in (FOMOD, FOMOD + b" "):
+            zf.writestr("fomod/ModuleConfig.xml", datos)
+
+    with pytest.raises(FomodParseError, match="demasiado grande"):
+        instalacion.instalador.read_fomod_xml(archivo)
 
 
 async def test_un_xml_de_fomod_enorme_tampoco_se_instala(instalacion: Any, monkeypatch: pytest.MonkeyPatch) -> None:

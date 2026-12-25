@@ -52,7 +52,7 @@ from sky_claw.local.discovery.scanner import (
     read_skyrim_version,
     skyrim_version_matches,
 )
-from sky_claw.local.espacio_extraccion import EspacioInsuficienteError, extraccion_acotada
+from sky_claw.local.espacio_extraccion import EspacioInsuficienteError, exigir_espacio, extraccion_acotada
 from sky_claw.local.thread_bridge import esperar_hilo_ininterrumpible as _esperar_hilo_ininterrumpible
 from sky_claw.local.tools.skse_catalog import SkseRelease, SkseSource, resolve_skse_release
 from sky_claw.sin_consola import creationflags_sin_consola
@@ -964,6 +964,8 @@ def _extract_7z_via_system(archive: pathlib.Path, dest: pathlib.Path) -> None:
     except subprocess.TimeoutExpired as exc:
         raise ToolInstallError(f"La extracción con 7z de {archive.name} superó el timeout.") from exc
     except subprocess.CalledProcessError as exc:
+        # 7z avisa del disco lleno en el idioma de Windows. Ya sin los restos, si el archivo no entra, fue eso.
+        exigir_espacio(archive.name, dest, ocupa)
         detalle = exc.stderr.decode("utf-8", errors="ignore") if exc.stderr else ""
         raise ToolInstallError(f"La extracción con 7z falló: {detalle}") from exc
 
@@ -989,7 +991,7 @@ def _extract_7z_safe(archive: pathlib.Path, dest: pathlib.Path) -> None:
                 if member.is_symlink:
                     raise PathViolationError(f"El archive 7z contiene un enlace simbólico: {name!r}")
                 _validar_destino_resuelto(name, dest, dest_resuelto)
-            nombres = [str(member.filename) for member in miembros if not member.is_directory]
+            nombres = [str(member.filename) for member in miembros]
             with extraccion_acotada(archive, dest, nombres, sum(member.uncompressed for member in miembros)):
                 szf.extractall(dest)
     except (PathViolationError, EspacioInsuficienteError):

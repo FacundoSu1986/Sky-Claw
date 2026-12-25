@@ -204,7 +204,7 @@ def _extract_7z(archive: pathlib.Path, dest: pathlib.Path) -> None:
         # py7zr's SevenZipFile is a sequential reader — calling extract() once
         # per name re-reads the compressed stream and raises CrcError on
         # py7zr >= 1.0 (the version the CVE-2026-23879 fix forces us onto).
-        nombres = [str(member.filename) for member in miembros if not member.is_directory]
+        nombres = [str(member.filename) for member in miembros]
         with extraccion_acotada(archive, dest_resolved, nombres, sum(member.uncompressed for member in miembros)):
             szf.extractall(path=dest_resolved)
 
@@ -506,7 +506,8 @@ class FomodInstaller:
             with rarfile.RarFile(archive_path, "r") as rf:
                 for info in rf.infolist():
                     if _is_fomod_xml_name(info.filename):
-                        _exigir_xml_razonable(info.file_size)
+                        # Con nombres repetidos, read() abre la última entrada: se mide esa.
+                        _exigir_xml_razonable(rf.getinfo(info.filename).file_size)
                         # rarfile es import dinámico: bytes() estrecha Any a bytes.
                         data = bytes(rf.read(info.filename))
                         return data.decode("utf-8", errors="replace")

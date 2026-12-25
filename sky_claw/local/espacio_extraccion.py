@@ -8,6 +8,7 @@ Lo que se compara es el tamaño **declarado** en el archivo, antes de escribir n
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import errno
 import os
@@ -56,23 +57,41 @@ def _explicar_disco_lleno(nombre: str, destino: pathlib.Path) -> Iterator[None]:
         ) from exc
 
 
+def _rutas_nuevas(destino: pathlib.Path, nombres: Iterable[str]) -> list[pathlib.Path]:
+    """Lo que la extracción puede crear en *destino* y todavía no existe, de lo más profundo a lo más alto."""
+    nuevas: set[pathlib.Path] = set()
+    vistos: collections.Counter[str] = collections.Counter()
+    for nombre in nombres:
+        # py7zr no pisa los repetidos: el segundo «a.txt» sale como «a.txt_0» y el tercero como «a.txt_1».
+        ruta = destino / (f"{nombre}_{vistos[nombre] - 1}" if vistos[nombre] else nombre)
+        vistos[nombre] += 1
+        while ruta != destino and ruta not in nuevas and not os.path.lexists(ruta):
+            nuevas.add(ruta)
+            ruta = ruta.parent
+    return sorted(nuevas, key=lambda ruta: len(ruta.parts), reverse=True)
+
+
 @contextlib.contextmanager
 def extraccion_acotada(
     archivo: pathlib.Path, destino: pathlib.Path, nombres: Iterable[str], ocupa: int
 ) -> Iterator[None]:
     """Extrae *archivo* solo si sus *ocupa* bytes entran en *destino*; si falla a mitad, borra lo que haya escrito.
 
-    *nombres* son los miembros ya validados contra zip-slip. Lo que estaba antes en *destino* no se borra.
+    *nombres* son los miembros ya validados contra zip-slip, en el orden del archivo. Lo que estaba antes en
+    *destino* no se borra, y una carpeta nueva se quita solo si quedó vacía.
     """
     exigir_espacio(archivo.name, destino, ocupa)
-    nuevos = [ruta for ruta in (destino / nombre for nombre in nombres) if not os.path.lexists(ruta)]
+    nuevas = _rutas_nuevas(destino, nombres)
     try:
         with _explicar_disco_lleno(archivo.name, destino):
             yield
     except BaseException:
-        for ruta in nuevos:
+        for ruta in nuevas:
             with contextlib.suppress(OSError):
-                ruta.unlink()
+                if ruta.is_dir() and not ruta.is_symlink():
+                    ruta.rmdir()
+                else:
+                    ruta.unlink()
         raise
 
 

@@ -159,6 +159,9 @@ class _FakeRarFile:
     def infolist(self) -> list[_FakeRarInfo]:
         return [_FakeRarInfo(name, len(datos)) for name, datos in self._entries.items()]
 
+    def getinfo(self, name: str) -> _FakeRarInfo:
+        return _FakeRarInfo(name, len(self._entries[name]))
+
     def read(self, name: str) -> bytes:
         return self._entries[name]
 
