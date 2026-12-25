@@ -163,6 +163,7 @@ from sky_claw.local.frozen_runtime.transition_abandonment import (
     registro_de_abandono,
 )
 from sky_claw.local.local_config import persistir_campo
+from sky_claw.local.runtime_vault.inventory import lecturas_compartidas
 
 logger = logging.getLogger(__name__)
 
@@ -758,6 +759,7 @@ def _exigir_vinculo_mo2(
 # ---------------------------------------------------------------------------
 
 
+@lecturas_compartidas()
 def ejecutar_transicion_binder(
     *,
     storage_root: pathlib.Path,
