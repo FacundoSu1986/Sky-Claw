@@ -202,7 +202,7 @@ Cargá cada uno con el wizard (`first_run.py`) o `keyring.set_password("sky_claw
 `ollama`**. El modelo es **provider-scoped**: cada provider tiene su campo
 `{provider}_model` en `config.toml` (`anthropic_model`, `deepseek_model`,
 `openai_model`, `ollama_model`), seteado por el wizard CLi; vacío → el
-`DEFAULT_MODEL` del provider (p.ej. `gpt-5` para OpenAI). Así cambiar de
+`DEFAULT_MODEL` del provider (p.ej. `gpt-6-sol` para OpenAI). Así cambiar de
 provider nunca arrastra un modelo incompatible. **`ollama` hoy no funciona**: el gateway
 de red bloquea `localhost` (pendiente P6 en [`docs/pending_ooda_status.md`](docs/pending_ooda_status.md)). El `llm_model` global es legacy
 (se migra al `{provider}_model` activo al cargar). No existe flag `--model` en
