@@ -443,8 +443,10 @@ class FomodInstaller:
             with zipfile.ZipFile(archive_path, "r") as zf:
                 for info in zf.infolist():
                     if _is_fomod_xml_name(info.filename):
-                        _exigir_xml_razonable(info.file_size)
-                        return zf.read(info).decode("utf-8", errors="replace")
+                        # Con nombres repetidos, al instalar queda la última entrada: se mide y se lee esa.
+                        ultima = zf.getinfo(info.filename)
+                        _exigir_xml_razonable(ultima.file_size)
+                        return zf.read(ultima).decode("utf-8", errors="replace")
         except (zipfile.BadZipFile, KeyError, OSError):
             pass
         return None

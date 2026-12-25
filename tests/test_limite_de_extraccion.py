@@ -11,6 +11,7 @@ import errno
 import os
 import pathlib
 import shutil
+import stat
 import struct
 import subprocess
 import tempfile
@@ -26,7 +27,7 @@ import pytest
 
 from sky_claw.app.security.path_validator import PathValidator
 from sky_claw.local import espacio_extraccion
-from sky_claw.local.espacio_extraccion import RESERVA_LIBRE_BYTES, EspacioInsuficienteError
+from sky_claw.local.espacio_extraccion import RESERVA_LIBRE_BYTES, EspacioInsuficienteError, extraccion_acotada
 from sky_claw.local.fomod import installer as fomod_installer
 from sky_claw.local.fomod.installer import FomodInstaller, _extract_7z, _extract_rar, _extract_zip
 from sky_claw.local.fomod.parser import FomodParseError
@@ -264,6 +265,31 @@ def test_si_falla_a_mitad_tampoco_quedan_carpetas_nuevas(caso: Any, monkeypatch:
         caso.extraer(caso.archivo, caso.destino)
 
     assert list(caso.destino.rglob("*")) == [caso.destino / "del_usuario"]
+
+
+def test_si_falla_a_mitad_tambien_borra_lo_de_solo_lectura(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``7z`` repone el atributo al terminar cada archivo, y Windows no deja borrar uno de solo lectura."""
+
+    def borrar_como_windows(ruta: pathlib.Path, missing_ok: bool = False) -> None:
+        if not ruta.lstat().st_mode & stat.S_IWRITE:
+            raise PermissionError(errno.EACCES, "Access is denied", str(ruta))
+        os.unlink(ruta)
+
+    monkeypatch.setattr(pathlib.Path, "unlink", borrar_como_windows)
+    terminado = tmp_path / "mod" / "a.dll"
+
+    with (
+        pytest.raises(RuntimeError, match="se cortó"),
+        extraccion_acotada(tmp_path / "x.7z", tmp_path, ["mod/a.dll", "mod/b.dll"], 0),
+    ):
+        terminado.parent.mkdir()
+        terminado.write_bytes(b"entero")
+        terminado.chmod(stat.S_IREAD)
+        raise RuntimeError("se cortó")
+
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize("extraer", [_extract_7z, _extract_7z_safe])
@@ -511,15 +537,22 @@ def test_un_xml_de_fomod_enorme_no_se_carga_en_memoria(
 
 
 @pytest.mark.filterwarnings("ignore:Duplicate name")
-def test_un_rar_con_el_xml_repetido_no_esquiva_el_limite(instalacion: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """``rarfile`` lista las dos entradas, pero al leer por nombre abre la última: se mide esa."""
+@pytest.mark.parametrize(("extraer", "sufijo"), [(_extract_zip, ".zip"), (_extract_rar, ".rar")])
+def test_con_el_xml_repetido_la_vista_previa_mide_y_lee_el_que_se_instala(
+    instalacion: Any, monkeypatch: pytest.MonkeyPatch, extraer: Extractor, sufijo: str
+) -> None:
+    """Al extraer queda la última entrada: medir o mostrar la primera sería hablar de otro archivo."""
     monkeypatch.setattr("rarfile.RarFile", _RarFalso)
-    monkeypatch.setattr(fomod_installer, "MAX_FOMOD_XML_BYTES", len(FOMOD))
-    archivo = instalacion.raiz / "repetido.rar"
+    archivo = instalacion.raiz / f"repetido{sufijo}"
     with zipfile.ZipFile(archivo, "w") as zf:
         for datos in (FOMOD, FOMOD + b" "):
             zf.writestr("fomod/ModuleConfig.xml", datos)
+    extraer(archivo, instalacion.raiz / "extraido")
+    instalado = (instalacion.raiz / "extraido" / "fomod" / "ModuleConfig.xml").read_bytes()
 
+    assert instalacion.instalador.read_fomod_xml(archivo) == instalado.decode()
+
+    monkeypatch.setattr(fomod_installer, "MAX_FOMOD_XML_BYTES", len(instalado) - 1)
     with pytest.raises(FomodParseError, match="demasiado grande"):
         instalacion.instalador.read_fomod_xml(archivo)
 

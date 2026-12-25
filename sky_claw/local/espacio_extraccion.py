@@ -17,6 +17,8 @@ import shutil
 from collections.abc import Iterable, Iterator
 from typing import Final
 
+from sky_claw.app.security.links import rmtree_link_aware
+
 #: Queda siempre libre, para no dejar a Windows sin disco mientras se instala.
 RESERVA_LIBRE_BYTES: Final[int] = 256 * 1024 * 1024
 
@@ -78,7 +80,8 @@ def extraccion_acotada(
     """Extrae *archivo* solo si sus *ocupa* bytes entran en *destino*; si falla a mitad, borra lo que haya escrito.
 
     *nombres* son los miembros ya validados contra zip-slip, en el orden del archivo. Lo que estaba antes en
-    *destino* no se borra, y una carpeta nueva se quita solo si quedó vacía.
+    *destino* no se borra, y una carpeta nueva se quita solo si quedó vacía. Lo que otro programa cree en una de esas
+    mismas rutas mientras se extrae no se distingue de lo extraído: si la extracción termina bien también se pisa.
     """
     exigir_espacio(archivo.name, destino, ocupa)
     nuevas = _rutas_nuevas(destino, nombres)
@@ -91,7 +94,7 @@ def extraccion_acotada(
                 if ruta.is_dir() and not ruta.is_symlink():
                     ruta.rmdir()
                 else:
-                    ruta.unlink()
+                    rmtree_link_aware(ruta, limpiar_readonly=True)
         raise
 
 
