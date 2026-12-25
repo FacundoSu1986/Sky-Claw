@@ -38,8 +38,14 @@ sección. De la sección `[paths]` solo se leen `mo2_path` y `skyrim_path`
 (`sky_claw/config.py`); cualquier otra clave puesta ahí se descarta sin aviso y el escáner de la
 GUI no recibe la ruta.
 
+**Modelo del chat.** Con `{provider}_model` vacío, Sky-Claw usa el que recomienda para
+ese proveedor: `claude-sonnet-5` (Anthropic), `deepseek-flash` (DeepSeek) o `gpt-6-sol`
+(OpenAI). También lo usa si quedó guardado uno que recomendaba antes y que el proveedor
+cerró o va a cerrar. Cualquier otro nombre que escribas se respeta.
+
 `llm_model` es una clave legacy: se copia en memoria al campo del proveedor
 activo cuando éste está vacío; el archivo no se reescribe por esa migración.
+El asistente inicial la borra al guardar.
 
 ## Estado administrado
 
