@@ -2169,23 +2169,23 @@ class AppContext:
             # reach-around privado que usa Telegram (_router._tools._sync_engine).
             sync_engine = SyncEngine(mo2, masterlist, self.database.registry, hitl=hitl)
 
-            # La lista de mods sale de MO2 y se guarda sin red: Nexus puede tardar minutos o cortar por límite de pedidos,
-            # y un mod que falle ahí no puede faltar en el panel. Los datos de Nexus se completan después, de fondo.
-            if await self._await_startup(self.database.registry.is_empty()):
-                logger.info("Database empty, importing the mod list from MO2")
-                try:
-                    await self._await_startup(
-                        sync_engine.run(self.network.session, profile=active_profile, enrich_remote=False)
-                    )
-                except Exception as exc:
-                    logger.exception("Initial synchronization failed: %s", exc)
+            # En cada arranque, porque los mods se instalan, apagan y quitan desde MO2. Sin red: Nexus puede tardar minutos
+            # o cortar por límite de pedidos, y un mod que falle ahí no puede faltar en el panel. Se completa después.
+            try:
+                await self._await_startup(sync_engine.importar_lista(active_profile))
+            except Exception as exc:
+                logger.exception("No se pudo leer la lista de mods de MO2; queda la del último arranque: %s", exc)
 
             # En cada arranque, no sólo en el primero: completar tarda minutos y cerrar antes dejaba esos mods sin versión
             # para siempre, y sin versión no se detectan actualizaciones.
             ids_sin_version: set[int] = set()
             if nexus_key:
                 registrados = await self._await_startup(self.database.registry.search_mods(""))
-                ids_sin_version = {mod["nexus_id"] for mod in registrados if not mod["version"]}
+                ids_sin_version = {
+                    mod["nexus_id"]
+                    for mod in registrados
+                    if mod["installed"] and mod["nexus_id"] is not None and not mod["version"]
+                }
 
             # T-31: lock cross-process de instalación. Se crea ANTES de
             # ToolsInstaller (que lo exige obligatorio) y apunta al MISMO
