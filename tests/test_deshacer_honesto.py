@@ -23,7 +23,7 @@ import pytest
 
 from sky_claw.app.core.db_lifecycle import DatabaseLifecycleConfig, DatabaseLifecycleManager
 from sky_claw.app.db.journal import JournalEntry, OperationJournal, OperationStatus, OperationType
-from sky_claw.app.db.load_order_coordination import estado_reserva
+from sky_claw.app.db.load_order_coordination import LoadOrderCoordination, estado_reserva
 from sky_claw.app.db.rollback_manager import RollbackManager, RollbackResult
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 
@@ -357,6 +357,30 @@ async def test_load_order_relee_la_entrada_y_no_inventa_un_exito(
     assert resultado.success is (hallada == "ya-deshecha")
     assert resultado.success or resultado.errors
     assert _leer(op.archivo) == "DESPUES"
+
+
+@pytest.mark.parametrize(
+    ("hallada", "causa"), [("desaparecida", "ya no está en el historial"), ("con-deshacer-fallido", "disco lleno")]
+)
+async def test_si_ademas_falla_liberar_la_reserva_la_causa_sigue_primero(
+    journal: OperationJournal,
+    copias: FileSnapshotManager,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    hallada: str,
+    causa: str,
+) -> None:
+    op = await _operar(journal, copias, tmp_path / "plugins.txt")
+    vieja = await _entrada(journal, op)
+    fallida = replace(vieja, status=OperationStatus.FAILED, metadata={"deshacer_fallido": "disco lleno"})
+    al_releer = None if hallada == "desaparecida" else fallida
+    monkeypatch.setattr(journal, "get_operation_by_id", AsyncMock(side_effect=[vieja, al_releer]))
+    monkeypatch.setattr(LoadOrderCoordination, "_cerrar_reserva", AsyncMock(side_effect=OSError("base ocupada")))
+
+    resultado = await RollbackManager(journal, copias).undo_operation(op.id)
+
+    assert not resultado.success
+    assert causa in resultado.errors[0] and "base ocupada" in resultado.errors[-1]
 
 
 async def test_si_tampoco_se_puede_registrar_el_fallo_informa_los_dos(

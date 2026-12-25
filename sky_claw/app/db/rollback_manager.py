@@ -179,13 +179,14 @@ class RollbackManager:
                         actual = await self._journal.get_operation_by_id(entry.id)
                         if actual is None:
                             tx.acreditar_cierre()
-                            return _fallo(
+                            resultado = _fallo(
                                 entry, log_scope, f"La entrada {entry.id} ya no está en el historial; no se deshizo"
                             )
-                        previo = _desenlace_previo(actual)
-                        if previo is not None:
+                            return resultado
+                        resultado = _desenlace_previo(actual)
+                        if resultado is not None:
                             tx.acreditar_cierre()
-                            return previo
+                            return resultado
                         await tx.assert_owned()
                         resultado = await tx.drenar_mutacion(self._restore_and_mark(actual, log_scope=log_scope))
                         if resultado.success:
