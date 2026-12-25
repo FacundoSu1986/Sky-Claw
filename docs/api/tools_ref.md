@@ -28,7 +28,7 @@ JSON Schema y ejecuta handlers async. Su inventario incorporado verificado es:
 `check_load_order`, `detect_conflicts`, `run_loot_sort`,
 `run_xedit_script`, `preview_mod_installer`, `install_mod_from_archive`,
 `resolve_fomod`, `analyze_esp_conflicts`, `run_pandora`, `run_bodyslide`,
-`generate_bashed_patch`, `uninstall_mod`, `toggle_mod`, `launch_game`,
+`generate_bashed_patch`, `uninstall_mod`, `restore_mod`, `toggle_mod`, `launch_game`,
 `close_game`, `setup_tools` y `diagnosticar_parallax_perfil` (NP-A0h: solo lectura; el LLM solo manda
 `mod`, el perfil es el de la sesión y lo que sale del disco se sanea antes de llegar al modelo; es el
 hermano de la tool homónima del dispatcher de la GUI).
@@ -73,17 +73,27 @@ ramas) y `tests/test_xedit_summary_contract_invariant.py` (censo AST de todo lec
 Ninguna tool acepta un perfil de MO2 como argumento. El perfil queda fijo durante la
 sesión (`--profile` / `MO2_PROFILE`, ver [configuración](../user/configuration.md)) y
 lo inyecta `AsyncToolRegistry`, así que `check_load_order`, `detect_conflicts`,
-`run_loot_sort`, `analyze_esp_conflicts`, `install_mod_from_archive`, `uninstall_mod`,
+`run_loot_sort`, `analyze_esp_conflicts`, `install_mod_from_archive`,
 `toggle_mod` y `launch_game` operan todas sobre la misma vista. Un `profile` que el
 modelo mande igual se ignora: esas tools ya no declaran ese campo en su schema. El
 nombre se valida al construir el registry, que es el único punto por el que entra.
 Ancla enumerativa: `tests/test_perfil_sesion_invariante.py`.
 
-`install_mod_from_archive`, `uninstall_mod`, `toggle_mod` y la activación de `setup_tools`
-cambian los mods bajo un candado que LOOT también toma. Mientras LOOT ordena, o sin gestor de
-candados, responden `success: false` con el motivo y no cambian nada; `setup_tools` deja lo que
-ya instaló en disco, sin activar. Al revés, LOOT no arranca con una instalación a medio copiar.
-Quien agregue otra forma de cambiar mods toma `candado_de_mods`
+`uninstall_mod` y `restore_mod` no usan el perfil de la sesión: `mods/` es de la instancia, así que
+editan todos los perfiles. `uninstall_mod` pide aprobación siempre (también con «Modo local»), se niega si
+mientras esperaba la respuesta cambió algo de lo que mostró (la carpeta del mod, sus plugins o sus perfiles) y **no borra**: mueve el mod a
+`<padre de mods>/.skyclaw/papelera/<carpeta de mods>/<fecha>-<id>/` y responde `status`
+(`uninstalled` o `uninstalled_partial`, este con `success: false` y los `perfiles_sin_actualizar`),
+`papelera`, `como_deshacer` y `avisos`. `restore_mod` devuelve el último mod desinstalado con ese nombre
+(`restored` o `restored_partial`; si un perfil no se dejó escribir, pedirlo de nuevo completa lo que faltó) y
+exige MO2 cerrado. Las dos se rechazan con Skyrim abierto. Ancla:
+`tests/test_desinstalar_mod_papelera.py`.
+
+`install_mod_from_archive`, `uninstall_mod`, `restore_mod`, `toggle_mod` y la activación de
+`setup_tools` cambian los mods bajo un candado que LOOT también toma. Mientras LOOT ordena, o sin
+gestor de candados, responden `success: false` con el motivo y no cambian nada; `setup_tools` deja
+lo que ya instaló en disco, sin activar. Al revés, LOOT no arranca con una instalación a medio
+copiar. Quien agregue otra forma de cambiar mods toma `candado_de_mods`
 (`sky_claw/local/mo2/candado_de_mods.py`). Ancla: `tests/test_candado_de_mods.py`.
 
 `setup_tools` acepta `loot`, `xedit`, `pandora`, `bodyslide`, `ngio` y

@@ -57,6 +57,7 @@ RAIZ = pathlib.Path(__file__).resolve().parents[1]
 PERFIL = "Default"
 ACTIVO = "Mod activo"
 APAGADO = "Mod apagado"
+EN_LA_PAPELERA = "Mod quitado"
 
 
 # ── Infraestructura ──────────────────────────────────────────────────────────────
@@ -67,7 +68,7 @@ class _Loot(_Proceso):
     def __init__(self, raiz: pathlib.Path) -> None:
         super().__init__(raiz)
         self.mods_dir = raiz / "mo2" / "mods"
-        for mod in (ACTIVO, APAGADO):
+        for mod in (ACTIVO, APAGADO, EN_LA_PAPELERA):
             (self.mods_dir / mod).mkdir(parents=True)
             (self.mods_dir / mod / "leeme.txt").write_text(mod, encoding="utf-8")
         self.modlist.write_bytes(f"+{ACTIVO}\r\n-{APAGADO}\r\n".encode())
@@ -132,6 +133,7 @@ async def escenario(tmp_path: pathlib.Path) -> AsyncIterator[_Escenario]:
         lock_manager=de_loot, snapshot_manager=snapshots, loot_runner=loot, preflight=preflight
     )
     mo2 = MO2Controller(tmp_path / "mo2", path_validator=PathValidator(roots=[tmp_path]))
+    await mo2.desinstalar_mod(await mo2.inspeccionar_desinstalacion(EN_LA_PAPELERA))
     try:
         yield _Escenario(loot, _Fomod(), mo2, servicio, de_mods, tmp_path)
     finally:
@@ -216,6 +218,7 @@ async def _por_la_gui(e: _Escenario) -> _Salida:
 CAMINOS: dict[str, Callable[[_Escenario], Awaitable[_Salida]]] = {
     "toggle_mod": _por_el_agente("toggle_mod", {"mod_name": ACTIVO, "enable": False}),
     "uninstall_mod": _por_el_agente("uninstall_mod", {"mod_name": ACTIVO}),
+    "restore_mod": _por_el_agente("restore_mod", {"mod_name": EN_LA_PAPELERA}),
     "install_mod_from_archive": _por_el_agente(
         "install_mod_from_archive", {"archive_path": str(pathlib.Path.home() / "Mod nuevo.zip"), "selections": {}}
     ),
@@ -225,11 +228,13 @@ CAMINOS: dict[str, Callable[[_Escenario], Awaitable[_Salida]]] = {
 
 
 @pytest.fixture(autouse=True)
-def _sin_red_ni_ejecutable_real(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``setup_tools`` abre una sesión HTTP y lee la edición del ``.exe``: nada de eso se prueba acá."""
+def _sin_red_ni_ejecutable_ni_procesos_reales(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``setup_tools`` abre una sesión HTTP y lee la edición del ``.exe``; desinstalar y restaurar miran si MO2 o
+    Skyrim están abiertos en esta máquina: nada de eso se prueba acá."""
     sesion = MagicMock(spec=aiohttp.ClientSession)
     monkeypatch.setattr("aiohttp.ClientSession", lambda *_a, **_k: sesion)
     monkeypatch.setattr("sky_claw.local.discovery.scanner.detect_skyrim_edition", lambda _exe: SkyrimEdition.SE)
+    monkeypatch.setattr("sky_claw.local.tools.grass_publicacion.listar_procesos", lambda: ())
 
 
 # ── Comportamiento ───────────────────────────────────────────────────────────────
@@ -353,9 +358,9 @@ async def test_el_candado_vence_cuando_dice_el_mensaje(escenario: _Escenario) ->
 
 
 # ── Censo: nadie cambia mods sin el candado ni la reserva ────────────────────────
-#: Lo que cambia los mods de un perfil o de ``mods/`` en ``MO2Controller``. ``MODLIST_MUTADORES`` está
-#: congelado junto con el resto de su API pública: un método nuevo no entra ni queda afuera en silencio.
-CAMBIAN_MODS = MODLIST_MUTADORES | {"delete_mod_files"}
+#: Lo que cambia los mods de un perfil o de ``mods/`` en ``MO2Controller``. Está congelado junto con el resto
+#: de su API pública: un método nuevo no entra ni queda afuera en silencio.
+CAMBIAN_MODS = MODLIST_MUTADORES
 
 
 @dataclass(frozen=True)
@@ -529,14 +534,14 @@ def test_el_censo_se_da_cuenta_si_un_archivo_deja_de_protegerse() -> None:
         ("async def f(m):\n async with candado_de_mods(g, d):\n  return lambda: m.toggle_mod_in_modlist(n)", True),
         ("async def f(m):\n await correr(m.toggle_mod_in_modlist)", True),
         (
-            "async def _a(m):\n await m.delete_mod_files(n)\nasync def f(m):\n async with candado_de_mods(g, d):\n  await _a(m)",
+            "async def _a(m):\n await m.desinstalar_mod(n)\nasync def f(m):\n async with candado_de_mods(g, d):\n  await _a(m)",
             False,
         ),
         (
-            "async def _a(m):\n await m.delete_mod_files(n)\nasync def f(m):\n async with candado_de_mods(g, d):\n  await _a(m)\n await _a(m)",
+            "async def _a(m):\n await m.desinstalar_mod(n)\nasync def f(m):\n async with candado_de_mods(g, d):\n  await _a(m)\n await _a(m)",
             True,
         ),
-        ("async def _a(m):\n await m.delete_mod_files(n)\n await _a(m)", True),
+        ("async def _a(m):\n await m.desinstalar_mod(n)\n await _a(m)", True),
     ],
     ids=[
         "con el candado",
