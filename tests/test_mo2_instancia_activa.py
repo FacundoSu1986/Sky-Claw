@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import pathlib
+import shutil
 
 import pytest
 
@@ -17,6 +18,7 @@ from sky_claw.app.core.path_resolver import (
     descubrir_metadata_instancia_mo2,
     ini_de_la_instancia_mo2,
 )
+from sky_claw.app.security.path_validator import PathValidator
 from sky_claw.local.auto_detect import juego_declarado_por_la_instancia_mo2
 from sky_claw.local.frozen_runtime.effective_runtime import mo2_instance
 from sky_claw.local.frozen_runtime.effective_runtime.models import Mo2RegistryObservation, Mo2RegistryState
@@ -89,6 +91,51 @@ def test_sin_una_declaracion_que_coincida_no_adivina(
         descubrir_metadata_instancia_mo2(mo2)
     assert error.value.nombres == ("Principal", "Prueba")
     assert ini_de_la_instancia_mo2(mo2) is None
+
+
+def test_cambiar_de_instancia_en_mo2_no_mezcla_carpetas_hasta_reabrir(
+    mo2: pathlib.Path, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Las raíces se arman con varias consultas: todas tienen que hablar de la misma instancia."""
+    monkeypatch.delenv("MO2_MODS_PATH", raising=False)
+    resolver = path_resolver.PathResolutionService(PathValidator(roots=[tmp_path]), mo2_install_dir=mo2)
+    declaradas = iter(["Principal"])
+
+    def leer() -> Mo2RegistryObservation:
+        return Mo2RegistryObservation(state=Mo2RegistryState.OBSERVED, current_instance=next(declaradas, "Prueba"))
+
+    monkeypatch.setattr(mo2_instance, "leer_instancia_seleccionada", leer)
+
+    raices = resolver.raices_de_instancia_mo2(install_de_respaldo=mo2)
+    datos = (tmp_path / "datos" / "Principal").resolve()
+    assert (raices.data_root, raices.mods_dir) == (datos, datos / "mods")
+
+
+@pytest.mark.parametrize("queda", ["otra", "ninguna"])
+def test_si_desaparece_la_instancia_en_uso_no_pasa_a_otra(
+    mo2: pathlib.Path, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, queda: str
+) -> None:
+    _declara(monkeypatch, "Principal", Mo2RegistryState.OBSERVED)
+    assert descubrir_metadata_instancia_mo2(mo2) is not None
+
+    instancias = tmp_path / "local" / "ModOrganizer"
+    shutil.rmtree(instancias / "Principal")
+    if queda == "ninguna":
+        shutil.rmtree(instancias / "Prueba")
+    with pytest.raises(RuntimeError, match="Principal"):
+        descubrir_metadata_instancia_mo2(mo2)
+
+
+def test_crear_y_activar_una_segunda_instancia_no_cambia_la_que_esta_en_uso(
+    mo2: pathlib.Path, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    instancias = tmp_path / "local" / "ModOrganizer"
+    (instancias / "Prueba").rename(tmp_path / "aparte")
+    primera = descubrir_metadata_instancia_mo2(mo2)
+
+    (tmp_path / "aparte").rename(instancias / "Prueba")
+    _declara(monkeypatch, "Prueba", Mo2RegistryState.OBSERVED)
+    assert descubrir_metadata_instancia_mo2(mo2) == primera
 
 
 def test_con_el_perfil_aislado_no_lee_el_registro(mo2: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -302,6 +302,11 @@ def mo2_path_apunta_a_datos(install_dir: pathlib.Path | None) -> bool:
     return (install_dir / "mods").is_dir()
 
 
+#: Raíz de instancias globales → la que Sky-Claw ya usa. Se elige una vez y vale hasta cerrar la app: las rutas se
+#: consultan muchas veces, y releer la selección mezclaría dos instancias si alguien la cambia en MO2 mientras tanto.
+_INSTANCIA_EN_USO: dict[pathlib.Path, pathlib.Path] = {}
+
+
 def _instancia_activa_de_mo2(candidatas: list[pathlib.Path]) -> pathlib.Path | None:
     """La instancia global que MO2 declara activa, si es exactamente una de *candidatas*; si no, ``None``.
 
@@ -322,6 +327,53 @@ def _instancia_activa_de_mo2(candidatas: list[pathlib.Path]) -> pathlib.Path | N
     return activas[0] if len(activas) == 1 else None
 
 
+def _elegir_instancia_global(raiz: pathlib.Path) -> pathlib.Path | None:
+    """Carpeta de la instancia global a usar; ``None`` si no hay ninguna.
+
+    Raises:
+        VariasInstanciasMo2Error: hay varias y MO2 no declara activa a ninguna.
+        RuntimeError: no se pudo escanear, o la que ya estaba en uso desapareció.
+    """
+    en_uso = _INSTANCIA_EN_USO.get(raiz)
+    if en_uso is not None:
+        if (en_uso / "ModOrganizer.ini").is_file():
+            return en_uso
+        raise RuntimeError(
+            f"La instancia de MO2 que Sky-Claw estaba usando ({en_uso.name}) ya no está en {raiz}. "
+            f"Cerrá Sky-Claw y volvé a abrirlo."
+        )
+    candidatas: list[pathlib.Path] = []
+    try:
+        for hijo in raiz.iterdir():
+            try:
+                es_instancia = hijo.is_dir() and (hijo / "ModOrganizer.ini").is_file()
+            except OSError:
+                continue
+            if es_instancia:
+                candidatas.append(hijo)
+    except OSError as exc:
+        if raiz.is_dir():
+            raise RuntimeError(
+                f"No se pudo escanear la raíz de instancias globales de MO2 "
+                f"{raiz}: {exc}. Configure MO2_MODS_PATH o MO2_PATH con la "
+                f"ubicación correcta."
+            ) from exc
+        return None
+    if not candidatas:
+        return None
+    elegida = candidatas[0] if len(candidatas) == 1 else _instancia_activa_de_mo2(candidatas)
+    if elegida is None:
+        nombres = tuple(sorted(h.name for h in candidatas))
+        raise VariasInstanciasMo2Error(
+            f"Hay {len(candidatas)} instancias globales de MO2 bajo {raiz} "
+            f"({', '.join(nombres)}) y MO2 no declara activa a ninguna de ellas. Configure "
+            f"MO2_MODS_PATH o MO2_PATH apuntando a la instancia correcta.",
+            raiz=raiz,
+            nombres=nombres,
+        )
+    return _INSTANCIA_EN_USO.setdefault(raiz, elegida)
+
+
 def descubrir_metadata_instancia_mo2(
     install_dir: pathlib.Path | None,
 ) -> MetadataInstanciaMO2 | None:
@@ -332,7 +384,7 @@ def descubrir_metadata_instancia_mo2(
     configurado/detectado, (b) un ``MO2_PATH`` explícito con semántica de
     datos, o (c) el INI de instancia global bajo
     ``%LOCALAPPDATA%\\ModOrganizer``: el único o, si hay varios, el de la
-    instancia que MO2 declara activa. Las raíces devueltas están
+    instancia que MO2 declara activa, fija hasta cerrar la app. Las raíces devueltas están
     canonicalizadas (``resolve()``) y son absolutas — la confianza es de
     configuración del operador/máquina (la misma clase que ``MO2_PATH`` o
     ``mo2_root``). Los callers deben validarlas contra su sandbox antes de
@@ -393,35 +445,9 @@ def descubrir_metadata_instancia_mo2(
     raiz = _raiz_de_instancias_globales()
     if raiz is None:
         return None
-    candidatas: list[pathlib.Path] = []
-    try:
-        for hijo in raiz.iterdir():
-            try:
-                es_instancia = hijo.is_dir() and (hijo / "ModOrganizer.ini").is_file()
-            except OSError:
-                continue
-            if es_instancia:
-                candidatas.append(hijo)
-    except OSError as exc:
-        if raiz.is_dir():
-            raise RuntimeError(
-                f"No se pudo escanear la raíz de instancias globales de MO2 "
-                f"{raiz}: {exc}. Configure MO2_MODS_PATH o MO2_PATH con la "
-                f"ubicación correcta."
-            ) from exc
-        return None
-    if not candidatas:
-        return None
-    elegida = candidatas[0] if len(candidatas) == 1 else _instancia_activa_de_mo2(candidatas)
+    elegida = _elegir_instancia_global(raiz)
     if elegida is None:
-        nombres = tuple(sorted(h.name for h in candidatas))
-        raise VariasInstanciasMo2Error(
-            f"Hay {len(candidatas)} instancias globales de MO2 bajo {raiz} "
-            f"({', '.join(nombres)}) y MO2 no declara activa a ninguna de ellas. Configure "
-            f"MO2_MODS_PATH o MO2_PATH apuntando a la instancia correcta.",
-            raiz=raiz,
-            nombres=nombres,
-        )
+        return None
     ini_global = elegida / "ModOrganizer.ini"
     try:
         contenido = ini_global.read_text(encoding="utf-8-sig", errors="replace")
