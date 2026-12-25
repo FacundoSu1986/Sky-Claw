@@ -158,8 +158,8 @@ async def test_sin_terminalidad_el_mensaje_nombra_los_dos_pasos_para_volver_a_co
     """Perder el bridge deja DOS trabas: la instancia MO2 en cuarentena y el journal en ``LANZADO``.
 
     El mensaje nombraba solo la segunda: con esa sola, la próxima construcción volvía a rechazarse. Cada comando que
-    nombra tiene que servir copiado tal cual: lleva el programa, la CLI lo parsea y trae la evidencia, que es obligatoria
-    y no se pregunta.
+    nombra tiene que servir copiado tal cual: lleva el programa, la CLI lo parsea y trae la evidencia. Sin ella los dos
+    se niegan, así que copiarlos del mensaje no destrababa nada (review CodeRabbit #1265).
     """
     from sky_claw.__main__ import _build_parser
     from sky_claw.local.mo2.vfs_quarantine import _lanzador as programa
@@ -175,9 +175,17 @@ async def test_sin_terminalidad_el_mensaje_nombra_los_dos_pasos_para_volver_a_co
     prefijo = shlex.split(programa())
     assert [comando[: len(prefijo)] for comando in comandos] == [prefijo, prefijo]
     liberar, confirmar = (_build_parser().parse_args(comando[len(prefijo) :]) for comando in comandos)
-    assert (liberar.mode, liberar.vfs_quarantine_action) == ("vfs-quarantine", "release")
-    assert (confirmar.mode, confirmar.bodyslide_recovery_action) == ("bodyslide-recovery", "confirm-terminal")
-    assert liberar.vfs_evidence and confirmar.bodyslide_evidence
+    evidencia = "<qué verificaste>"
+    assert (liberar.mode, liberar.vfs_quarantine_action, liberar.vfs_evidence) == (
+        "vfs-quarantine",
+        "release",
+        evidencia,
+    )
+    assert (confirmar.mode, confirmar.bodyslide_recovery_action, confirmar.bodyslide_evidence) == (
+        "bodyslide-recovery",
+        "confirm-terminal",
+        evidencia,
+    )
     assert "cerrá Sky-Claw" in mensaje
     # AC-1 del rig (2026-12-25): MO2 rechazó el lanzamiento y el mensaje afirmaba que BodySlide se había lanzado.
     assert "se lanzó" not in mensaje
