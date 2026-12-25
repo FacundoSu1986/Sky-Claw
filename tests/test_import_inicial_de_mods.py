@@ -12,6 +12,7 @@ import asyncio
 import pathlib
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -108,9 +109,11 @@ async def test_el_arranque_no_espera_a_nexus_y_despues_completa_los_datos(arranc
 
     async with arrancar(fetch) as ctx:
         assert await _registrados(ctx) == _IDENTIDAD_LOCAL
+        assert ctx.completando_mods
 
         nexus_responde.set()
         await _esperar_a_nexus(ctx)
+        assert not ctx.completando_mods
 
         # Los nombres siguen siendo los de las carpetas: con ellos actúan los botones del panel y el agente.
         assert await _registrados(ctx) == _IDENTIDAD_LOCAL
@@ -158,34 +161,79 @@ async def test_sin_clave_de_nexus_no_se_consulta_nada(arrancar) -> None:
         assert not [t for t in ctx._background_tasks if t.get_name() == "completar-mods-con-nexus"]
 
 
-async def test_mods_activos_no_cuenta_los_apagados(monkeypatch: pytest.MonkeyPatch) -> None:
-    """La placa dice «MODS ACTIVOS»: los apagados están en la lista, no en ese número."""
-    mods = [
-        {"name": nombre, "nexus_id": modid, "installed": True, "enabled_in_vfs": activo}
+class _ActiveMods:
+    def __init__(self) -> None:
+        self.valores: list[int] = []
+
+    def set(self, valor: int) -> None:
+        self.valores.append(valor)
+
+
+async def _publicar(
+    monkeypatch: pytest.MonkeyPatch, lecturas: list[tuple[bool, list[dict[str, Any]]]]
+) -> tuple[list[int], list[list[dict[str, Any]]]]:
+    """Corre el ciclo que alimenta al panel, una vuelta por lectura: (¿Nexus sigue completando?, lo que hay en la base).
+
+    Devuelve los valores de «MODS ACTIVOS» y las listas que redibujaron la página.
+    """
+    ctx = SimpleNamespace(registry=AsyncMock(search_mods=AsyncMock(side_effect=[mods for _, mods in lecturas])))
+    completando = iter([completa for completa, _ in lecturas])
+    store = ReactiveStore()
+    redibujadas: list[list[dict[str, Any]]] = []
+    store.subscribe("mods_list", lambda: redibujadas.append(store.get("mods_list")))
+    activos = _ActiveMods()
+    vueltas = iter(range(len(lecturas) - 1))
+    ctx.completando_mods = next(completando)
+
+    async def _pausa(_segundos: float) -> None:
+        if next(vueltas, None) is None:
+            raise asyncio.CancelledError
+        ctx.completando_mods = next(completando)
+
+    monkeypatch.setattr(_bootloader, "get_state", lambda: SimpleNamespace(active_mods=activos))
+    monkeypatch.setattr("sky_claw.app.gui.state.get_store", lambda: store)
+    monkeypatch.setattr(_bootloader.asyncio, "sleep", _pausa)
+    await _bootloader._gui_mod_update_loop(ctx)  # type: ignore[arg-type]
+    return activos.valores, redibujadas
+
+
+def _en_la_base(**versiones: str) -> list[dict[str, Any]]:
+    return [
+        {
+            "name": nombre,
+            "nexus_id": modid,
+            "installed": True,
+            "enabled_in_vfs": activo,
+            "version": versiones.get(nombre, ""),
+        }
         for nombre, (modid, activo) in _MODS.items()
     ]
 
-    class _Contexto:
-        registry = AsyncMock(search_mods=AsyncMock(return_value=mods))
 
-    store = ReactiveStore()
-    publicados: list[int] = []
+async def test_mods_activos_no_cuenta_los_apagados(monkeypatch: pytest.MonkeyPatch) -> None:
+    """La placa dice «MODS ACTIVOS»: los apagados están en la lista, no en ese número."""
+    activos, listas = await _publicar(monkeypatch, [(False, _en_la_base())])
 
-    class _ActiveMods:
-        def set(self, valor: int) -> None:
-            publicados.append(valor)
+    assert activos == [2]
+    assert listas == [_en_la_base()]
 
-    class _Estado:
-        active_mods = _ActiveMods()
 
-    async def _cortar(_segundos: float) -> None:
-        raise asyncio.CancelledError
+async def test_mientras_nexus_completa_datos_no_se_redibuja_la_pagina(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cada lista nueva redibuja la página entera y borra lo que el usuario está escribiendo.
 
-    monkeypatch.setattr(_bootloader, "get_state", lambda: _Estado())
-    monkeypatch.setattr("sky_claw.app.gui.state.get_store", lambda: store)
-    monkeypatch.setattr(_bootloader.asyncio, "sleep", _cortar)
+    Los datos de Nexus llegan de a tandas durante minutos: se muestran juntos al terminar.
+    """
+    a_medias = _en_la_base(SkyUI="5.2")
+    completa = _en_la_base(SkyUI="5.2", **{"Un mod apagado": "1.1"})
 
-    await _bootloader._gui_mod_update_loop(_Contexto())  # type: ignore[arg-type]
+    _, listas = await _publicar(monkeypatch, [(True, _en_la_base()), (True, a_medias), (False, completa)])
 
-    assert publicados == [2]
-    assert store.get("mods_list") == mods
+    assert listas == [_en_la_base(), completa]
+
+
+async def test_un_mod_que_cambia_se_ve_aunque_nexus_siga_completando(monkeypatch: pytest.MonkeyPatch) -> None:
+    sin_uno = _en_la_base()[1:]
+
+    _, listas = await _publicar(monkeypatch, [(True, _en_la_base()), (True, sin_uno)])
+
+    assert listas == [_en_la_base(), sin_uno]

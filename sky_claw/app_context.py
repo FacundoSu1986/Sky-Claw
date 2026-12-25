@@ -806,6 +806,7 @@ class AppContext:
 
         # Background task tracking for proper cleanup
         self._background_tasks: set[asyncio.Task] = set()
+        self._completar_mods: asyncio.Task | None = None
 
         # Colas de comunicación de la GUI. logic_queue es asyncio.Queue para que el
         # loop de lógica de la GUI la consuma con ``await get()`` (cancelable de
@@ -912,6 +913,11 @@ class AppContext:
     def session(self):
         """Shortcut to the network session."""
         return self.network.session
+
+    @property
+    def completando_mods(self) -> bool:
+        """``True`` mientras Nexus completa de fondo los datos de los mods importados en este arranque."""
+        return self._completar_mods is not None and not self._completar_mods.done()
 
     def _track_task(self, coro, *, name: str = "") -> asyncio.Task:
         """Create a background task and track it for cleanup on shutdown."""
@@ -3034,7 +3040,7 @@ class AppContext:
             full_published = True
             if completar_con_nexus:
                 # Recién con el arranque publicado: desde acá la cancela stop(), antes de cerrar la base y la red.
-                self._track_task(
+                self._completar_mods = self._track_task(
                     sync_engine.run(self.network.session, profile=active_profile), name="completar-mods-con-nexus"
                 )
 
