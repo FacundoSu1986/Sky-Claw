@@ -8847,7 +8847,10 @@ async def test_fallo_de_commit_restaura_la_salida_previa(
     resultado = await service.execute(preset="Medium", run_texgen=False, create_snapshot=True)
 
     assert resultado["success"] is False
-    assert sorted(p.name for p in output_dir.iterdir()) == ["old.esp"], resultado
+    # El fallo tiene que ser el del commit, con la salida nueva ya generada: si no, ``old.esp`` nunca se movió.
+    runner.run_full_pipeline.assert_awaited_once()
+    service._journal.commit_transaction.assert_awaited_once()
+    assert {p.name: p.read_text(encoding="utf-8") for p in output_dir.iterdir()} == {"old.esp": "OLD"}, resultado
 
 
 @pytest.mark.asyncio

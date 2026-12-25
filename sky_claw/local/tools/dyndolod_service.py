@@ -1920,6 +1920,9 @@ class DynDOLODPipelineService:
         corrida_exitosa = False
         rolled_back = False
         journal_committed = False
+        #: Los cierres con handoff confirman la salida ANTES de tocar el journal: desde ahí las herramientas terminaron,
+        #: aunque la TX siga pendiente. Sólo lo lee el evento terminal de una cancelación.
+        salida_firme = False
         mutation_started = False
         mutation_coverage_complete = False
         # M-7: rastrear los DirectoryRollback para reportar el resultado REAL del
@@ -2913,6 +2916,7 @@ class DynDOLODPipelineService:
                 aviso_historial: str | None = None
                 if handoff_resume is not None:
                     await _commit_directory_rollbacks(dir_rollbacks)
+                    salida_firme = True
                     aviso_historial = await commitear_o_avisar(
                         self._journal,
                         tx_id,
@@ -2953,6 +2957,7 @@ class DynDOLODPipelineService:
                         superseded_by=None,
                     )
                     await _commit_directory_rollbacks(dir_rollbacks)
+                    salida_firme = True
                     aviso_historial = await commitear_o_avisar(
                         self._journal,
                         tx_id,
@@ -3290,12 +3295,13 @@ class DynDOLODPipelineService:
             # El ÚNICO camino de salida que no publicaba `completed`: un consumidor
             # del bus veía `started` y nada más, o sea "corriendo" para siempre tras
             # una cancelación o un shutdown. Con la TX ya commiteada la etapa SÍ
-            # tuvo éxito (ver el WARNING de arriba) y el evento lo dice; antes del
-            # commit es un fallo cancelado. El contrato de `log_paths` reserva `()`
+            # tuvo éxito (ver el WARNING de arriba) y el evento lo dice; con la salida
+            # ya firme de un cierre con handoff, también. Antes de eso es un fallo
+            # cancelado. El contrato de `log_paths` reserva `()`
             # para una cancelación —no hay un fallo de herramienta que explicar— y
             # acá no se sondea a propósito: además de no aportar, sería una ventana
             # de cancelación más en el camino de salida.
-            if journal_committed and result is not None:
+            if (journal_committed or salida_firme) and result is not None:
                 await self._publicar_evento_terminal(
                     estado=estado_de_publicacion,
                     tx_id=tx_id,

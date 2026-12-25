@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import contextlib
 import json
 import pathlib
+import sqlite3
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -253,6 +255,33 @@ async def test_helper_no_avisa_si_el_primer_commit_si_habia_llegado_a_la_base(jo
         assert await commitear_o_avisar(journal, tx_id, herramienta="LOOT") is None
     assert commit.await_count == 2
     assert await _estado(journal, tx_id) is TransactionStatus.COMMITTED
+
+
+@pytest.mark.parametrize("fallos", [1, 99], ids=["falla-una-vez", "falla-siempre"])
+async def test_helper_no_da_por_registrado_lo_que_no_llego_al_disco(
+    fallos: int, journal: OperationJournal, tmp_path: pathlib.Path
+) -> None:
+    """Falla el COMMIT de SQLite, no el ``UPDATE``: con la transacción abierta, esta conexión lee ``COMMITTED``."""
+    tx_id = await journal.begin_transaction("prueba")
+    conexion = await journal._ensure_connected()
+    real = conexion.commit
+    llamados = 0
+
+    async def _commit() -> None:
+        nonlocal llamados
+        llamados += 1
+        if llamados <= fallos:
+            raise sqlite3.OperationalError("disk I/O error")
+        await real()
+
+    with patch.object(conexion, "commit", side_effect=_commit):
+        aviso = await commitear_o_avisar(journal, tx_id, herramienta="LOOT")
+        assert not conexion.in_transaction
+
+    with contextlib.closing(sqlite3.connect(tmp_path / "historial.db")) as otra:
+        (en_disco,) = otra.execute("SELECT status FROM transactions WHERE transaction_id = ?", (tx_id,)).fetchone()
+    esperado = ("committed", None) if fallos == 1 else ("pending", AVISO_HISTORIAL)
+    assert (en_disco, aviso) == esperado
 
 
 async def test_helper_avisa_aunque_tampoco_pueda_leer_el_historial() -> None:
