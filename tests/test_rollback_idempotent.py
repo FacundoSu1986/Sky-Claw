@@ -2,13 +2,13 @@
 
 Verifica que cuando ``restore_snapshot`` falla:
   (a) ``RollbackResult.success == False`` y ``errors`` contiene el mensaje.
-  (b) La entry queda marcada como ROLLED_BACK en el journal (no en COMPLETED).
-  (c) Un segundo ``undo_last_operation`` para el mismo agente devuelve
-      "No completed or failed operation found" — porque ya fue rolled-back.
+  (b) La entry queda FAILED con el motivo del deshacer fallido, no ROLLED_BACK:
+      el archivo no volvió a como estaba (D-09, ``test_deshacer_honesto.py``).
+  (c) Un segundo ``undo_last_operation`` para el mismo agente informa ese fallo
+      sin volver a restaurar.
 
-Sin este fix, el caller retry vería la entry aún en COMPLETED y reintentaría
-el restore sobre el archivo ya parcialmente restaurado, causando corrupción
-progresiva.
+Sin (c), el retry reintentaría el restore sobre el archivo ya parcialmente
+restaurado, causando corrupción progresiva.
 
 **P1 review fix (PR #140)**: el ``FileSnapshotManager`` real envuelve fallos
 de I/O en ``JournalSnapshotError`` (snapshot missing, checksum mismatch,
@@ -69,8 +69,8 @@ def failing_snapshot_manager():
 
 
 @pytest.mark.asyncio
-async def test_restore_failure_marks_rolled_back_and_returns_failure(journal, failing_snapshot_manager, tmp_path):
-    """Restore falla → mark_rolled_back se ejecuta igualmente → result.success=False."""
+async def test_restore_failure_marks_failed_and_returns_failure(journal, failing_snapshot_manager, tmp_path):
+    """Restore falla → la entry queda FAILED con el motivo → result.success=False."""
     rm = RollbackManager(journal, failing_snapshot_manager)
 
     # Setup: una operación COMPLETED en el journal con un snapshot path.
@@ -94,17 +94,14 @@ async def test_restore_failure_marks_rolled_back_and_returns_failure(journal, fa
     # restore intentado una vez.
     failing_snapshot_manager.restore_snapshot.assert_awaited_once()
 
-    # CRÍTICO: la entry debe estar marcada como ROLLED_BACK aunque restore falló.
-    entry = await journal.get_last_operation(
-        "qa-13",
-        [OperationStatus.COMPLETED, OperationStatus.FAILED, OperationStatus.ROLLED_BACK],
-    )
-    assert entry is not None
-    assert entry.status == OperationStatus.ROLLED_BACK
+    # CRÍTICO: el journal no puede decir ROLLED_BACK si el restore falló.
+    entry = await journal.get_operation_by_id(entry_id)
+    assert entry.status == OperationStatus.FAILED
+    assert entry.metadata == {"deshacer_fallido": result.errors[0]}
 
 
 @pytest.mark.asyncio
-async def test_second_undo_returns_no_operation_found(journal, failing_snapshot_manager, tmp_path):
+async def test_second_undo_reports_the_failure_without_retrying(journal, failing_snapshot_manager, tmp_path):
     """Tras un rollback fallido, un retry no debe re-procesar la misma entry."""
     rm = RollbackManager(journal, failing_snapshot_manager)
 
@@ -118,15 +115,15 @@ async def test_second_undo_returns_no_operation_found(journal, failing_snapshot_
     )
     await journal.complete_operation(entry_id)
 
-    # Primer rollback (falla en restore, pero marca rolled_back).
+    # Primer rollback (falla en restore y registra el motivo).
     first = await rm.undo_last_operation("qa-13b")
     assert first.success is False
 
     # Segundo rollback — NO debe re-procesar la misma entry.
     second = await rm.undo_last_operation("qa-13b")
     assert second.success is False
-    assert second.transaction_id is None
-    assert second.errors == ("No completed or failed operation found for agent",)
+    assert second.transaction_id == entry_id
+    assert first.errors[0] in second.errors[0]
 
     # restore_snapshot fue llamado solo UNA vez, no dos.
     assert failing_snapshot_manager.restore_snapshot.await_count == 1
@@ -177,7 +174,7 @@ async def test_happy_path_still_works(journal, tmp_path):
 )
 @pytest.mark.asyncio
 async def test_restore_failure_handled_for_multiple_exception_types(journal, tmp_path, exception):
-    """Cualquier excepcion de restore_snapshot conocida marca rolled_back + retorna success=False.
+    """Cualquier excepcion de restore_snapshot conocida marca failed + retorna success=False.
 
     P1 review fix: cubre tanto JournalSnapshotError (lo que produccion lanza)
     como OSError directo (defense-in-depth).
@@ -202,13 +199,11 @@ async def test_restore_failure_handled_for_multiple_exception_types(journal, tmp
     assert len(result.errors) == 1
     assert "snapshot_restore" in result.errors[0]
 
-    # Entry marcada ROLLED_BACK SIEMPRE — la propiedad clave de idempotencia.
-    entry = await journal.get_last_operation(
-        agent_id,
-        [OperationStatus.COMPLETED, OperationStatus.FAILED, OperationStatus.ROLLED_BACK],
-    )
-    assert entry is not None
-    assert entry.status == OperationStatus.ROLLED_BACK
+    # El motivo registrado es lo que impide restaurar de nuevo.
+    entry = await journal.get_operation_by_id(entry_id)
+    assert entry.status == OperationStatus.FAILED
+    assert (await rm.undo_last_operation(agent_id)).success is False
+    assert mgr.restore_snapshot.await_count == 1
 
 
 @pytest.mark.asyncio
