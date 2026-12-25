@@ -156,14 +156,19 @@ def test_materiales_del_panel_congelados() -> None:
     """Cada superficie del Panel es de metal o de pergamino, y se sabe cuál.
 
     El metal es lo que se opera (KPIs, cofre, rituales, orden de carga, asistente, y los modales); el
-    pergamino, lo que se lee (la guía de DynDOLOD y lo que pasa con su corrida).
+    pergamino, lo que se lee (la guía de DynDOLOD, lo que pasa con su corrida y por qué se cerró Skyrim).
     """
 
     # Arrange
     def _que_nombran(clase: str) -> set[str]:
         return {
             nodo.name
-            for modulo in ("views/forge_dashboard.py", "views/sections/cofre.py", "views/sections/guia_etapa9.py")
+            for modulo in (
+                "views/forge_dashboard.py",
+                "views/sections/cofre.py",
+                "views/sections/crash_juego.py",
+                "views/sections/guia_etapa9.py",
+            )
             for nodo in ast.walk(ast.parse((_GUI_DIR / modulo).read_text(encoding="utf-8")))
             if isinstance(nodo, ast.FunctionDef)
             and any(isinstance(c, ast.Constant) and re.search(rf"{clase}\b", str(c.value)) for c in ast.walk(nodo))
@@ -171,7 +176,11 @@ def test_materiales_del_panel_congelados() -> None:
 
     # Act / Assert
     assert _que_nombran("sc-placa") == {"_stats", "crear_tarjeta_cofre", "_ritual_card", "_orden_carga", "_asistente"}
-    assert _que_nombran("sc-pergamino") == {"_etapa9_estado_panel", "crear_guia_antes_de_arrancar"}
+    assert _que_nombran("sc-pergamino") == {
+        "_etapa9_estado_panel",
+        "crear_guia_antes_de_arrancar",
+        "crear_informe_de_crash",
+    }
     assert '_TARJETA_MODAL = "sc-placa sc-placa--modal"' in _FORGE
 
 

@@ -268,7 +268,7 @@ def test_el_handshake_de_la_pestana_refresca_modal_y_grilla() -> None:
     """Tras un F5 el primer render no tiene ``tab_id``: todo lo que se resuelve por dueño se re-renderiza al conectar.
 
     Enumera los refreshables que leen estado con dueño de pestaña en el shell
-    (modal HITL y grilla de rituales): los dos tienen que estar en el hook.
+    (modal HITL, grilla de rituales, resumen de LOOT y por qué se cerró Skyrim): todos tienen que estar en el hook.
     """
     arbol = ast.parse((_GUI / "views" / "forge_dashboard.py").read_text(encoding="utf-8"))
     hook = next(n for n in arbol.body if isinstance(n, ast.FunctionDef) and n.name == "_refrescar_al_conectar")
@@ -280,7 +280,7 @@ def test_el_handshake_de_la_pestana_refresca_modal_y_grilla() -> None:
         and nodo.func.attr == "refresh"
         and isinstance(nodo.func.value, ast.Name)
     }
-    assert refrescados == {"_hitl_modal_panel", "_rituales", "_ritual_loot_result_panel"}
+    assert refrescados == {"_hitl_modal_panel", "_rituales", "_ritual_loot_result_panel", "_informe_de_crash"}
 
 
 # ── El single-flight dura hasta el FINAL de la operación (P1 de la auditoría de #923) ──

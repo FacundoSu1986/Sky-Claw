@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from sky_claw.app.security.hitl import HITLGuard
     from sky_claw.app.security.path_validator import PathValidator
     from sky_claw.local.assets import AssetConflictReport
+    from sky_claw.local.crash_juego.sesion import RutasDeLaSesion
     from sky_claw.local.mo2.brokered_synthesis import VfsBrokerProtocol
     from sky_claw.local.tools.bodyslide_cableado import CableadoDeBodySlide
     from sky_claw.local.tools.dyndolod_service import DynDOLODPipelineService
@@ -87,6 +88,8 @@ class OrchestrationDispatcherDependencies:
     #: los reciben al construirse en la composición).
     lock_manager: DistributedLockManager | None = None
     snapshot_manager: FileSnapshotManager | None = None
+    #: Dónde están MO2 y Skyrim, para el diagnóstico de crashes. ``None`` = contesta que no lo sabe.
+    rutas_de_la_sesion: RutasDeLaSesion | None = None
 
 
 def build_preview_chain_service_provider(

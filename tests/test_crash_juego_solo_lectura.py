@@ -102,6 +102,18 @@ _IMPORTS = {
         f"{_PROPIO}.modelos",
         f"{_PROPIO}.reglas",
     },
+    "sesion.py": {
+        "__future__",
+        "logging",
+        "pathlib",
+        "typing",
+        f"{_PROPIO}.correlacion",
+        f"{_PROPIO}.diagnostico",
+        f"{_PROPIO}.fuentes",
+        f"{_PROPIO}.modelos",
+        f"{_PROPIO}.reglas",
+        f"{_PROPIO}.servicio",
+    },
     "skse_log.py": {"__future__", "collections.abc", "datetime", "re", "typing", f"{_PROPIO}.modelos"},
 }
 
