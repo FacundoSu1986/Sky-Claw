@@ -128,8 +128,9 @@ class TestPreview7z:
 
 
 class _FakeRarInfo:
-    def __init__(self, filename: str) -> None:
+    def __init__(self, filename: str, file_size: int) -> None:
         self.filename = filename
+        self.file_size = file_size
 
 
 class _FakeRarFile:
@@ -156,7 +157,10 @@ class _FakeRarFile:
         return None
 
     def infolist(self) -> list[_FakeRarInfo]:
-        return [_FakeRarInfo(name) for name in self._entries]
+        return [_FakeRarInfo(name, len(datos)) for name, datos in self._entries.items()]
+
+    def getinfo(self, name: str) -> _FakeRarInfo:
+        return _FakeRarInfo(name, len(self._entries[name]))
 
     def read(self, name: str) -> bytes:
         return self._entries[name]
