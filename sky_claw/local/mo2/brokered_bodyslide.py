@@ -31,7 +31,7 @@ import pathlib
 from typing import NoReturn, Protocol
 
 from sky_claw.app.db.rollback_veto import exception_forbids_rollback
-from sky_claw.local.mo2.ganadores import GanadoresError, _es_carpeta_propia
+from sky_claw.local.mo2.ganadores import GanadoresError, _coincidencias_de_mod, _es_carpeta_propia
 from sky_claw.local.mo2.vfs_attestation import (
     VfsAttestationChallenge,
     VfsAttestationError,
@@ -134,6 +134,19 @@ class BrokeredBodySlideLanzador:
         self._virtual_data_dir = virtual_data_dir
         self._overwrite_mod = overwrite_mod
 
+    @property
+    def _modlist(self) -> pathlib.Path:
+        return self._data_root / "profiles" / self._profile / "modlist.txt"
+
+    def motivo_de_entorno_invalido(self) -> str | None:
+        """:func:`motivo_de_entorno_invalido` con el entorno de este lanzador. Bloqueante."""
+        return motivo_de_entorno_invalido(
+            mods_dir=self._mods_dir,
+            modlist=self._modlist,
+            overwrite_mod=self._overwrite_mod,
+            virtual_data_dir=self._virtual_data_dir,
+        )
+
     def rutas_del_log(self, exe: pathlib.Path) -> tuple[pathlib.Path, ...]:
         """Dónde puede dejar o editar BodySlide su log bajo USVFS (hallazgo A del seco del rig N1).
 
@@ -158,9 +171,8 @@ class BrokeredBodySlideLanzador:
                     f"ni del Data '{self._virtual_data_dir}'"
                 )
             relativa = en_data
-        modlist = self._data_root / "profiles" / self._profile / "modlist.txt"
         try:
-            habilitados = read_enabled_mods(modlist)
+            habilitados = read_enabled_mods(self._modlist)
         except VfsAttestationError as exc:
             raise ValueError(f"no se pueden enumerar los mods del perfil '{self._profile}': {exc}") from exc
         mods = list(habilitados)
@@ -218,12 +230,7 @@ class BrokeredBodySlideLanzador:
         # (mod scratch, Data del juego) sigue siendo el mismo: la aprobación del operador puede tardar.
         motivo = await asyncio.to_thread(motivo_del_exe_no_apto, pedido.exe)
         if motivo is None:
-            motivo = await asyncio.to_thread(
-                motivo_de_entorno_invalido,
-                mods_dir=self._mods_dir,
-                overwrite_mod=self._overwrite_mod,
-                virtual_data_dir=self._virtual_data_dir,
-            )
+            motivo = await asyncio.to_thread(self.motivo_de_entorno_invalido)
         if motivo is not None:
             raise RuntimeError(f"{motivo}: BodySlide no se lanza")
         exe_sha256 = await asyncio.to_thread(_sha256_de, pedido.exe)
@@ -318,23 +325,41 @@ def _guard(reason: str) -> VfsRequiredBodySlideLanzador:
 
 
 def motivo_de_entorno_invalido(
-    *, mods_dir: pathlib.Path, overwrite_mod: str | None, virtual_data_dir: pathlib.Path
+    *, mods_dir: pathlib.Path, modlist: pathlib.Path, overwrite_mod: str | None, virtual_data_dir: pathlib.Path
 ) -> str | None:
     """Por qué el entorno de la corrida no sirve, o ``None`` si sirve. Bloqueante.
 
-    El mod scratch tiene que existir como carpeta propia (no un enlace: lo que escriba BodySlide caería
-    fuera de la instancia) y el ``Data`` del juego tiene que existir. Se mira al resolver el runner y
-    otra vez en ``lanzar``: entre las dos puede pasar la aprobación del operador.
+    El mod scratch tiene que existir como carpeta propia: con un enlace, lo que escriba BodySlide caería
+    fuera de la instancia. Además MO2 2.5.2 lo tiene que aceptar como carpeta de escritura
+    (``OrganizerCore::fileMapping``): exige que esté habilitado y compara el nombre letra por letra con el
+    de la carpeta en disco. Si no, abre una ventana de error, no lanza nada y la instancia termina en
+    cuarentena (AC-1 del rig, 2026-12-25). El ``Data`` del juego tiene que existir. Se mira al resolver el
+    runner y otra vez en ``lanzar``: entre las dos puede pasar la aprobación del operador.
     """
     if overwrite_mod is not None:
         try:
             existe = _es_carpeta_propia(mods_dir / overwrite_mod, etiqueta=f"el mod '{overwrite_mod}'")
-        except GanadoresError as exc:
+            nombres_en_disco = os.listdir(mods_dir) if existe else []
+        except (GanadoresError, OSError) as exc:
             return str(exc)
         if not existe:
             return (
                 f"falta el mod '{overwrite_mod}' en la instancia MO2: crealo vacío para que lo que escriba "
-                "BodySlide no caiga en el overwrite"
+                "BodySlide no caiga en el overwrite, y habilitalo"
+            )
+        if overwrite_mod not in nombres_en_disco:
+            return (
+                f"la carpeta del mod '{overwrite_mod}' está escrita con otras mayúsculas y MO2 no la acepta: "
+                "renombrá el mod en MO2 exactamente así"
+            )
+        try:
+            habilitados = read_enabled_mods(modlist)
+        except VfsAttestationError as exc:
+            return f"no se pudo comprobar si el mod '{overwrite_mod}' está habilitado: {exc}"
+        if not _coincidencias_de_mod(habilitados, overwrite_mod):
+            return (
+                f"el mod '{overwrite_mod}' no está habilitado en tu perfil de MO2 ('{modlist}'): actualizá la "
+                "lista de MO2 (F5) y habilitalo"
             )
     if not virtual_data_dir.is_dir():
         return f"no existe la carpeta Data del juego ({virtual_data_dir}): revisá la ruta de Skyrim en la config"

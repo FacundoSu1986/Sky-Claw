@@ -176,6 +176,8 @@ async def test_sin_terminalidad_el_mensaje_nombra_los_dos_pasos_para_volver_a_co
     for paso in pasos:
         assert _build_parser().parse_args(list(paso)).mode == paso[1]
     assert "cerrá Sky-Claw" in mensaje
+    # AC-1 del rig (2026-12-25): MO2 rechazó el lanzamiento y el mensaje afirmaba que BodySlide se había lanzado.
+    assert "se lanzó" not in mensaje
 
 
 def test_la_tabla_enumera_todos_los_desenlaces_del_contrato() -> None:

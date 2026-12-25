@@ -46,7 +46,7 @@ ventana y el agente hasta la construcción nunca se ejecutó.**
 - `_CONTENCION_BODYSLIDE_VERIFICADA = True`.
 - Retirar el camino legacy (`preset=None` sin publicar ni manifiesto) y actualizar sus censos y tests.
 - Guía del operador: bridge instalado y fuera de `[pluginBlacklist]`, mod
-  `Sky-Claw BodySlide Output` creado y habilitado, mod scratch.
+  `Sky-Claw BodySlide Output` y mod scratch, creados y habilitados los dos.
 - README, `pending_ooda_status.md` y mensajes de la GUI.
 
 ### Rig de Activación (antes de mergear PR C)
@@ -100,8 +100,9 @@ aplicar nada:
 | Carpetas de staging que quedan tras un rechazo previo al spawn | Resuelto en el PR C (§8) | Era el servicio, que conserva el staging mientras no haya un resultado con terminalidad probada (`conservar_staging`). Un rechazo anterior al spawn sí prueba que nada se lanzó: decidirlo es cambiar esa regla y va con la Activación, no en un PR dormido |
 | El rig con `SKYCLAW_ISOLATED=1` no puede construir | Resuelto en el PR C (§8), decisión del propietario del 2026-12-24 | `identidad_de_maquina()` devolvía `None` bajo aislamiento (lo dice su docstring) y sin identidad la corrida no empieza. El rig 4c usó una identidad sintética. Opciones: inyectar una identidad de rig por variable de entorno, o exentar esa lectura como la de `CurrentInstance`. Hasta decidirlo, el §2 de este plan no puede cumplirse tal cual |
 
-Además queda sin medir en el rig si MO2 acepta como «overwrite personalizado» un mod deshabilitado en el
-perfil: hoy solo se exige que la carpeta exista y sea propia.
+El rig del 2026-12-25 midió que MO2 2.5.2 **no** acepta como «overwrite personalizado» un mod deshabilitado en el perfil
+([AC-1](../../validation/2026-12-24_bodyslide_rig_activacion/RESULTADOS.md)). `motivo_de_entorno_invalido` exige ahora que la
+carpeta exista, sea propia, esté habilitada y tenga el nombre exacto: MO2 lo compara letra por letra.
 
 La rama quedaba atrás de `main` (que avanza solo): se sincroniza con merge antes de mergear.
 

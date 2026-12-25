@@ -36,12 +36,12 @@
    Si al abrir MO2 Sky-Claw no se conecta, mirá la sección `[pluginBlacklist]`
    de `ModOrganizer.ini`: no tiene que figurar `plugin_python` ni el puente.
 3. **Dos mods vacíos en MO2** (clic derecho en la lista → *Create empty mod*),
-   con estos nombres exactos:
+   con estos nombres exactos, también las mayúsculas:
 
    | Mod | Para qué | ¿Habilitado? |
    |---|---|---|
    | `Sky-Claw BodySlide Output` | Ahí quedan los cuerpos y la ropa construidos | Sí |
-   | `Sky-Claw BodySlide Scratch` | Recibe los archivos sueltos que escribe BodySlide, como su log | No hace falta |
+   | `Sky-Claw BodySlide Scratch` | Recibe los archivos sueltos que escribe BodySlide, como su log | Sí |
 
 4. Poné `Sky-Claw BodySlide Output` **debajo** de los mods de cuerpo y de ropa en
    la lista de MO2, para que gane sobre ellos.
