@@ -34,6 +34,7 @@ from sky_claw.app.orchestrator.tool_strategies.bodyslide import (
     ListarGruposBodySlideStrategy,
     RunBodySlideStrategy,
 )
+from sky_claw.app.orchestrator.tool_strategies.diagnosticar_crash import DiagnosticarCrashStrategy
 from sky_claw.app.orchestrator.tool_strategies.diagnosticar_perfil_parallax import DiagnosticarPerfilParallaxStrategy
 from sky_claw.app.orchestrator.tool_strategies.evaluar_elegibilidad_parallax import EvaluarElegibilidadParallaxStrategy
 from sky_claw.app.orchestrator.tool_strategies.execute_loot_sorting import (
@@ -499,6 +500,18 @@ def build_orchestration_dispatcher(
             invalid_result_reason="InvalidBodySlideResult",
             gate=gate,
         ),
+    )
+
+    # Por qué se cerró Skyrim. Solo lee (sin gate); es la hermana de la tool homónima del agente LLM.
+    dispatcher.register(
+        DiagnosticarCrashStrategy(
+            rutas=dependencies.rutas_de_la_sesion,
+            default_profile_getter=dependencies.default_profile_getter,
+        ),
+        middleware=[
+            ErrorWrappingMiddleware("CrashDiagnosticFailed"),
+            DictResultGuardMiddleware("InvalidCrashDiagnosticResult"),
+        ],
     )
 
     return dispatcher

@@ -18,6 +18,7 @@ from typing import Any, Literal
 import pydantic
 from pydantic import field_validator
 
+from sky_claw.local.crash_juego.sesion import PATRON_DE_CRASH_ID
 from sky_claw.local.tools.bodyslide_headless import validar_nombre_de_grupo
 from sky_claw.local.tools.xedit_bridge_client import PATRON_PLUGIN
 
@@ -309,6 +310,18 @@ class AnalyzeConflictsParams(pydantic.BaseModel):
 # `ModNameParams` también vivía acá. Además de exponer `profile`, era código muerto:
 # estaba exportado en `__all__` y en el facade, pero ningún `ToolDescriptor` lo
 # registraba. Se eliminó junto con el resto de la familia.
+
+
+class DiagnosticarCrashParams(pydantic.BaseModel):
+    """Parámetros de ``diagnosticar_crash``. El perfil no es uno: es el de la sesión, y mandarlo se rechaza."""
+
+    model_config = pydantic.ConfigDict(strict=True, extra="forbid")
+
+    crash_id: str | None = pydantic.Field(
+        default=None,
+        pattern=PATRON_DE_CRASH_ID,
+        description="Id de un crash anterior, tomado de otros_crashes. Sin él, se diagnostica el último.",
+    )
 
 
 class DiagnosticarParallaxParams(pydantic.BaseModel):

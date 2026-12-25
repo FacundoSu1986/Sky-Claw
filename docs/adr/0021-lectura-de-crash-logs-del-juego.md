@@ -2,11 +2,13 @@
 
 **Fecha:** 2026-12-23
 **Estado:** Aceptada el 2026-12-23 por el operador en sesión («Si autorizo», sobre el diseño de la tool de
-diagnóstico de crashes y su PR-1). Están implementadas la lectura, la correlación con MO2 y el diagnóstico
-(`sky_claw/local/crash_juego/`). Las tools, las pruebas en el disco y la remediación van en PRs aparte.
+diagnóstico de crashes y su PR-1). Están implementadas la lectura, la correlación con MO2, el diagnóstico
+(`sky_claw/local/crash_juego/`) y su conexión con la ventana y el chat. Las pruebas en el disco y la remediación van en
+PRs aparte.
 **Enmienda (2026-12-24):** logs dañados (issue #1261). Cambian §2.1, §2.2, §2.3, §2.6 y lo que queda sin confirmar.
 **Enmienda (2026-12-24):** correlación con MO2. Agrega §2.10 y dos límites.
 **Enmienda (2026-12-24):** diagnóstico. Agrega §2.11 y §2.12, y suma las DLL a la comparación de §2.10.
+**Enmienda (2026-12-25):** la ventana y el chat. Agrega §2.13.
 **Base:** `origin/main` `981acf5f`.
 **Rama:** `claude/optimistic-fermi-58rn08`
 
@@ -219,6 +221,17 @@ Cada respuesta dice qué probar, y ningún consejo puede empeorar las cosas:
 
 Las firmas conocidas están congeladas en un test. Cada una vale para una sola versión del juego, porque la misma función
 tiene otro offset en cada una, y agregar otra exige su fuente en §3.
+
+### 2.13 La ventana y el chat contestan lo mismo
+
+`diagnosticar_crash_de_la_sesion` es la única puerta al diagnóstico. La llaman la tarjeta «¿Por qué se cerró Skyrim?» del
+Panel y la tool `diagnosticar_crash` del agente, así que no pueden diferir ni en el perfil, que es el de la sesión.
+`tests/test_crash_juego_superficies_invariant.py` enumera quién llama a cada función: un tercer llamador lo rompe.
+
+- **No pide permiso**, porque no cambia nada (§2.8).
+- **Al modelo le llega saneado y acotado.** Si no entra, se pierden primero los otros crashes y después la evidencia; el
+  veredicto, el motivo y qué probar van siempre. `truncado` avisa que faltó algo.
+- **Si no se sabe dónde está MO2 o Skyrim, lo dice** y explica cómo configurarlo, sin repetir el texto del error, que trae rutas.
 
 ## 3. Evidencia de los formatos
 
