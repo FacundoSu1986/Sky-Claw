@@ -589,6 +589,10 @@ class UninstallModParams(pydantic.BaseModel):
     mod_name: str = pydantic.Field(min_length=1, max_length=256, pattern=r"^[a-zA-Z0-9_. \-'%()\[\]]+$")
 
 
+class RestoreModParams(UninstallModParams):
+    """Parameters for the ``restore_mod`` tool: el mismo nombre que aceptó ``uninstall_mod``."""
+
+
 __all__ = [
     "RunSynthesisParams",
     "AdmitirPluginNativoParams",
@@ -602,6 +606,7 @@ __all__ = [
     "InstallModParams",
     "PreviewInstallerParams",
     "ResolveFomodParams",
+    "RestoreModParams",
     "SearchModParams",
     "SearchNexusParams",
     "SetupToolsParams",

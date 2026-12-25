@@ -45,6 +45,7 @@ from sky_claw.local.mo2 import grass_consumo
 from sky_claw.local.mo2.grass_consumo import GrassCacheHelperSinCacheError, contiene_grass_cache_helper
 from sky_claw.local.mo2.vfs import MO2Controller
 from sky_claw.local.tools_installer import ModInstallResult
+from tests._candado_libre import GestorQueConcede
 
 _RAIZ = pathlib.Path(__file__).resolve().parents[1]
 PERFIL = "Sesion"
@@ -282,7 +283,7 @@ async def test_toggle_mod_del_agente_no_habilita_gch(tmp_path: pathlib.Path) -> 
     _mod_con_gch(mo2)
     antes = modlist.read_bytes()
 
-    crudo = await system_tools.toggle_mod(mo2, NOMBRE_GCH, True, profile=PERFIL)
+    crudo = await system_tools.toggle_mod(mo2, NOMBRE_GCH, True, profile=PERFIL, lock_manager=GestorQueConcede())
 
     salida = json.loads(crudo)
     assert "pasto" in salida["error"]
@@ -308,7 +309,7 @@ async def test_install_mod_from_archive_de_gch_queda_instalado_e_inactivo(tmp_pa
     hitl.request_approval = AsyncMock(return_value=Decision.APPROVED)
 
     crudo = await system_tools.install_mod_from_archive(
-        mo2, _FomodQueInstalaGch(mo2), hitl, str(tmp_path / "gch.7z"), profile=PERFIL
+        mo2, _FomodQueInstalaGch(mo2), hitl, str(tmp_path / "gch.7z"), profile=PERFIL, lock_manager=GestorQueConcede()
     )
 
     salida = json.loads(crudo)
@@ -333,7 +334,7 @@ async def test_install_de_gch_sobre_un_nombre_ya_habilitado_no_reporta_exito(tmp
     hitl.request_approval = AsyncMock(return_value=Decision.APPROVED)
 
     crudo = await system_tools.install_mod_from_archive(
-        mo2, _FomodQueInstalaGch(mo2), hitl, str(tmp_path / "gch.7z"), profile=PERFIL
+        mo2, _FomodQueInstalaGch(mo2), hitl, str(tmp_path / "gch.7z"), profile=PERFIL, lock_manager=GestorQueConcede()
     )
 
     salida = json.loads(crudo)
@@ -367,7 +368,7 @@ async def test_una_carpeta_ajena_ilegible_no_impide_deshabilitar_el_gch_que_puso
     monkeypatch.setattr(os, "scandir", _scandir)
 
     crudo = await system_tools.install_mod_from_archive(
-        mo2, _FomodQueInstalaGch(mo2), hitl, str(tmp_path / "gch.7z"), profile=PERFIL
+        mo2, _FomodQueInstalaGch(mo2), hitl, str(tmp_path / "gch.7z"), profile=PERFIL, lock_manager=GestorQueConcede()
     )
 
     salida = json.loads(crudo)
@@ -386,7 +387,7 @@ async def test_si_no_puede_deshabilitar_el_aviso_de_gch_activo_sobrevive_a_un_er
     monkeypatch.setattr(mo2, "toggle_mod_in_modlist", AsyncMock(side_effect=OSError("x" * 2000)))
 
     crudo = await system_tools.install_mod_from_archive(
-        mo2, _FomodQueInstalaGch(mo2), hitl, str(tmp_path / "gch.7z"), profile=PERFIL
+        mo2, _FomodQueInstalaGch(mo2), hitl, str(tmp_path / "gch.7z"), profile=PERFIL, lock_manager=GestorQueConcede()
     )
 
     salida = json.loads(crudo)
@@ -412,7 +413,7 @@ async def test_install_que_no_copio_la_dll_no_apaga_un_gch_que_ya_estaba_activo(
     hitl.request_approval = AsyncMock(return_value=Decision.APPROVED)
 
     crudo = await system_tools.install_mod_from_archive(
-        mo2, _FomodQueNoTocaLaDll(), hitl, str(tmp_path / "x.7z"), profile=PERFIL
+        mo2, _FomodQueNoTocaLaDll(), hitl, str(tmp_path / "x.7z"), profile=PERFIL, lock_manager=GestorQueConcede()
     )
 
     salida = json.loads(crudo)
@@ -443,7 +444,7 @@ async def test_actualizar_un_gch_que_ya_estaba_activo_no_lo_apaga_solo_avisa(tmp
     hitl.request_approval = AsyncMock(return_value=Decision.APPROVED)
 
     crudo = await system_tools.install_mod_from_archive(
-        mo2, _FomodQueSobrescribeLaDll(), hitl, str(tmp_path / "x.7z"), profile=PERFIL
+        mo2, _FomodQueSobrescribeLaDll(), hitl, str(tmp_path / "x.7z"), profile=PERFIL, lock_manager=GestorQueConcede()
     )
 
     salida = json.loads(crudo)
@@ -480,7 +481,12 @@ async def test_install_sobre_entrada_habilitada_con_carpeta_ilegible_no_la_desha
     monkeypatch.setattr(grass_consumo.os, "scandir", _scandir)
 
     crudo = await system_tools.install_mod_from_archive(
-        mo2, _FomodQueInstalaIlegible(mo2), hitl, str(tmp_path / "x.7z"), profile=PERFIL
+        mo2,
+        _FomodQueInstalaIlegible(mo2),
+        hitl,
+        str(tmp_path / "x.7z"),
+        profile=PERFIL,
+        lock_manager=GestorQueConcede(),
     )
 
     salida = json.loads(crudo)
@@ -530,6 +536,7 @@ async def _setup_tools_ngio(
             mods_dir=mo2.mods_dir,
             mo2=mo2,
             profile=PERFIL,
+            lock_manager=GestorQueConcede(),
         )
     entrada: dict[str, Any] = json.loads(crudo)["ngio"]
     return entrada
@@ -721,6 +728,11 @@ def test_los_metodos_que_escriben_el_modlist_estan_congelados() -> None:
     metodos = _metodos_de_mo2controller()
     escriben = {nombre for nombre, f in metodos.items() if nombre != _EMBUDO and _llama(f, _EMBUDO)}
     assert escriben == {
+        # Papelera: quitar la entrada de cada perfil y reponerla (deshabilitada si la política rechaza GCH).
+        "_desinstalar",
+        "_reponer_en_perfil",
+        # Papelera: apaga GCH donde sigue nombrado con `+`, antes de devolver su carpeta. Solo deshabilita.
+        "_apagar_antes_de_devolver",
         "add_mod_to_modlist",
         # PR-L: la activación de Grass Cache; la única que pasa un `PermisoDeActivacionGrass` al embudo.
         "aplicar_transicion_grass",
