@@ -2043,6 +2043,14 @@ RETAINED_CLONE_REQUIRES_VALID_GENERATION=YES   # ronda 4.1 (R4.1-F2)
   instanciación del Clone y (en rollback) otro clonado completo. La optimización
   (reusar inventarios sellados sin debilitar la frescura) queda para P4 con números
   del rig.
+  **Resuelto el 2026-12-24 con números del rig:** el sellado no terminó en 3 h 35 min
+  y leía el juego unas 31 veces (contadas en el código, no medidas en el rig).
+  `lecturas_compartidas` (`runtime_vault/inventory.py`) deja una lectura completa para
+  proponer y otra después de la aprobación, que respalda la emisión y la mutación.
+  Entre medio, un archivo se relee solo si cambió su `lstat` (volumen, file id, tamaño,
+  mtime o ctime); la revalidación bajo el lock usa ese mismo gate. **Límite aceptado:**
+  un cambio posterior a la segunda lectura que no altere ese `lstat` no se detecta.
+  Ancla: `tests/test_lecturas_compartidas.py`.
 
 ### 29.12 Límites y no-verificado
 

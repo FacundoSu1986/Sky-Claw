@@ -669,10 +669,10 @@ def test_shell_forge_inventario_de_glifos_congelado() -> None:
 
 def test_rituales_atenuan_decoracion_nunca_el_texto() -> None:
     """Las tarjetas de los estados no-listos (``missing``/``unknown``) solo
-    atenúan lo decorativo — medallón rúnico y borde vía ``deco_opacity`` /
-    ``card_border``. Un ``opacity`` global en la tarjeta tambaleaba también el
-    texto: #8a8270 con opacity .62 componía ~2.5:1 contra el fondo, por debajo
-    de WCAG AA (revisión Codex #522).
+    atenúan lo decorativo — el medallón vía ``deco_opacity`` y la placa vía
+    ``metal``, que la enfría cambiándole el tono. Un ``opacity`` global en la
+    tarjeta tambaleaba también el texto: #8a8270 con opacity .62 componía
+    ~2.5:1 contra el fondo, por debajo de WCAG AA (revisión Codex #522).
 
     Cobertura de los cuatro estados: available / present_unverified / missing /
     unknown.
@@ -683,7 +683,12 @@ def test_rituales_atenuan_decoracion_nunca_el_texto() -> None:
     for estado, estilo in _RITUAL_STATE_STYLE.items():
         assert "opacity" not in estilo, f"{estado}: opacity global en la tarjeta (ataca al texto)"
         assert float(estilo["deco_opacity"]) <= 1.0
-        assert estilo["card_border"].startswith("rgba(200,168,106")
+    # Sólo lo que no está instalado se ve frío, y enfriar es cambiar el tono: ninguna
+    # declaración que la placa le pasaría a su texto.
+    assert {estado: estilo["metal"] for estado, estilo in _RITUAL_STATE_STYLE.items() if estilo["metal"]} == {
+        "missing": "sc-ritual--frio"
+    }
+    assert set(_declaraciones((_regla_css(".sc-ritual--frio"),))) == {"--sc-tono"}
 
 
 # ── Limpieza de la isla pre-Forge (C3/A3 del roadmap GUI) ────────────────────
@@ -1084,10 +1089,12 @@ def test_integridad_del_hero_pinta_el_estado_en_el_html_renderizado() -> None:
 
 
 def test_el_hero_consume_el_seam_de_integridad() -> None:
-    """D3: el panel del hero se emite por el seam puro, no por un f-string suelto.
+    """D3: el cartel del hero se emite por el seam puro, no por un f-string suelto.
 
     Sin esto el seam podría quedar verde y muerto mientras ``_hero`` sigue
     construyendo su propia barra: el test de arriba pasaría y la GUI no reaccionaría.
+    Entre los dos está ``_fragua_panel``, que redibuja sólo el cartel cuando algo
+    empieza o termina de correr.
     """
     consumidores_de_integridad: set[str] = set()
 
@@ -1124,9 +1131,20 @@ def test_el_hero_consume_el_seam_de_integridad() -> None:
             self.generic_visit(node)
 
     _Buscador().visit(ast.parse(_FORGE))
-    assert consumidores_de_integridad == {"_hero"}, (
-        f"Consumidores de ui.html(_integridad_html(...)) inesperados: {consumidores_de_integridad} (esperado {{'_hero'}})"
+    assert consumidores_de_integridad == {"_fragua_panel"}, (
+        f"Consumidores de ui.html(_integridad_html(...)) inesperados: {consumidores_de_integridad} "
+        "(esperado {'_fragua_panel'})"
     )
+    dibujan_el_cartel = {
+        funcion.name
+        for funcion in ast.walk(ast.parse(_FORGE))
+        if isinstance(funcion, ast.FunctionDef)
+        and any(
+            isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "_fragua_panel"
+            for n in ast.walk(funcion)
+        )
+    }
+    assert dibujan_el_cartel == {"_hero"}
 
     # La clase sólo puede nacer en el seam: si reaparece en otra función, hay una
     # segunda barra que este contrato no cubre (el hermano del que avisa AGENTS.md).
@@ -1718,8 +1736,8 @@ _CONSUMIDORES_FRAGMENTO = frozenset(
         "_resolved_section",
         "_conflict_row",
         "_ritual_feedback_panel",
-        # H-12: la ayuda del selector de modo de la etapa 9 (texto de un solo hijo dentro de la tarjeta).
-        "_ayuda_del_modo_de_interaccion",
+        # El cartel «ESTADO DE LA FORJA»: ítem del flex del hero, al lado del CTA.
+        "_fragua_panel",
         # P-3c-2: el panel de progreso/cuarentena de la etapa 9.
         "_etapa9_estado_panel",
     }

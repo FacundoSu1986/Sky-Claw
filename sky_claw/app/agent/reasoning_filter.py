@@ -27,8 +27,8 @@ de estas etiquetas en una explicación técnica pierde su contenido.
 
 from __future__ import annotations
 
-#: Lo que se le muestra al usuario cuando la respuesta era SOLO razonamiento. Un mensaje vacío lo rechaza
-#: Telegram igual que el HTML inválido, y devolver el razonamiento sería justo lo que se prometió ocultar.
+#: Lo que se le muestra al usuario cuando la respuesta era SOLO razonamiento o vino sin texto. Un mensaje vacío lo
+#: rechaza Telegram igual que el HTML inválido, y devolver el razonamiento sería justo lo que se prometió ocultar.
 MENSAJE_SIN_RESPUESTA = "⚠️ El modelo no generó una respuesta final. Intentá nuevamente."
 
 # (etiqueta en minúsculas, tipo de bloque, ¿abre?). Congelado por los tests: sumar una variante es una
@@ -105,10 +105,8 @@ def ocultar_razonamiento(texto: str) -> str:
     - Una etiqueta de cierre huérfana se descarta; una apertura sin cierre oculta hasta el final
       (el modelo se cortó razonando).
     - Si no quedó nada visible devuelve :data:`MENSAJE_SIN_RESPUESTA`, nunca el contenido del razonamiento.
-    - Sin etiquetas de razonamiento devuelve ``texto`` idéntico (el HTML propio u ajeno no se toca:
-      eso lo resuelve cada transporte).
+    - Un texto con contenido y sin etiquetas de razonamiento se devuelve idéntico (el HTML propio u ajeno
+      no se toca: eso lo resuelve cada transporte).
     """
-    visible, hubo_etiqueta = _separar(texto)
-    if not hubo_etiqueta:
-        return texto
-    return visible.strip() or MENSAJE_SIN_RESPUESTA
+    visible = quitar_bloques_de_razonamiento(texto)
+    return visible if visible.strip() else MENSAJE_SIN_RESPUESTA

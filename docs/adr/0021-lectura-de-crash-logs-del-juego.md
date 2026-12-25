@@ -2,10 +2,11 @@
 
 **Fecha:** 2026-12-23
 **Estado:** Aceptada el 2026-12-23 por el operador en sesión («Si autorizo», sobre el diseño de la tool de
-diagnóstico de crashes y su PR-1). Están implementadas la lectura y la correlación con MO2
-(`sky_claw/local/crash_juego/`). Las tools y la remediación van en PRs aparte.
+diagnóstico de crashes y su PR-1). Están implementadas la lectura, la correlación con MO2 y el diagnóstico
+(`sky_claw/local/crash_juego/`). Las tools, las pruebas en el disco y la remediación van en PRs aparte.
 **Enmienda (2026-12-24):** logs dañados (issue #1261). Cambian §2.1, §2.2, §2.3, §2.6 y lo que queda sin confirmar.
 **Enmienda (2026-12-24):** correlación con MO2. Agrega §2.10 y dos límites.
+**Enmienda (2026-12-24):** diagnóstico. Agrega §2.11 y §2.12, y suma las DLL a la comparación de §2.10.
 **Base:** `origin/main` `981acf5f`.
 **Rama:** `claude/optimistic-fermi-58rn08`
 
@@ -137,9 +138,9 @@ agregado y ante cualquier llamada que escriba.
 
 ### 2.9 De `My Games` solo se lee
 
-La carpeta se va a resolver por la identidad que da Windows (`app/security/known_folders`) y no armando el
-nombre a mano. Ese permiso vale solo para leer logs: no cambia la política de `DYNDLOD_INI_DIR`, que sigue
-exigiendo una carpeta declarada por el operador.
+La carpeta se resuelve por la identidad que da Windows (`app/security/known_folders`) y no armando el
+nombre a mano. Con el perfil aislado no se busca. Ese permiso vale solo para leer logs: no cambia la política de
+`DYNDLOD_INI_DIR`, que sigue exigiendo una carpeta declarada por el operador.
 
 ### 2.10 De qué mod es cada cosa
 
@@ -166,6 +167,58 @@ Si difieren, el perfil cambió, es otro o al log le faltan renglones.
   que estén en la carpeta del juego, no: que estén no quiere decir que se carguen.
 - Si no se pudo mirar en todos lados, no se dice que falte ninguno.
 - Si el log no tiene ninguno, el juego se cerró al arrancar, antes de cargarlos, y no hay con qué comparar.
+- De las DLL de SKSE solo se mira si alguna ya no está. Muchos mods son nada más que eso, y apagarlos no cambia los plugins.
+
+### 2.11 Un crash viejo no explica lo de recién
+
+Se diagnostica el último crash log de todas las carpetas donde escribe un logger, o el que se pida. Vale solo si:
+
+1. se leyó entero (§2.1);
+2. la fecha que escribió el logger, adentro o en el nombre, es la del archivo. Se toleran cinco minutos, y que esté en
+   hora local o en UTC, porque ninguno lo aclara. Sin fecha no se sabe de cuándo es;
+3. SKSE no arrancó después de esa fecha. Si arrancó, hubo otra partida, y pudo cerrarse por otra cosa sin dejar log. No se
+   compara con la hora del archivo, que puede terminar de escribirse con el juego ya abierto otra vez;
+4. el perfil tiene activado lo mismo que el juego tenía cargado. No todos los logs listan las DLL de SKSE: alcanza con
+   que la que falló, o una de la pila, esté ahora solo en un mod apagado.
+
+Si algo de eso falla, la respuesta es `INCONCLUSIVE`: dice el motivo y dónde se cerró, tal como está en el log, y no
+señala a nadie. Si una carpeta no se puede mirar tampoco se contesta, porque el último podría estar ahí. Si lo que
+falta es `skse64.log`, no hay nada en contra pero tampoco cómo comprobarlo: no se pasa de `LOW`. Lo mismo si el de alguna
+edición está pero no se puede leer, porque la última partida pudo ser esa.
+
+### 2.12 Dónde falló es un dato; lo demás, una pista
+
+| Qué dice el log | Causa | Confianza |
+| --- | --- | --- |
+| Falló una DLL que trae un solo mod activado | `dll_de_un_mod` | `MEDIUM` |
+| La traen varios, o quedó algún mod sin revisar | `dll_de_un_mod` | `LOW` |
+| Falló una DLL que está en `overwrite` o en la carpeta del juego | `fuera_de_los_mods` | `MEDIUM` |
+| Falló una que no se encuentra (Windows, el driver) y ningún mod la llamó | `fuera_de_los_mods` | `LOW` |
+| Lo mismo, pero quedó algún mod sin revisar: puede ser de ese | ninguna | `INCONCLUSIVE` |
+| Falló `SkyrimSE.exe` en un lugar conocido por la falta de memoria | `memoria` | `MEDIUM` |
+| Falló el juego o Windows, con una DLL de un mod en la pila | `mod_en_la_pila` | `LOW` |
+| Falló el juego, y usaba un objeto o un archivo de un mod | `en_uso` | `LOW` |
+
+Se prueban en ese orden. Si las pistas llevan a más de un mod no se elige ninguno: es `INCONCLUSIVE`, con hasta cinco
+nombrados y cuántos son en total.
+
+Toda respuesta que no llega a `MEDIUM` dice, además, por qué el culpable podría ser otro: que al log le falta una parte,
+que algún mod no se pudo revisar, o que el juego usaba archivos que ahora solo están en mods apagados. Esto último no
+prueba que el perfil cambió, porque pudo leerlos de un `.bsa`, así que se cuenta y no se acusa a nadie.
+
+No son pistas el jugador ni el mundo de Skyrim, que están en casi todos los crashes, ni los objetos que vienen con el
+juego: los de los masters oficiales y los del contenido de Creation Club.
+
+`HIGH` queda para cuando haya, además, una prueba en el disco que no dependa del log. Todavía ninguna regla llega.
+
+Cada respuesta dice qué probar, y ningún consejo puede empeorar las cosas:
+
+- De la carpeta de Skyrim no se manda a sacar nada que pueda ser del juego. Sin `steam_api64.dll` ni siquiera abre.
+- Tampoco se manda a verificar los archivos en Steam: a quien volvió a la 1.5.97 le actualiza el juego y le rompe los mods.
+- Al desactivar un mod se avisa que otro lo puede necesitar, y que no se guarde encima de la partida.
+
+Las firmas conocidas están congeladas en un test. Cada una vale para una sola versión del juego, porque la misma función
+tiene otro offset en cada una, y agregar otra exige su fuente en §3.
 
 ## 3. Evidencia de los formatos
 
@@ -189,6 +242,8 @@ los logs, no una especificación. Las fixtures de `tests/fixtures/crash_juego/` 
 | `skse64.log`: la versión del juego empaquetada (`01050170`) junto a la legible (`1.5.23.0`) | [mhnJX0qW](https://pastebin.com/mhnJX0qW) |
 | `skse64.log`: `does not appear to be an SKSE plugin`, y por qué no es una falla | [Nexus 31146](https://www.nexusmods.com/skyrimspecialedition/mods/31146) |
 | Volcado de hilos de Crash Logger | [Nexus 59818](https://www.nexusmods.com/skyrimspecialedition/mods/59818) |
+| `SkyrimSE.exe+D6DDDA` en 1.5.97: falta de memoria | [Nolvus](https://www.nolvus.net/catalog/crashlog), [Wildlander](https://wiki.wildlandermod.com/01Support/CTDs/) |
+| Dónde escribe cada logger | Crash Logger: [Nexus 59818](https://www.nexusmods.com/skyrimspecialedition/mods/59818). Trainwreck: [Nexus 106440](https://nexusmods.com/skyrimspecialedition/mods/106440). .NET Script Framework con MO2: [Nexus 199712](https://www.nexusmods.com/skyrimspecialedition/mods/199712?tab=description) |
 
 **Sin confirmar**, porque solo se pudieron leer extractos y no los archivos enteros:
 
@@ -220,4 +275,7 @@ Dos o tres logs reales del operador alcanzan para cerrarlo.
 - Los cierres sin excepción (congelamientos, cargas infinitas) no dejan crash log.
 - Lo que está dentro de un `.bsa` no se atribuye a ningún mod: solo se miran archivos sueltos.
 - El log guarda los nombres en el idioma de Windows. Un plugin con acentos en el nombre puede no encontrarse.
+- `CrashLogger.ini` puede mandar los logs a otra carpeta. Ahí no se busca: se contesta que no hay ninguno, o que el último
+  no es de la última partida.
+- Lo que Root Builder copia al juego al abrirlo, y saca al cerrarlo, figura como que no se encuentra. Puede ser SKSE o ENB.
 - Falta probarlo en una PC con Windows, MO2 y logs reales.
