@@ -23,6 +23,10 @@ Aplican [`../AGENTS.md`](../AGENTS.md) y las reglas raíz.
   quedó vivo ni el worker ni la herramienta, porque eso el broker nuevo no lo puede saber)
   (`VfsExecutionBroker.cuarentena_liberable_por_el_operador`) se libera con «Liberar cuarentena», con evidencia, por
   `controllers/cuarentena_controller` → `AppContext.liberar_cuarentena_vfs`. Ancla: `tests/test_liberar_cuarentena_gui.py`.
+- **El botón «Volver a la configuración anterior» de BodySlide exige las mismas pruebas que la CLI y el arranque, y escribe bajo el lock
+  `bodyslide-meshes`:** `controllers/bodyslide_traba_controller` → `AppContext.restaurar_config_de_bodyslide` →
+  `rollback_reconciler.restaurar_config_de_bodyslide_por_operador`. Se ofrece solo si puede funcionar; el agente no tiene esta acción.
+  Ancla: `tests/test_bodyslide_boton_destrabar.py`.
 - **El modo de interacción de la etapa 9 se elige por conexión y se lee SOLO en el click handler** (H-12): `modo_de_interaccion_del_cliente()`
   (``app.storage.client``) se llama en `sky_claw_gui.py` al armar el payload de `on_ritual_run` —nunca dentro de `run_ritual`, que corre sin
   contexto de cliente—, y `payload_de_generar` lo vuelve un `interaction_mode` explícito. Solo se acepta el `str` exacto del contrato: lo desconocido
