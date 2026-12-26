@@ -918,8 +918,7 @@ async def _bodyslide_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
     - *el destino es el staging de la corrida* (2d-2c-2a): ``target`` es el único
       ``mutation_targets`` y es exactamente ``salida_de_corrida(mods_dir, run_id)``, que el worker
       deriva con el ``mods_dir`` de SU manifiesto. Una ruta recibida nunca se acepta por sí sola, y
-      la carpeta legacy del grupo ya no es un destino brokered (brokered solo existe con la barrera
-      alta, y con la barrera alta se publica desde el staging);
+      la carpeta legacy del grupo no es un destino brokered (toda corrida publica desde el staging);
     - *lo que se ejecuta es lo que se hasheó*: el exe se re-hashea por un handle que se retiene
       mientras corre (``retener_exe_verificado``, D7 mitad del worker);
     - *el spawn hereda el Job del worker*: ``_capturar_en_el_job_del_worker`` (sin Job anidado por PID ni

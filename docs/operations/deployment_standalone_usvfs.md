@@ -235,19 +235,17 @@ trabajo.
 |---|---|
 | **Wrye Bash** | `<juego>/Data/Bashed Patch, 0.esp` — sin ruta en el comando, `cwd` = juego |
 | **Pandora** | `<juego resuelto>/Pandora_Output` — ruta absoluta explícita mediante `--output` |
-| **BodySlide** | `<juego>/<output_path>` — el `-o` es **relativo** al `cwd`, que es el juego |
+| **BodySlide** | `<padre de mods>/.skyclaw/bodyslide/<run_id>/out` mediante `-t` (carpeta de la corrida); si el resultado está completo se publica en `<mods>/Sky-Claw BodySlide Output`, con la carpeta de mods que tenga configurada la instancia |
 | **Synthesis** | Ruta explícita (caso (b)): el `overwrite` de MO2 si existe, si no `<mo2>/mods/Synthesis Output` |
 | **DynDOLOD / TexGen** | Subroots EXCLUSIVOS por herramienta bajo el `external_work_root` (`<external>/DynDOLOD/TexGen` y `<external>/DynDOLOD/DynDOLOD`) mediante `-o:`; DynDOLOD usa `DynDOLOD_Output` (o su root con `DynDOLOD.esp`) y TexGen usa `textures`; los mods empaquetados van a `<mo2>/mods/`. Cada subroot pertenece a una sola herramienta y la familia nunca se empaqueta entera: el born-empty + ownership dan la atribución física |
 | **LOOT** | No produce artefacto nuevo: reordena el `plugins.txt` / `loadorder.txt` del perfil |
 | **xEdit (QuickAutoClean)** | Reescribe el plugin **in-place**, sobre su propia ruta de entrada |
 
-Para BodySlide, que el destino sea una lista o un parámetro es **ambigüedad de
-la herramienta** (versión, configuración), no del modo de lanzamiento.
-
 <!-- markdownlint-enable MD013 -->
 
-La fuente única de estas rutas es `sky_claw/local/tools/output_targets.py`; esta
-tabla es su versión legible, no una segunda definición.
+La fuente única de estas rutas es `sky_claw/local/tools/output_targets.py`, salvo
+las de BodySlide (`bodyslide_staging.py` y `bodyslide_salida.py`, en la misma
+carpeta); esta tabla es su versión legible, no una segunda definición.
 
 ### Consecuencia: qué se puede revertir y qué no
 
@@ -273,10 +271,13 @@ El destino de salida define qué se puede deshacer cuando un ritual falla:
   `<juego resuelto>/Pandora_Output`. `DirectoryRollback` mueve aparte el árbol
   previo y lo restaura ante fallo; el reconciliador de arranque vigente opera
   sobre ese destino exacto bajo el lock `behavior-graphs`.
-- **BodySlide** — escribe en directorios compartidos. **No hay rollback
-  automático:** un fallo a mitad de camino deja la salida parcial en disco.
-  Revertir automáticamente un directorio compartido sería más destructivo que
-  el fallo que intenta reparar.
+- **BodySlide** — construye en una carpeta propia de la corrida y publica con un
+  rename sobre `Sky-Claw BodySlide Output`: el mod anterior se aparta y vuelve si
+  la publicación falla. Un build fallido no toca el mod publicado. Dos resultados
+  que no son éxito sí pueden dejarlo cambiado: si otro mod tapa las mallas (o no se
+  pudo comprobar), el mod nuevo queda publicado; si la restauración no terminó, la
+  completa el próximo arranque o la deja en espera para revisarla. Si no se pudo
+  probar que BodySlide terminó, la carpeta de la corrida se conserva.
 
 Si el proceso muere de forma dura (corte de luz, cierre forzado) durante un
 ritual, mirá [Recuperación](recovery.md). Para Pandora, el reconciliador actual

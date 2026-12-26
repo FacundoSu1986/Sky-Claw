@@ -575,18 +575,20 @@ def test_ningun_modulo_de_bodyslide_construye_rutas_rollback() -> None:
     assert culpables == []
 
 
-def test_los_move_aside_de_bodyslide_sin_backup_dir_estan_congelados() -> None:
-    """Todo ``DirectoryRollback`` de BodySlide pasa ``backup_dir``, salvo el legacy (``<game>/BodySlide_Output``)."""
+def test_todo_move_aside_de_bodyslide_lleva_su_backup_dir() -> None:
+    """Sin ``backup_dir`` el respaldo quedaría hermano del mod, y MO2 lo agregaría al modlist como otro mod."""
     sin_backup_dir = []
+    con_backup_dir = []
     for ruta in _modulos_bodyslide():
         for nodo in ast.walk(ast.parse(ruta.read_text(encoding="utf-8"))):
             if (
                 isinstance(nodo, ast.Call)
                 and getattr(nodo.func, "id", getattr(nodo.func, "attr", None)) == "DirectoryRollback"
-                and not any(k.arg == "backup_dir" for k in nodo.keywords)
             ):
-                sin_backup_dir.append(ruta.relative_to(RAIZ).as_posix())
-    assert sin_backup_dir == ["sky_claw/local/tools/bodyslide_service.py"]
+                lleva = any(k.arg == "backup_dir" for k in nodo.keywords)
+                (con_backup_dir if lleva else sin_backup_dir).append(ruta.relative_to(RAIZ).as_posix())
+    assert con_backup_dir == ["sky_claw/local/tools/bodyslide_service.py"], "el censo no puede ser vacuo"
+    assert sin_backup_dir == []
 
 
 def test_los_importadores_productivos_de_la_publicacion_estan_congelados() -> None:
@@ -597,7 +599,7 @@ def test_los_importadores_productivos_de_la_publicacion_estan_congelados() -> No
         for nodo in ast.walk(ast.parse(ruta.read_text(encoding="utf-8"))):
             if isinstance(nodo, ast.ImportFrom) and nodo.module and nodo.module.endswith("bodyslide_publicacion"):
                 usuarios.add(ruta.relative_to(RAIZ).as_posix())
-    # 2d-2c-2b: el servicio abre la publicación (detrás de la barrera productiva).
+    # 2d-2c-2b: el servicio abre la publicación.
     assert usuarios == {"sky_claw/local/tools/rollback_reconciler.py", "sky_claw/local/tools/bodyslide_service.py"}
 
 

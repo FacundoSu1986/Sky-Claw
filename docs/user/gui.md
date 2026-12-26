@@ -155,9 +155,9 @@ Nexus. El número de archivo es opcional: sin él se baja el archivo principal.
 1. Seleccionar una acción.
 2. Revisar el preflight y la tool detectada.
 3. Examinar el preview cuando exista.
-4. Si la ruta incluye un gate HITL, aprobar o denegar la solicitud. Los cinco
-   rituales cableados al dispatcher —LOOT, xEdit, Wrye Bash, Pandora y
-   DynDOLOD— pasan por ese gate; si el gate no está disponible, fallan
+4. Si la ruta incluye un gate HITL, aprobar o denegar la solicitud. Los
+   rituales cableados al dispatcher —LOOT, xEdit, Wrye Bash, Pandora, DynDOLOD y
+   [BodySlide](bodyslide.md)— pasan por ese gate; si el gate no está disponible, fallan
    cerrados. El Panel expone además tarjetas que sólo instalan y no ejecutan.
 5. Esperar el resultado normalizado y revisar la evidencia.
 

@@ -69,7 +69,7 @@ from typing import Any, Final
 
 import psutil
 
-from sky_claw.aislamiento import perfil_aislado
+from sky_claw.aislamiento import maquina_del_perfil_aislado, perfil_aislado
 from sky_claw.app.security.file_permissions import restrict_to_owner
 from sky_claw.app.security.links import link_kind_or_raise, path_present
 from sky_claw.config import SystemPaths
@@ -295,11 +295,12 @@ class DocumentoDeJournal:
 def identidad_de_maquina() -> str | None:
     """``MachineGuid`` (Windows) o ``/etc/machine-id``; ``None`` si no se puede saber.
 
-    Con el perfil aislado no se lee la máquina real (``AGENTS.md``, perfil aislado): la
-    identidad queda desconocida y toda recuperación es ``HOLD_IDENTIDAD``.
+    Con el perfil aislado no se lee la máquina real (``AGENTS.md``, perfil aislado): vale solo la
+    que declaró el rig (``SKYCLAW_ISOLATED_MACHINE_ID``). Sin ella la identidad queda desconocida y
+    toda recuperación es ``HOLD_IDENTIDAD``.
     """
     if perfil_aislado():
-        return None
+        return maquina_del_perfil_aislado()
     if sys.platform == "win32":
         import winreg
 
