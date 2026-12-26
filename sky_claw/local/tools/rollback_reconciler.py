@@ -43,6 +43,7 @@ from typing import TYPE_CHECKING, Final
 
 from sky_claw.app.db.locks import (
     LockAcquisitionError,
+    LockLeaseLostError,
     adquirir_lease_definitiva,
     liberar_lease_definitiva,
     sostener_lease,
@@ -53,7 +54,18 @@ from sky_claw.local.tools.bodyslide_journal import (
     AlmacenDeJournal,
     IdentidadDeEjecucion,
     InformeDeRecuperacion,
+    JournalError,
+    RestauracionAutorizada,
+    Veredicto,
+    identidad_de_instancia,
+    recuperar_journal,
     recuperar_todos,
+)
+from sky_claw.local.tools.bodyslide_journal import identidad_actual as leer_identidad_actual
+from sky_claw.local.tools.bodyslide_operador import (
+    AccionDelOperadorRechazadaError,
+    AccionDelOperadorSinConfirmarError,
+    autorizar_restauracion,
 )
 from sky_claw.local.tools.bodyslide_publicacion import recuperar_publicaciones
 from sky_claw.local.tools.dyndolod_runner import DynDOLODRunner
@@ -702,6 +714,73 @@ async def reconcile_bodyslide_config_journals(
         informes=tuple(informes),
         omitido_por_lock=PRODUCTOR_BODYSLIDE_CONFIG in acc.omitidos,
     )
+
+
+async def restaurar_config_de_bodyslide_por_operador(
+    *,
+    almacen: AlmacenDeJournal,
+    exe: pathlib.Path,
+    lock_manager: DistributedLockManager,
+    evidencia: str,
+) -> RestauracionAutorizada:
+    """El botón de «Forjar Cuerpos»: ``restore-original`` y la restauración del arranque, en el acto.
+
+    Propiedad: *las dos escrituras corren en UNA sola toma del lock ``bodyslide-meshes`` y en un solo hilo retenido*:
+    ninguna corrida entra entre la copia y la restauración, y una cancelación no suelta el lock con una a medias. No
+    agrega ni saltea pruebas: la autorización es la de la CLI y la restauración, la del arranque.
+
+    Raises:
+        AccionDelOperadorRechazadaError: falta una prueba, el recurso está en uso o no había nada ajeno que
+            autorizar; no se cambió nada.
+        AccionDelOperadorSinConfirmarError: se autorizó y la configuración no quedó repuesta, o no se pudo
+            comprobar. El mensaje dice dónde está la copia.
+    """
+    exe_dir = exe.parent
+    acc = _Acumulador()
+    autorizadas: list[RestauracionAutorizada] = []
+
+    def _sin_confirmar(motivo: str) -> AccionDelOperadorSinConfirmarError:
+        copia = next((f" Copia de la que había: {a.copia}." for a in autorizadas if a.copia is not None), "")
+        return AccionDelOperadorSinConfirmarError(
+            f"{motivo}.{copia} Volvé a intentar; si se repite, cerrá Sky-Claw y volvé a abrirlo"
+        )
+
+    def _autorizar_y_restaurar() -> None:
+        autorizada = autorizar_restauracion(almacen, exe_dir=exe_dir, exe=exe, evidencia=evidencia)
+        if not autorizada.ajenos:
+            raise AccionDelOperadorRechazadaError(
+                "nadie cambió la configuración de BodySlide después de construir. Cerrá Sky-Claw y volvé a abrirlo: "
+                "al arrancar la restaura sola"
+            )
+        autorizadas.append(autorizada)
+        try:
+            informe = recuperar_journal(
+                almacen.ruta_de(identidad_de_instancia(exe_dir)),
+                almacen=almacen,
+                identidad_actual=leer_identidad_actual(exe_dir),
+                exe_dir=exe_dir,
+            )
+        except (JournalError, OSError) as exc:
+            raise _sin_confirmar(str(exc)) from exc
+        if informe.veredicto not in {Veredicto.RESTAURADO, Veredicto.SIN_CAMBIOS}:
+            raise _sin_confirmar(f"{informe.veredicto.value}, {informe.detalle}")
+
+    async def _accion() -> None:
+        await mutar_hasta_terminal(_autorizar_y_restaurar)
+
+    try:
+        await _bajo_el_lock_del_ritual(
+            nombre=PRODUCTOR_BODYSLIDE_CONFIG,
+            resource_id=BODYSLIDE_MESHES_RESOURCE_ID,
+            lock_manager=lock_manager,
+            acc=acc,
+            accion=_accion,
+        )
+    except LockLeaseLostError as exc:
+        raise _sin_confirmar("se perdió el turno sobre BodySlide mientras se reponía") from exc
+    if acc.omitidos:
+        raise AccionDelOperadorRechazadaError("BodySlide está en uso por otra operación. Esperá a que termine")
+    return autorizadas[0]
 
 
 #: Consumidor del journal de publicación del mod de salida de BodySlide (2d-2b1, brief C2).

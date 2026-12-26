@@ -1311,9 +1311,16 @@ def test_los_call_sites_productivos_del_journal_estan_congelados() -> None:
     assert _llamadores_en_produccion("registrar_terminalidad_por_operador") == {
         "sky_claw/local/tools/bodyslide_operador.py"
     }
-    # Solo el operador vuelve restaurable un contenido ajeno: ningún camino automático lo adopta.
+    # Solo el operador vuelve restaurable un contenido ajeno: ningún camino automático lo adopta. La CLI y el botón de
+    # la ventana entran por ``bodyslide_operador.autorizar_restauracion`` (``test_bodyslide_boton_destrabar.py``).
     assert _llamadores_en_produccion("autorizar_restauracion_por_operador") == {
         "sky_claw/local/tools/bodyslide_operador.py"
+    }
+    assert _llamadores_en_produccion("restauracion_disponible") == {"sky_claw/local/tools/bodyslide_operador.py"}
+    # Un journal suelto se recupera solo bajo el lock del recurso: el del botón, en el reconciliador.
+    assert _llamadores_en_produccion("recuperar_journal") == {
+        "sky_claw/local/tools/bodyslide_journal.py",
+        "sky_claw/local/tools/rollback_reconciler.py",
     }
 
 
@@ -1358,6 +1365,8 @@ def test_los_importadores_del_journal_estan_congelados() -> None:
         "sky_claw/local/tools/bodyslide_service.py",
         # #1265: el lanzador solo lee ``ARCHIVOS_JOURNALEADOS``, para rechazar una copia que tape lo que el journal siembra.
         "sky_claw/local/mo2/brokered_bodyslide.py",
+        # El botón de «Forjar Cuerpos» solo lee su propio rótulo, para que sea el mismo que nombra ``QUE_HACER``.
+        "sky_claw/app/gui/controllers/bodyslide_traba_controller.py",
     }
 
 
