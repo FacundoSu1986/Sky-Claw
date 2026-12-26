@@ -31,10 +31,15 @@ import pytest
 
 from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
+from sky_claw.local.frozen_runtime.root_lock import OwnerLiveness
 from sky_claw.local.tools import _dir_rollback, bodyslide_service
-from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
+from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal, Veredicto
 from sky_claw.local.tools.bodyslide_lanzador import TerminalidadDesconocidaError
-from sky_claw.local.tools.bodyslide_publicacion import abrir_publicacion, listar_publicaciones
+from sky_claw.local.tools.bodyslide_publicacion import (
+    abrir_publicacion,
+    listar_publicaciones,
+    recuperar_publicaciones,
+)
 from sky_claw.local.tools.bodyslide_salida import (
     MANIFIESTO_EN_EL_MOD,
     NOMBRE_DEL_MOD_DE_SALIDA,
@@ -187,7 +192,7 @@ class Instancia:
         raiz = raiz_de_staging(self.mods)
         if not raiz.exists():
             return []
-        return sorted(p.name for p in raiz.iterdir() if p.name != "backups")
+        return sorted(p.name for p in raiz.iterdir() if p.name not in {"backups", "rescate"})
 
     def backups(self) -> list[pathlib.Path]:
         raiz = raiz_de_staging(self.mods) / "backups"
@@ -1259,6 +1264,28 @@ async def test_si_marcar_publicada_falla_no_se_restaura_y_el_journal_queda_al_ar
     assert instancia.foto_del_mod()[MALLA] == b"malla nueva"
     assert len(listar_publicaciones(instancia.almacen)) == 1
     assert len(instancia.backups()) == 1
+    # El mensaje sale del journal que quedó en disco: confirmado, la versión nueva vale; sin confirmar, se aparta.
+    mensaje = resultado.payload["message"]
+    assert "Para volver a construir: cerrá Sky-Claw, MO2 y el juego" in mensaje
+    assert ("rescate" in mensaje) is (falla is _journal_ilegible_antes_de_escribir)
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_con_el_mod_apartado_el_rechazo_no_manda_a_crear_uno_vacio(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    """El corte entre apartar el mod e instalar el nuevo: el mod no está, pero su versión anterior sí."""
+    _publicacion_pendiente(instancia, tmp_path)
+    (publicacion,) = listar_publicaciones(instancia.almacen)
+    apartado = instancia.backups()[0] / NOMBRE_DEL_MOD_DE_SALIDA
+    instancia.mod.rename(apartado)
+
+    resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
+
+    assert resultado.estado is EstadoBodySlide.PRECONDITION_FAILED
+    assert "vuelve la versión anterior" in resultado.payload["message"]
+    assert "crealo vacío" not in resultado.payload["message"]
+    assert publicacion.exists() and apartado.exists()
 
 
 @pytest.mark.usefixtures("barrera_alta")
@@ -1286,6 +1313,7 @@ async def test_si_el_rollback_falla_el_journal_queda_para_el_arranque(
     resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
     # Assert: el journal sigue en PUBLISHING_ASIDE con el backup: lo resuelve el arranque.
     assert resultado.estado is EstadoBodySlide.PUBLISH_ROLLBACK_PENDING
+    assert "Para volver a construir: cerrá Sky-Claw, MO2 y el juego" in resultado.payload["message"]
     assert len(listar_publicaciones(instancia.almacen)) == 1
     assert len(instancia.backups()) == 1
 
@@ -1365,31 +1393,64 @@ async def test_lease_perdida_durante_el_armado_corta_antes_del_move_aside(
 
 
 @pytest.mark.usefixtures("barrera_alta")
-async def test_lease_perdida_durante_la_publicacion_no_restaura_y_deja_el_journal(
-    tmp_path: pathlib.Path, instancia: Instancia, monkeypatch: pytest.MonkeyPatch
+async def test_lease_perdida_durante_la_publicacion_no_restaura_y_el_arranque_lo_destraba(
+    tmp_path: pathlib.Path,
+    instancia: Instancia,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Arrange: la lease se pierde justo en la verificación, y la verificación falla.
     from sky_claw.app.db import locks
     from sky_claw.local.tools import bodyslide_salida
-
-    monkeypatch.setattr(locks, "SnapshotTransactionLock", _LockConLeaseQueSePierde)
 
     def _pierde_y_falla(_mod: pathlib.Path, _m: Any) -> None:
         assert _LockConLeaseQueSePierde.instancia is not None
         _LockConLeaseQueSePierde.instancia.lease_lost = True
         raise bodyslide_salida.PublicacionNoVerificadaError("árbol distinto")
 
-    monkeypatch.setattr(bodyslide_salida, "verificar_mod_publicado", _pierde_y_falla)
     # Act
-    resultado = await _ejecutar(_runner(tmp_path), MagicMock(), MagicMock(), instancia.destino())
+    with monkeypatch.context() as cortada:
+        cortada.setattr(locks, "SnapshotTransactionLock", _LockConLeaseQueSePierde)
+        cortada.setattr(bodyslide_salida, "verificar_mod_publicado", _pierde_y_falla)
+        resultado = await _ejecutar(_runner(tmp_path), MagicMock(), MagicMock(), instancia.destino())
     # Assert: otro dueño puede haber tocado el mod; el backup y el journal quedan, y el mod queda
     # con la salida sin confirmar. Es la fila «PUBLISHING_ASIDE, backup presente, mod con datos» de la
-    # matriz de recuperación: HOLD que preserva ambos (ver ``test_bodyslide_publicacion.py``).
+    # matriz de recuperación.
     assert resultado.estado is EstadoBodySlide.HOLD_LEASE_LOST
     assert len(listar_publicaciones(instancia.almacen)) == 1
     assert len(instancia.backups()) == 1
     assert instancia.foto_del_mod()[MALLA] == b"malla nueva"
     assert (instancia.backups()[0] / NOMBRE_DEL_MOD_DE_SALIDA / "meta.ini").read_bytes() == b"[General]\n"
+
+    # Antes, cada arranque lo dejaba igual y el servicio rechazaba toda corrida nueva. El usuario, además, tocó el
+    # mod a mano: eso no puede tapar el motivo real con «contenido ajeno».
+    (instancia.mod / "a mano.txt").write_bytes(b"del usuario")
+    trabada = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
+    assert trabada.estado is EstadoBodySlide.PRECONDITION_FAILED
+    destino_del_rescate = (
+        raiz_de_staging(instancia.mods) / "rescate" / instancia.backups()[0].name / NOMBRE_DEL_MOD_DE_SALIDA
+    )
+    for mensaje in (resultado.payload["message"], trabada.payload["message"]):
+        assert "Para volver a construir: cerrá Sky-Claw, MO2 y el juego" in mensaje
+        assert str(destino_del_rescate).casefold() in mensaje.casefold()
+        assert "hayas cambiado a mano" in mensaje and "deja de estar activo" in mensaje
+    (informe,) = recuperar_publicaciones(
+        almacen=instancia.almacen,
+        mods_dir=instancia.mods,
+        maquina=MAQUINA,
+        vivacidad=lambda _pid, _creado: OwnerLiveness.DEAD,
+    )
+    assert informe.veredicto is Veredicto.RESTAURADO
+    assert instancia.foto_del_mod() == {"meta.ini": b"[General]\n"}
+    (rescate,) = (raiz_de_staging(instancia.mods) / "rescate").iterdir()
+    assert rescate / NOMBRE_DEL_MOD_DE_SALIDA == destino_del_rescate
+    assert (destino_del_rescate / MALLA).read_bytes() == b"malla nueva"
+    assert (destino_del_rescate / "a mano.txt").read_bytes() == b"del usuario"
+
+    otra = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
+    assert otra.estado is EstadoBodySlide.PUBLISHED
+    assert instancia.foto_del_mod()[MALLA] == b"malla nueva"
 
 
 @pytest.mark.usefixtures("barrera_alta")

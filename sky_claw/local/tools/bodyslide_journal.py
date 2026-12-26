@@ -196,6 +196,11 @@ class SalidaDelPendiente(enum.StrEnum):
     QUITAR_ENLACE = "QUITAR_ENLACE"
     APARTAR_ARCHIVO = "APARTAR_ARCHIVO"
     PEDIR_AYUDA = "PEDIR_AYUDA"
+    #: Las cuatro que siguen son del journal de publicación (``publicacion_de_mod.diagnosticar``).
+    REABRIR_PUBLICACION = "REABRIR_PUBLICACION"
+    ABRIR_OTRO_MO2 = "ABRIR_OTRO_MO2"
+    QUITAR_ENLACE_DEL_MOD = "QUITAR_ENLACE_DEL_MOD"
+    DEVOLVER_EL_MOD = "DEVOLVER_EL_MOD"
 
 
 def _comando_del_operador(accion: str) -> str:
@@ -238,6 +243,21 @@ QUE_HACER: Final[Mapping[SalidaDelPendiente, str]] = types.MappingProxyType(
         SalidaDelPendiente.PEDIR_AYUDA: (
             "el registro de esa construcción está dañado o es de otra PC, y ningún comando lo cierra. No borres nada "
             "y pedí ayuda con este mensaje."
+        ),
+        SalidaDelPendiente.REABRIR_PUBLICACION: (
+            "cerrá Sky-Claw, MO2 y el juego, y volvé a abrir Sky-Claw. Al arrancar resuelve solo lo que quedó a medias."
+        ),
+        SalidaDelPendiente.ABRIR_OTRO_MO2: (
+            "eso quedó a medias en otra carpeta de mods. Abrí Sky-Claw con el MO2 de esa carpeta: al arrancar lo "
+            "resuelve solo."
+        ),
+        SalidaDelPendiente.QUITAR_ENLACE_DEL_MOD: (
+            "una carpeta que Sky-Claw tiene que mover es un enlace o no es una carpeta. Reemplazala por una carpeta "
+            "normal, con su contenido, y volvé a abrir Sky-Claw."
+        ),
+        SalidaDelPendiente.DEVOLVER_EL_MOD: (
+            "falta la carpeta de un mod que Sky-Claw había armado. Si la moviste o la borraste, devolvela a su lugar y "
+            "volvé a abrir Sky-Claw. Si ya no la tenés, no borres nada más y pedí ayuda con este mensaje."
         ),
     }
 )
