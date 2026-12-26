@@ -631,6 +631,8 @@ def run_nicegui(
             # PR 4b2a (D-L): el MISMO cableado de BodySlide que usa el agente (ejecutable, destino MO2 y
             # presets guardados). La GUI no los resuelve por su cuenta.
             bodyslide_cableado=ctx.bodyslide_cableado,
+            # T-27: el MISMO lanzador de Pandora que usa el agente (dentro de MO2, la guardia o ninguno).
+            pandora_lanzador=ctx.pandora_lanzador,
             grass_vfs_broker=ctx.vfs_broker,
             # Servicio ÚNICO de LOOT: la MISMA instancia que usa el agente LLM
             # (`run_loot_sort`), construida una vez por `AppContext` con el runner VFS

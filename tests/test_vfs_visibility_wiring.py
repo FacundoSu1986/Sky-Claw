@@ -55,7 +55,7 @@ SENSOR_FISICO_POR_DOMINIO: dict[str, dict[str, bool]] = {
     "loot_service": {"physical": True, "virtual_usvfs": False},
     "dyndolod_service": {"physical": True, "virtual_usvfs": False},
     "synthesis_service": {"physical": True, "virtual_usvfs": False},
-    "pandora_service": {"physical": True},
+    "pandora_service": {"physical": True, "virtual_usvfs": False},
     "wrye_bash_service": {"physical": True, "virtual_usvfs": False},
 }
 
@@ -268,7 +268,7 @@ def _construir(nombre: str, *, resolver: MagicMock, mo2: pathlib.Path, dominio: 
     if nombre == "pandora_service":
         from sky_claw.local.tools.pandora_service import PandoraPipelineService
 
-        return PandoraPipelineService(**comunes)
+        return PandoraPipelineService(**comunes, lanzador=MagicMock() if dominio == "virtual_usvfs" else None)
     if nombre == "wrye_bash_service":
         from sky_claw.local.tools.wrye_bash_service import DOMINIO_FISICO, DOMINIO_USVFS, WryeBashPipelineService
 

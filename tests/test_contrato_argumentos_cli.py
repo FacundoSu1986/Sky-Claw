@@ -295,7 +295,8 @@ PROCEDENCIA_DE_FLAGS = {
         "(tag v6.2.0 99103c3), descriptor g_cmdLineDesc"
     ),
     "sky_claw/local/tools/pandora_runner.py": (
-        "Monitor221hz/Pandora-Behaviour-Engine-Plus — README, sección 'Startup Arguments'"
+        "Monitor221hz/Pandora-Behaviour-Engine-Plus — README, sección 'Startup Arguments' "
+        "(el vector lo arma `pandora_lanzador.argv_de_pandora`, el mismo que usa el worker bajo MO2)"
     ),
     "sky_claw/local/tools/wrye_bash_runner.py": (
         "wrye-bash/wrye-bash — Mopy/bash/barg.py: no existe flag de build headless"

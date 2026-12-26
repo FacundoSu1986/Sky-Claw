@@ -35,6 +35,7 @@ def test_familias_y_handler_wb_estan_enumerados_sin_cambiar_los_gui():
         "dyndolod",
         "synthesis",
         "bodyslide",
+        "pandora",
         "ngio",
         "wrye_bash",
         "xedit_grass",

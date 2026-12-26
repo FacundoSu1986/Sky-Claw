@@ -177,6 +177,9 @@ class AsyncToolRegistry:
         # BodySlide recibe una guardia que falla cerrada; nunca lanza fuera de MO2.
         vfs_broker: Any | None = None,
         vfs_instance_id: str | None = None,
+        # T-27: quién lanza a Pandora. Lo resuelve AppContext una vez y es el MISMO objeto que
+        # recibe la GUI; None = suelta (``pandora_backend = "standalone"``).
+        pandora_lanzador: Any | None = None,
         # #661: gestor de trabajos de la etapa 9 (TexGen + DynDOLOD) en segundo
         # plano. Delega en el MISMO servicio que la GUI (publicado por el
         # bootloader); None = la etapa 9 no está disponible en esta sesión.
@@ -220,6 +223,7 @@ class AsyncToolRegistry:
         self._local_cfg = local_cfg
         self._config_path = config_path
         self._pandora_runner = pandora_runner
+        self._pandora_lanzador = pandora_lanzador
         self._bodyslide_runner = bodyslide_runner
         self._path_validator = path_validator
         self._lock_manager = lock_manager
@@ -405,7 +409,9 @@ class AsyncToolRegistry:
         exe = self._validated_tool_exe(exe_str, "pandora")
         if exe is None:
             return None
-        return PandoraRunner(PandoraConfig(pandora_exe=exe, game_path=self._runner_game_path()))
+        return PandoraRunner(
+            PandoraConfig(pandora_exe=exe, game_path=self._runner_game_path(), lanzador=self._pandora_lanzador)
+        )
 
     def _resolve_bodyslide_runner(self) -> Any:
         """Resolve the BodySlideRunner: DI instance first, else lazy from local_cfg.

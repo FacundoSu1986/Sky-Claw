@@ -682,5 +682,5 @@ async def test_dispatch_sin_interseccion_no_se_ve_afectado(tmp_path: pathlib.Pat
 def test_registra_handlers_de_sesion_y_submit_sin_exec_generico() -> None:
     """xEdit Grass usa submit; TexGen, DynDOLOD, NGIO y Wrye Bash usan sesiones."""
     assert set(_default_session_handlers()) == {"texgen", "dyndolod", "ngio", "wrye_bash"}
-    assert set(_default_handlers()) == {"health", "loot_sort", "synthesis", "bodyslide", "xedit_grass"}
+    assert set(_default_handlers()) == {"health", "loot_sort", "synthesis", "bodyslide", "pandora", "xedit_grass"}
     assert set(_default_session_handlers()) | set(_default_handlers()) == ALLOWED_VFS_TOOL_IDS

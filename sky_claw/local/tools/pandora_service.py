@@ -13,9 +13,9 @@ rollback": el rollback de la salida lo hace el **move-aside** de
 ``dyndolod_service``. La salida de Pandora es un ÁRBOL de behavior graphs, no un
 archivo único, así que el snapshot copy-based del lock es la primitiva equivocada.
 
-Pandora se spawnea directo con ``cwd=game_path`` y ``--output`` explícito. Su único
-artefacto administrado es ``game.resolve() / Pandora_Output``: esa misma ruta se
-declara en el manifiesto y se protege con rollback. El preflight sondea el output si
+Pandora se lanza con ``cwd=game_path`` y ``--output`` explícito: suelta, o dentro de MO2
+si se pidió ``pandora_backend = "brokered"`` (T-27, ``pandora_lanzador``). Su único
+artefacto administrado es ``game.resolve() / Pandora_Output``: esa misma ruta se declara en el manifiesto y se protege con rollback. El preflight sondea el output si
 ya existe o su padre existente en el primer run, porque el checker omite inexistentes.
 """
 
@@ -54,6 +54,7 @@ if TYPE_CHECKING:
     from sky_claw.app.core.path_resolver import PathResolutionService
     from sky_claw.app.db.journal import OperationJournal
     from sky_claw.app.db.snapshot_manager import FileSnapshotManager
+    from sky_claw.local.tools.pandora_lanzador import LanzadorDePandora
     from sky_claw.local.validators.preflight import PreflightReport, PreflightService
 
 logger = logging.getLogger(__name__)
@@ -174,12 +175,16 @@ class PandoraPipelineService:
         pandora_runner: PandoraRunner | None = None,
         preflight: PreflightService | None = None,
         journal: OperationJournal | None = None,
+        lanzador: LanzadorDePandora | None = None,
     ) -> None:
         self._lock_manager = lock_manager
         self._snapshot_manager = snapshot_manager
         self._path_resolver = path_resolver
         self._pandora_exe = pandora_exe
         self._pandora_runner = pandora_runner
+        # T-27: quién lanza a Pandora cuando el runner se arma acá (path GUI). Un runner
+        # inyectado (path del agente) ya trae el suyo en su config, y ése es el que vale.
+        self._lanzador = lanzador
         # Preflight inyectable (tests) o construido perezosamente en el primer uso.
         self._preflight = preflight
         # T-26/T-28 (ADR 0002): cuando el journal está cableado (path GUI/dispatcher),
@@ -231,6 +236,13 @@ class PandoraPipelineService:
         raw_game = raw_game or game
         raw_mo2 = raw_mo2 or mo2
         return game, mo2, exe, raw_game, raw_mo2
+
+    def _lanzador_efectivo(self) -> LanzadorDePandora | None:
+        """El lanzador que va a usar la corrida; ``None`` = suelta, contra el ``Data`` físico."""
+        if self._pandora_runner is None:
+            return self._lanzador
+        config = getattr(self._pandora_runner, "config", None)
+        return config.lanzador if isinstance(config, PandoraConfig) else None
 
     def _ensure_preflight(self) -> PreflightService | None:
         """Construye perezosamente el preflight de Pandora (T-16c·4, STAGE 4).
@@ -293,18 +305,24 @@ class PandoraPipelineService:
         # ningún plugin del perfil se ve en Data, tampoco se ven los mods de
         # animación, y Pandora regeneraría behavior graphs del juego base.
         # Requiere game + MO2 (sin perfil resoluble el builder devuelve None).
-        visibility_check = build_vfs_visibility_sensor(
-            game=game,
-            sources_resolver=(
-                build_mo2_profile_sources_resolver(
-                    game=game,
-                    mo2=mo2,
-                    profile=self._path_resolver.get_active_profile(),
-                    mods_dir=mods_dir,
-                )
-                if game is not None and mo2 is not None and self._path_resolver is not None
-                else None
-            ),
+        # Dentro de MO2 no aplica: Pandora no lee el Data físico, y medirlo daría un rojo
+        # falso. Ahí la prueba es del worker (atestación y ``expected_plugins``).
+        visibility_check = (
+            build_vfs_visibility_sensor(
+                game=game,
+                sources_resolver=(
+                    build_mo2_profile_sources_resolver(
+                        game=game,
+                        mo2=mo2,
+                        profile=self._path_resolver.get_active_profile(),
+                        mods_dir=mods_dir,
+                    )
+                    if game is not None and mo2 is not None and self._path_resolver is not None
+                    else None
+                ),
+            )
+            if self._lanzador_efectivo() is None
+            else None
         )
 
         self._preflight = PreflightService(
@@ -554,7 +572,7 @@ class PandoraPipelineService:
             raise PandoraExecutionError("Cannot run Pandora: PANDORA_EXE is not configured.")
 
         self._pandora_runner = PandoraRunner(
-            PandoraConfig(pandora_exe=pandora_exe, game_path=game_path),
+            PandoraConfig(pandora_exe=pandora_exe, game_path=game_path, lanzador=self._lanzador),
         )
         return self._pandora_runner
 
@@ -690,6 +708,18 @@ class PandoraPipelineService:
             return _attach_preflight(
                 {"status": "error", "success": False, "message": str(exc), "logs": str(exc)}, preflight_report
             )
+
+        # Antes del lock, el journal y el move-aside: lo que no se va a lanzar no muta nada.
+        lanzador = self._lanzador_efectivo()
+        if lanzador is not None:
+            motivo = await asyncio.to_thread(
+                lanzador.motivo_para_no_lanzar, runner.config.pandora_exe, runner.config.game_path
+            )
+            if motivo is not None:
+                logger.error("Pandora no se lanza: %s", motivo, extra={"pipeline_stage": ETAPA_DE_PANDORA})
+                return _attach_preflight(
+                    {"status": "error", "success": False, "message": motivo, "logs": motivo}, preflight_report
+                )
 
         managed_output = self._managed_output()
         if managed_output is None:
