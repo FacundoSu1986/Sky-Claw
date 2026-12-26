@@ -50,8 +50,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ("${{ github.ref }}" -like "refs/tags/v*") {
-            $ver = "${{ github.ref_name }}" -replace '^v', ''
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $ver = $env:GITHUB_REF_NAME -creplace '^v', ''
+            if ($ver -cnotmatch '^[0-9][0-9A-Za-z_.-]{0,95}$') { throw 'Invalid release tag' }
           } else {
             $shortSha = (git rev-parse --short HEAD).Trim()
             $ver = "0.0.0+dryrun.$shortSha"
@@ -162,11 +163,22 @@ jobs:
             --bundle "$zipPath.bundle.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Check one complete signed profile
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sha = (git rev-parse HEAD).Trim()
+          python scripts/verificar_entrega.py perfil --raiz "${{ steps.stage.outputs.stage_dir }}" --perfil "${{ matrix.profile }}" --version "${{ steps.version.outputs.app_version }}" --commit $sha
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Un ensayo manual no debe crear adjuntos descargables en Actions.
       - name: Upload staged release bundle for publish job
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assets-${{ matrix.profile }}
           path: ${{ steps.stage.outputs.stage_dir }}
+          if-no-files-found: error
           retention-days: 1
 
   publish:
@@ -179,6 +191,14 @@ jobs:
       contents: write  # create GitHub Release + upload assets
 
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
       - name: Download verified base release assets
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -191,10 +211,45 @@ jobs:
           name: release-assets-native-parallax
           path: release-files/native-parallax
 
+      - name: Check both profiles and require a new release
+        id: validated
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' > existing-tags.txt
+          if grep -Fxq -- "$GITHUB_REF_NAME" existing-tags.txt; then
+            echo "Release or draft already exists. Review it without overwriting."
+            exit 1
+          fi
+          python scripts/verificar_entrega.py lote --raiz release-files --version "${GITHUB_REF_NAME#v}" --commit "$(git rev-parse HEAD)" --notas release.md > paths.txt
+          {
+            echo 'files<<END_FILES'
+            cat paths.txt
+            echo END_FILES
+          } >> "$GITHUB_OUTPUT"
+
       - name: Create GitHub Release
+        id: draft
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
+          draft: true
+          overwrite_files: false
+          fail_on_unmatched_files: true
+          body_path: release.md
           generate_release_notes: true
-          files: |
-            release-files/base/*
-            release-files/native-parallax/*
+          files: ${{ steps.validated.outputs.files }}
+
+      - name: Compare all uploaded assets before publishing the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.draft.outputs.id }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_ID" =~ ^[1-9][0-9]*$ ]]
+          endpoint="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
+          gh api "$endpoint" > uploaded.json
+          python scripts/verificar_entrega.py borrador --raiz release-files --version "${GITHUB_REF_NAME#v}" --commit "$(git rev-parse HEAD)" --id "$RELEASE_ID" --respuesta uploaded.json
+          gh api --method PATCH "$endpoint" -F draft=false --jq '.html_url'

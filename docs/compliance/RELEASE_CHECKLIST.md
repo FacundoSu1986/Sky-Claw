@@ -16,12 +16,23 @@
   - 4 bibliotecas `MPL-2.0` / compuestas: `bidict`, `certifi`, `grpcio`, `meteorjson`.
 - **Auxiliar GPL externo (`SkyClawWB315LL.exe`, derivado de Wrye Bash 315, `GPL-3.0-or-later`):**
   **no** se compila ni se incluye dentro de `SkyClawApp.exe` ni en `.github/workflows/release.yml`.
-- **Dependencias oficiales no redistribuidas:** Mod Organizer 2, LOOT y Microsoft Visual C++ Runtime
-  (DLLs de sistema cubiertas por la *System Library Exception* de `GPL-3.0` §1).
+- **Prerrequisitos externos.** Se obtienen por separado [Mod Organizer 2](https://github.com/ModOrganizer2/modorganizer/releases/tag/v2.5.2),
+  [LOOT](https://github.com/loot/loot/releases) y [Visual C++ x64](https://learn.microsoft.com/es-es/cpp/windows/latest-supported-vc-redist?view=msvc-170).
+  Windows 10 y 11 proporcionan UCRT. La definición de biblioteca de sistema de GPLv3 §1
+  delimita el código fuente correspondiente. Para copiar DLL de Microsoft se necesitan
+  [derechos de redistribución propios](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170).
+  Se excluyen esas DLL del ejecutable y se vuelve a comprobar el inventario antes del empaquetado.
 
 ---
 
-## 1. Obligaciones legales (obligatorias al distribuir binarios)
+## 1. Controles exigidos por el proyecto al distribuir binarios
+
+La entrega conjunta y gratuita es la modalidad elegida por el proyecto. Se basa en
+[GPLv3 §§1 y 6(d)](https://spdx.org/licenses/GPL-3.0-only.html),
+[LGPL 2.1 §6(a) y (d)](https://spdx.org/licenses/LGPL-2.1-or-later.html) y
+[MPL 2.0 §3.2](https://www.mozilla.org/en-US/MPL/2.0/). Conservar el acceso a las
+fuentes y las instrucciones durante todo el período en que se ofrezca el binario.
+Permitir la modificación y la depuración de los cambios en bibliotecas LGPL.
 
 Marcar cada ítem **antes** de publicar un tag `v*` o subir ejecutables:
 
@@ -34,7 +45,10 @@ Marcar cada ítem **antes** de publicar un tag `v*` o subir ejecutables:
   la pantalla «Acerca de Sky-Claw» / `--help` / `--export-licenses` muestran el aviso legal vigente.
 - [ ] **Código fuente correspondiente de Sky-Claw + recetas de build** *(GPL-3.0 §6)*:
   `app_source/sky_claw_<commit12>.zip` incluye el commit exacto del tag, `sky_claw.spec`,
-  `pyproject.toml` y todos los `requirements*.lock` con hashes.
+  `pyproject.toml` y todos los `requirements*.lock` con hashes. El snapshot selecciona
+  código de la aplicación y del bridge, licencias, documentación y recetas desde Git.
+  Se omiten los fixtures y los expedientes de pruebas. Revisar los nuevos recursos y
+  comprobar que la selección permita repetir la construcción completa.
 - [ ] **Recombinación LGPL-2.1 operativa** *(LGPL-2.1 §6(a))*:
   `compliance-sources.zip` contiene los 5 `sdist` LGPL, los 4 `sdist` MPL, `recombinar_lgpl.py` y
   `docs/compliance/REBUILD_WITH_MODIFIED_LGPL.md`, verificado contra `compliance_manifest.json` y
@@ -51,13 +65,25 @@ Marcar cada ítem **antes** de publicar un tag `v*` o subir ejecutables:
     `.github/workflows/release.yml` **antes** de subir el binario.
 - [ ] **Sin binarios ni assets no redistribuibles:**
   ningún archivo de Bethesda/Skyrim (`Skyrim.esm`, `.bsa`, `.esp` ajenos), ejecutables de MO2/LOOT ni
-  credenciales viaja en el repo ni en la Release.
+  credenciales se adjuntan al ejecutable, su ZIP de fuentes o las notas. Las copias de
+  perfiles y la plantilla privada de laboratorio quedan fuera de la distribución.
 - [ ] **Indicadores honestos (no falsificar cumplimiento):**
   mantener `legal_certification=false` en los manifiestos generados por herramientas automáticas.
 
 ## 2. Recomendaciones técnicas (no exigidas por las licencias)
 
+- [ ] **Prueba del perfil opcional.** Usar la [receta de NumPy](REBUILD_WITH_MODIFIED_LGPL.md)
+  para Windows. Confirmar que el EXE de `native-parallax` pasa la prueba de cálculo y que el
+  instalador de Visual C++ se obtiene por separado. La salida de `--help` solo prueba el arranque.
 - [ ] **Firma Cosign keyless vía OIDC** (ya integrada en `.github/workflows/release.yml`).
+- [ ] **Comprobación previa.** Ejecutar `workflow_dispatch` sobre el mismo commit. Se comprueban
+  cinco archivos por perfil sin subirlos a Actions. Solo un tag `v*` inicia la publicación.
+  Por cada perfil verificar EXE, SPDX, ZIP de fuentes y firmas Cosign del EXE y del ZIP.
+  El verificador de adjuntos coteja archivos y hashes. La firma se genera en el paso de Cosign.
+- [ ] **Comprobación pública.** Se prepara un borrador nuevo con diez adjuntos. Si falta un archivo,
+  difiere su tamaño o SHA-256, o ya existe la versión, no publicar ni sobrescribir. Después de
+  publicar verificar el acceso anónimo a cada descarga y cotejar los SHA-256 de las notas.
+  Si las fuentes dejan de estar disponibles, suspender la entrega de binarios hasta restaurarlas.
 - [ ] **Publicar `SHA256SUMS`** en las notas de la Release para verificación externa del ZIP antes de
   ejecutar `recombinar_lgpl.py --expected-bundle-sha256`.
 - [ ] **Prueba de arranque en Windows limpio** (sin Python ni entorno de desarrollo) del EXE publicado
@@ -89,7 +115,7 @@ Marcar cada ítem **antes** de publicar un tag `v*` o subir ejecutables:
   Release.
 - **Publicación simultánea efectiva (`GPL-3.0` §6(d), `LGPL-2.1` §6(d), `MPL-2.0` §3.2(a)):**
   `public_distribution_satisfied` permanece en `false` en los artefactos locales hasta que la Release
-  real en GitHub exista y sirva públicamente el EXE y su `compliance-sources.zip` desde la misma URL.
+  real en GitHub exista y sirva públicamente el EXE y su `compliance-sources.zip` con acceso equivalente desde la misma página.
 - **Reconstrucción de `SkyClawWB315LL.exe` por terceros (`GPL-3.0` §1 *Corresponding Source*):**
   para una futura distribución pública del auxiliar, verificar que las fuentes publicadas permitan
   compilar el binario sin rutas locales del laboratorio y con sus dependencias/versiones exactas

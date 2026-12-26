@@ -454,6 +454,7 @@ jobs:
         id: build_executable
         shell: pwsh
         env:
+          SKYCLAW_BUILD_PROFILE: ${{ matrix.profile }}
           SKYCLAW_EXPORT_ANALYSIS_TOC: dist/build-evidence/analysis_toc.json
           PYTHONNOUSERSITE: "1"
           PIP_CONFIG_FILE: NUL
@@ -470,6 +471,8 @@ jobs:
         run: python scripts/registrar_sha256_ejecutable.py registrar dist/SkyClawApp.exe --json dist/build-evidence/exe_sha256.json
       - name: Smoke-test frozen executable
         id: smoke_frozen_executable
+        env:
+          SKYCLAW_SMOKE_PROFILE: ${{ matrix.profile }}
         run: python scripts/smoke_frozen_executable.py dist/SkyClawApp.exe
       - name: Inventory and reconcile frozen executable (PR-LIC-03A/B)
         shell: pwsh

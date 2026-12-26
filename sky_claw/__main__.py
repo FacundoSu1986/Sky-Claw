@@ -1144,6 +1144,26 @@ def _ensure_std_streams() -> None:
     install_missing_std_stream_adapters()
 
 
+def _comprobar_parallax_nativo() -> int:
+    """Prueba los módulos opcionales del EXE con dos píxeles en memoria, sin abrir el juego."""
+    from PIL import Image
+
+    from sky_claw.local.native_parallax._extra import importar_numpy
+
+    np = importar_numpy()
+    with Image.frombytes("L", (2, 1), b"\x01\x02") as imagen:
+        muestras = np.frombuffer(imagen.tobytes(), dtype=np.uint8)
+    if (
+        not np.isfinite(1.0)
+        or not np.isnan(np.nan)
+        or not np.isinf(np.inf)
+        or np.isfinite([1.0, np.inf, np.nan]).tolist() != [True, False, False]
+        or np.fft.rfft(muestras).tolist() != [3 + 0j, -1 + 0j]
+    ):
+        raise RuntimeError("Falló la comprobación de cálculo del perfil native-parallax.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> None:
     """Unified entry point controller."""
     effective_argv = list(sys.argv[1:] if argv is None else argv)
@@ -1157,6 +1177,8 @@ def main(argv: list[str] | None = None) -> None:
     try:
         # Gate de Stage6 ANTES de Config/logging, pero DENTRO del try: un rechazo no puede abrir el diálogo de PyInstaller.
         validate_stage6_entry(effective_argv)
+        if effective_argv == ["--smoke-native-parallax"]:
+            _despachar_sin_dialogo(_comprobar_parallax_nativo)
         if effective_argv and effective_argv[0] == _FLAG_EXPORTAR_LICENCIAS:
             codigo_export = _despachar_export_licencias(effective_argv[1:])
             raise SystemExit(codigo_export)

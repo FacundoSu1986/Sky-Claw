@@ -37,7 +37,7 @@ _RAIZ_REPO = Path(__file__).resolve().parents[1]
 if str(_RAIZ_REPO) not in sys.path:
     sys.path.insert(0, str(_RAIZ_REPO))
 
-from scripts import sqlite_fijado  # noqa: E402
+from scripts import runtime_windows, sqlite_fijado  # noqa: E402
 from scripts.inventario_ejecutable import (  # noqa: E402
     PREFIJOS_DATAS_ESPERADOS_SPEC,
     CategoriaComponente,
@@ -1080,6 +1080,12 @@ def reconciliar(
         nombre = str(e.get("name", ""))
         cont = str(e.get("container", ""))
 
+        # La clasificación de una carpeta propia o un recurso anidado no acredita
+        # derechos de copia de una DLL. Inventariarla incluso si falla el gate.
+        if cat == CategoriaComponente.WINDOWS_SYSTEM_DLL.value or runtime_windows.es_runtime_windows(nombre):
+            windows_dlls.append(nombre)
+            continue
+
         # F09: registrar frontera in-process con MO2 sin ocultar el estado jurídico pendiente
         if orig == OrigenTecnico.MO2_PLUGIN_IN_PROCESS.value:
             mo2_bridge_files.append(nombre)
@@ -1129,9 +1135,6 @@ def reconciliar(
             CategoriaComponente.FIRST_PARTY_ASSET.value,
             CategoriaComponente.PYINSTALLER_BOOTLOADER.value,
         }:
-            continue
-        if cat == CategoriaComponente.WINDOWS_SYSTEM_DLL.value:
-            windows_dlls.append(nombre)
             continue
         if orig == OrigenTecnico.OPENSSL_EMBEDDED.value:
             openssl_files.append(nombre)
@@ -1721,6 +1724,8 @@ def reconciliar(
         blockers.append(f"ambiguous_attributions={len(ambiguous)}")
     if missing_spec_datas:
         blockers.append(f"missing_spec_datas={len(missing_spec_datas)}")
+    if windows_dlls:
+        blockers.append(f"microsoft_runtime_embedded={len(windows_dlls)}")
     if license_uncertainties:
         blockers.append(f"license_uncertainties={len(license_uncertainties)}")
     if pending_legal:
