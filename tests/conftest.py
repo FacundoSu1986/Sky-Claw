@@ -26,17 +26,22 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from sky_claw.app.core.db_lifecycle import (
+from tests._hogar_aislado import HogarDeSesion
+
+#: El hogar de esta sesión. Va ANTES de importar ``sky_claw``, que congela rutas de ``~`` al importarse.
+HOGAR = HogarDeSesion.aislar()
+
+from sky_claw.app.core.db_lifecycle import (  # noqa: E402
     DatabaseLifecycleConfig,
     DatabaseLifecycleManager,
 )
-from sky_claw.app.db.async_registry import AsyncModRegistry
-from sky_claw.app.security.network_gateway import NetworkGateway
-from sky_claw.config import SystemPaths
-from sky_claw.local.tools import bodyslide_procesos
-from sky_claw.logging_config import correlation_id_var
-from tests._lifecycle_guard import close_registry_then_lifecycle, find_leaked_threads
-from tests._raiz_ntfs import crear_directorio_de_test, crear_raiz_ntfs_propia, limpiar_raiz_propia
+from sky_claw.app.db.async_registry import AsyncModRegistry  # noqa: E402
+from sky_claw.app.security.network_gateway import NetworkGateway  # noqa: E402
+from sky_claw.config import SystemPaths  # noqa: E402
+from sky_claw.local.tools import bodyslide_procesos  # noqa: E402
+from sky_claw.logging_config import correlation_id_var  # noqa: E402
+from tests._lifecycle_guard import close_registry_then_lifecycle, find_leaked_threads  # noqa: E402
+from tests._raiz_ntfs import crear_directorio_de_test, crear_raiz_ntfs_propia, limpiar_raiz_propia  # noqa: E402
 
 #: Flag que enciende el GC determinista por test. Ver ``_gc_al_cerrar_cada_test``.
 GC_POR_TEST = "--gc-por-test"
@@ -239,8 +244,9 @@ def _aislar_estado_durable_de_runtime(
     ninguna variable de entorno **a propósito** (P0.2 de ADR 0011: una segunda
     fuente de selección reabre el split-brain que la resolución de rutas ya
     cerró). Esa misma propiedad hace que un test que arranque ``AppContext`` cree
-    y abra la DB de coordinación de etapa 9 en el HOME real del desarrollador —
-    estado compartido entre corridas, y en CI entre jobs.
+    y abra la DB de coordinación de etapa 9 en el HOME. El del desarrollador ya
+    queda afuera (``HOGAR``), pero el aislado lo comparten todos los tests de la
+    sesión: esto los separa entre sí.
 
     Autouse y a nivel de `SystemPaths` —no de cada caller— por la razón de
     siempre acá: aislarlo test por test sería el defecto hermano garantizado, con
@@ -408,6 +414,7 @@ def pytest_unconfigure(config: pytest.Config) -> None:
             "el cuelgue del proceso (timeout CI de 20 min).",
             file=sys.stderr,
         )
+        HOGAR.limpiar()  # ``os._exit`` no corre los ``atexit``
         sys.stderr.flush()
         sys.stdout.flush()
         os._exit(3)
