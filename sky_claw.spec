@@ -228,6 +228,12 @@ hiddenimports = [
     "sky_claw.local.tools.dyndolod_uia_driver_windows",
 ]
 
+# Un entorno de desarrollo instala los extras incluso para el ensayo del ejecutable base.
+_perfil_exe = os.environ.get("SKYCLAW_BUILD_PROFILE","base")
+if _perfil_exe not in ("base", "native-parallax"):
+    raise ValueError("Perfil de construcción desconocido")
+_excluir_extra = ["numpy","PIL"] if _perfil_exe == "base" else []
+
 a = Analysis(
     ["sky_claw/__main__.py"],
     pathex=[],
@@ -238,6 +244,7 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
+        *_excluir_extra,
         "tests",
         "pytest",
         "_pytest",
@@ -269,6 +276,14 @@ a = Analysis(
     optimize=0,
     cipher=block_cipher,
 )
+
+# Runtime externo de Microsoft. No copiarlo desde el SDK, Python ni ruedas de terceros.
+# Cargar la misma regla usada por la reconciliación sin importar Sky-Claw ni registrar otro módulo.
+from runpy import run_path as _run_path
+
+_sin_runtime_windows = _run_path(os.path.join(SPECPATH, "scripts", "runtime_windows.py"))["sin_runtime_windows"]
+a.binaries, a.datas = _sin_runtime_windows(a.binaries), _sin_runtime_windows(a.datas)
+
 
 # H-7: el SQLite que trae Python 3.11 para Windows puede corromper una base en modo WAL (falla «WAL-reset»). Se cambia
 # acá porque por esta spec pasan todos los builds; el porqué y la versión están en scripts/sqlite_fijado.py.

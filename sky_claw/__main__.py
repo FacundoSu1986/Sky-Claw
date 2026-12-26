@@ -623,8 +623,9 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=list(ACCIONES_DEL_OPERADOR),
         default="status",
         help=(
-            "bodyslide-recovery: show the BodySlide journals and quarantine, release the quarantine, or confirm "
-            "that a launched run is over; the last two need --bodyslide-evidence (default: %(default)s)"
+            "bodyslide-recovery: show the BodySlide journals and quarantine, release the quarantine, confirm that a "
+            "launched run is over, or go back to the BodySlide config from before the run (keeps a copy of the "
+            "current one); the last three need --bodyslide-evidence (default: %(default)s)"
         ),
     )
     parser.add_argument(
@@ -1009,6 +1010,7 @@ def _run_bodyslide_recovery(args: argparse.Namespace) -> InformeDelOperador:
         almacen=AlmacenDeJournal(),
         exe_dir=None if exe is None else pathlib.Path(exe).parent,
         evidencia=args.bodyslide_evidence,
+        exe=exe,
     )
     if informe.detalle:
         logger.info("%s", informe.detalle)
@@ -1023,6 +1025,8 @@ def _run_bodyslide_recovery(args: argparse.Namespace) -> InformeDelOperador:
             visto.run_id or "?",
             " (esta instalación)" if visto.de_esta_instalacion else "",
         )
+        if visto.que_hacer:
+            logger.warning("Para volver a construir: %s", visto.que_hacer)
     return informe
 
 
@@ -1078,7 +1082,10 @@ async def _main(argv_or_args: list[str] | argparse.Namespace | None = None) -> N
             sys.exit(1)
         return
     if args.mode == "bodyslide-recovery":
-        from sky_claw.local.tools.bodyslide_operador import AccionDelOperadorRechazadaError
+        from sky_claw.local.tools.bodyslide_operador import (
+            AccionDelOperadorRechazadaError,
+            AccionDelOperadorSinConfirmarError,
+        )
 
         try:
             await asyncio.to_thread(_run_bodyslide_recovery, args)
@@ -1086,6 +1093,9 @@ async def _main(argv_or_args: list[str] | argparse.Namespace | None = None) -> N
             # Rechazo ESPERADO (sin evidencia, dueño vivo, otra máquina): el estado no cambió y el operador
             # necesita el motivo, no un traceback.
             logger.error("BodySlide: no se cambió nada: %s", exc)
+            sys.exit(1)
+        except AccionDelOperadorSinConfirmarError as exc:
+            logger.error("BodySlide: %s", exc)
             sys.exit(1)
         return
     if args.mode == "oneshot" and not args.command:
@@ -1144,6 +1154,26 @@ def _ensure_std_streams() -> None:
     install_missing_std_stream_adapters()
 
 
+def _comprobar_parallax_nativo() -> int:
+    """Prueba los módulos opcionales del EXE con dos píxeles en memoria, sin abrir el juego."""
+    from PIL import Image
+
+    from sky_claw.local.native_parallax._extra import importar_numpy
+
+    np = importar_numpy()
+    with Image.frombytes("L", (2, 1), b"\x01\x02") as imagen:
+        muestras = np.frombuffer(imagen.tobytes(), dtype=np.uint8)
+    if (
+        not np.isfinite(1.0)
+        or not np.isnan(np.nan)
+        or not np.isinf(np.inf)
+        or np.isfinite([1.0, np.inf, np.nan]).tolist() != [True, False, False]
+        or np.fft.rfft(muestras).tolist() != [3 + 0j, -1 + 0j]
+    ):
+        raise RuntimeError("Falló la comprobación de cálculo del perfil native-parallax.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> None:
     """Unified entry point controller."""
     effective_argv = list(sys.argv[1:] if argv is None else argv)
@@ -1157,6 +1187,8 @@ def main(argv: list[str] | None = None) -> None:
     try:
         # Gate de Stage6 ANTES de Config/logging, pero DENTRO del try: un rechazo no puede abrir el diálogo de PyInstaller.
         validate_stage6_entry(effective_argv)
+        if effective_argv == ["--smoke-native-parallax"]:
+            _despachar_sin_dialogo(_comprobar_parallax_nativo)
         if effective_argv and effective_argv[0] == _FLAG_EXPORTAR_LICENCIAS:
             codigo_export = _despachar_export_licencias(effective_argv[1:])
             raise SystemExit(codigo_export)

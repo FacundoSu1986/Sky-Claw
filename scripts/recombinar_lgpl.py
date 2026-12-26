@@ -1236,6 +1236,15 @@ def recombinar_desde_paquete(
             timeout_s=timeout_s,
         )
 
+        if profile == "native-parallax" and os.name == "nt":
+            _ejecutar(
+                [str(venv_py), "-I", str(app_dir / "scripts" / "compilar_numpy_windows.py")],
+                cwd=app_dir,
+                env=env_limpio,
+                etiqueta="numpy_windows_desde_fuente",
+                timeout_s=max(timeout_s, 1200),
+            )
+
         # 7. Instalar sky-claw editable sin aislamiento con SETUPTOOLS_SCM_PRETEND_VERSION acotado
         env_app = _entorno_subproceso_limpio(venv_dir, extra={"SETUPTOOLS_SCM_PRETEND_VERSION": app_version})
         _ejecutar(
@@ -1287,7 +1296,7 @@ def recombinar_desde_paquete(
                 "sky_claw.spec",
             ],
             cwd=app_dir,
-            env=env_limpio,
+            env={**env_limpio, "SKYCLAW_BUILD_PROFILE": profile},
             etiqueta="PyInstaller sky_claw.spec",
             timeout_s=timeout_s,
         )
@@ -1298,14 +1307,15 @@ def recombinar_desde_paquete(
 
         # 11. Smoke test oficial y --export-licenses en salida exclusiva
         smoke_script = app_dir / "scripts" / "smoke_frozen_executable.py"
-        if smoke_script.is_file():
-            _ejecutar(
-                [str(venv_py), str(smoke_script), str(exe_out)],
-                cwd=app_dir,
-                env=env_limpio,
-                etiqueta="smoke_frozen_executable.py",
-                timeout_s=180,
-            )
+        if not smoke_script.is_file():
+            raise RecombinacionError("Falta el smoke del ejecutable en las fuentes")
+        _ejecutar(
+            [str(venv_py), str(smoke_script), str(exe_out), "--profile", profile],
+            cwd=app_dir,
+            env=env_limpio,
+            etiqueta="smoke_frozen_executable.py",
+            timeout_s=180,
+        )
 
         lic_export = work_dir / "exported_licenses"
         _ejecutar(

@@ -883,6 +883,14 @@ declaran**. Se verificó leyendo el parser de cada herramienta, no informes:
   `LANZADO`). El rig dio PASS en la segunda serie (2026-12-25), con auditoría de otra sesión y firma del propietario. Anclas:
   `tests/test_bodyslide_servicio_publicacion.py`,
   `tests/test_bodyslide_journal.py` y `tests/test_bodyslide_lanzador.py`. Guía: [BodySlide](user/bodyslide.md).
+- **BodySlide, salida del journal con la configuración cambiada (2026-12-24, cierre PARCIAL — comando):** con un
+  contenido ajeno en `Config.xml`, `BodySlide.xml` o `BuildSelection.xml`, cada arranque repetía
+  `CONCURRENT_MODIFICATION` y ninguna acción cerraba el journal: BodySlide quedaba sin poder construir.
+  `--mode bodyslide-recovery --bodyslide-recovery-action restore-original` copia lo actual y autoriza volver a los
+  originales; los mensajes del runner y `status` dicen cuál es la salida de cada journal pendiente. Falta el botón en
+  la ventana (decidido, va en otro PR) y probarlo con BodySlide real. El journal de **publicación**
+  (`publicacion_de_mod.py`) tiene dos casos parecidos sin salida, vistos leyendo el código y sin reproducir.
+  Ancla: `tests/test_bodyslide_restaurar_original.py`.
 
 Causa raíz común: ningún smoke con binario real, y tests que **muestreaban** un
 flag en vez de enumerar el vector. El ancla `test_contrato_argumentos_cli.py`

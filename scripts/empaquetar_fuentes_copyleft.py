@@ -41,6 +41,7 @@ if __package__ in (None, ""):
     if str(_SCRIPTS_DIR.parent) not in sys.path:
         sys.path.insert(0, str(_SCRIPTS_DIR.parent))
 
+from scripts.build_controlado import aprueba_gate_de_release
 from scripts.recombinar_lgpl import (
     COMPONENTES_COPYLEFT_BASE,
     SCHEMA_VERSION,
@@ -53,6 +54,8 @@ from scripts.recombinar_lgpl import (
     verificar_paquete_cumplimiento,
     verificar_sin_reparse_en_cadena,
 )
+from scripts.runtime_windows import es_runtime_windows
+from scripts.verificar_entrega import RUTAS_FUENTE, verificar_archivo_fuentes
 
 #: Bloqueantes legales retenidos en compliance_manifest.json.
 #: B-LIC02-03, PR-LIC-04:mo2_pyqt6_boundary y SEPARATE:auto_parallax_regla resueltos en PR-LIC-05;
@@ -439,6 +442,8 @@ def validar_identidad_build(
         raise EmpaquetadoCopyleftError("El build controlado 03B no tiene technical_build_valid=True")
     if verdict.get("certifiable_controlled_build") is not True:
         raise EmpaquetadoCopyleftError("El build controlado 03B no es certifiable_controlled_build=True")
+    if not aprueba_gate_de_release(verdict):
+        raise EmpaquetadoCopyleftError("El build no satisface el gate de publicación técnico y de licencias")
     if verdict.get("legal_certification") is not False:
         raise EmpaquetadoCopyleftError("verdict.legal_certification debe ser False")
     if verdict.get("source_mutated_during_build") is not False:
@@ -527,6 +532,23 @@ def validar_identidad_build(
         or rec_exe.get("bytes") != exe_bytes_real
     ):
         raise EmpaquetadoCopyleftError("Mezcla de EXE: reconciliation_report.json.exe no coincide con el EXE real")
+
+    # Los informes anteriores podían clasificar estas DLL como bibliotecas de
+    # sistema sin vetar el empaquetado. Contrastar ambas fuentes de evidencia.
+    entradas = cargados["inventory_json"].get("entries")
+    if (
+        cargados["reconciliation_report_json"].get("windows_system_dlls") != []
+        or not isinstance(entradas, list)
+        or not entradas
+        or any(
+            not isinstance(item, Mapping)
+            or not isinstance(item.get("name"), str)
+            or not item["name"]
+            or es_runtime_windows(item["name"])
+            for item in entradas
+        )
+    ):
+        raise EmpaquetadoCopyleftError("No se acredita la ausencia del runtime de Microsoft en el EXE")
 
     sbom = cargados["sbom_spdx_json"]
     if (
@@ -855,7 +877,20 @@ def empaquetar_paquete_cumplimiento(
         app_zip_path = staging / app_rel
         app_zip_path.parent.mkdir(parents=True, exist_ok=True)
         proc_git = subprocess.run(
-            ["git", "-C", str(repo_root), "archive", "--format=zip", "-o", str(app_zip_path), commit_sha],
+            [
+                "git",
+                "-C",
+                str(repo_root),
+                "-c",
+                "core.autocrlf=false",
+                "archive",
+                "--format=zip",
+                "-o",
+                str(app_zip_path),
+                commit_sha,
+                "--",
+                *RUTAS_FUENTE,
+            ],
             capture_output=True,
             text=True,
             timeout=120,
@@ -870,6 +905,10 @@ def empaquetar_paquete_cumplimiento(
 
         # 2b. Extraer TODOS los materiales del repo EXCLUSIVAMENTE desde app_source (una sola identidad fuente)
         with zipfile.ZipFile(app_zip_path, "r") as azf:
+            try:
+                verificar_archivo_fuentes(azf, commit_sha)
+            except ValueError as exc:
+                raise EmpaquetadoCopyleftError(str(exc)) from exc
             app_members = {i.filename for i in azf.infolist() if not i.is_dir()}
             requeridos_en_snapshot = (
                 "pyproject.toml",
