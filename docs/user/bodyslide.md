@@ -103,11 +103,45 @@ $que = "Cerre todo; el Administrador de tareas no muestra BodySlide"
 
 Después abrí Sky-Claw **antes que BodySlide**: al arrancar, restaura sola la
 configuración de BodySlide. Para comprobarlo, construí de nuevo: si te dice que hay
-una corrida anterior sin recuperar, no la restauró.
+una corrida anterior sin recuperar, no la restauró. El mensaje dice qué hacer.
 
-Eso pasa si alguien cambió las opciones de BodySlide (`Config.xml`) mientras tanto:
-Sky-Claw no pisa ese cambio y no vuelve a construir. Hoy no hay un comando que lo
-destrabe. El detalle está en la [referencia de CLI](../api/cli_ref.md).
+### Si dice que la configuración de BodySlide cambió
+
+Pasa si algo cambió la configuración de BodySlide después de una construcción cortada;
+puede alcanzar con abrirlo y cerrarlo. Sky-Claw no pisa ese cambio sin tu permiso y no
+vuelve a construir hasta que lo resuelvas. Cerrá Sky-Claw, BodySlide y Outfit Studio y corré:
+
+```powershell
+.\SkyClawApp.exe --mode bodyslide-recovery --bodyslide-recovery-action restore-original --bodyslide-evidence "Cerre BodySlide; quiero la configuracion de antes"
+```
+
+Guarda una copia de la configuración actual y te dice en qué carpeta. Después abrí
+Sky-Claw **antes que BodySlide**: repone la que tenías antes de construir. Si querés
+recuperar algo de la copia, hacelo a mano desde BodySlide. No reemplaces `Config.xml`
+por el de la copia: puede tener carpetas temporales de Sky-Claw.
+
+### Si dice que una construcción quedó a medias
+
+Pasa si Sky-Claw o la PC se cortan justo cuando está poniendo lo construido en el mod.
+Cerrá Sky-Claw, MO2 y el juego, y volvé a abrir Sky-Claw: lo resuelve solo al arrancar.
+Si vuelve a decirlo, seguí lo que dice el mensaje.
+
+`Sky-Claw BodySlide Output` vuelve a la versión de antes. Lo que se estaba poniendo no se
+borra: queda entero en `.skyclaw\bodyslide\rescate`, al lado de tu carpeta `mods`.
+
+**Si habías cambiado ese mod a mano, tus cambios también están ahí, pero ya no están
+activos.** Si probás construir antes de reabrir, el mensaje te da la ruta completa. Si
+Sky-Claw ya lo resolvió al abrirse, no te avisa en la ventana: la ruta queda en su registro.
+Copiá lo que quieras a un mod tuyo, no a `Sky-Claw BodySlide Output`.
+Sky-Claw no vuelve a usar esa carpeta: cuando no la necesites, borrala para liberar espacio.
+
+Para ver si quedó algo a medias, con Sky-Claw cerrado:
+
+```powershell
+.\SkyClawApp.exe --mode bodyslide-recovery
+```
+
+El detalle está en la [referencia de CLI](../api/cli_ref.md).
 
 ## Límites
 
