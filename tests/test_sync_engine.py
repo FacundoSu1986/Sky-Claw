@@ -31,6 +31,7 @@ from sky_claw.app.security.network_gateway import (
     NetworkGatewayTimeoutError,
 )
 from sky_claw.app.security.path_validator import PathValidator
+from sky_claw.local.mo2.version_de_mod import para_mostrar
 from sky_claw.local.mo2.vfs import MO2Controller
 
 # ------------------------------------------------------------------
@@ -1392,14 +1393,21 @@ class TestVersionInstalada:
     """Contra Nexus se compara la versión que MO2 tiene instalada (#1277, paso 3), en las dos búsquedas."""
 
     async def _buscar(
-        self, busqueda: str, tmp_path: pathlib.Path, meta_ini: str, *, en_la_base: str = "9.9", en_nexus: Any = "9.9"
+        self,
+        busqueda: str,
+        tmp_path: pathlib.Path,
+        meta_ini: str,
+        *,
+        en_la_base: str = "9.9",
+        en_nexus: Any = "9.9",
+        id_en_la_base: int = 12604,
     ) -> tuple[str, AsyncMock]:
         """Qué se concluye del mod: ``pendiente``, ``al-dia`` o ``sin-comparar``."""
         (tmp_path / "SkyUI").mkdir()
         (tmp_path / "SkyUI" / "meta.ini").write_text(f"[General]\nmodid=12604\n{meta_ini}", encoding="utf-8")
         registro = AsyncMock()
         registro.search_mods.return_value = [
-            {"name": "SkyUI", "nexus_id": 12604, "version": en_la_base, "installed": True}
+            {"name": "SkyUI", "nexus_id": id_en_la_base, "version": en_la_base, "installed": True}
         ]
         fetch = AsyncMock(return_value=_fake_mod_info(12604) | {"version": en_nexus})
         engine = SyncEngine(
@@ -1419,7 +1427,8 @@ class TestVersionInstalada:
             assert not pendientes.failed
         else:
             ciclo = await engine.check_for_updates(session)
-            # Sin descargador, lo que falta actualizar sale como fallido.
+            # Sin descargador, lo que falta actualizar sale como fallido, y no puede fallar por otra cosa.
+            assert all(mod["error"] == "Downloader not configured" for mod in ciclo.failed_mods)
             listas = {
                 "pendiente": ciclo.failed_mods,
                 "sin-comparar": ciclo.unknown_mods,
@@ -1464,6 +1473,22 @@ class TestVersionInstalada:
 
         assert conclusion == "sin-comparar"
         fetch.assert_not_awaited()
+
+    @pytest.mark.parametrize("busqueda", _BUSQUEDAS)
+    @pytest.mark.parametrize(
+        ("id_en_la_base", "en_la_base", "conclusion"),
+        [
+            pytest.param(12604, "9.9", "al-dia", id="mismo-mod"),
+            pytest.param(100, "9.9", "sin-comparar", id="la-carpeta-paso-a-otro-mod"),
+            pytest.param(12604, para_mostrar("d2024.3.15.0"), "sin-comparar", id="se-habia-guardado-una-fecha"),
+        ],
+    )
+    async def test_si_mo2_no_dice_la_version_vale_la_guardada_de_ese_mod(
+        self, tmp_path: pathlib.Path, busqueda: str, id_en_la_base: int, en_la_base: str, conclusion: str
+    ) -> None:
+        resultado, _ = await self._buscar(busqueda, tmp_path, "", en_la_base=en_la_base, id_en_la_base=id_en_la_base)
+
+        assert resultado == conclusion
 
     @pytest.mark.parametrize("busqueda", _BUSQUEDAS)
     @pytest.mark.parametrize(

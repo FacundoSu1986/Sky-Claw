@@ -548,7 +548,8 @@ class SyncEngine:
             nexus_id = meta.nexus_id or mod.get("nexus_id")
             if not nexus_id:
                 continue
-            version = meta.version or mod.get("version")
+            # Lo guardado solo vale si la carpeta sigue siendo del mismo mod.
+            version = meta.version or (mod.get("version") if nexus_id == mod.get("nexus_id") else None)
             if meta.pagina is None or meta.numerado_aparte or not se_puede_comparar(version):
                 sin_comparar.append(mod["name"])
             else:

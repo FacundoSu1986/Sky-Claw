@@ -106,7 +106,9 @@ def test_un_numero_larguisimo_no_corta() -> None:
         ("1.0.1.0a", "1.0.1a"),
         ("n1.0.1.0a", "1.0.1a"),
         ("f1.05", "1.05"),
-        ("d2024.3.15.0", "2024.3.15"),
+        ("d1.5.0.0", "1.5"),
+        # Es una fecha y no la versión: sin la «d» parecería una.
+        ("d2024.3.15.0", "d2024.3.15.0"),
         ("5", "5"),
         ("Release", "Release"),
         ("", ""),

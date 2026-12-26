@@ -111,5 +111,10 @@ def hay_version_mas_nueva(instalada: str | None, en_nexus: str | None) -> bool |
 
 
 def para_mostrar(version: str) -> str:
-    """La versión sin lo que le agregó MO2: ``f1.05`` es ``1.05`` y ``5.2.0.0`` es ``5.2``."""
+    """La versión sin lo que le agregó MO2: ``f1.05`` es ``1.05`` y ``5.2.0.0`` es ``5.2``.
+
+    Una fecha queda como está: sin la ``d`` parecería la versión instalada, también al volver a leerla de la base.
+    """
+    if not se_puede_comparar(version):
+        return version
     return _CEROS_DE_MO2.sub(r"\1", _PREFIJO_DE_MO2.sub("", version))
