@@ -59,6 +59,10 @@ _CARPETAS_DEL_PERFIL = ("AppData/Local", "AppData/Roaming", "Desktop", "Document
 #: ``_winapi.CreateProcess`` es ``multiprocessing``, que no pasa por ``subprocess``.
 _LANZAMIENTOS: dict[str, int | None] = {"subprocess.Popen": 3, "os.system": None, "_winapi.CreateProcess": None}
 
+#: Lo lanza la biblioteca estándar en Linux (``ctypes.util.find_library``, por ejemplo al importar ``keyring``) con un
+#: entorno sin ``HOME`` que ningún test arma ni puede corregir. Lista las bibliotecas del sistema: no usa ningún hogar.
+_LDCONFIG = "/sbin/ldconfig"
+
 
 def _perfil(raiz: pathlib.Path) -> dict[str, str]:
     """Las variables de un perfil en *raiz*, coherentes entre sí."""
@@ -140,7 +144,7 @@ class HogarDeSesion:
         return caminos
 
     def _vigilar(self, evento: str, argumentos: tuple[Any, ...]) -> None:
-        if evento not in _LANZAMIENTOS or self._real_autorizado:
+        if evento not in _LANZAMIENTOS or self._real_autorizado or argumentos[0] == _LDCONFIG:
             return
         indice = _LANZAMIENTOS[evento]
         propio = None if indice is None else argumentos[indice]

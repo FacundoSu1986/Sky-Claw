@@ -241,6 +241,17 @@ def test_la_guarda_mira_el_entorno_que_el_test_le_arma_al_hijo(guion: pathlib.Pa
     assert not guion.with_suffix(".hogar").exists()
 
 
+def test_en_posix_la_guarda_corta_al_hijo_sin_home_y_deja_pasar_a_ldconfig(monkeypatch: pytest.MonkeyPatch) -> None:
+    """La regla de POSIX, probada en cualquier plataforma: el job POSIX del CI no corre este archivo."""
+    sin_home = {"LC_ALL": "C", "LANG": "C"}
+
+    with monkeypatch.context() as parche:
+        parche.setattr(sys, "platform", "linux")
+        HOGAR._vigilar("subprocess.Popen", ("/sbin/ldconfig", ["/sbin/ldconfig", "-p"], None, sin_home))
+        with pytest.raises(pytest.fail.Exception, match="HOME .ausente"):
+            HOGAR._vigilar("subprocess.Popen", (sys.executable, [sys.executable], None, sin_home))
+
+
 def test_restaurado_devuelve_el_hogar_real_solo_mientras_dura_el_bloque() -> None:
     lanzamiento = ("subprocess.Popen", (sys.executable, [], None, None))
     antes = dict(os.environ)
