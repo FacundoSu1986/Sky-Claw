@@ -38,6 +38,7 @@ from sky_claw.local.tools.bodyslide_cableado import MOD_SCRATCH_DE_BODYSLIDE, Ca
 from sky_claw.local.tools.bodyslide_presets import leer_ganadores, leer_presets
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
 from sky_claw.local.tools.pandora_runner import PandoraConfig, PandoraRunner
+from sky_claw.local.tools.xedit_bridge_catalogo import CATALOGO as CATALOGO_XEDIT
 
 from .aprobacion_corridas import PLAZO_APROBACION_EN_ROUND_S, Aprobador, crear_aprobador
 from .bodyslide_tools import (
@@ -100,6 +101,7 @@ from .system_tools import (
     uninstall_mod,
 )
 from .xedit_bridge_tools import admitir_plugin_nativo, auditar_plugin_nativo
+from .xedit_operaciones import esquema, operar_xedit
 from .xedit_readonly_tool import run_xedit_script
 
 logger = logging.getLogger(__name__)
@@ -738,6 +740,16 @@ class AsyncToolRegistry:
                 self._xedit_bridge_service(), self._hitl, plugin, admisiones=self._admisiones_nativas
             ),
         )
+        for nombre_xedit, (modelo_xedit, descripcion_xedit) in CATALOGO_XEDIT.items():
+            self._tools[nombre_xedit] = ToolDescriptor(
+                name=nombre_xedit,
+                description=descripcion_xedit,
+                params_model=modelo_xedit,
+                input_schema=esquema(modelo_xedit),
+                fn=functools.partial(
+                    operar_xedit, nombre_xedit, self._xedit_bridge_service, self._hitl, self._admisiones_nativas
+                ),
+            )
         self._tools["preview_mod_installer"] = ToolDescriptor(
             name="preview_mod_installer",
             description="Preview FOMOD options for a mod archive.",

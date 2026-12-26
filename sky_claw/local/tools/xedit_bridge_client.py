@@ -2,7 +2,7 @@
 
 El bridge es un proceso aparte, con su propio laboratorio y gate de integridad. Sky-Claw no lo
 importa: habla con él como cualquier cliente MCP, por stdio, en **una sesión por llamada**
-(``initialize`` → ``notifications/initialized`` → ``tools/call``, stdin cerrado, el servidor
+(``initialize`` → ``notifications/initialized`` → ``tools/call``, poll con ``xedit_job`` y cierre de stdin, el servidor
 termina solo). La admisión de un plugin real NO es una herramienta MCP del bridge: es su comando
 ``run_admit.py``, que Sky-Claw ejecuta solo después de una aprobación humana.
 
@@ -16,7 +16,8 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Mapping
+import sys
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from typing import Any
@@ -289,6 +290,7 @@ async def _ejecutar(
     timeout: float,
     entrada: bytes | None = None,
     utf8_estricto: bool = False,
+    responder: Callable[[bytes], bytes | None] | None = None,
 ) -> tuple[str, str, int]:
     entorno = _construir_entorno(instalacion.entorno)
     try:
@@ -297,6 +299,7 @@ async def _ejecutar(
             timeout=timeout,
             cwd=str(instalacion.raiz),
             input_bytes=entrada,
+            on_stdout_line=responder,
             env=entorno,
             require_job=True,
             max_output_bytes=LIMITE_BYTES_SALIDA,
@@ -321,8 +324,34 @@ async def auditar_plugin(
     plugin = validar_plugin(plugin)
     if isinstance(timeout, bool) or not isinstance(timeout, int) or not TIMEOUT_MINIMO <= timeout <= TIMEOUT_MAXIMO:
         raise ValueError(f"timeout fuera de rango ({TIMEOUT_MINIMO}-{TIMEOUT_MAXIMO} s): {timeout!r}")
+    return await llamar_mcp(
+        instalacion,
+        "xedit_check",
+        {"plugin": plugin, "profile": "admitted", "max_errors": 500, "timeout": timeout},
+        plazo=timeout + margen_s,
+        auditoria_legacy=True,
+    )
+
+
+def _linea(mensaje: dict[str, Any]) -> bytes:
+    linea = json.dumps(mensaje, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    if len(linea) >= 1024 * 1024:
+        raise BridgeError("el pedido excede el límite de una línea MCP")
+    return (linea + "\n").encode("utf-8")
+
+
+async def llamar_mcp(
+    instalacion: InstalacionBridge,
+    nombre: str,
+    argumentos: dict[str, Any],
+    *,
+    plazo: float,
+    auditoria_legacy: bool = False,
+) -> RespuestaAuditoria:
+    """Una sesión por operación. Cada xedit_job usa el proceso que creó el trabajo."""
+
     instalacion.validar()
-    mensajes = [
+    inicio = _linea(
         {
             "jsonrpc": "2.0",
             "id": 1,
@@ -332,65 +361,85 @@ async def auditar_plugin(
                 "capabilities": {},
                 "clientInfo": {"name": "sky-claw", "version": "1"},
             },
-        },
-        {"jsonrpc": "2.0", "method": "notifications/initialized"},
-        {
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/call",
-            "params": {
-                "name": "xedit_check",
-                "arguments": {"plugin": plugin, "profile": "admitted", "max_errors": 500, "timeout": timeout},
-            },
-        },
-    ]
-    entrada = "".join(json.dumps(m) + "\n" for m in mensajes).encode("utf-8")
-    stdout, stderr, codigo = await _ejecutar(
-        instalacion,
-        instalacion.comando("run_mcp.py"),
-        timeout=timeout + margen_s,
-        entrada=entrada,
-        utf8_estricto=True,
+        }
     )
-    respuestas: dict[Any, dict[str, Any]] = {}
-    for linea in stdout.splitlines():
-        if not linea.strip():
-            continue
+    esperado = 1
+    version = ""
+    trabajo = None
+    final: RespuestaAuditoria | None = None
+
+    def pedir(tool: str, params: dict[str, Any]) -> bytes:
+        nonlocal esperado
+        esperado += 1
+        return _linea(
+            {"jsonrpc": "2.0", "id": esperado, "method": "tools/call", "params": {"name": tool, "arguments": params}}
+        )
+
+    def responder(linea: bytes) -> bytes | None:
+        nonlocal version, final, trabajo
         try:
-            respuesta = json.loads(linea)
-        except json.JSONDecodeError as exc:
-            raise BridgeError("el xEdit Bridge devolvió una línea que no es JSON-RPC") from exc
+            respuesta = json.loads(_decodificar(linea, utf8_estricto=True))
+        except (ValueError, RecursionError) as exc:
+            raise BridgeError("línea MCP inválida") from exc
         if not isinstance(respuesta, dict) or respuesta.get("jsonrpc") != "2.0":
-            raise BridgeError("el xEdit Bridge devolvió una respuesta JSON-RPC inválida")
+            raise BridgeError("respuesta JSON-RPC inválida")
         ident = respuesta.get("id")
-        # JSON-RPC solo admite texto, número o null. Una lista u objeto no es clave de dict (TypeError), y un
-        # bool se confundiría con un número (True == 1, el id de ``initialize``).
-        if isinstance(ident, bool) or not (ident is None or isinstance(ident, (int, str))):
-            raise BridgeError(f"el xEdit Bridge devolvió un id JSON-RPC inválido ({type(ident).__name__})")
-        # Dos respuestas con el mismo id: la segunda pisaría a la primera. (Los errores sin id, ``null``, sí
-        # pueden repetirse: no son respuestas a una llamada.)
-        if ident is not None and ident in respuestas:
-            raise BridgeError(f"el xEdit Bridge devolvió dos respuestas con el mismo id JSON-RPC ({ident!r})")
-        respuestas[ident] = respuesta
-    if codigo != 0:
-        raise BridgeError(f"el xEdit Bridge terminó con código {codigo}: {stderr.strip()[-300:]}")
-    inicio, llamada = respuestas.get(1), respuestas.get(2)
-    if inicio is None or llamada is None:
-        raise BridgeError("el xEdit Bridge no respondió a initialize y tools/call")
-    for respuesta in (inicio, llamada):
+        if type(ident) is not int or ident != esperado or final is not None:
+            raise BridgeError("id JSON-RPC inesperado o repetido")
         if "error" in respuesta:
             raise BridgeError(f"error JSON-RPC del xEdit Bridge: {respuesta['error']}")
-    # Toda forma inesperada es BridgeError: un AttributeError/TypeError atravesaría el servicio, que solo
-    # convierte BridgeError y ValueError en un resultado success=False.
-    info = _objeto(_objeto(inicio.get("result")).get("serverInfo"))
-    if info.get("name") != NOMBRE_SERVIDOR:
-        raise BridgeError(f"el servidor no es el xEdit Bridge: {info.get('name')!r}")
-    version = str(info.get("version"))
-    if not VERSION_MINIMA <= _version(version) < VERSION_TOPE:
-        raise BridgeError(f"versión del xEdit Bridge no soportada: {version} (se requiere >=1.1.0 y <2)")
-    resultado = llamada.get("result")
+        resultado = respuesta.get("result")
+        if ident == 1:
+            info = _objeto(_objeto(resultado).get("serverInfo"))
+            if info.get("name") != NOMBRE_SERVIDOR:
+                raise BridgeError("el servidor no es el xEdit Bridge")
+            version = str(info.get("version"))
+            minima = VERSION_MINIMA if auditoria_legacy else (1, 6, 0)
+            if not minima <= _version(version) < VERSION_TOPE:
+                raise BridgeError(
+                    f"versión del xEdit Bridge no soportada: {version}, se requiere >= {'.'.join(map(str, minima))} y <2"
+                )
+            params = argumentos
+            if auditoria_legacy and _version(version) >= (1, 6, 0):
+                # «admitted» puede seleccionar el último snapshot desde 1.6.
+                params = {**argumentos, "profile": argumentos["plugin"]}
+            return _linea({"jsonrpc": "2.0", "method": "notifications/initialized"}) + pedir(nombre, params)
+        entrega = _resultado_mcp(resultado, version)
+        payload = entrega.payload
+        if payload.get("status") == "running":
+            job = payload.get("job_id")
+            if (
+                not payload["ok"]
+                or payload.get("tool") != nombre
+                or not isinstance(job, str)
+                or not re.fullmatch(r"[a-f0-9]{12}", job)
+                or (trabajo is not None and job != trabajo)
+                or esperado > 256
+            ):
+                raise BridgeError("el bridge devolvió un trabajo inválido")
+            trabajo = job
+            return pedir("xedit_job", {"job_id": job})
+        final = entrega
+        return None
+
+    _, stderr, codigo = await _ejecutar(
+        instalacion,
+        instalacion.comando("run_mcp.py"),
+        timeout=plazo,
+        entrada=inicio,
+        utf8_estricto=True,
+        responder=responder,
+    )
+    if codigo != 0:
+        raise BridgeError(f"el xEdit Bridge terminó con código {codigo}: {stderr.strip()[-300:]}")
+    if final is None:
+        raise BridgeError("el xEdit Bridge no devolvió un resultado final")
+    return final
+
+
+def _resultado_mcp(resultado: Any, version: str) -> RespuestaAuditoria:
     if not isinstance(resultado, dict):
-        raise BridgeError("respuesta de xedit_check con forma inesperada")
+        raise BridgeError("respuesta del bridge con forma inesperada")
     contenido, es_error = resultado.get("content"), resultado.get("isError")
     if (
         not isinstance(es_error, bool)
@@ -400,20 +449,20 @@ async def auditar_plugin(
         or contenido[0].get("type") != "text"
         or not isinstance(contenido[0].get("text"), str)
     ):
-        raise BridgeError("respuesta de xedit_check con forma inesperada")
+        raise BridgeError("respuesta del bridge con forma inesperada")
     try:
         payload = json.loads(contenido[0]["text"])
-    except json.JSONDecodeError as exc:
-        raise BridgeError("el resultado de xedit_check no es JSON") from exc
+    except (ValueError, RecursionError) as exc:
+        raise BridgeError("el resultado del bridge no es JSON") from exc
     if not isinstance(payload, dict):
-        raise BridgeError("el resultado de xedit_check no es un objeto")
+        raise BridgeError("el resultado del bridge no es un objeto")
     ok = payload.get("ok")
     if not isinstance(ok, bool):
-        raise BridgeError("el resultado de xedit_check no trae un ok booleano: no hay veredicto")
+        raise BridgeError("el resultado del bridge no trae un ok booleano: no hay veredicto")
     # Contrato del bridge (mcp_server._text_result): isError == not ok. Un veredicto negativo (chequeo
     # incompleto, plugin no admitido) viaja con isError=true y SE LEE; la incoherencia es un protocolo roto.
     if es_error is ok:
-        raise BridgeError("respuesta de xedit_check incoherente: isError no coincide con ok")
+        raise BridgeError("respuesta del bridge incoherente: isError no coincide con ok")
     return RespuestaAuditoria(payload=payload, version=version)
 
 
@@ -436,11 +485,27 @@ async def admitir_plugin(
     faltante), no una excepción. Solo debe llamarse después de una aprobación humana.
     """
     plugin = validar_plugin(plugin)
+    return await _admitir(instalacion, mo2, perfil, ["--plugin", plugin], timeout_s)
+
+
+async def admitir_snapshot(
+    instalacion: InstalacionBridge, mo2: Path, perfil: str, idioma: str | None
+) -> dict[str, Any]:
+    """Copia el perfil completo al laboratorio tras la aprobación del operador."""
+    opciones = ["--snapshot"]
+    if idioma:
+        opciones.extend(["--language", idioma])
+    return await _admitir(instalacion, mo2, perfil, opciones, 1800)
+
+
+async def _admitir(
+    instalacion: InstalacionBridge, mo2: Path, perfil: str, opciones: list[str], timeout_s: float
+) -> dict[str, Any]:
     perfil = _validar_componente("perfil", perfil)
     instalacion.validar()
     stdout, stderr, codigo = await _ejecutar(
         instalacion,
-        instalacion.comando("run_admit.py", "--mo2", str(mo2), "--profile", perfil, "--plugin", plugin),
+        instalacion.comando("run_admit.py", "--mo2", str(mo2), "--profile", perfil, *opciones),
         timeout=timeout_s,
     )
     lineas = [linea for linea in stdout.splitlines() if linea.strip()]
@@ -455,13 +520,37 @@ async def admitir_plugin(
     return datos
 
 
+async def ejecutar_consola(instalacion: InstalacionBridge, args: list[str]) -> int:
+    """Solo para la terminal local. El parser de la instalación sigue siendo la autoridad."""
+    if args[0] == "mcp":
+        # El servidor es interactivo: el proceso de consola entrega sus descriptores al bridge.
+        if len(args) != 1:
+            raise BridgeError("mcp usa la instalación configurada, sin argumentos adicionales")
+        os.chdir(instalacion.raiz)
+        os.execve(instalacion.python, instalacion.comando("run_mcp.py"), _construir_entorno(instalacion.entorno))
+    if args[0] == "admit":
+        comando = instalacion.comando("run_admit.py", *args[1:])
+    else:
+        comando = [str(instalacion.python), "-I", "-S", "-B", str(instalacion.raiz / "bridge.py"), *args]
+    # argparse imprime la ayuda antes de que el bridge fije UTF-8. En Windows puede ser cp1252.
+    salida, errores, codigo = await _ejecutar(instalacion, comando, timeout=6000)
+    if salida:
+        print(salida.replace("\r\n", "\n"), end="")
+    if errores:
+        print(errores.replace("\r\n", "\n"), file=sys.stderr, end="")
+    return codigo
+
+
 __all__ = [
+    "ejecutar_consola",
     "LARGO_MAXIMO_NOMBRE_VISIBLE",
     "PATRON_PLUGIN",
     "BridgeError",
     "InstalacionBridge",
     "RespuestaAuditoria",
     "admitir_plugin",
+    "admitir_snapshot",
+    "llamar_mcp",
     "auditar_plugin",
     "nombre_visible",
     "validar_plugin",

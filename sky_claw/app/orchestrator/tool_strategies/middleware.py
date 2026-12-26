@@ -42,6 +42,7 @@ from sky_claw.app.orchestrator.tool_strategies.base import (
 from sky_claw.app.security.hitl import Decision, HITLGuard
 from sky_claw.app.security.loop_guardrail import AgenticLoopGuardrail
 from sky_claw.local.tools.tool_result import es_etapa_pendiente
+from sky_claw.local.tools.xedit_bridge_catalogo import CATEGORIA_ESCRITURA_XEDIT, CON_APROBACION
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +77,7 @@ DESTRUCTIVE_TOOL_PATTERNS: frozenset[str] = frozenset(
         # ADR 0018: la admisión copia el plugin y sus masters al laboratorio del
         # xEdit Bridge. MO2 no se toca, pero se escriben archivos: requiere aprobación.
         "admitir_plugin_nativo",
+        *CON_APROBACION,
         # Nombre real de la strategy (resolve_conflict_patch.py define
         # name="resolve_conflict_with_patch"); el alias viejo sin "_with"
         # nunca matcheó y dejaba la tool de xEdit SIN gate HITL.
@@ -244,7 +246,8 @@ class HitlGateMiddleware:
 
     Args:
         hitl_guard: Shared ``HITLGuard`` used to request operator approval.
-            Requests are tagged ``category="tool_execution"`` so notify
+            Except for explicit xEdit writes with their own manual category,
+            requests are tagged ``category="tool_execution"`` so notify
             closures can distinguish them from download/scope approvals.
         destructive_tools: Set of tool names that require approval. Defaults
             to ``DESTRUCTIVE_TOOL_PATTERNS``.
@@ -326,7 +329,7 @@ class HitlGateMiddleware:
                     request_id=request_id,
                     reason=f"Tool '{strategy.name}' requires human approval before execution.",
                     detail=detail,
-                    category="tool_execution",
+                    category=CATEGORIA_ESCRITURA_XEDIT if strategy.name in CON_APROBACION else "tool_execution",
                 )
 
                 if decision is not Decision.APPROVED:

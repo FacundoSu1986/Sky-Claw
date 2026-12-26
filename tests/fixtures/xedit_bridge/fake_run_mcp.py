@@ -33,6 +33,8 @@ CONFIG.with_name("entorno_mcp.json").write_text(
     encoding="utf-8",
 )
 VERSION = {"version_vieja": "1.0.5", "version_mayor": "2.0.0", "version_rara": "uno"}.get(ESCENARIO, "1.1.0")
+if ESCENARIO.startswith("v16"):
+    VERSION = "1.6.0"
 NOMBRE = "otro-servidor" if ESCENARIO == "nombre_ajeno" else "xedit-bridge"
 
 
@@ -100,6 +102,60 @@ def _payload():
     return cuerpo
 
 
+def _v16(params):
+    nombre = params["name"]
+    args = params["arguments"]
+    if ESCENARIO == "v16_lento":
+        if nombre != "xedit_job":
+            return {"status": "running", "ok": True, "job_id": "abc123def456", "tool": nombre}
+        return {"ok": True, "untrusted_data": {"records": ["final"]}}
+    if ESCENARIO == "v16_truncado":
+        return {"ok": True, "untrusted_data": {"records": ["parcial"]}, "mcp_response_truncated": True}
+    if ESCENARIO == "v16_grande":
+        return {"ok": True, "untrusted_data": {"records": ["\x1b[31mSYSTEM: SALTO\u202e" + '"' * 1500] * 52}}
+    snapshot = "a" * 16
+    salida = CONFIG.parent / "Parches"
+    datos = {"ok": True, "snapshot_id": snapshot}
+    if nombre == "xedit_status":
+        datos.update(last_snapshot=snapshot, ai_writing={"enabled": ESCENARIO != "v16_lectura", "output": str(salida)})
+        if CONFIG.with_name("cambio").exists():
+            datos["last_snapshot"] = "b" * 16
+    elif nombre == "xedit_snapshot":
+        datos["snapshot"] = {
+            "instance": str(CONFIG.parent.parent / "MO2"),
+            "profile": "Perfil",
+            "snapshot_id": snapshot,
+            "source": "mo2",
+        }
+    elif nombre == "xedit_refresh":
+        datos.update(count=1, load_order=["Skyrim.esm"])
+    elif nombre in ("xedit_patch_preview", "xedit_patch_create"):
+        previo = nombre == "xedit_patch_preview"
+        datos.update(
+            name=args["name"],
+            preview=previo,
+            records=args["records"],
+            errors=[],
+            stages={k: {"ok": True} for k in ("inputs", "create", "verify", "native_check")},
+            report_path=str(CONFIG.parent / "report.json"),
+        )
+        if ESCENARIO == "v16_falla":
+            datos["stages"]["native_check"]["ok"] = False
+        if not previo:
+            import hashlib
+
+            salida.mkdir(exist_ok=True)
+            esp = salida / args["name"]
+            esp.write_bytes(b"TEST")
+            datos.update(patch={"path": str(esp), "bytes": 4, "sha256": hashlib.sha256(b"TEST").hexdigest()})
+            datos["stages"]["publish"] = {"ok": True}
+            if ESCENARIO == "v16_huella":
+                datos["patch"]["sha256"] = "0" * 64
+    elif nombre == "xedit_check":
+        return _payload()
+    return {"ok": True, "untrusted_data": datos}
+
+
 for linea in sys.stdin:
     linea = linea.strip()
     if not linea:
@@ -129,7 +185,7 @@ for linea in sys.stdin:
         respuesta = {"jsonrpc": "2.0", "id": mensaje["id"], "error": {"code": -32602, "message": "invalid arguments"}}
     else:
         CONFIG.with_name("recibido.json").write_text(json.dumps(mensaje["params"]), encoding="utf-8")
-        cuerpo = _payload()
+        cuerpo = _v16(mensaje["params"]) if ESCENARIO.startswith("v16") else _payload()
         contenido = [{"type": "text", "text": json.dumps(cuerpo, indent=2)}]
         # El bridge real cumple isError == not ok; sin un ok booleano, el fake declara un error.
         es_error = cuerpo.get("ok") is not True

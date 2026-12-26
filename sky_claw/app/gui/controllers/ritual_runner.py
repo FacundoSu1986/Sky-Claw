@@ -41,6 +41,7 @@ from sky_claw.local.tools.wrye_bash_asistida import (
     FASE_VERIFICAR,
     parsear_testigo_de_payload,
 )
+from sky_claw.local.tools.xedit_bridge_catalogo import CATEGORIA_ESCRITURA_XEDIT
 from sky_claw.local.tools_installer import InstallVerification
 
 if TYPE_CHECKING:
@@ -880,7 +881,8 @@ def make_gui_hitl_notify(
                 )
                 _gui_pending_request_id.set(req.request_id)
             return
-        if category == "sandbox_promotion":
+        if category in ("sandbox_promotion", CATEGORIA_ESCRITURA_XEDIT):
+            # Una escritura del bridge puede reemplazar un parche o retirar copias anteriores.
             # Promoción post-run del sandbox (T-27b·2): siempre modal, nunca
             # auto-aprobada — el operador decide sobre el diff real.
             set_pending(
