@@ -83,7 +83,7 @@ _POISON_DELIVERY_TIMEOUT: float = 5.0
 #: Los IDs de Nexus tienen seis dígitos. Un número larguísimo no entra en SQLite y cortaría todo el import.
 _MAX_DIGITOS_NEXUS_ID = 10
 
-#: ``gameName`` del ``meta.ini`` → página del juego en Nexus. Skyrim VR no tiene una propia: usa la de Special Edition.
+#: ``gameName`` del ``meta.ini``, sin espacios → página del juego en Nexus. Skyrim VR no tiene una propia: usa la de Special Edition.
 _PAGINA_DEL_JUEGO = {
     "": SKYRIM_SE_DOMAIN,
     "skyrimse": SKYRIM_SE_DOMAIN,
@@ -1301,7 +1301,7 @@ def _leer_meta_ini(meta_path: pathlib.Path) -> _MetaDeMO2:
     return _MetaDeMO2(
         nexus_id=_a_nexus_id(valor("modid")),
         version=valor("version"),
-        pagina=_PAGINA_DEL_JUEGO.get(valor("gameName").lower()),
+        pagina=_PAGINA_DEL_JUEGO.get(valor("gameName").lower().replace(" ", "")),
         numerado_aparte=valor("nexusFileStatus") in _ARCHIVOS_NUMERADOS_APARTE,
     )
 

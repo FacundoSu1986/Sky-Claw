@@ -1474,6 +1474,10 @@ class TestVersionInstalada:
             ("", "skyrimspecialedition"),
             ("Skyrim", "skyrim"),
             ("EnderalSE", "enderalspecialedition"),
+            # Con el nombre largo, como aparece en un MO2 real.
+            ("Skyrim Special Edition", "skyrimspecialedition"),
+            ("Skyrim VR", "skyrimspecialedition"),
+            ("Enderal Special Edition", "enderalspecialedition"),
         ],
     )
     async def test_se_pregunta_en_la_pagina_del_juego_del_mod(
