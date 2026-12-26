@@ -23,7 +23,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-NEXUS_MOD_API_URL = "https://api.nexusmods.com/v1/games/skyrimspecialedition/mods/{mod_id}.json"
+NEXUS_MOD_API_URL = "https://api.nexusmods.com/v1/games/{game_domain}/mods/{mod_id}.json"
+
+#: La página de Nexus del juego que maneja Sky-Claw. Cada juego numera sus mods aparte.
+SKYRIM_SE_DOMAIN = "skyrimspecialedition"
 
 # Circuit breaker defaults.
 _CB_FAILURE_THRESHOLD = 5
@@ -153,10 +156,13 @@ class MasterlistClient:
         self,
         mod_id: int,
         session: aiohttp.ClientSession,
+        *,
+        game_domain: str = SKYRIM_SE_DOMAIN,
     ) -> dict[str, Any]:
         """Fetch metadata for a single mod from Nexus Mods.
 
-        Returns the parsed JSON response dict.
+        Returns the parsed JSON response dict.  *game_domain* is the game's page on Nexus: the same *mod_id* is a
+        different mod in another game.
 
         Lanza :class:`CircuitOpenError` si el circuit breaker está abierto.
         Lanza :class:`MasterlistHTTPError` para respuestas HTTP no exitosas.
@@ -164,7 +170,7 @@ class MasterlistClient:
         if not self._cb.allow_request():
             raise CircuitOpenError("Circuit breaker is open — Nexus API calls are temporarily blocked")
 
-        url = NEXUS_MOD_API_URL.format(mod_id=mod_id)
+        url = NEXUS_MOD_API_URL.format(game_domain=game_domain, mod_id=mod_id)
         headers = {"apikey": self._api_key}
 
         try:

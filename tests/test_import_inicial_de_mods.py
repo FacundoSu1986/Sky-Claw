@@ -29,6 +29,9 @@ from sky_claw.local import auto_detect as auto_detect_mod
 
 #: Carpeta del mod → (ID de Nexus, activo en MO2).
 _MODS = {"SkyUI": (12604, True), "Static Mesh Improvement Mod": (659, True), "Un mod apagado": (3038, False)}
+#: Lo que MO2 guardó en ``version``: cuatro números, un decimal y uno que no la tiene.
+_VERSION_EN_MO2 = {"SkyUI": "5.2.0.0", "Static Mesh Improvement Mod": "f2.08", "Un mod apagado": ""}
+_VERSIONES_INSTALADAS = {12604: "5.2", 659: "2.08", 3038: ""}
 _IDENTIDAD_LOCAL = {(modid, nombre, activo) for nombre, (modid, activo) in _MODS.items()}
 
 _FetchModInfo = Callable[..., Awaitable[dict[str, Any]]]
@@ -39,7 +42,9 @@ def mo2_con_mods_en_otra_carpeta(tmp_path: pathlib.Path) -> pathlib.Path:
     mods_dir = tmp_path / "otro disco" / "mods"
     for nombre, (modid, _activo) in _MODS.items():
         (mods_dir / nombre).mkdir(parents=True)
-        (mods_dir / nombre / "meta.ini").write_text(f"[General]\nmodid={modid}\n", encoding="utf-8")
+        (mods_dir / nombre / "meta.ini").write_text(
+            f"[General]\nmodid={modid}\nversion={_VERSION_EN_MO2[nombre]}\n", encoding="utf-8"
+        )
     mo2 = tmp_path / "mo2"
     (mo2 / "profiles" / "Default").mkdir(parents=True)
     (mo2 / "ModOrganizer.ini").write_text(f"[Settings]\nmod_directory={mods_dir.as_posix()}\n", encoding="utf-8")
@@ -95,6 +100,22 @@ async def _versiones(ctx: AppContext) -> dict[int, str]:
     return {m["nexus_id"]: m["version"] for m in await ctx.registry.search_mods("")}
 
 
+def _en_nexus(mod_id: int) -> dict[str, Any]:
+    return {
+        "mod_id": mod_id,
+        "name": f"Título en Nexus {mod_id}",
+        "version": "9.9",
+        "author": "autor",
+        "category_id": 42,
+    }
+
+
+async def _completados(ctx: AppContext) -> set[int]:
+    """Los mods que ya tienen los datos de Nexus."""
+    ids = {modid for modid, _activo in _MODS.values()}
+    return {i for i in ids if (fila := await ctx.registry.get_mod(i)) is not None and fila["author"] == "autor"}
+
+
 async def _esperar_a_nexus(ctx: AppContext) -> None:
     pendientes = [t for t in ctx._background_tasks if t.get_name() == "completar-mods-con-nexus"]
     assert len(pendientes) == 1
@@ -104,13 +125,14 @@ async def _esperar_a_nexus(ctx: AppContext) -> None:
 async def test_el_arranque_no_espera_a_nexus_y_despues_completa_los_datos(arrancar) -> None:
     nexus_responde = asyncio.Event()
 
-    async def fetch(mod_id: int, _session: object) -> dict[str, Any]:
+    async def fetch(mod_id: int, _session: object, **_: object) -> dict[str, Any]:
         await nexus_responde.wait()
-        return {"mod_id": mod_id, "name": f"Título en Nexus {mod_id}", "version": "1.0"}
+        return _en_nexus(mod_id)
 
     async with arrancar(fetch) as ctx:
         assert await _registrados(ctx) == _IDENTIDAD_LOCAL
         assert ctx.completando_mods
+        assert await _completados(ctx) == set()
 
         nexus_responde.set()
         await _esperar_a_nexus(ctx)
@@ -118,62 +140,69 @@ async def test_el_arranque_no_espera_a_nexus_y_despues_completa_los_datos(arranc
 
         # Los nombres siguen siendo los de las carpetas: con ellos actúan los botones del panel y el agente.
         assert await _registrados(ctx) == _IDENTIDAD_LOCAL
-        assert await _versiones(ctx) == {12604: "1.0", 659: "1.0", 3038: "1.0"}
+        assert await _completados(ctx) == {12604, 659, 3038}
+        # La versión es la instalada: con la última de Nexus, un mod viejo pasaba por actualizado.
+        assert await _versiones(ctx) == _VERSIONES_INSTALADAS
 
 
 @pytest.mark.parametrize("responde", [{12604}, set()], ids=["a-medias", "caido-del-todo"])
 async def test_los_mods_que_nexus_no_devuelve_siguen_en_la_lista(arrancar, responde: set[int]) -> None:
-    async def fetch(mod_id: int, _session: object) -> dict[str, Any]:
+    async def fetch(mod_id: int, _session: object, **_: object) -> dict[str, Any]:
         if mod_id in responde:
-            return {"mod_id": mod_id, "name": "Título en Nexus", "version": "5.2"}
+            return _en_nexus(mod_id)
         raise MasterlistHTTPError(status=404, mod_id=mod_id, body="no está")
 
     async with arrancar(fetch) as ctx:
         await _esperar_a_nexus(ctx)
 
         assert await _registrados(ctx) == _IDENTIDAD_LOCAL
-        assert await _versiones(ctx) == {modid: "5.2" if modid in responde else "" for modid, _activo in _MODS.values()}
+        assert await _completados(ctx) == responde
+        assert await _versiones(ctx) == _VERSIONES_INSTALADAS
 
 
 async def test_nexus_no_pisa_la_version_que_registro_el_agente(arrancar) -> None:
     """Completar los datos tarda minutos, y mientras tanto el chat ya funciona."""
     nexus_responde = asyncio.Event()
 
-    async def fetch(mod_id: int, _session: object) -> dict[str, Any]:
+    async def fetch(mod_id: int, _session: object, **_: object) -> dict[str, Any]:
         await nexus_responde.wait()
-        return {"mod_id": mod_id, "name": "Título en Nexus", "version": "5.2"}
+        return _en_nexus(mod_id)
 
     async with arrancar(fetch) as ctx:
         await install_mod(ctx.registry, 12604, "1.2.3")
+        await install_mod(ctx.registry, 3038, "0.5")
         nexus_responde.set()
         await _esperar_a_nexus(ctx)
+        assert await _versiones(ctx) == {12604: "1.2.3", 659: "2.08", 3038: "0.5"}
 
-        assert await _versiones(ctx) == {12604: "1.2.3", 659: "5.2", 3038: "5.2"}
+    async with arrancar(fetch) as ctx:
+        # Lo que está instalado lo dice MO2; donde no lo sabe, queda lo registrado.
+        assert await _versiones(ctx) == {12604: "5.2", 659: "2.08", 3038: "0.5"}
 
 
 async def test_cerrar_mientras_nexus_responde_no_cuelga_y_el_proximo_arranque_completa_lo_que_falta(arrancar) -> None:
     pidiendo = asyncio.Event()
 
-    async def fetch(mod_id: int, _session: object) -> dict[str, Any]:
+    async def fetch(mod_id: int, _session: object, **_: object) -> dict[str, Any]:
         pidiendo.set()
         await asyncio.Event().wait()
         raise AssertionError("Nexus no llega a responder")
 
     async with arrancar(fetch) as ctx:
         await asyncio.wait_for(pidiendo.wait(), timeout=30)
-        await install_mod(ctx.registry, 12604, "1.2.3")
+        await ctx.registry.upsert_mods_batch([(12604, "SkyUI", "5.2", "autor", "42", "", True, True)])
 
     pedidos: list[int] = []
 
-    async def nexus_vuelve(mod_id: int, _session: object) -> dict[str, Any]:
+    async def nexus_vuelve(mod_id: int, _session: object, **_: object) -> dict[str, Any]:
         pedidos.append(mod_id)
-        return {"mod_id": mod_id, "name": "Título en Nexus", "version": "5.2"}
+        return _en_nexus(mod_id)
 
     async with arrancar(nexus_vuelve) as ctx:
         await _esperar_a_nexus(ctx)
         assert await _registrados(ctx) == _IDENTIDAD_LOCAL
-        assert await _versiones(ctx) == {12604: "1.2.3", 659: "5.2", 3038: "5.2"}
-    # Sólo los que quedaron sin versión: volver a pedir la lista entera gastaría el cupo de Nexus en cada arranque.
+        assert await _completados(ctx) == {12604, 659, 3038}
+    # Sólo los que quedaron sin datos: volver a pedir la lista entera gastaría el cupo de Nexus en cada arranque.
     assert sorted(pedidos) == [659, 3038]
 
     async with arrancar(nexus_vuelve) as ctx:
@@ -185,17 +214,18 @@ async def test_cada_arranque_pone_la_lista_al_dia_con_mo2(
 ) -> None:
     pedidos: list[int] = []
 
-    async def fetch(mod_id: int, _session: object) -> dict[str, Any]:
+    async def fetch(mod_id: int, _session: object, **_: object) -> dict[str, Any]:
         pedidos.append(mod_id)
-        return {"mod_id": mod_id, "name": "Título en Nexus", "version": "5.2"}
+        return _en_nexus(mod_id)
 
     async with arrancar(fetch) as ctx:
         await _esperar_a_nexus(ctx)
     pedidos.clear()
 
-    nuevo = tmp_path / "otro disco" / "mods" / "Nuevo"
-    nuevo.mkdir()
-    (nuevo / "meta.ini").write_text("[General]\nmodid=200\n", encoding="utf-8")
+    mods_dir = tmp_path / "otro disco" / "mods"
+    (mods_dir / "Nuevo").mkdir()
+    (mods_dir / "Nuevo" / "meta.ini").write_text("[General]\nmodid=200\nversion=1.4.0.0\n", encoding="utf-8")
+    (mods_dir / "SkyUI" / "meta.ini").write_text("[General]\nmodid=12604\nversion=5.3.0.0\n", encoding="utf-8")
     (mo2_con_mods_en_otra_carpeta / "profiles" / "Default" / "modlist.txt").write_text(
         "+Nuevo\n+Mis texturas\n-ARMADURAS_separator\n-SkyUI\n+Un mod apagado\n", encoding="utf-8"
     )
@@ -205,20 +235,41 @@ async def test_cada_arranque_pone_la_lista_al_dia_con_mo2(
         en_mo2 = [m for m in await ctx.registry.search_mods("") if m["installed"]]
 
     assert {(m["nexus_id"], m["name"], m["enabled_in_vfs"], m["version"]) for m in en_mo2} == {
-        (200, "Nuevo", True, "5.2"),
+        (200, "Nuevo", True, "1.4"),
         (None, "Mis texturas", True, ""),
-        (12604, "SkyUI", False, "5.2"),
-        (3038, "Un mod apagado", True, "5.2"),
+        (12604, "SkyUI", False, "5.3"),
+        (3038, "Un mod apagado", True, ""),
     }
     # Ni por los que ya tienen datos, ni por el que no es de Nexus, ni por el que ya no está.
     assert pedidos == [200]
 
 
+async def test_una_base_que_tenia_la_version_de_nexus_pasa_a_la_instalada(arrancar) -> None:
+    """Las versiones anteriores guardaban la última de Nexus, y «Buscar actualizaciones» decía que no había nada."""
+
+    async def fetch(mod_id: int, _session: object, **_: object) -> dict[str, Any]:
+        return _en_nexus(mod_id)
+
+    async with arrancar(fetch) as ctx:
+        await _esperar_a_nexus(ctx)
+        await ctx.registry.upsert_mod(nexus_id=12604, name="SkyUI", version="9.9", author="autor", category="42")
+
+    async with arrancar(fetch) as ctx:
+        assert (await _versiones(ctx))[12604] == "5.2"
+        pendientes = await ctx.sync_engine.detect_pending_updates(ctx.network.session)
+
+    assert {(u["name"], u["local_version"], u["nexus_version"]) for u in pendientes.updates} == {
+        ("SkyUI", "5.2", "9.9"),
+        ("Static Mesh Improvement Mod", "2.08", "9.9"),
+    }
+    assert pendientes.unknown == ["Un mod apagado"]
+
+
 async def test_si_no_se_puede_leer_la_lista_queda_la_que_habia(
     arrancar, mo2_con_mods_en_otra_carpeta: pathlib.Path
 ) -> None:
-    async def fetch(mod_id: int, _session: object) -> dict[str, Any]:
-        return {"mod_id": mod_id, "name": "Título en Nexus", "version": "5.2"}
+    async def fetch(mod_id: int, _session: object, **_: object) -> dict[str, Any]:
+        return _en_nexus(mod_id)
 
     async with arrancar(fetch) as ctx:
         await _esperar_a_nexus(ctx)
@@ -230,7 +281,7 @@ async def test_si_no_se_puede_leer_la_lista_queda_la_que_habia(
 
 
 async def test_sin_clave_de_nexus_no_se_consulta_nada(arrancar) -> None:
-    async def fetch(mod_id: int, _session: object) -> dict[str, Any]:
+    async def fetch(mod_id: int, _session: object, **_: object) -> dict[str, Any]:
         raise AssertionError("sin clave no se consulta a Nexus")
 
     async with arrancar(fetch, nexus_api_key=None) as ctx:

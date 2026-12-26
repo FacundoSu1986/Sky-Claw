@@ -1,6 +1,6 @@
-"""P0.7 R-04 — path traversal guard in _extract_nexus_id.
+"""P0.7 R-04 — path traversal guard in _meta_de_mo2.
 
-_extract_nexus_id builds a filesystem path from the caller-supplied
+_meta_de_mo2 builds a filesystem path from the caller-supplied
 ``mod_name`` string.  Without validation, a crafted name like
 ``../../etc/passwd`` silently escapes the mods root and reads arbitrary
 files.
@@ -9,7 +9,7 @@ files.
 covers exactly this; it was simply never imported in sync_engine.py.
 
 Contracts:
-- Traversal-containing names return None before any FS access.
+- Traversal-containing names return no ID before any FS access.
 - Normal mod names with an embedded numeric ID are unaffected.
 - The FS branch (meta.ini) is blocked for traversal inputs even when
   the crafted target file exists on disk.
@@ -21,16 +21,16 @@ import pathlib
 
 import pytest
 
-from sky_claw.app.orchestrator.sync_engine import _extract_nexus_id
+from sky_claw.app.orchestrator.sync_engine import _meta_de_mo2
 
 
 class TestExtractNexusIdPathTraversal:
-    """Verifies that assert_safe_component blocks out-of-bounds FS access in _extract_nexus_id."""
+    """Verifies that assert_safe_component blocks out-of-bounds FS access in _meta_de_mo2."""
 
     def test_traversal_blocked_even_when_crafted_file_exists(self, tmp_path: pathlib.Path) -> None:
         """Guard must return None before touching the FS, even when the target file exists.
 
-        Without assert_safe_component, _extract_nexus_id("../../evil", mods_dir)
+        Without assert_safe_component, _meta_de_mo2("../../evil", mods_dir)
         constructs <mods_dir>/../../evil/meta.ini — an arbitrary read.
 
         This test confirms the guard blocks the traversal; without it the
@@ -48,9 +48,9 @@ class TestExtractNexusIdPathTraversal:
         (evil_dir / "meta.ini").write_text("[General]\nmodid=9999\n", encoding="utf-8")
 
         # The guard must reject this before any FS access.
-        result = _extract_nexus_id("../../evil", mods_dir)
+        result = _meta_de_mo2("../../evil", mods_dir).nexus_id
         assert result is None, (
-            f"Path traversal not blocked — _extract_nexus_id('../../evil') "
+            f"Path traversal not blocked — _meta_de_mo2('../../evil') "
             f"read an out-of-bounds meta.ini and returned {result!r} instead of None"
         )
 
@@ -66,10 +66,10 @@ class TestExtractNexusIdPathTraversal:
     )
     def test_traversal_inputs_return_none(self, tmp_path: pathlib.Path, malicious: str) -> None:
         """assert_safe_component must reject these before any FS access."""
-        result = _extract_nexus_id(malicious, tmp_path)
-        assert result is None, f"_extract_nexus_id({malicious!r}) should return None, got {result!r}"
+        result = _meta_de_mo2(malicious, tmp_path).nexus_id
+        assert result is None, f"_meta_de_mo2({malicious!r}) should return None, got {result!r}"
 
     def test_valid_name_with_numeric_id_still_works(self, tmp_path: pathlib.Path) -> None:
         """Normal mod names with an embedded numeric ID are unaffected."""
-        result = _extract_nexus_id("SomePlugin-12345-1-0", tmp_path)
+        result = _meta_de_mo2("SomePlugin-12345-1-0", tmp_path).nexus_id
         assert result == 12345

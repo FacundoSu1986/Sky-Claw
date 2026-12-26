@@ -29,7 +29,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from nicegui import Client, app, ui
 
@@ -111,6 +111,10 @@ from sky_claw.app.gui.views.forge_dashboard import (
 )
 from sky_claw.app.gui.views.sections.arranque import aviso_del_cierre, contenido_del_arranque, pantalla_de_arranque
 from sky_claw.config import Config
+from sky_claw.local.mo2.version_de_mod import MOTIVO_SIN_COMPARAR
+
+if TYPE_CHECKING:
+    from sky_claw.app.orchestrator.sync_engine import UpdateScanResult
 
 logger = logging.getLogger(__name__)
 
@@ -734,6 +738,25 @@ def _llm_reload_feedback(ok: bool, provider: str) -> dict[str, str]:
     }
 
 
+def _updates_feedback(result: UpdateScanResult) -> dict[str, str]:
+    """Seam puro: texto/tipo del aviso de «Buscar actualizaciones»."""
+    tipo = "warning"
+    if result.updates:
+        texto = f"{len(result.updates)} mod(s) con actualización disponible."
+    elif result.failed:
+        # Distingue "todo al día" de "no pude consultar" (típicamente falta la Nexus API key o Nexus está caído).
+        texto = f"No se pudieron consultar {len(result.failed)} mod(s) — revisá la Nexus API key en Ajustes."
+    elif result.unknown and not result.checked:
+        texto = "No hay mods para comparar con Nexus."
+    elif result.unknown:
+        texto, tipo = f"{result.checked} mod(s) al día.", "positive"
+    else:
+        texto, tipo = f"Todos los mods están al día ({result.checked} consultados).", "positive"
+    if result.unknown:
+        texto = f"{texto} Sin comparar: {len(result.unknown)}. {MOTIVO_SIN_COMPARAR}."
+    return {"text": texto, "type": tipo}
+
+
 def _build_settings_data(config_path: Path) -> dict[str, Any]:
     """Arma los datos que la pantalla de Ajustes muestra (view pura).
 
@@ -1275,17 +1298,7 @@ def main_page() -> None:
                 return
             finally:
                 store.set(_updates_in_flight, False)
-            n = len(result.updates)
-            if n:
-                texto, tipo = f"{n} mod(s) con actualización disponible.", "warning"
-            elif result.failed:
-                # Distingue "todo al día" de "no pude consultar" (típicamente falta
-                # la Nexus API key o Nexus está caído).
-                texto = f"No se pudieron consultar {len(result.failed)} mod(s) — revisá la Nexus API key en Ajustes."
-                tipo = "warning"
-            else:
-                texto, tipo = f"Todos los mods están al día ({result.checked} consultados).", "positive"
-            store.set(STORE_KEY_RITUAL_FEEDBACK, {"text": texto, "type": tipo})
+            store.set(STORE_KEY_RITUAL_FEEDBACK, _updates_feedback(result))
 
         ui.notify("Buscando actualizaciones en Nexus…", type="info")
         create_tracked_task(_scan(), name="gui-check-updates")
