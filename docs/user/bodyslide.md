@@ -109,7 +109,7 @@ una corrida anterior sin recuperar, no la restauró. El mensaje dice qué hacer.
 
 Pasa si algo cambió la configuración de BodySlide después de una construcción cortada;
 puede alcanzar con abrirlo y cerrarlo. Sky-Claw no pisa ese cambio sin tu permiso y no
-vuelve a construir hasta que lo resuelvas. Cerrá Sky-Claw y BodySlide y corré:
+vuelve a construir hasta que lo resuelvas. Cerrá Sky-Claw, BodySlide y Outfit Studio y corré:
 
 ```powershell
 .\SkyClawApp.exe --mode bodyslide-recovery --bodyslide-recovery-action restore-original --bodyslide-evidence "Cerre BodySlide; quiero la configuracion de antes"

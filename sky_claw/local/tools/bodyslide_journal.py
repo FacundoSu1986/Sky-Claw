@@ -194,6 +194,7 @@ class SalidaDelPendiente(enum.StrEnum):
     CONFIRMAR_TERMINALIDAD = "CONFIRMAR_TERMINALIDAD"
     RESTAURAR_ORIGINAL = "RESTAURAR_ORIGINAL"
     QUITAR_ENLACE = "QUITAR_ENLACE"
+    APARTAR_ARCHIVO = "APARTAR_ARCHIVO"
     PEDIR_AYUDA = "PEDIR_AYUDA"
 
 
@@ -222,7 +223,7 @@ QUE_HACER: Final[Mapping[SalidaDelPendiente, str]] = types.MappingProxyType(
         ),
         SalidaDelPendiente.RESTAURAR_ORIGINAL: (
             "la configuración de BodySlide cambió después de esa construcción y Sky-Claw no la pisa sin tu permiso. "
-            "Cerrá Sky-Claw y BodySlide y corré este comando, escribiendo entre las comillas qué verificaste: "
+            "Cerrá Sky-Claw, BodySlide y Outfit Studio y corré este comando, escribiendo entre las comillas qué verificaste: "
             f"{_comando_del_operador('restore-original')}. Guarda una copia de la configuración actual. Después volvé "
             "a abrir Sky-Claw: repone la que tenías antes de construir."
         ),
@@ -230,12 +231,30 @@ QUE_HACER: Final[Mapping[SalidaDelPendiente, str]] = types.MappingProxyType(
             "un archivo de configuración de BodySlide es un enlace o no es un archivo normal. Reemplazalo por un "
             "archivo normal, o sacalo de la carpeta, y volvé a abrir Sky-Claw."
         ),
+        SalidaDelPendiente.APARTAR_ARCHIVO: (
+            f"un archivo de configuración de BodySlide pasa los {MAX_BYTES_POR_ARCHIVO // 1024**2} MB y Sky-Claw no lo "
+            "copia. Movelo a otra carpeta, sin borrarlo, y volvé a intentar: el mensaje te dice cómo seguir."
+        ),
         SalidaDelPendiente.PEDIR_AYUDA: (
             "el registro de esa construcción está dañado o es de otra PC, y ningún comando lo cierra. No borres nada "
             "y pedí ayuda con este mensaje."
         ),
     }
 )
+
+
+def que_hacer_con(salida: SalidaDelPendiente, exe: pathlib.Path | None = None) -> str:
+    """``QUE_HACER`` con ``--bodyslide-exe`` en las acciones que van sobre UNA instalación.
+
+    Sin él, el comando copiado actúa sobre la de la config, que puede no ser la del mensaje.
+    ``release-quarantine`` no lo lleva: la cuarentena es del recurso, no de una instalación.
+    """
+    texto = QUE_HACER[salida]
+    if exe is None:
+        return texto
+    for accion in ("confirm-terminal", "restore-original"):
+        texto = texto.replace(f"-action {accion} ", f'-action {accion} --bodyslide-exe "{exe.absolute()}" ')
+    return texto
 
 
 class JournalError(Exception):
@@ -256,6 +275,14 @@ class TransicionNoAutorizadaError(JournalError):
 
 class ModificacionConcurrenteError(JournalError):
     """Un archivo cambió por fuera de la transacción: no se escribe encima."""
+
+
+class ArchivoDemasiadoGrandeError(ModificacionConcurrenteError):
+    """Es un archivo normal, pero pasa ``MAX_BYTES_POR_ARCHIVO``."""
+
+
+class TransicionSinConfirmarError(JournalError):
+    """La transición pudo quedar en disco y no se la pudo releer: no se puede decir que no cambió nada."""
 
 
 class PrecondicionDelJournalError(JournalError):
@@ -299,11 +326,12 @@ class DiagnosticoDelPendiente:
 
     salida: SalidaDelPendiente
     detalle: str = ""
+    exe: pathlib.Path | None = None
 
     @property
     def que_hacer(self) -> str:
         """El texto para el usuario, con el detalle: «pedí ayuda con este mensaje» necesita que esté."""
-        return QUE_HACER[self.salida] + (f" Detalle: {self.detalle}" if self.detalle else "")
+        return que_hacer_con(self.salida, self.exe) + (f" Detalle: {self.detalle}" if self.detalle else "")
 
 
 @dataclass(frozen=True, slots=True)
@@ -675,7 +703,7 @@ def _contenido_actual(destino: pathlib.Path) -> bytes | None:
         if not stat.S_ISREG(estado.st_mode):
             raise ModificacionConcurrenteError(f"'{destino.name}' no es un archivo regular")
         if estado.st_size > MAX_BYTES_POR_ARCHIVO:
-            raise ModificacionConcurrenteError(f"'{destino.name}' excede el tamaño de una config de BodySlide")
+            raise ArchivoDemasiadoGrandeError(f"'{destino.name}' excede el tamaño de una config de BodySlide")
         with os.fdopen(fd, "rb", closefd=False) as archivo:
             return archivo.read(MAX_BYTES_POR_ARCHIVO + 1)
     finally:
@@ -860,7 +888,12 @@ def _transicionar(
     *,
     archivos: tuple[ArchivoDelJournal, ...] | None = None,
 ) -> DocumentoDeJournal:
-    """Escribe ``destino`` sólo si está autorizado y el journal en disco sigue siendo ``actual``."""
+    """Escribe ``destino`` sólo si está autorizado y el journal en disco sigue siendo ``actual``.
+
+    Raises:
+        TransicionSinConfirmarError: la escritura falló y no se pudo comprobar que siga ``actual``. Cualquier
+            otra excepción asegura que el journal no cambió.
+    """
     if destino not in TRANSICIONES[actual.estado]:
         raise TransicionNoAutorizadaError(f"{actual.estado.value} → {destino.value} no está autorizada")
     try:
@@ -875,8 +908,19 @@ def _transicionar(
         generacion=uuid.uuid4().hex,
         archivos=actual.archivos if archivos is None else archivos,
     )
-    _escribir_documento(ruta, nuevo, exclusivo=False)
-    _verificar_durable(almacen, ruta, nuevo)
+    try:
+        _escribir_documento(ruta, nuevo, exclusivo=False)
+        _verificar_durable(almacen, ruta, nuevo)
+    except (JournalError, OSError) as exc:
+        try:
+            intacto = almacen.leer(ruta) == actual
+        except (JournalError, OSError):
+            intacto = False
+        if intacto:
+            raise
+        raise TransicionSinConfirmarError(
+            f"no se pudo confirmar si el journal quedó en {destino.value} ({exc})"
+        ) from exc
     return nuevo
 
 
@@ -1137,10 +1181,10 @@ class TransaccionDeConfig:
         informe, self._documento = _restaurar(self._almacen, self._ruta, self._documento, self._exe_dir)
         return informe
 
-    def diagnosticar(self) -> DiagnosticoDelPendiente:
+    def diagnosticar(self, exe: pathlib.Path | None = None) -> DiagnosticoDelPendiente:
         """Qué cierra este journal si la corrida termina sin poder restaurar."""
         return diagnosticar_pendiente(
-            self._ruta, almacen=self._almacen, maquina=self._documento.maquina, exe_dir=self._exe_dir
+            self._ruta, almacen=self._almacen, maquina=self._documento.maquina, exe_dir=self._exe_dir, exe=exe
         )
 
     def abortar_sin_mutar(self) -> InformeDeRecuperacion:
@@ -1602,13 +1646,26 @@ def _es_ajeno(archivo: ArchivoDelJournal, huella: str) -> bool:
 
 
 def diagnosticar_pendiente(
-    ruta: pathlib.Path, *, almacen: AlmacenDeJournal, maquina: str | None, exe_dir: pathlib.Path
+    ruta: pathlib.Path,
+    *,
+    almacen: AlmacenDeJournal,
+    maquina: str | None,
+    exe_dir: pathlib.Path,
+    exe: pathlib.Path | None = None,
 ) -> DiagnosticoDelPendiente:
     """Qué tiene que hacer el usuario para cerrar este journal. No escribe ni lanza.
 
     No mira al dueño: todas las salidas empiezan por cerrar Sky-Claw, y la acción que corresponda vuelve a
-    exigir sus pruebas. ``REABRIR`` es la única que el reconciliador resuelve sin el usuario.
+    exigir sus pruebas. ``REABRIR`` es la única que el reconciliador resuelve sin el usuario. ``exe`` es la
+    instalación que nombran los comandos del texto.
     """
+    diagnostico = _diagnosticar(ruta, almacen=almacen, maquina=maquina, exe_dir=exe_dir)
+    return dataclasses.replace(diagnostico, exe=exe)
+
+
+def _diagnosticar(
+    ruta: pathlib.Path, *, almacen: AlmacenDeJournal, maquina: str | None, exe_dir: pathlib.Path
+) -> DiagnosticoDelPendiente:
     try:
         documento = almacen.leer(ruta)
     except JournalCorruptoError as exc:
@@ -1630,6 +1687,8 @@ def diagnosticar_pendiente(
         return DiagnosticoDelPendiente(SalidaDelPendiente.REABRIR)
     try:
         ajenos = [a.nombre for a in documento.archivos if _es_ajeno(a, _huella_actual(exe_dir / a.nombre))]
+    except ArchivoDemasiadoGrandeError as exc:
+        return DiagnosticoDelPendiente(SalidaDelPendiente.APARTAR_ARCHIVO, str(exc))
     except ModificacionConcurrenteError as exc:
         return DiagnosticoDelPendiente(SalidaDelPendiente.QUITAR_ENLACE, str(exc))
     except OSError as exc:
@@ -1679,6 +1738,7 @@ def autorizar_restauracion_por_operador(
         FileNotFoundError: no hay journal.
         JournalError: falta una prueba, el journal es corrupto o la copia no se pudo verificar. El journal
             y la config quedan como estaban.
+        TransicionSinConfirmarError: la autorización pudo quedar registrada; el mensaje dice dónde está la copia.
         OSError: el disco falló; ídem.
     """
     if not evidencia.strip():
@@ -1709,7 +1769,12 @@ def autorizar_restauracion_por_operador(
             archivo = dataclasses.replace(archivo, esperados_sha256=esperados)
         archivos.append(archivo)
     copia = _guardar_copia(almacen, a_copiar) if a_copiar else None
-    _transicionar(almacen, ruta, documento, _E.RESTAURACION_FALLIDA, archivos=tuple(archivos))
+    try:
+        _transicionar(almacen, ruta, documento, _E.RESTAURACION_FALLIDA, archivos=tuple(archivos))
+    except TransicionSinConfirmarError as exc:
+        if copia is None:
+            raise
+        raise TransicionSinConfirmarError(f"{exc}. La copia de la configuración actual quedó en '{copia}'") from exc
     logger.critical(
         "BodySlide: el operador autorizó volver a la config anterior a la corrida %s (%s; copia en '%s'): %s",
         documento.run_id,

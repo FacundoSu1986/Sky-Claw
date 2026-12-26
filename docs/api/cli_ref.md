@@ -147,7 +147,8 @@ el próximo arranque, si los archivos siguen siendo los que dejó la corrida o l
 de `confirm-terminal`, `Config.xml` solo se restaura si sigue igual a lo que sembró Sky-Claw: si alguien lo editó, no
 se toca ningún archivo y no se lanza otra construcción hasta usar `restore-original`. `BodySlide.xml` y
 `BuildSelection.xml` se restauran desde lo que tengan al confirmar. Un rechazo sale con código `1` y el motivo en el
-log, sin cambiar nada. Anclas: `tests/test_bodyslide_operador.py`, `tests/test_bodyslide_terminalidad_operador.py` y
+log, sin cambiar nada; si el journal no se pudo releer después de escribirlo, también sale con `1` pero dice que no
+pudo confirmarlo. Los comandos que muestra `status` ya llevan `--bodyslide-exe`. Anclas: `tests/test_bodyslide_operador.py`, `tests/test_bodyslide_terminalidad_operador.py` y
 `tests/test_bodyslide_restaurar_original.py`.
 
 ## `--mode stage6` (experimental, solo VM de laboratorio)

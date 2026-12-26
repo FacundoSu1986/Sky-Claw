@@ -290,7 +290,7 @@ async def test_el_rechazo_por_journal_pendiente_dice_que_hacer(
     with patch("sky_claw.local.tools.bodyslide_runner.run_capture", run_capture):
         resultado = await _correr(runner, _destino(tmp_path))
     assert resultado.estado == "PRECONDITION_FAILED"
-    assert bj.QUE_HACER[salida] in resultado.message
+    assert bj.que_hacer_con(salida, exe) in resultado.message
     assert run_capture.await_count == 0
 
 
@@ -316,7 +316,7 @@ async def test_una_config_cambiada_antes_de_restaurar_dice_que_hacer(tmp_path: p
         resultado = await _correr(runner, destino)
     assert resultado.success is False
     assert resultado.estado == "CONCURRENT_MODIFICATION"
-    assert bj.QUE_HACER[SalidaDelPendiente.RESTAURAR_ORIGINAL] in resultado.message
+    assert bj.que_hacer_con(SalidaDelPendiente.RESTAURAR_ORIGINAL, exe) in resultado.message
 
 
 async def test_sin_identidad_de_maquina_no_se_muta(tmp_path: pathlib.Path) -> None:

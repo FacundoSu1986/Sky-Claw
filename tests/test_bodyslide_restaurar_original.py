@@ -440,6 +440,7 @@ def test_las_salidas_estan_congeladas_y_todas_tienen_texto() -> None:
         "CONFIRMAR_TERMINALIDAD",
         "RESTAURAR_ORIGINAL",
         "QUITAR_ENLACE",
+        "APARTAR_ARCHIVO",
         "PEDIR_AYUDA",
     }
     assert set(bj.QUE_HACER) == set(SalidaDelPendiente)
@@ -508,6 +509,94 @@ def test_el_diagnostico_de_un_journal_corrupto_o_de_otra_maquina_no_promete_un_c
         assert "--mode" not in diagnostico.que_hacer
 
 
+def test_un_archivo_demasiado_grande_no_se_confunde_con_un_enlace(
+    almacen: AlmacenDeJournal, exe_dir: pathlib.Path, duenio_muerto: IdentidadDeProceso, tmp_path: pathlib.Path
+) -> None:
+    """Ya es un archivo normal: pedir que lo reemplacen por uno normal no lleva a nada. Apartarlo sí destraba."""
+    ruta = _pendiente(almacen, exe_dir, duenio_muerto)
+    grande = exe_dir / "Config.xml"
+    grande.write_bytes(b"x" * (bj.MAX_BYTES_POR_ARCHIVO + 1))
+
+    diagnostico = bj.diagnosticar_pendiente(ruta, almacen=almacen, maquina=MAQUINA, exe_dir=exe_dir)
+    assert diagnostico.salida is SalidaDelPendiente.APARTAR_ARCHIVO
+    with pytest.raises(AccionDelOperadorRechazadaError) as rechazo:
+        _accion(almacen, exe_dir)
+    for texto in (diagnostico.que_hacer, str(rechazo.value)):
+        assert "4 MB" in texto and "sin borrarlo" in texto and "enlace" not in texto
+    assert _copias(almacen) == []
+
+    grande.rename(tmp_path / "apartado.xml")
+    assert _accion(almacen, exe_dir).cambio is True
+    assert _recuperar(almacen, exe_dir, ruta).veredicto is Veredicto.RESTAURADO
+
+
+#: Las acciones que transicionan el journal, y desde qué estado.
+_TRANSICIONAN = {AccionDelOperador.CONFIRM_TERMINAL: _E.LANZADO, AccionDelOperador.RESTORE_ORIGINAL: _E.TERMINAL}
+
+
+@pytest.mark.parametrize("accion", list(_TRANSICIONAN), ids=lambda a: a.value)
+async def test_si_no_se_puede_releer_lo_publicado_no_dice_que_no_cambio_nada(
+    almacen: AlmacenDeJournal,
+    exe_dir: pathlib.Path,
+    duenio_muerto: IdentidadDeProceso,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    accion: AccionDelOperador,
+) -> None:
+    """El journal ya se reemplazó y falla la relectura: la acción pudo quedar hecha y el arranque la va a aplicar."""
+    from sky_claw.__main__ import _main
+
+    ruta = _pendiente(almacen, exe_dir, duenio_muerto, _TRANSICIONAN[accion])
+    (exe_dir / "Config.xml").write_bytes(AJENO)
+    leer, publicar, publicado = AlmacenDeJournal.leer, bj._publicar_temporal, []
+
+    def _publicar(temporal: pathlib.Path, destino: pathlib.Path) -> None:
+        publicar(temporal, destino)
+        publicado.append(destino)
+
+    def _leer(self: AlmacenDeJournal, cual: pathlib.Path) -> bj.DocumentoDeJournal:
+        if publicado:
+            raise OSError("disco sin respuesta")
+        return leer(self, cual)
+
+    monkeypatch.setattr(bj, "AlmacenDeJournal", lambda: almacen)
+    with monkeypatch.context() as parche, caplog.at_level(logging.INFO, logger="sky_claw"):
+        parche.setattr(bj, "_publicar_temporal", _publicar)
+        parche.setattr(AlmacenDeJournal, "leer", _leer)
+        with pytest.raises(SystemExit) as salida:
+            await _main(
+                ["--mode", "bodyslide-recovery", "--bodyslide-exe", str(exe_dir / "BodySlide.exe")]
+                + ["--bodyslide-recovery-action", accion.value, "--bodyslide-evidence", EVIDENCIA]
+            )
+
+    assert salida.value.code == 1
+    texto = "\n".join(r.getMessage() for r in caplog.records)
+    assert "no se cambió nada" not in texto
+    assert "no se pudo confirmar" in texto and "disco sin respuesta" in texto
+    assert all(str(copia) in texto for copia in _copias(almacen))
+    assert len(_copias(almacen)) == (accion is AccionDelOperador.RESTORE_ORIGINAL)
+    assert almacen.leer(ruta).estado is not _TRANSICIONAN[accion], "el journal sí había cambiado"
+
+
+def test_un_fallo_antes_de_publicar_sigue_siendo_un_rechazo(
+    almacen: AlmacenDeJournal,
+    exe_dir: pathlib.Path,
+    duenio_muerto: IdentidadDeProceso,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ruta = _pendiente(almacen, exe_dir, duenio_muerto)
+    (exe_dir / "Config.xml").write_bytes(AJENO)
+    antes = ruta.read_bytes()
+
+    def _falla(*_args: Any) -> None:
+        raise OSError("disco lleno")
+
+    monkeypatch.setattr(bj, "_publicar_temporal", _falla)
+    with pytest.raises(AccionDelOperadorRechazadaError, match="disco lleno"):
+        _accion(almacen, exe_dir)
+    assert ruta.read_bytes() == antes
+
+
 def test_el_diagnostico_no_escribe(
     almacen: AlmacenDeJournal, exe_dir: pathlib.Path, duenio_muerto: IdentidadDeProceso
 ) -> None:
@@ -551,6 +640,30 @@ def test_los_comandos_que_se_muestran_corren_tal_como_estan_escritos() -> None:
         ],
         SalidaDelPendiente.RESTAURAR_ORIGINAL: [("bodyslide-recovery", "restore-original")],
     }
+
+
+@pytest.mark.parametrize("estado", [_E.LANZADO, _E.TERMINAL], ids=lambda e: e.value)
+def test_el_comando_apunta_a_la_instalacion_elegida_y_no_a_la_configurada(
+    almacen: AlmacenDeJournal, exe_dir: pathlib.Path, duenio_muerto: IdentidadDeProceso, estado: EstadoDelJournal
+) -> None:
+    """Sin ``--bodyslide-exe`` el comando copiado actuaba sobre la instalación de la config (review CodeRabbit #1296)."""
+    elegida = exe_dir.with_name("Body Slide B")  # con un espacio
+    exe_dir.rename(elegida)
+    exe = elegida / "BodySlide x64.exe"
+    _pendiente(almacen, elegida, duenio_muerto, estado)
+    (elegida / "Config.xml").write_bytes(AJENO)
+    (visto,) = bo.ejecutar_accion_del_operador(
+        AccionDelOperador.STATUS, almacen=almacen, exe_dir=elegida, evidencia=None, exe=exe
+    ).journals
+    comando = re.findall(r"`([^`]+)`", visto.que_hacer)[-1]
+    args = _parse_args(shlex.split(comando.removeprefix(f"{_lanzador()} ")))
+    assert args.bodyslide_exe == exe
+    assert sanitize_for_prompt(visto.que_hacer) == visto.que_hacer
+
+
+def test_restore_original_pide_cerrar_los_dos_programas_que_exige_cerrados() -> None:
+    texto = bj.QUE_HACER[SalidaDelPendiente.RESTAURAR_ORIGINAL]
+    assert "Cerrá Sky-Claw, BodySlide y Outfit Studio" in texto
 
 
 def test_status_dice_que_hacer_con_el_journal_de_esta_instalacion(

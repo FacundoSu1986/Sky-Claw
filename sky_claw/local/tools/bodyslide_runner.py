@@ -61,7 +61,6 @@ from sky_claw.local.tools.bodyslide_headless import (
 )
 from sky_claw.local.tools.bodyslide_journal import (
     ARCHIVOS_JOURNALEADOS,
-    QUE_HACER,
     AlmacenDeJournal,
     EstadoDelJournal,
     InformeDeRecuperacion,
@@ -78,6 +77,7 @@ from sky_claw.local.tools.bodyslide_journal import (
     identidad_actual,
     iniciar_transaccion,
     leer_config_original,
+    que_hacer_con,
 )
 from sky_claw.local.tools.bodyslide_lanzador import (
     NOMBRE_DEL_LOG,
@@ -768,7 +768,7 @@ class BodySlideRunner:
             message = (
                 "El recurso bodyslide-meshes está en cuarentena: una siembra anterior quedó en vuelo y no se lanza "
                 "otra hasta que termine. Si sigue así, para volver a construir: "
-                f"{QUE_HACER[SalidaDelPendiente.LIBERAR_CUARENTENA]}"
+                f"{que_hacer_con(SalidaDelPendiente.LIBERAR_CUARENTENA)}"
             )
             logger.error("BodySlide aborted: %s", message)
             return resultado_de_fallo("PRECONDITION_FAILED", message)
@@ -854,6 +854,7 @@ class BodySlideRunner:
                 almacen=almacen,
                 maquina=identidad.maquina,
                 exe_dir=exe_dir,
+                exe=self.config.bodyslide_exe,
             )
             message = (
                 "Hay una corrida anterior de BodySlide sin recuperar y no se lanzó otra. Para volver a construir: "
@@ -987,7 +988,7 @@ class BodySlideRunner:
                 message = (
                     "Sky-Claw le pidió a MO2 que abriera BodySlide y no puede confirmar si se abrió ni si terminó "
                     f"({exc}). No se publicó nada y la configuración de BodySlide todavía no se restauró. Para volver a "
-                    f"construir: {QUE_HACER[SalidaDelPendiente.CONFIRMAR_TERMINALIDAD]}"
+                    f"construir: {que_hacer_con(SalidaDelPendiente.CONFIRMAR_TERMINALIDAD, self.config.bodyslide_exe)}"
                 )
                 logger.error("BodySlide: %s", message)
                 resultado = resultado_de_fallo("HOLD_TERMINALITY_UNKNOWN", message)
@@ -1082,12 +1083,20 @@ class BodySlideRunner:
             )
             return resultado
         finally:
-            await self._cerrar_transaccion(tx, siembra=siembra, lanzado=lanzado, terminal=terminal, resultado=resultado)
+            await self._cerrar_transaccion(
+                tx,
+                exe=self.config.bodyslide_exe,
+                siembra=siembra,
+                lanzado=lanzado,
+                terminal=terminal,
+                resultado=resultado,
+            )
 
     @staticmethod
     async def _cerrar_transaccion(
         tx: TransaccionDeConfig,
         *,
+        exe: pathlib.Path,
         siembra: SiembraConPlazo,
         lanzado: bool,
         terminal: bool,
@@ -1126,7 +1135,7 @@ class BodySlideRunner:
                 resultado.estado = "RESTORE_FAILED"
                 resultado.message = (
                     f"No se pudo restaurar la configuración de BodySlide: {exc}. Para volver a construir: "
-                    f"{(await asyncio.to_thread(tx.diagnosticar)).que_hacer}"
+                    f"{(await asyncio.to_thread(tx.diagnosticar, exe)).que_hacer}"
                 )
             return
         if informe.veredicto in {Veredicto.RESTAURADO, Veredicto.SIN_CAMBIOS}:
@@ -1141,7 +1150,7 @@ class BodySlideRunner:
             resultado.estado = informe.veredicto.value
             resultado.message = (
                 f"La configuración de BodySlide no se restauró ({informe.veredicto.value}): {informe.detalle}. "
-                f"Para volver a construir: {(await asyncio.to_thread(tx.diagnosticar)).que_hacer}"
+                f"Para volver a construir: {(await asyncio.to_thread(tx.diagnosticar, exe)).que_hacer}"
             )
 
     @staticmethod

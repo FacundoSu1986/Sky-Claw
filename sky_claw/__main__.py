@@ -1082,7 +1082,10 @@ async def _main(argv_or_args: list[str] | argparse.Namespace | None = None) -> N
             sys.exit(1)
         return
     if args.mode == "bodyslide-recovery":
-        from sky_claw.local.tools.bodyslide_operador import AccionDelOperadorRechazadaError
+        from sky_claw.local.tools.bodyslide_operador import (
+            AccionDelOperadorRechazadaError,
+            AccionDelOperadorSinConfirmarError,
+        )
 
         try:
             await asyncio.to_thread(_run_bodyslide_recovery, args)
@@ -1090,6 +1093,9 @@ async def _main(argv_or_args: list[str] | argparse.Namespace | None = None) -> N
             # Rechazo ESPERADO (sin evidencia, dueño vivo, otra máquina): el estado no cambió y el operador
             # necesita el motivo, no un traceback.
             logger.error("BodySlide: no se cambió nada: %s", exc)
+            sys.exit(1)
+        except AccionDelOperadorSinConfirmarError as exc:
+            logger.error("BodySlide: %s", exc)
             sys.exit(1)
         return
     if args.mode == "oneshot" and not args.command:

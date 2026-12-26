@@ -55,6 +55,17 @@ class AccionDelOperadorRechazadaError(Exception):
     """Falta una prueba: no se cambió nada. El mensaje es para el operador, no un traceback."""
 
 
+class AccionDelOperadorSinConfirmarError(Exception):
+    """La acción pudo quedar hecha y no se pudo comprobar. No es un rechazo: no promete que nada cambió."""
+
+
+def _sin_confirmar(exc: bj.TransicionSinConfirmarError) -> AccionDelOperadorSinConfirmarError:
+    return AccionDelOperadorSinConfirmarError(
+        f"{exc}. La acción pudo quedar hecha: antes de repetirla, mirá el estado con "
+        f"--bodyslide-recovery-action {AccionDelOperador.STATUS.value}"
+    )
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class JournalVisto:
     """Un journal tal como lo ve el operador."""
@@ -87,7 +98,9 @@ def _instancia_de(exe_dir: pathlib.Path | None) -> str | None:
         return None
 
 
-def _journals_vistos(almacen: bj.AlmacenDeJournal, exe_dir: pathlib.Path | None) -> tuple[JournalVisto, ...]:
+def _journals_vistos(
+    almacen: bj.AlmacenDeJournal, exe_dir: pathlib.Path | None, exe: pathlib.Path | None
+) -> tuple[JournalVisto, ...]:
     instancia = _instancia_de(exe_dir)
     vistos = []
     for ruta in almacen.listar():
@@ -95,7 +108,9 @@ def _journals_vistos(almacen: bj.AlmacenDeJournal, exe_dir: pathlib.Path | None)
         que_hacer = ""
         if propio and exe_dir is not None:
             maquina = bj.identidad_de_maquina()
-            que_hacer = bj.diagnosticar_pendiente(ruta, almacen=almacen, maquina=maquina, exe_dir=exe_dir).que_hacer
+            que_hacer = bj.diagnosticar_pendiente(
+                ruta, almacen=almacen, maquina=maquina, exe_dir=exe_dir, exe=exe
+            ).que_hacer
         try:
             documento = almacen.leer(ruta)
         except (bj.JournalCorruptoError, OSError):
@@ -139,6 +154,8 @@ def _confirmar_terminal(almacen: bj.AlmacenDeJournal, exe_dir: pathlib.Path | No
         raise AccionDelOperadorRechazadaError("no hay journal de esta instalación de BodySlide") from exc
     except bj.JournalCorruptoError as exc:
         raise AccionDelOperadorRechazadaError(f"el journal no es válido (corrupto): {exc}") from exc
+    except bj.TransicionSinConfirmarError as exc:
+        raise _sin_confirmar(exc) from exc
     except (bj.JournalError, OSError, ValueError) as exc:
         raise AccionDelOperadorRechazadaError(str(exc)) from exc
     return (
@@ -171,11 +188,13 @@ def _restaurar_original(
         raise AccionDelOperadorRechazadaError("no hay journal de esta instalación de BodySlide") from exc
     except bj.JournalCorruptoError as exc:
         raise AccionDelOperadorRechazadaError(f"el journal no es válido (corrupto): {exc}") from exc
-    except bj.ModificacionConcurrenteError as exc:
-        raise AccionDelOperadorRechazadaError(f"{exc}: reemplazalo por un archivo normal y volvé a intentar") from exc
-    except bj.RestauracionNoAutorizableError as exc:
+    except bj.TransicionSinConfirmarError as exc:
+        raise _sin_confirmar(exc) from exc
+    except (bj.ModificacionConcurrenteError, bj.RestauracionNoAutorizableError) as exc:
         # La salida la da el mismo diagnóstico que ve el usuario en ``status`` y al construir.
-        pendiente = bj.diagnosticar_pendiente(ruta, almacen=almacen, maquina=identidad.maquina, exe_dir=exe_dir)
+        pendiente = bj.diagnosticar_pendiente(
+            ruta, almacen=almacen, maquina=identidad.maquina, exe_dir=exe_dir, exe=exe
+        )
         raise AccionDelOperadorRechazadaError(f"{exc}. Para seguir: {pendiente.que_hacer}") from exc
     except (bj.JournalError, OSError, ValueError) as exc:
         raise AccionDelOperadorRechazadaError(str(exc)) from exc
@@ -201,10 +220,12 @@ def ejecutar_accion_del_operador(
 ) -> InformeDelOperador:
     """Ejecuta una acción del operador y devuelve lo que quedó.
 
-    ``exe`` solo sirve para reconocer un BodySlide abierto con otro nombre de archivo.
+    ``exe`` sirve para reconocer un BodySlide abierto con otro nombre de archivo y para que los comandos que se
+    muestran apunten a esta instalación.
 
     Raises:
         AccionDelOperadorRechazadaError: falta una prueba; no se cambió nada.
+        AccionDelOperadorSinConfirmarError: el journal pudo cambiar y no se pudo releer.
     """
     cambio = False
     detalle = ""
@@ -224,7 +245,7 @@ def ejecutar_accion_del_operador(
     return InformeDelOperador(
         accion=accion,
         cuarentena_activa=bj.cuarentena_activa(almacen),
-        journals=_journals_vistos(almacen, exe_dir),
+        journals=_journals_vistos(almacen, exe_dir, exe),
         cambio=cambio,
         detalle=detalle,
     )
@@ -235,6 +256,7 @@ __all__ = [
     "ESTADO_CORRUPTO",
     "AccionDelOperador",
     "AccionDelOperadorRechazadaError",
+    "AccionDelOperadorSinConfirmarError",
     "InformeDelOperador",
     "JournalVisto",
     "ejecutar_accion_del_operador",
