@@ -49,13 +49,15 @@ La recombinación normal **no** requiere privilegios de administrador ni desacti
 2. **Solo si modificás una extensión nativa C (`pybcj`, `inflate64` o `pyppmd`):**
    **Microsoft Visual C++ Build Tools** (carga *Desktop development with C++*, con compilador MSVC
    x64 y **Windows 10/11 SDK** oficial) desde https://visualstudio.microsoft.com/visual-cpp-build-tools/
-   (licencia Microsoft; exento de redistribución conforme a la excepción de componentes del SO/compilador
-   de LGPL-2.1 §6).
+   (herramientas externas sujetas a las condiciones de Microsoft).
 3. **Acceso de red a PyPI** (o caché local verificada) para descargar las ruedas binarias no modificadas
    fijadas por `--hash=sha256` en `requirements-build.lock` y `requirements*.lock`. Si no hay red y no
    se provee caché local, `pip` fallará de forma explícita y cerrada sin instalar paquetes sin verificar.
    También hace falta `api.nuget.org`: `sky_claw.spec` baja de ahí el `sqlite3.dll` fijado por SHA-256 en
    `scripts/sqlite_fijado.py` (dominio público) y corta la compilación si no lo consigue.
+4. En Windows 10/11 x64, instalar si hace falta el [runtime oficial de Visual C++](https://learn.microsoft.com/es-es/cpp/windows/latest-supported-vc-redist?view=msvc-170).
+   El script `scripts/runtime_windows.py` se incluye en las fuentes y el `.spec` lo usa
+   para excluir esas DLL también durante la recombinación.
 
 ---
 

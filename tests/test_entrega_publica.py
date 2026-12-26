@@ -1,0 +1,184 @@
+"""Las entregas públicas se validan antes de hacer visible ningún adjunto."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.test_copyleft_compliance_bundle import _construir_paquete_sintetico_valido, _resellar_zip_bundle
+from tests.test_release_smoke_wiring import _cargar_workflows
+
+COMMIT = "a" * 40
+VERSION = "0.2.4"
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _preparar(tmp_path: Path, perfil: str = "base", extra: str | None = None) -> Path:
+    carpeta = tmp_path / perfil
+    carpeta.mkdir()
+    z, _ = _construir_paquete_sintetico_valido(tmp_path)
+    exe = carpeta / ("SkyClawApp.exe" if perfil == "base" else "SkyClawApp-native-parallax.exe")
+    exe.write_bytes(b"exe de " + perfil.encode())
+    sbom = carpeta / f"sky-claw-{VERSION}-{perfil}-sbom.spdx.json"
+    sbom.write_bytes(b'{"spdxVersion":"SPDX-2.3"}')
+    zip_fuentes = carpeta / f"SkyClawApp-{VERSION}-{perfil}-compliance-sources.zip"
+
+    def vincular(items: dict[str, bytes]) -> None:
+        m = json.loads(items["compliance_manifest.json"])
+        m.update(
+            profile=perfil,
+            exe_bytes=exe.stat().st_size,
+            exe_sha256=_sha(exe.read_bytes()),
+            evidence_03b_sha256={"sbom_spdx_json": _sha(sbom.read_bytes())},
+        )
+        path = m["app_source_archive"]
+        memoria = io.BytesIO(items[path])
+        with zipfile.ZipFile(memoria, "a") as app:
+            app.comment = COMMIT.encode()
+            for entry in (
+                "LICENSE",
+                "sky_claw/__main__.py",
+                "scripts/sqlite_fijado.py",
+                "scripts/runtime_windows.py",
+                "scripts/build_controlado.py",
+                "scripts/empaquetar_fuentes_copyleft.py",
+                "scripts/verificar_entrega.py",
+                ".github/workflows/release.yml",
+            ):
+                app.writestr(entry, "contenido")
+            if extra:
+                app.writestr(extra, b"elemento externo")
+        items[path] = memoria.getvalue()
+        m["app_source_sha256"] = _sha(items[path])
+        items["compliance_manifest.json"] = json.dumps(m).encode()
+
+    _resellar_zip_bundle(z, zip_fuentes, vincular)
+    for f in (exe, zip_fuentes):
+        (carpeta / f"{f.name}.bundle.json").write_text('{"mediaType":"application/test"}', encoding="utf-8")
+    return carpeta
+
+
+def test_el_ensayo_manual_no_se_convierte_en_descarga_de_binarios() -> None:
+    jobs = _cargar_workflows()["release.yml"]["jobs"]
+    pasos = jobs["build-profile"]["steps"]
+    (upload,) = [s for s in pasos if s.get("uses", "").startswith("actions/upload-artifact@")]
+    assert upload.get("if") == "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')"
+    assert upload["with"]["if-no-files-found"] == "error"
+    assert any("scripts/verificar_entrega.py perfil" in s.get("run", "") for s in pasos[: pasos.index(upload)])
+
+
+def test_publica_solo_tras_cotejar_el_borrador_y_la_lista_cerrada() -> None:
+    pasos = _cargar_workflows()["release.yml"]["jobs"]["publish"]["steps"]
+    (crear,) = [s for s in pasos if s.get("name") == "Create GitHub Release"]
+    assert crear["with"].get("draft") is True
+    assert crear["with"]["overwrite_files"] is False
+    assert crear["with"]["fail_on_unmatched_files"] is True
+    assert crear["with"]["files"] == "$" + "{{ steps.validated.outputs.files }}"
+    assert crear["with"]["body_path"] == "release.md"
+    pre = "\n".join(s.get("run", "") for s in pasos[: pasos.index(crear)])
+    post = "\n".join(s.get("run", "") for s in pasos[pasos.index(crear) + 1 :])
+    assert "scripts/verificar_entrega.py lote" in pre and "gh api --paginate" in pre
+    assert post.index("scripts/verificar_entrega.py borrador") < post.index("--method PATCH")
+    assert "draft=false" in post
+
+
+@pytest.mark.parametrize("perfil", ["base", "native-parallax"])
+def test_perfil_completo_con_la_huella_de_las_fuentes(tmp_path: Path, perfil: str) -> None:
+    from scripts.verificar_entrega import verificar_perfil
+
+    carpeta = _preparar(tmp_path, perfil)
+    entrega = verificar_perfil(carpeta, perfil, VERSION, COMMIT)
+    assert len(entrega) == 5
+    assert entrega == {p.name: _sha(p.read_bytes()) for p in carpeta.iterdir()}
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "tests/fixtures/a.esp",
+        "docs/validation/Skyrim.esm",
+        "sky_claw/pack.bsa",
+        "sky_claw/resources/MO2.exe",
+        "licenses/LOOT.dll",
+        "scripts/apoyo.vmdk",
+        "sky_claw/game/mod.esl",
+        "scripts/aux.7z",
+    ],
+)
+def test_no_se_adjuntan_juegos_binarios_ni_laboratorio_ni_en_fuentes(tmp_path: Path, extra: str) -> None:
+    from scripts.verificar_entrega import verificar_perfil
+
+    carpeta = _preparar(tmp_path, extra=extra)
+    with pytest.raises(ValueError, match="fuente"):
+        verificar_perfil(carpeta, "base", VERSION, COMMIT)
+
+
+@pytest.mark.parametrize(
+    "error", ["sin_zip", "sin_firma", "extra", "cambio_exe", "mezcla_sbom", "otro_commit", "otro_perfil", "version"]
+)
+def test_lote_incompleto_o_cruzado(tmp_path: Path, error: str) -> None:
+    from scripts.verificar_entrega import verificar_perfil
+
+    carpeta = _preparar(tmp_path)
+    if error == "sin_zip":
+        incompleta = tmp_path / "sin_zip"
+        incompleta.mkdir()
+        for f in carpeta.iterdir():
+            if f.suffix != ".zip":
+                (incompleta / f.name).write_bytes(f.read_bytes())
+        carpeta = incompleta
+    elif error == "sin_firma":
+        next(carpeta.glob("*.bundle.json")).write_bytes(b"")
+    elif error == "extra":
+        (carpeta / "SkyClawWB315LL.exe").write_bytes(b"exe")
+    elif error == "cambio_exe":
+        (carpeta / "SkyClawApp.exe").write_bytes(b"otra compilacion")
+    elif error == "mezcla_sbom":
+        next(carpeta.glob("*spdx.json")).write_bytes(b"{}")
+    with pytest.raises(ValueError):
+        verificar_perfil(
+            carpeta,
+            "native-parallax" if error == "otro_perfil" else "base",
+            "0.2.5" if error == "version" else VERSION,
+            "b" * 40 if error == "otro_commit" else COMMIT,
+        )
+
+
+def test_borrador_exige_los_dos_perfiles_y_las_huellas_remotas_exactas(tmp_path: Path) -> None:
+    from scripts.verificar_entrega import comprobar_borrador, verificar_lote
+
+    for perfil in ("base", "native-parallax"):
+        parte = tmp_path / ("origen-" + perfil)
+        parte.mkdir()
+        carpeta = _preparar(parte, perfil)
+        (tmp_path / "release-files" / perfil).mkdir(parents=True)
+        for f in carpeta.iterdir():
+            (tmp_path / "release-files" / perfil / f.name).write_bytes(f.read_bytes())
+    lote = verificar_lote(tmp_path / "release-files", VERSION, COMMIT)
+    assert len(lote) == 10
+    assets = [dict(name=f.name, size=f.stat().st_size, state="uploaded", digest="sha256:" + h) for f, h in lote.items()]
+    recibido: dict[str, Any] = dict(id=42, draft=True, tag_name="v" + VERSION, assets=assets)
+    comprobar_borrador(recibido, 42, VERSION, lote)
+    for invalido in [
+        {"draft": False},
+        {"id": 41},
+        {"tag_name": "v0.2.3"},
+        {"assets": assets[:-1]},
+        {"assets": [*assets, assets[0]]},
+        {"assets": [*assets, {"name": "MO2.exe"}]},
+        *[
+            {"assets": [assets[0] | par, *assets[1:]]}
+            for par in [{"digest": None}, {"digest": "sha256:" + "0" * 64}, {"size": 0}, {"state": "open"}]
+        ],
+    ]:
+        with pytest.raises(ValueError):
+            comprobar_borrador(recibido | invalido, 42, VERSION, lote)

@@ -69,6 +69,7 @@ PREFIJOS_BLOQUEOS_JURIDICOS_CONOCIDOS: tuple[str, ...] = (
     "pending_legal_review=",
     "license_uncertainties=",
     "mo2_integration_boundary_pending_legal=",
+    "microsoft_runtime_embedded=",
 )
 
 #: Claves del veredicto que release.yml («Enforce technical and legal release gate») exige antes de publicar.

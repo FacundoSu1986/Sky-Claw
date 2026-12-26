@@ -270,6 +270,14 @@ a = Analysis(
     cipher=block_cipher,
 )
 
+# Runtime externo de Microsoft. No copiarlo desde el SDK, Python ni ruedas de terceros.
+# Cargar la misma regla usada por la reconciliación sin importar Sky-Claw ni registrar otro módulo.
+from runpy import run_path as _run_path
+
+_sin_runtime_windows = _run_path(os.path.join(SPECPATH, "scripts", "runtime_windows.py"))["sin_runtime_windows"]
+a.binaries, a.datas = _sin_runtime_windows(a.binaries), _sin_runtime_windows(a.datas)
+
+
 # H-7: el SQLite que trae Python 3.11 para Windows puede corromper una base en modo WAL (falla «WAL-reset»). Se cambia
 # acá porque por esta spec pasan todos los builds; el porqué y la versión están en scripts/sqlite_fijado.py.
 if sys.platform == "win32":
