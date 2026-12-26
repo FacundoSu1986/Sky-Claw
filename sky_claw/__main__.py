@@ -1015,7 +1015,7 @@ def _run_bodyslide_recovery(args: argparse.Namespace) -> InformeDelOperador:
     if informe.detalle:
         logger.info("%s", informe.detalle)
     logger.info("Recurso bodyslide-meshes %s", "EN CUARENTENA" if informe.cuarentena_activa else "sin cuarentena")
-    if not informe.journals:
+    if not informe.journals and not informe.publicaciones:
         logger.info("Sin journals de BodySlide pendientes")
     for visto in informe.journals:
         logger.warning(
@@ -1027,6 +1027,15 @@ def _run_bodyslide_recovery(args: argparse.Namespace) -> InformeDelOperador:
         )
         if visto.que_hacer:
             logger.warning("Para volver a construir: %s", visto.que_hacer)
+    for publicacion in informe.publicaciones:
+        logger.warning(
+            "Publicación a medias %s: estado=%s, corrida=%s, carpeta de mods=%s",
+            publicacion.archivo,
+            publicacion.estado,
+            publicacion.run_id or "?",
+            publicacion.mods_dir or "?",
+        )
+        logger.warning("Para volver a construir: %s", publicacion.que_hacer)
     return informe
 
 

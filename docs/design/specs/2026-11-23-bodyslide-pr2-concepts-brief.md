@@ -831,7 +831,8 @@ Decisiones del propietario para 2d-2:
      `PUBLISHED` en disco. Una cancelación o un fallo de `marcar_publicada` dejan el mod verificado,
      el backup y el journal (`PUBLISH_ROLLBACK_PENDING` si falló). El arranque resuelve los dos
      journals posibles sin perder nada: con `PUBLISHED` descarta el backup redundante y con
-     `PUBLISHING_ASIDE` hace HOLD y preserva ambos.
+     `PUBLISHING_ASIDE` mueve la salida sin confirmar a `rescate/` y restaura el backup (propietario,
+     2026-12-26; antes hacía HOLD con los dos y no había forma de cerrarlo).
   5. Cada paso del commit corre con `mutar_hasta_terminal`: cancelar un `to_thread` no detiene el
      hilo, y el rollback no puede restaurar mientras un rename todavía corre. La cancelación se
      propaga recién cuando el hilo terminó. Un ancla AST exige que todo `await` del commit pase por

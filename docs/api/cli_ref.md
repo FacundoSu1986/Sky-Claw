@@ -131,7 +131,8 @@ Un rechazo sale con código `1` y el motivo. Ancla: `tests/test_recuperar_reserv
 está liberando. Cerrá Sky-Claw antes. Cuatro acciones:
 
 - `status` muestra los journals de BodySlide, si el recurso está en cuarentena y qué hacer con el journal de esta
-  instalación, sin escribir nada.
+  instalación, sin escribir nada. También muestra las **publicaciones a medias** del mod de salida, con su carpeta de
+  mods: no tienen acción propia, las resuelve el próximo arranque de Sky-Claw con ese MO2.
 - `release-quarantine` retira la cuarentena del recurso (la escribe una siembra que se colgó).
 - `confirm-terminal` lleva el journal `LANZADO` de la instalación de `--bodyslide-exe` a `TERMINAL`: es la
   salida cuando el broker no pudo probar que BodySlide terminó. Exige además la misma máquina, la misma
@@ -150,6 +151,13 @@ se toca ningún archivo y no se lanza otra construcción hasta usar `restore-ori
 log, sin cambiar nada; si el journal no se pudo releer después de escribirlo, también sale con `1` pero dice que no
 pudo confirmarlo. Los comandos que muestra `status` ya llevan `--bodyslide-exe`. Anclas: `tests/test_bodyslide_operador.py`, `tests/test_bodyslide_terminalidad_operador.py` y
 `tests/test_bodyslide_restaurar_original.py`.
+
+Una **publicación a medias** es un corte entre apartar el mod de salida y confirmar el nuevo. Al arrancar, con la misma
+máquina, la misma carpeta física de mods y el dueño muerto, vuelve la versión anterior del mod y la salida sin confirmar
+se mueve entera a `<padre de mods>/.skyclaw/bodyslide/rescate/<corrida>/`, con lo que el usuario haya cambiado a mano.
+Nada se borra ni se pisa, y Sky-Claw no vuelve a leer esa carpeta. `status` y el rechazo de una construcción nueva dan la
+ruta exacta antes de mover; el arranque la deja en el log como `WARNING`. Grass Cache hace lo mismo en
+`.skyclaw/grass/rescate/`. Ancla: `tests/test_publicacion_rescate.py`.
 
 ## `--mode stage6` (experimental, solo VM de laboratorio)
 

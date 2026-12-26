@@ -120,6 +120,27 @@ Sky-Claw **antes que BodySlide**: repone la que tenías antes de construir. Si q
 recuperar algo de la copia, hacelo a mano desde BodySlide. No reemplaces `Config.xml`
 por el de la copia: puede tener carpetas temporales de Sky-Claw.
 
+### Si dice que una construcción quedó a medias
+
+Pasa si Sky-Claw o la PC se cortan justo cuando está poniendo lo construido en el mod.
+Cerrá Sky-Claw, MO2 y el juego, y volvé a abrir Sky-Claw: lo resuelve solo al arrancar.
+Si vuelve a decirlo, seguí lo que dice el mensaje.
+
+`Sky-Claw BodySlide Output` vuelve a la versión de antes. Lo que se estaba poniendo no se
+borra: queda entero en `.skyclaw\bodyslide\rescate`, al lado de tu carpeta `mods`.
+
+**Si habías cambiado ese mod a mano, tus cambios también están ahí, pero ya no están
+activos.** Si probás construir antes de reabrir, el mensaje te da la ruta completa. Si
+Sky-Claw ya lo resolvió al abrirse, no te avisa en la ventana: la ruta queda en su registro.
+Copiá lo que quieras a un mod tuyo, no a `Sky-Claw BodySlide Output`.
+Sky-Claw no vuelve a usar esa carpeta: cuando no la necesites, borrala para liberar espacio.
+
+Para ver si quedó algo a medias, con Sky-Claw cerrado:
+
+```powershell
+.\SkyClawApp.exe --mode bodyslide-recovery
+```
+
 El detalle está en la [referencia de CLI](../api/cli_ref.md).
 
 ## Límites

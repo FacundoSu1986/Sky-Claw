@@ -11,7 +11,8 @@ reconciliador no cierra nunca: alguien cambió la config después de la corrida.
 de lo actual y autoriza volver a los originales.
 
 Propiedad: *el operador ve lo mismo que el reconciliador y solo cambia algo con evidencia
-escrita*. ``status`` no escribe y dice qué cierra cada journal; las acciones que escriben exigen
+escrita*. ``status`` no escribe y dice qué cierra cada journal, también el de una publicación del mod de salida
+que quedó a medias: esa no tiene acción propia, la resuelve el arranque. Las acciones que escriben exigen
 evidencia, quedan en el log como CRITICAL y fallan cerradas, sin tocar el estado, ante
 cualquier prueba que falte. Ninguna restaura la config: eso lo hace el reconciliador en
 el próximo arranque, con sus propias pruebas.
@@ -31,6 +32,11 @@ from typing import Final
 
 from sky_claw.local.tools import bodyslide_journal as bj
 from sky_claw.local.tools.bodyslide_procesos import CensoIlegibleError, describir, procesos_de_bodyslide
+from sky_claw.local.tools.bodyslide_publicacion import (
+    diagnosticar_publicacion,
+    leer_publicacion,
+    listar_publicaciones,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +85,18 @@ class JournalVisto:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class PublicacionVista:
+    """Una publicación del mod de salida que quedó a medias."""
+
+    archivo: str
+    estado: str
+    run_id: str | None
+    #: La carpeta de mods de esa publicación: el arranque la resuelve solo con el MO2 que la usa.
+    mods_dir: str | None
+    que_hacer: str
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class InformeDelOperador:
     """Lo que el operador lee después de una acción."""
 
@@ -87,6 +105,7 @@ class InformeDelOperador:
     journals: tuple[JournalVisto, ...]
     cambio: bool
     detalle: str
+    publicaciones: tuple[PublicacionVista, ...] = ()
 
 
 def _instancia_de(exe_dir: pathlib.Path | None) -> str | None:
@@ -118,6 +137,21 @@ def _journals_vistos(
             continue
         vistos.append(JournalVisto(ruta.name, documento.estado.value, documento.run_id, propio, que_hacer))
     return tuple(vistos)
+
+
+def _publicaciones_vistas(almacen: bj.AlmacenDeJournal) -> tuple[PublicacionVista, ...]:
+    vistas = []
+    for ruta in listar_publicaciones(almacen):
+        que_hacer = diagnosticar_publicacion(ruta, almacen=almacen, maquina=bj.identidad_de_maquina()).que_hacer
+        try:
+            documento = leer_publicacion(almacen, ruta)
+        except (bj.JournalCorruptoError, OSError):
+            vistas.append(PublicacionVista(ruta.name, ESTADO_CORRUPTO, None, None, que_hacer))
+            continue
+        vistas.append(
+            PublicacionVista(ruta.name, documento.estado.value, documento.run_id, documento.mods_dir, que_hacer)
+        )
+    return tuple(vistas)
 
 
 def _exigir_evidencia(evidencia: str | None) -> str:
@@ -248,6 +282,7 @@ def ejecutar_accion_del_operador(
         journals=_journals_vistos(almacen, exe_dir, exe),
         cambio=cambio,
         detalle=detalle,
+        publicaciones=_publicaciones_vistas(almacen),
     )
 
 
@@ -259,5 +294,6 @@ __all__ = [
     "AccionDelOperadorSinConfirmarError",
     "InformeDelOperador",
     "JournalVisto",
+    "PublicacionVista",
     "ejecutar_accion_del_operador",
 ]
