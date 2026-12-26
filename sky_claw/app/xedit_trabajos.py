@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import uuid4
 
+from sky_claw.local.tools.xedit_bridge_catalogo import Trabajo
 from sky_claw.local.tools.xedit_bridge_client import BridgeError
 from sky_claw.local.tools.xedit_bridge_service import texto_una_linea
 
@@ -85,8 +86,22 @@ class TrabajosBridge:
             await asyncio.gather(tarea, return_exceptions=True)
             raise
 
+    def _clave(self, job_id: str | None) -> str:
+        return job_id if job_id is not None else next(reversed(self._tareas), "")
+
+    def es_sondeo_activo(self, argumentos: dict[str, Any]) -> bool:
+        """Solo esperar una tarea viva de esta sesión es progreso para el detector de bucles."""
+        try:
+            pedido = Trabajo.model_validate(argumentos, strict=True)
+        except ValueError:
+            return False
+        if pedido.offset or self._cerrado:
+            return False
+        tarea = self._tareas.get(self._clave(pedido.job_id))
+        return tarea is not None and not tarea.done() and not tarea.cancelling()
+
     async def consultar(self, job_id: str | None = None) -> dict[str, Any]:
-        clave = job_id if job_id is not None else next(reversed(self._tareas), "")
+        clave = self._clave(job_id)
         tarea = self._tareas.get(clave)
         if tarea is None:
             return {"success": False, "message": "trabajo de xEdit inexistente en esta sesión"}

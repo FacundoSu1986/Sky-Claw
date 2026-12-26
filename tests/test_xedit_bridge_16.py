@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -231,8 +232,6 @@ async def test_resultado_grande_saneado_y_recuperable_por_paginas(tmp_path: Path
 
 
 async def test_trabajo_largo_se_recupera_y_el_cierre_cancela(tmp_path: Path, monkeypatch):
-    import asyncio
-
     from sky_claw.app import xedit_trabajos
 
     monkeypatch.setattr(xedit_trabajos, "ESPERA_S", 0.01)
@@ -294,7 +293,11 @@ async def test_modo_local_no_autoriza_la_escritura_de_xedit():
     responder = AsyncMock()
     solicitudes = []
     notificar = make_gui_hitl_notify(
-        respond=responder, set_pending=solicitudes.append, auto_approve_getter=lambda: True, delegate=None
+        respond=responder,
+        set_pending=solicitudes.append,
+        auto_approve_getter=lambda: True,
+        tab_id_getter=lambda: "pestana",
+        delegate=None,
     )
     await notificar(MagicMock(category="xedit_bridge_write", request_id="prueba", reason="parche", detail="Prueba.esp"))
     responder.assert_not_awaited()
@@ -314,3 +317,164 @@ async def test_sin_permiso_no_se_lanza_ningun_mutador(tmp_path: Path):
         r = await estrategia.execute(PLAN if nombre == "xedit_patch_create" else {})
         assert not r["success"] and "aprobación" in r["message"]
     assert not (raiz / "recibido.json").exists() and not (raiz / "admit_args.json").exists()
+
+
+@pytest.fixture
+async def operacion_larga(tmp_path, monkeypatch):
+    """Un trabajo real del gestor de sesión cuyo final controla el test."""
+    from sky_claw.app import xedit_trabajos
+
+    agente, gui, _, gestor, _, _ = _entorno(tmp_path)
+    fin = asyncio.Event()
+
+    async def operar(*args):
+        await fin.wait()
+        return {"success": True, "message": "", "resultado": "final"}
+
+    monkeypatch.setattr(xedit_trabajos, "ESPERA_S", 0.01)
+    monkeypatch.setattr(XEditBridgeService, "operar", operar)
+    try:
+        yield agente, gui, fin
+    finally:
+        fin.set()
+        await gestor.cerrar()
+        await gui.drain()
+
+
+@pytest.mark.parametrize("alternar", [False, True])
+async def test_sondear_un_trabajo_vivo_no_abre_el_circuito(operacion_larga, alternar):
+    _, gui, fin = operacion_larga
+    trabajo = await gui.dispatch("xedit_plugins", {})
+    consulta = {"job_id": trabajo["job_id"]}
+    assert trabajo["status"] == "running"
+    for i in range(5):
+        assert await gui.dispatch("xedit_job", consulta) == trabajo
+        if alternar and i < 2:
+            estado = await gui.dispatch("xedit_status", {})
+            assert estado["job_id"] == trabajo["job_id"]
+    fin.set()
+    assert (await gui.dispatch("xedit_job", consulta))["resultado"] == "final"
+    assert (await gui.dispatch("xedit_plugins", {}))["success"]
+
+
+@pytest.mark.parametrize("caso", ["ajeno", "terminado", "pagina", "invalido", "otra_tool"])
+async def test_solo_el_sondeo_valido_y_activo_queda_fuera_del_detector(operacion_larga, caso):
+    _, gui, fin = operacion_larga
+    trabajo = await gui.dispatch("xedit_plugins", {})
+    consulta = {"job_id": trabajo["job_id"]}
+    nombre = "xedit_job"
+    args = dict(consulta)
+    if caso == "ajeno":
+        args["job_id"] = "otro"
+    elif caso == "terminado":
+        fin.set()
+        await asyncio.sleep(0)
+    elif caso == "pagina":
+        args["offset"] = 10
+    elif caso == "invalido":
+        args["extra"] = True
+    else:
+        nombre, args = "xedit_status", {}
+    for _ in range(2):
+        assert (await gui.dispatch(nombre, args)).get("reason") != "CircuitBreakerTripped"
+    assert (await gui.dispatch(nombre, args))["reason"] == "CircuitBreakerTripped"
+    # Una consulta legítima no rearma un circuito ya abierto.
+    assert (await gui.dispatch("xedit_job", consulta))["reason"] == "CircuitBreakerTripped"
+
+
+@pytest.mark.parametrize("xml", [False, True], ids=["nativo", "xml"])
+@pytest.mark.parametrize("activo", [True, False], ids=["activo", "inexistente"])
+async def test_router_solo_permite_repetir_sondeos_reales(operacion_larga, tmp_path, xml, activo):
+    from sky_claw.app.agent.router import LLMRouter
+
+    agente, _, fin = operacion_larga
+    trabajo = json.loads(await agente.execute("xedit_plugins", {}))
+    assert trabajo["status"] == "running"
+    consulta = {"job_id": trabajo["job_id"] if activo else "ajeno"}
+
+    async def proveedor(**kwargs):
+        turno = modelo.chat.await_count
+        if turno == 6:
+            assert "final" in str(kwargs["messages"][-1])
+            return {"content": [{"type": "text", "text": "listo"}]}
+        if turno == 5:
+            fin.set()
+        if xml:
+            orden = json.dumps({"name": "xedit_job", "arguments": consulta})
+            return {"content": [{"type": "text", "text": f"<tool_call>{orden}</tool_call>"}]}
+        return {
+            "stop_reason": "tool_use",
+            "content": [{"type": "tool_use", "id": str(turno), "name": "xedit_job", "input": consulta}],
+        }
+
+    modelo = MagicMock()
+    modelo.chat = AsyncMock(side_effect=proveedor)
+    router = LLMRouter(
+        provider=modelo, tool_registry=agente, xml_tool_calling=xml, db_path=str(tmp_path / "historia.db")
+    )
+    await router.open()
+    try:
+        texto = await router.chat("hola", MagicMock(), chat_id="prueba")
+        if activo:
+            assert texto == "listo"
+        else:
+            assert "bucle" in texto and modelo.chat.await_count == 3
+    finally:
+        await router.close()
+
+
+async def test_aprobacion_remota_de_xedit_sin_canal_se_deniega():
+    from sky_claw.app.gui.controllers.ritual_runner import make_gui_hitl_notify
+
+    responder = AsyncMock()
+    solicitudes = []
+    notificar = make_gui_hitl_notify(
+        respond=responder, set_pending=solicitudes.append, auto_approve_getter=lambda: True, delegate=None
+    )
+    await notificar(MagicMock(category="xedit_bridge_write", request_id="remoto"))
+    responder.assert_awaited_once_with("remoto", False)
+    assert not solicitudes
+
+
+@pytest.mark.parametrize("origen", ["ws_con_modo_local", "ws_sin_modo_local", "cola_gui", "api"])
+async def test_origen_del_chat_de_xedit_sin_pestana(origen, monkeypatch):
+    from sky_claw.app.gui import _bootloader
+    from sky_claw.app.gui.controllers.ritual_runner import make_gui_hitl_notify
+    from sky_claw.app.web.app import WebApp
+
+    responder, telegram = AsyncMock(), AsyncMock()
+    solicitudes = []
+    notificar = make_gui_hitl_notify(
+        respond=responder, set_pending=solicitudes.append, auto_approve_getter=lambda: True, delegate=telegram
+    )
+    req = MagicMock(category="xedit_bridge_write", request_id="chat", reason="parche", detail="Prueba.esp")
+
+    async def chat(*args, **kwargs):
+        # El gestor procesa el pedido en una task hija, sin tab_id de ritual.
+        await asyncio.create_task(notificar(req))
+        return "ok"
+
+    router = MagicMock(chat=chat)
+    web = WebApp(router=router, session=None)
+    if origen == "cola_gui":
+        monkeypatch.setattr(_bootloader.gui_event_bus, "publish", MagicMock())
+        await _bootloader._dispatch_chat_to_router(MagicMock(router=router), "hola")
+    elif origen == "api":
+        # El JSON de la API no puede afirmar que viene del chat local.
+        peticion = MagicMock(json=AsyncMock(return_value={"message": "hola", "modo_local": True}))
+        await web._handle_chat(peticion)
+    else:
+        datos = {"text": "hola", "modo_local": origen == "ws_con_modo_local"}
+        frame = json.dumps({"type": "command", "command": "chat", "payload": datos})
+        await web._handle_ws_ui_message(AsyncMock(), frame)
+
+    responder.assert_not_awaited()
+    if origen == "api":
+        telegram.assert_awaited_once_with(req)
+        assert not solicitudes
+    else:
+        telegram.assert_not_awaited()
+        assert [s["request_id"] for s in solicitudes] == ["chat"]
+        # Al salir del turno ya no se debe enrutar a la GUI.
+        await notificar(req)
+        telegram.assert_awaited_once_with(req)

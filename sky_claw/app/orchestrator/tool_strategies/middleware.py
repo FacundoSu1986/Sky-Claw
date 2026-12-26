@@ -41,6 +41,7 @@ from sky_claw.app.orchestrator.tool_strategies.base import (
 )
 from sky_claw.app.security.hitl import Decision, HITLGuard
 from sky_claw.app.security.loop_guardrail import AgenticLoopGuardrail
+from sky_claw.app.xedit_trabajos import TrabajosBridge
 from sky_claw.local.tools.tool_result import es_etapa_pendiente
 from sky_claw.local.tools.xedit_bridge_catalogo import CATEGORIA_ESCRITURA_XEDIT, CON_APROBACION
 
@@ -198,6 +199,13 @@ class LoopGuardrailMiddleware:
                 "reason": "CircuitBreakerTripped",
                 "details": self._open_details,
             }
+
+        # Esperar al motor no es repetir una acción. Nunca rearmar un circuito
+        # abierto ni borrar el historial de las demás herramientas.
+        if strategy.name == "xedit_job":
+            trabajos = getattr(strategy, "trabajos", None)
+            if isinstance(trabajos, TrabajosBridge) and trabajos.es_sondeo_activo(payload_dict):
+                return await next_call()
 
         try:
             self._guardrail.register_and_check(strategy.name, payload_dict)

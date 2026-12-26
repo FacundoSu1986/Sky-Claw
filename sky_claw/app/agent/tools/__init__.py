@@ -243,6 +243,12 @@ class AsyncToolRegistry:
         self._tools: dict[str, ToolDescriptor] = {}
         self._register_builtins()
 
+    def sondeo_xedit_activo(self, argumentos: dict[str, Any]) -> bool:
+        """El router consulta el mismo gestor y la misma lista de permisos que la ejecución."""
+        if self._admisiones_nativas is None or self._path_resolver is None or "xedit_job" not in self.tools:
+            return False
+        return self._admisiones_nativas.operaciones.es_sondeo_activo(argumentos) is True
+
     def _xedit_bridge_service(self) -> Any:
         """``XEditBridgeService`` sobre el MISMO resolver que la GUI, o ``None`` sin resolver.
 

@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from typing import Any
 
-from sky_claw.local.tools._process import run_capture
+from sky_claw.local.tools._process import IncompleteOutputError, OutputLimitExceededError, run_capture
 
 PROTOCOLO_MCP = "2025-06-18"
 NOMBRE_SERVIDOR = "xedit-bridge"
@@ -308,6 +308,10 @@ async def _ejecutar(
         raise BridgeError(
             f"el xEdit Bridge superó el tiempo límite ({timeout:.0f} s); el proceso fue terminado"
         ) from exc
+    except IncompleteOutputError as exc:
+        raise BridgeError("respuesta MCP truncada al cerrar la salida de xEdit Bridge") from exc
+    except OutputLimitExceededError as exc:
+        raise BridgeError(f"respuesta de xEdit Bridge demasiado grande: {exc}") from exc
     except OSError as exc:  # ejecutable ausente, acceso denegado, estado indeterminado de run_capture
         raise BridgeError(f"no se pudo lanzar el xEdit Bridge: {exc}") from exc
     return _decodificar(stdout, utf8_estricto=utf8_estricto), _decodificar(stderr), codigo

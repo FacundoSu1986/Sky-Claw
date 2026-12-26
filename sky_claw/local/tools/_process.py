@@ -45,6 +45,10 @@ _TASKKILL_TIMEOUT = 5.0
 _TAMANO_BLOQUE_LECTURA = 65536
 
 
+class IncompleteOutputError(OSError):
+    """El proceso cerró stdout a mitad de una línea del protocolo."""
+
+
 class OutputLimitExceededError(OSError):
     """La salida combinada de stdout y stderr excedió ``max_output_bytes``."""
 
@@ -188,7 +192,7 @@ async def _capturar_acotado(
                         proc.stdin.write(siguiente)
                         await proc.stdin.drain()
         if pendiente.strip():
-            raise OSError("respuesta parcial al cerrar el proceso")
+            raise IncompleteOutputError("respuesta parcial al cerrar el proceso")
 
     tareas: list[asyncio.Task[Any]] = [
         asyncio.create_task(_leer(proc.stdout, chunks_out)),

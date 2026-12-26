@@ -213,6 +213,9 @@ for linea in sys.stdin:
         sys.stdout.buffer.write(crudo + b"\n")
         sys.stdout.buffer.flush()
         continue
+    if ESCENARIO == "fin_de_linea_truncado" and metodo == "tools/call":
+        sys.stdout.write(json.dumps(respuesta)[:-5])
+        break
     if ESCENARIO == "descontrolado_json_truncado" and metodo == "tools/call":
         flood_bytes = int(_CONFIG_DATA.get("flood_bytes", 65536))
         prefijo = b'{"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": "{\\"ok\\": true'
