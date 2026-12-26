@@ -20,6 +20,9 @@ restaura o se descarta cuando el journal prueba dónde está y que nadie más lo
   física de ``mods_dir``, sin cuarentena del recurso, dueño muerto y una ruta de backup que coincide
   con la que se deriva de ``mods_dir`` y ``run_id`` (un journal no puede mandar a renombrar otra
   carpeta).
+- Sin ``PUBLISHED`` la publicación no vale: ``mods/`` vuelve a lo que había antes de publicar. La salida
+  sin confirmar no se borra: se mueve entera a ``rescate/<run_id>/<mod>``, hermana de la raíz de backups
+  (decisión del propietario, 2026-12-26). Sky-Claw no vuelve a leer ni a borrar esa carpeta.
 
 Matriz de decisión (dueño muerto e identidad probada):
 
@@ -29,11 +32,16 @@ Estado                 Backup       Mod          Acción
 ``PUBLISHING_ASIDE``   ausente      presente     el rename no ocurrió: se cierra el journal
 ``PUBLISHING_ASIDE``   presente     ausente      se restaura el backup
 ``PUBLISHING_ASIDE``   presente     vacío        se descarta el vacío y se restaura (nunca vacío)
-``PUBLISHING_ASIDE``   presente     con datos    HOLD: salida sin confirmar; se preservan ambos
-``PUBLISHING_ASIDE``   ausente      ausente      HOLD si había previo (backup perdido)
+``PUBLISHING_ASIDE``   presente     con datos    la salida va a ``rescate/`` y se restaura el backup
+``PUBLISHING_ASIDE``   ausente      con datos    sin previo: la salida va a ``rescate/`` y se cierra
+``PUBLISHING_ASIDE``   ausente      ausente      HOLD si había previo (backup perdido); si no, se cierra
 ``PUBLISHED``          presente     presente     la salida nueva vale: se descarta el backup
 ``PUBLISHED``          ausente      presente     se cierra el journal
 =====================  ===========  ===========  =============================================
+
+Cada paso es un rename dentro del volumen: un corte entre el rescate y la restauración deja otra fila de esta
+misma tabla, que termina el arranque siguiente. Con la salida en uso (MO2 o el juego), Windows rechaza el
+primer rename y no se mueve nada.
 
 **Esquema v1 sin campo de perfil, a propósito:** un journal escrito antes del refactor se lee igual.
 El perfil se elige por el almacén y el prefijo del nombre de archivo; ``mod`` en el documento tiene
@@ -52,6 +60,7 @@ from __future__ import annotations
 import contextlib
 import enum
 import hashlib
+import itertools
 import json
 import logging
 import os
@@ -93,6 +102,7 @@ from sky_claw.local.tools.bodyslide_journal import (
 
 __all__ = [
     "CLAVES_DE_PUBLICACION",
+    "NOMBRE_DE_RESCATES",
     "SCHEMA_VERSION",
     "TRANSICIONES",
     "DocumentoDePublicacion",
@@ -106,6 +116,10 @@ __all__ = [
 ]
 
 SCHEMA_VERSION: Final[int] = 1
+
+#: Carpeta de las salidas sin confirmar, hermana de la raíz de backups. No más larga que ``backups``: lo que
+#: entró en ``MAX_PATH`` al publicar entra también acá (``grass_publicacion.rutas_a_crear``).
+NOMBRE_DE_RESCATES: Final[str] = "rescate"
 
 _HEX32: Final = re.compile(r"[0-9a-f]{32}")
 
@@ -242,21 +256,28 @@ def _cadena_de_backups(perfil: PerfilDePublicacion, mods_dir: pathlib.Path) -> t
 
     Para BodySlide: ``.skyclaw``, ``.skyclaw/bodyslide`` y ``.skyclaw/bodyslide/backups``.
     """
-    crudo = _backups_de(perfil, mods_dir)
+    return _cadena_hasta("la raíz de backups", _backups_de(perfil, mods_dir), mods_dir)
+
+
+def _cadena_de_rescates(perfil: PerfilDePublicacion, mods_dir: pathlib.Path) -> tuple[pathlib.Path, ...]:
+    """Hermana de :func:`_cadena_de_backups`: hasta la carpeta de las salidas sin confirmar."""
+    raiz = _backups_de(perfil, mods_dir).with_name(NOMBRE_DE_RESCATES)
+    return _cadena_hasta("la carpeta de rescate", raiz, mods_dir)
+
+
+def _cadena_hasta(nombre: str, crudo: pathlib.Path, mods_dir: pathlib.Path) -> tuple[pathlib.Path, ...]:
     # ``..`` se rechaza ANTES de comparar (review CodeRabbit #1202): ``<padre>/state/../mods/backups`` pasa una
     # comparación léxica y cae físicamente dentro de ``mods/``. La comparación es sobre rutas normalizadas
     # (``normpath``, sin resolver enlaces ni exigir que existan): determinista en Windows y en POSIX. Los
     # enlaces de la cadena los verifican ``abrir`` (``_exigir_carpeta_real``) y la recuperación (``_decidir``).
     if ".." in crudo.parts or ".." in mods_dir.parts:
-        raise PrecondicionDelJournalError(f"la raíz de backups no puede contener '..': '{crudo}'")
-    backups = pathlib.Path(os.path.normpath(crudo))
+        raise PrecondicionDelJournalError(f"{nombre} no puede contener '..': '{crudo}'")
+    raiz = pathlib.Path(os.path.normpath(crudo))
     mods = pathlib.Path(os.path.normpath(mods_dir))
     padre = mods.parent
-    if not backups.is_relative_to(padre) or backups == padre or backups.is_relative_to(mods):
-        raise PrecondicionDelJournalError(
-            f"la raíz de backups '{backups}' tiene que quedar fuera de mods_dir y debajo de '{padre}'"
-        )
-    relativa = backups.relative_to(padre)
+    if not raiz.is_relative_to(padre) or raiz == padre or raiz.is_relative_to(mods):
+        raise PrecondicionDelJournalError(f"{nombre} '{raiz}' tiene que quedar fuera de mods_dir y debajo de '{padre}'")
+    relativa = raiz.relative_to(padre)
     return tuple(padre.joinpath(*relativa.parts[: i + 1]) for i in range(len(relativa.parts)))
 
 
@@ -526,6 +547,35 @@ def _es_carpeta_vacia_real(ruta: pathlib.Path) -> bool:
     return _tipo_de_enlace(ruta) is None and ruta.is_dir() and not any(ruta.iterdir())
 
 
+def _rescatar(perfil: PerfilDePublicacion, mods: pathlib.Path, target: pathlib.Path, run_id: str) -> pathlib.Path:
+    """Mueve la salida sin confirmar fuera de ``mods/`` y devuelve dónde quedó. No copia, no pisa y no borra.
+
+    Raises:
+        PrecondicionDelJournalError: una carpeta del camino es un enlace o no es una carpeta.
+        OSError: no se pudo crear la carpeta o mover la salida; ``target`` sigue en su lugar.
+    """
+    cadena = _cadena_de_rescates(perfil, mods)
+    for carpeta in cadena:
+        with contextlib.suppress(FileExistsError):
+            carpeta.mkdir()  # sin endurecer: Sky-Claw no vuelve a leer lo que se guarda acá
+        _exigir_carpeta_real(carpeta, "una carpeta de rescate")
+    for intento in itertools.count(1):
+        propia = cadena[-1] / (run_id if intento == 1 else f"{run_id}-{intento}")
+        try:
+            propia.mkdir()
+        except FileExistsError:
+            # Vacía: la dejó un intento cuyo rename falló. Con algo adentro es otro rescate, y no se pisa.
+            if not _es_carpeta_vacia_real(propia):
+                continue
+        break
+    destino = propia / perfil.nombre_del_mod
+    target.rename(destino)
+    perfil.logger.warning(
+        "%s: la salida sin confirmar de '%s' se movió a '%s'; no se borró nada.", perfil.etiqueta, target, destino
+    )
+    return destino
+
+
 def recuperar(
     perfil: PerfilDePublicacion,
     ruta: pathlib.Path,
@@ -625,30 +675,27 @@ def _decidir(
                 perfil, Veredicto.RESTORE_FAILED, ruta, "ni el backup ni el mod de salida están: no hay qué restaurar"
             )
         if hay_target and not _es_carpeta_vacia_real(target):
-            return _hold(
-                perfil,
-                Veredicto.CONCURRENT_MODIFICATION,
-                ruta,
-                "primera publicación sin confirmar: la salida parcial se preserva",
+            rescate = _rescatar(perfil, mods, target, documento.run_id)
+            _cerrar(ruta, backup_dir)
+            return InformeDeRecuperacion(
+                Veredicto.RESTAURADO, ruta, f"primera publicación sin confirmar: la salida quedó en '{rescate}'"
             )
         if hay_target:
             target.rmdir()
         _cerrar(ruta, backup_dir)
         return InformeDeRecuperacion(Veredicto.SIN_CAMBIOS, ruta, "primera publicación interrumpida sin salida")
 
+    detalle = "backup restaurado"
     if hay_target:
-        if not _es_carpeta_vacia_real(target):
-            return _hold(
-                perfil,
-                Veredicto.CONCURRENT_MODIFICATION,
-                ruta,
-                "salida sin confirmar y backup presentes: el sistema de archivos no dice cuál vale",
-            )
-        target.rmdir()  # el mod de salida nunca es una carpeta vacía: es la recreada tras el move-aside
+        if _es_carpeta_vacia_real(target):
+            target.rmdir()  # el mod de salida nunca es una carpeta vacía: es la recreada tras el move-aside
+        else:
+            rescate = _rescatar(perfil, mods, target, documento.run_id)
+            detalle += f"; la salida sin confirmar quedó en '{rescate}'"
     backup.rename(target)
     _cerrar(ruta, backup_dir)
     perfil.logger.info("%s: mod de salida restaurado desde '%s'.", perfil.etiqueta, backup)
-    return InformeDeRecuperacion(Veredicto.RESTAURADO, ruta, "backup restaurado", (perfil.nombre_del_mod,))
+    return InformeDeRecuperacion(Veredicto.RESTAURADO, ruta, detalle, (perfil.nombre_del_mod,))
 
 
 def recuperar_todas(

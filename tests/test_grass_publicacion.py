@@ -680,7 +680,7 @@ async def test_una_ruta_que_supera_max_path_no_se_publica(
     _nada_publicado(mo2, almacen)
 
 
-def test_la_ruta_mas_larga_considera_staging_backup_y_mod(tmp_path: pathlib.Path) -> None:
+def test_la_ruta_mas_larga_considera_staging_backup_rescate_y_mod(tmp_path: pathlib.Path) -> None:
     mods = tmp_path / "MO2" / "mods"
     rutas = gp.rutas_a_crear(mods_dir=mods, perfil=PERFIL, run_id=RUN_ID, relativas=("a/b.cgid", "c.cgid"))
     raiz = gp.raiz_de_grass(mods)
@@ -688,6 +688,10 @@ def test_la_ruta_mas_larga_considera_staging_backup_y_mod(tmp_path: pathlib.Path
     assert raiz / "staging" / RUN_ID / MOD / "grass" / "a" / "b.cgid" in rutas
     assert raiz / "backups" / RUN_ID / MOD / "grass" / "a" / "b.cgid" in rutas
     assert raiz / "staging" / RUN_ID / MOD / NOMBRE_MANIFIESTO_GRASS in rutas
+    # El arranque mueve ahí una salida sin confirmar: no puede exigir más que lo que ya entraba en MAX_PATH.
+    en_rescate = {r for r in rutas if r.is_relative_to(raiz / "rescate" / RUN_ID / MOD)}
+    assert raiz / "rescate" / RUN_ID / MOD / "grass" / "a" / "b.cgid" in en_rescate
+    assert max(len(str(r)) for r in en_rescate) <= max(len(str(r)) for r in set(rutas) - en_rescate)
 
 
 # --------------------------------------------------------------------------- guardarraíles 1 y 2

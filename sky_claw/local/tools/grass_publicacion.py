@@ -325,11 +325,11 @@ def journals_de_grass(almacen: AlmacenDeJournal) -> list[pathlib.Path]:
 def rutas_a_crear(
     *, mods_dir: pathlib.Path, perfil: str, run_id: str, relativas: Sequence[str]
 ) -> tuple[pathlib.Path, ...]:
-    """Toda ruta que la publicación crea o mueve: en el staging, en el backup y en el mod final."""
+    """Toda ruta que la publicación o su recuperación crean o mueven: staging, backup, rescate y mod final."""
     mods = pathlib.Path(os.path.abspath(mods_dir))
     mod = nombre_del_mod(perfil)
     raiz = raiz_de_grass(mods)
-    bases = (mods / mod, raiz / "staging" / run_id / mod, raiz / "backups" / run_id / mod)
+    bases = (mods / mod, *(raiz / n / run_id / mod for n in ("staging", "backups", generico.NOMBRE_DE_RESCATES)))
     rutas: list[pathlib.Path] = []
     for base in bases:
         rutas.append(base / NOMBRE_MANIFIESTO_GRASS)
