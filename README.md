@@ -34,6 +34,7 @@ contra un juego y un MO2 reales figura aparte, como *rig real*.
 | Leer y ordenar el `modlist.txt` de MO2 | ✅ CI | [`test_mo2_modlist_priority.py`](tests/test_mo2_modlist_priority.py) |
 | Ordenar plugins con LOOT (lock, journal, rollback) | ✅ CI · 🟡 rig real | [`test_loot_service.py`](tests/test_loot_service.py); [smoke R0–R8](docs/operations/loot_smoke_rig.md) en PASS en rig real ([r0_loot_2](docs/audits/2026-12-04_loot_smoke_r0_loot_2.md), [r0_loot_2b](docs/audits/2026-12-05_loot_smoke_r0_loot_2b.md)) y [rig de contención](docs/validation/2026-12-12_loot_contencion/final-report.md), con límites declarados (timeout del broker sin medir) |
 | xEdit desde el agente, solo lectura (`run_xedit_script`) | ✅ CI | [`test_xedit_agent_readonly_policy.py`](tests/test_xedit_agent_readonly_policy.py) |
+| [Consultas, conflictos, propuestas y parches con xEdit Bridge 1.6](docs/user/xedit_bridge.md) | 🟡 validación parcial con SSEEdit real | [Catálogo, permisos y trabajos](tests/test_xedit_bridge_16.py) |
 | Auditoría y admisión de plugins con el xEdit Bridge (con HITL) | ✅ CI · 🟡 rig real | [`test_xedit_bridge_service.py`](tests/test_xedit_bridge_service.py), [`test_xedit_bridge_superficies.py`](tests/test_xedit_bridge_superficies.py); [aceptación real con SSEEdit 4.1.5f](docs/validation/2026-11-17_xedit_bridge_aceptacion_real_post_955.md), con limitaciones |
 | Armar cuerpos con BodySlide (preset por grupo, publicación al mod de salida) | ✅ CI · 🟡 rig real | [`test_bodyslide_servicio_publicacion.py`](tests/test_bodyslide_servicio_publicacion.py), [`test_bodyslide_selector_ganador_gui.py`](tests/test_bodyslide_selector_ganador_gui.py); rigs reales [N1](docs/validation/2026-12-06_bodyslide_rig_n1/ADDENDUM_2026-12-09.md) y [4c](docs/validation/2026-12-12_bodyslide_rig_4c/RESULTADOS.md) en PASS, llamando al servicio desde un arnés. La prueba desde la ventana y el agente está [pendiente](docs/validation/2026-12-24_bodyslide_rig_activacion/PREREGISTRO.md). Solo con BodySlide 6.2.0; [guía](docs/user/bodyslide.md) |
 | Ejecutar tools dentro del VFS de MO2 (USVFS) | ✅ CI · 🟡 rig real | [`test_vfs_broker.py`](tests/test_vfs_broker.py); [validación en rig real](docs/operations/real_rig_validation.md) parcial |
@@ -101,6 +102,7 @@ Usuario (GUI / CLI / Telegram)
    |-- detect_conflicts  -> SQL JOIN sobre dependencias
    |-- run_loot_sort     -> VfsExecutionBroker -> worker LOOT bajo MO2/USVFS
    |-- run_xedit_script  -> allowlist read-only -> XEditRunner
+   |-- xedit_*           -> XEditBridgeService -> xEdit Bridge 1.6
    |-- download_mod      -> NexusDownloader + HITLGuard
          |
     MO2 / Skyrim SE
@@ -110,8 +112,9 @@ Seguridad, en corto: la red sale solo a dominios autorizados (`NetworkGateway`),
 las descargas, la instalación de mods y los rituales de la GUI esperan aprobación humana
 (`HITLGuard`) salvo que actives la auto-aprobación de la GUI («Modo local» para rituales,
 `gui_auto_approve_downloads` para descargas; ambas apagadas por defecto), las
-escrituras se limitan a MO2 y a carpetas autorizadas, y el xEdit que expone el agente
-LLM solo corre scripts de diagnóstico de una allowlist. Cuando el agente LLM (chat de la
+escrituras se limitan a MO2 y a carpetas autorizadas, y `run_xedit_script` solo corre scripts de diagnóstico de una allowlist.
+El [bridge 1.6](docs/user/xedit_bridge.md) también permite crear parches en la carpeta que habilite el operador.
+La captura del orden completo, su actualización y la publicación de parches siempre piden confirmación. Cuando el agente LLM (chat de la
 GUI, CLI, Telegram, `/api/chat`) va a correr LOOT, Pandora o BodySlide, o a desinstalar un mod, primero pide
 aprobación al operador por su canal (el mismo `HITLGuard` de la instalación de mods); si
 no hay canal, nadie contesta a tiempo o el operador dice que no, no corre. La única

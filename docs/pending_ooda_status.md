@@ -888,9 +888,18 @@ declaran**. Se verificó leyendo el parser de cada herramienta, no informes:
   `CONCURRENT_MODIFICATION` y ninguna acción cerraba el journal: BodySlide quedaba sin poder construir.
   `--mode bodyslide-recovery --bodyslide-recovery-action restore-original` copia lo actual y autoriza volver a los
   originales; los mensajes del runner y `status` dicen cuál es la salida de cada journal pendiente. Falta el botón en
-  la ventana (decidido, va en otro PR) y probarlo con BodySlide real. El journal de **publicación**
-  (`publicacion_de_mod.py`) tiene dos casos parecidos sin salida, vistos leyendo el código y sin reproducir.
-  Ancla: `tests/test_bodyslide_restaurar_original.py`.
+  la ventana (decidido, va en otro PR) y probarlo con BodySlide real. Los dos casos parecidos del journal de
+  **publicación** se reprodujeron y tienen salida: ver el punto que sigue. Ancla:
+  `tests/test_bodyslide_restaurar_original.py`.
+- **BodySlide y Grass Cache, publicación cortada antes de confirmar (2026-12-26, cierre en código — sin rig real):**
+  con la salida nueva ya en `mods/` y el journal en `PUBLISHING_ASIDE`, el arranque preservaba los dos mods y repetía
+  `CONCURRENT_MODIFICATION` para siempre; se reprodujo en las dos herramientas, con y sin versión anterior. Decisión
+  del propietario (2026-12-26): automático. El arranque mueve la salida entera a `.skyclaw/<herramienta>/rescate/` y
+  vuelve la versión anterior, con las mismas pruebas de siempre y sin borrar nada. El rechazo de una corrida nueva, los
+  desenlaces a medias y `bodyslide-recovery status` dicen qué hacer y dónde queda (`publicacion_de_mod.diagnosticar`).
+  Limitaciones 🟡: si Sky-Claw se cortó y al reabrirlo ya lo resolvió, la ventana no avisa que hubo un rescate (queda en
+  el log); `rescate/` ocupa disco hasta que el usuario la borre; un journal de una carpeta de mods que ya no existe
+  sigue sin salida automática; falta la prueba con BodySlide y MO2 reales. Ancla: `tests/test_publicacion_rescate.py`.
 
 Causa raíz común: ningún smoke con binario real, y tests que **muestreaban** un
 flag en vez de enumerar el vector. El ancla `test_contrato_argumentos_cli.py`
