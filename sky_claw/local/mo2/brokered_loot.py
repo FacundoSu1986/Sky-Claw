@@ -405,19 +405,20 @@ class BrokeredLootRunner:
         """Descarta el preview ligado a la invocación async actual."""
         self._prepared.set(None)
 
-    async def asentar_tras_sort(self) -> None:
+    async def asentar_tras_sort(self) -> bool:
         """Ejecuta el asentamiento post-LOOT de MO2 original si esta corrida lo gestionó."""
         gestionado = self._uso_mo2_gestionado.get()
         self._uso_mo2_gestionado.set(False)
         if not gestionado:
-            return
+            return False
         copia = self._copia_stock()
         if copia is None:
-            return
+            raise ValueError("Ya no se puede acreditar la copia de MO2 que ejecutó LOOT.")
         from sky_claw.local.mo2 import wb315_stock
 
         raiz, ident = copia
         await wb315_stock.asentar_mo2_post_loot(raiz, ident, self._profile, cast("VfsExecutionBroker", self._broker))
+        return True
 
     async def sort(self, *, update_masterlist: bool = False) -> LOOTResult:
         # PR-1: fail-closed si falta loot_data_path en productivo
@@ -647,9 +648,10 @@ class VfsRequiredLootRunner:
         except LOOTNotFoundError:
             return None
 
-    async def asentar_tras_sort(self) -> None:
-        if self._runner is not None:
-            await self._runner.asentar_tras_sort()
+    async def asentar_tras_sort(self) -> bool:
+        if self._runner is None:
+            return False
+        return await self._runner.asentar_tras_sort()
 
     async def sort(self, *, update_masterlist: bool = False) -> LOOTResult:
         runner = await self.runner_efectivo()

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import inspect
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -578,3 +580,79 @@ async def test_rearmar_usa_el_mismo_perfil_y_fuente_que_el_runner_atestado(
         broker.submit.assert_not_awaited()
         assert proceso.orden.read_bytes() == _orden(_ORDEN)
     alternativo.resolve.assert_not_called()
+
+
+class _ConAsentamiento(_Proceso):
+    """El segundo MO2 vuelve a guardar la salida LF de LOOT con cabecera y CRLF."""
+
+    def __init__(self, raiz: Path) -> None:
+        super().__init__(raiz)
+        self.gestionado = True
+        self.tras_reescritura: Callable[[], object] = lambda: None
+
+    async def asentar_tras_sort(self) -> bool:
+        self.plugins.write_bytes(_CABECERA + self.plugins.read_bytes().replace(b"\n", b"\r\n"))
+        self.tras_reescritura()
+        return self.gestionado
+
+
+async def test_asentar_stock_acredita_la_captura_final_de_mo2(tmp_path: Path) -> None:
+    proceso = _ConAsentamiento(tmp_path)
+    resultado, informe = await proceso.ejecutar(tmp_path)
+    assert resultado["success"], resultado
+    assert proceso.pendientes == proceso.restauraciones == 0
+    assert proceso.orden.read_bytes() == _orden(_PERMUTACION)
+    assert proceso.plugins.read_bytes() == _CABECERA + _plugins(_PERMUTACION).replace(b"\n", b"\r\n")
+    assert informe and informe["transaction_status"] == "committed"
+    evidencia = informe["evidencia_frescura"]
+    assert base64.b64decode(evidencia["captura"]["plugins.txt"]) == proceso.plugins.read_bytes()
+    assert evaluar_frescura_de_informe(evidencia, perfil=proceso.perfil) is StageReadinessState.COMMITTED_FRESH
+
+
+@pytest.mark.parametrize("caso", ["ajeno", "cabecera", "orden", "activacion", "comentario", "modlist", "loadorder"])
+async def test_asentar_stock_no_adopta_otras_escrituras(tmp_path: Path, caso: str) -> None:
+    proceso = _ConAsentamiento(tmp_path)
+    proceso.gestionado = caso != "ajeno"
+
+    def cambiar() -> None:
+        if caso == "modlist":
+            proceso.modlist.write_bytes(b"+Otro mod\r\n")
+        elif caso == "loadorder":
+            proceso.orden.write_bytes(_orden(_PERMUTACION) + b"# otra sesion\r\n")
+        elif caso == "activacion":
+            proceso.plugins.write_bytes(proceso.plugins.read_bytes().replace(b"Mod17", b"*Mod17"))
+        elif caso == "cabecera":
+            proceso.plugins.write_bytes(proceso.plugins.read_bytes().replace(b"Mod Organizer", b"otro editor"))
+        elif caso == "orden":
+            proceso.plugins.write_bytes(_CABECERA + _plugins(_ORDEN).replace(b"\n", b"\r\n"))
+        elif caso == "comentario":
+            proceso.plugins.write_bytes(proceso.plugins.read_bytes() + b"# otra sesion\r\n")
+
+    proceso.tras_reescritura = cambiar
+    resultado, informe = await proceso.ejecutar(tmp_path)
+    assert not resultado["success"]
+    assert not informe or informe.get("transaction_status") != "committed"
+    assert resultado["rollback_vetoed"] and not resultado["rolled_back"]
+    assert proceso.pendientes == 1 and proceso.restauraciones == 0
+
+
+@pytest.mark.parametrize("cancelar", [False, True])
+async def test_asentar_stock_no_hereda_el_cierre_del_primer_mo2(tmp_path: Path, cancelar: bool) -> None:
+    class SinCierre(_Proceso):
+        async def asentar_tras_sort(self) -> bool:
+            if cancelar:
+                raise asyncio.CancelledError
+            raise subprocess.TimeoutExpired("ModOrganizer.exe", 30)
+
+    proceso = SinCierre(tmp_path)
+    if cancelar:
+        with pytest.raises(asyncio.CancelledError):
+            await proceso.ejecutar(tmp_path)
+    else:
+        resultado, informe = await proceso.ejecutar(tmp_path)
+        assert not resultado["success"]
+        assert not informe or informe.get("transaction_status") != "committed"
+        assert resultado["rollback_vetoed"] and not resultado["rolled_back"]
+    assert proceso.pendientes == 1 and proceso.restauraciones == 0
+    assert proceso.plugins.read_bytes() == _plugins(_PERMUTACION)
+    assert proceso.orden.read_bytes() == _orden(_PERMUTACION)

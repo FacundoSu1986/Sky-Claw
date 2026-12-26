@@ -336,3 +336,87 @@ async def test_sesion_mo2_para_loot_drena_eventos_en_cierre_limpio_y_no_en_cuare
             broker3._events.put_nowait({"type": "launch_ack", "job_id": "loot-3"})
     assert not broker3._events.empty()
     assert not (raiz3 / "controller" / "logs" / f"loot-mo2-{launch3}" / "bridge-events.json").exists()
+
+
+@pytest.mark.parametrize("fase", ["lanzar", "cerrar", "salida_previa"])
+async def test_sesion_gestionada_no_pierde_la_propiedad_de_mo2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fase: str
+) -> None:
+    """Sólo dobles. Una cancelación durante el lanzamiento o drenaje no debe dejar MO2 sin dueño."""
+    import asyncio
+    import contextlib
+
+    raiz, ident = _preparar_copia_sellada(tmp_path)
+    (raiz / "controller/logs").mkdir(parents=True)
+    ticket = vista_stock.SalidaStock(raiz, ident, str(uuid4()), "Bosque")
+    sesion = stock.port.Sesion(raiz, ident, ticket, "s" * 64)
+    monkeypatch.setattr(stock, "admitir", lambda *args: sesion)
+    orden: list[str] = []
+    propietario = asyncio.current_task()
+    assert propietario is not None
+    bucle = asyncio.get_running_loop()
+    proc = MagicMock()
+    proc.poll.return_value = None
+
+    def lanzar(*args, **kwargs):
+        orden.append("lanzar")
+        if fase == "lanzar":
+            bucle.call_soon_threadsafe(propietario.cancel)
+        return proc
+
+    async def cerrar() -> None:
+        orden.append("cerrar")
+        if fase == "cerrar":
+            propietario.cancel()
+            await asyncio.sleep(0)
+
+    def solicitar_salida(p, t):
+        assert p is proc and t is ticket
+        orden.append("salida")
+
+    monkeypatch.setattr(stock, "_lanzar_mo2_stock", lanzar)
+    monkeypatch.setattr(stock.port, "cerrar_lanzador", solicitar_salida)
+    broker = MagicMock(quarantine_reason=None, bridge_events_dropped=0)
+    broker.prestamo_etapa6.return_value = contextlib.nullcontext()
+    broker.hold_instance_ownership.return_value = contextlib.nullcontext()
+    broker.cierre_para_recuperacion.return_value = cerrar
+    broker.wait_until_ready = AsyncMock()
+    with pytest.raises(RuntimeError if fase == "salida_previa" else asyncio.CancelledError):
+        async with stock.sesion_mo2_para_loot(raiz, ident, "Bosque", broker):
+            if fase == "salida_previa":
+                proc.poll.return_value = 1
+    assert orden == (["lanzar", "cerrar"] if fase == "salida_previa" else ["lanzar", "cerrar", "salida"])
+    assert stock.port.actual() is None
+
+
+async def test_solo_el_asentamiento_confirmado_autoriza_la_reescritura(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raiz, ident = _preparar_copia_sellada(tmp_path)
+    mo = raiz / "instances" / ident / "mo2"
+    mo.mkdir(parents=True)
+    broker = MagicMock()
+    runner = BrokeredLootRunner(
+        broker=broker,
+        instance_id=ident,
+        mo2_root=mo,
+        profile="Bosque",
+        game_data_dir=tmp_path / "game/Data",
+        loot_exe=tmp_path / "LOOT.exe",
+        timeout=60,
+        mutation_targets=lambda: (),
+    )
+    asentar = AsyncMock()
+    monkeypatch.setattr(stock, "asentar_mo2_post_loot", asentar)
+    assert await runner.asentar_tras_sort() is False
+    asentar.assert_not_awaited()
+    runner._uso_mo2_gestionado.set(True)
+    assert await runner.asentar_tras_sort() is True
+    asentar.assert_awaited_once_with(raiz, ident, "Bosque", broker)
+    assert await runner.asentar_tras_sort() is False
+    runner._uso_mo2_gestionado.set(True)
+    monkeypatch.setattr(runner, "_copia_stock", lambda: None)
+    with pytest.raises(ValueError, match="acreditar la copia"):
+        await runner.asentar_tras_sort()
+    assert not runner.gestiono_mo2_stock
+    asentar.assert_awaited_once()

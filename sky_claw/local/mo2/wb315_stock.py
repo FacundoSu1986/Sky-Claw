@@ -429,32 +429,48 @@ async def sesion_mo2_para_loot(
             cerrar = broker.cierre_para_recuperacion()
             if broker.quarantine_reason:
                 raise ValueError(f"cuarentena pendiente en la instancia stock: {broker.quarantine_reason}")
-            proc = await tx.fenced_io(
-                _lanzar_mo2_stock,
-                env_base,
-                mo,
-                log_dir,
-                broker.descriptor_path,
-                ticket,
-                perfil,
-                consulta=None,
-                usar_entorno_sesion=False,
-            )
-            try:
-                await _esperar_bridge_o_salida(broker, proc, timeout=90.0)
-                yield ticket
-            finally:
-                await tx.fenced_task(cerrar())
-                if proc.poll() is None and not broker.quarantine_reason:
-                    await tx.fenced_io(port.cerrar_lanzador, proc, ticket)
-                elif proc.poll() is None:
-                    raise RuntimeError("MO2 original quedó abierto con cuarentena activa; requiere intervención manual")
-                if not broker.quarantine_reason and broker.bridge_events_dropped == 0:
+            proc: subprocess.Popen[bytes] | None = None
+
+            def lanzar() -> subprocess.Popen[bytes]:
+                # Guardar el proceso antes de devolver el control al caller. Si
+                # fenced_io drena y propaga una cancelación aún debemos cerrarlo.
+                nonlocal proc
+                proc = _lanzar_mo2_stock(
+                    env_base,
+                    mo,
+                    log_dir,
+                    broker.descriptor_path,
+                    ticket,
+                    perfil,
+                    consulta=None,
+                    usar_entorno_sesion=False,
+                )
+                return proc
+
+            async def finalizar() -> None:
+                await cerrar()
+                if proc is None:
+                    return
+                if broker.quarantine_reason:
+                    raise RuntimeError("MO2 original con cuarentena activa; requiere intervención manual")
+                if proc.poll() is not None:
+                    raise RuntimeError("MO2 original terminó sin confirmar la salida de la sesión gestionada")
+                await tx.fenced_io(port.cerrar_lanzador, proc, ticket)
+                if broker.bridge_events_dropped == 0:
                     eventos: list[dict[str, Any]] = []
                     while not broker._events.empty():
                         eventos.append(broker._events.get_nowait())
                     if eventos:
                         lab.write(log_dir / "bridge-events.json", {"events": eventos, "dropped": 0})
+
+            try:
+                lanzado = await tx.fenced_io(lanzar)
+                await _esperar_bridge_o_salida(broker, lanzado, timeout=90.0)
+                yield ticket
+            finally:
+                # Una cancelación entre el cierre del broker y la salida de MO2
+                # no puede liberar el préstamo antes de drenar ambos.
+                await tx.fenced_task(finalizar())
 
 
 async def asentar_mo2_post_loot(raiz: Path, ident: str, perfil: str, broker: VfsExecutionBroker) -> None:
