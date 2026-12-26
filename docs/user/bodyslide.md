@@ -130,8 +130,9 @@ Si vuelve a decirlo, seguí lo que dice el mensaje.
 borra: queda entero en `.skyclaw\bodyslide\rescate`, al lado de tu carpeta `mods`.
 
 **Si habías cambiado ese mod a mano, tus cambios también están ahí, pero ya no están
-activos.** El mensaje te da la ruta completa antes de mover nada, y después queda en el
-registro de Sky-Claw. Copiá lo que quieras a un mod tuyo, no a `Sky-Claw BodySlide Output`.
+activos.** Si probás construir antes de reabrir, el mensaje te da la ruta completa. Si
+Sky-Claw ya lo resolvió al abrirse, no te avisa en la ventana: la ruta queda en su registro.
+Copiá lo que quieras a un mod tuyo, no a `Sky-Claw BodySlide Output`.
 Sky-Claw no vuelve a usar esa carpeta: cuando no la necesites, borrala para liberar espacio.
 
 Para ver si quedó algo a medias, con Sky-Claw cerrado:
