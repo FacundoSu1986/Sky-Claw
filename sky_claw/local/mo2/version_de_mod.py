@@ -19,7 +19,7 @@ _MAX_ENTERO_DE_MO2 = 2**31 - 1
 _PRIMER_ANIO_DE_UNA_FECHA = 1900
 
 #: Por qué un mod no se compara, para decírselo al usuario.
-MOTIVO_SIN_COMPARAR = "MO2 no sabe qué versión tienen, o son archivos opcionales, que el autor numera aparte"
+MOTIVO_SIN_COMPARAR = "MO2 o Nexus no dicen qué versión es, o son archivos opcionales, que el autor numera aparte"
 
 _ETAPAS = ("alpha", "beta", "rc")
 _FINAL = len(_ETAPAS)
@@ -59,6 +59,7 @@ def _separar_etapa(resto: str) -> tuple[int, str]:
         antes, encontrado, despues = resto.casefold().partition(nombre)
         if encontrado:
             return etapa, (antes + despues).strip()
+    # Solo en minúscula, como MO2: en ``1.2B`` la letra suele ser una revisión posterior a ``1.2``.
     if resto[:1] in ("a", "b"):
         return "ab".index(resto[0]), resto[1:].strip()
     return _FINAL, resto

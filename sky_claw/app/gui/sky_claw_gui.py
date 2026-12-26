@@ -746,10 +746,10 @@ def _updates_feedback(result: UpdateScanResult) -> dict[str, str]:
     elif result.failed:
         # Distingue "todo al día" de "no pude consultar" (típicamente falta la Nexus API key o Nexus está caído).
         texto = f"No se pudieron consultar {len(result.failed)} mod(s) — revisá la Nexus API key en Ajustes."
-    elif result.unknown and not result.checked:
-        texto = "No hay mods para comparar con Nexus."
+    elif result.unknown and not result.up_to_date:
+        texto = "No se pudo comparar ningún mod con Nexus."
     elif result.unknown:
-        texto, tipo = f"{result.checked} mod(s) al día.", "positive"
+        texto, tipo = f"{result.up_to_date} mod(s) al día.", "positive"
     else:
         texto, tipo = f"Todos los mods están al día ({result.checked} consultados).", "positive"
     if result.unknown:

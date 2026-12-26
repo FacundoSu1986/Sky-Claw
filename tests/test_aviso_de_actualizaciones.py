@@ -19,17 +19,28 @@ _FALLIDO = {"name": "SMIM", "nexus_id": 659, "error": "sin red"}
 @pytest.mark.parametrize(
     ("resultado", "texto", "tipo"),
     [
-        (UpdateScanResult(checked=4), "Todos los mods están al día (4 consultados).", "positive"),
+        (UpdateScanResult(checked=4, up_to_date=4), "Todos los mods están al día (4 consultados).", "positive"),
         (UpdateScanResult(checked=4, updates=[_PENDIENTE]), "1 mod(s) con actualización disponible.", "warning"),
         (
             UpdateScanResult(checked=4, failed=[_FALLIDO]),
             "No se pudieron consultar 1 mod(s) — revisá la Nexus API key en Ajustes.",
             "warning",
         ),
-        (UpdateScanResult(checked=4, unknown=["Parche"]), "4 mod(s) al día.", "positive"),
-        (UpdateScanResult(unknown=["Parche"]), "No hay mods para comparar con Nexus.", "warning"),
+        (UpdateScanResult(checked=4, up_to_date=4, unknown=["Parche"]), "4 mod(s) al día.", "positive"),
+        # Nexus contestó por los cuatro, pero de uno no dijo la versión.
+        (UpdateScanResult(checked=4, up_to_date=3, unknown=["SkyUI"]), "3 mod(s) al día.", "positive"),
+        (UpdateScanResult(checked=1, unknown=["SkyUI"]), "No se pudo comparar ningún mod con Nexus.", "warning"),
+        (UpdateScanResult(unknown=["Parche"]), "No se pudo comparar ningún mod con Nexus.", "warning"),
     ],
-    ids=["todo-al-dia", "pendiente", "fallido", "uno-sin-comparar", "ninguno-comparable"],
+    ids=[
+        "todo-al-dia",
+        "pendiente",
+        "fallido",
+        "uno-sin-comparar",
+        "nexus-no-dice-una",
+        "nexus-no-dice-ninguna",
+        "ninguno-comparable",
+    ],
 )
 def test_el_panel_dice_lo_que_se_pudo_comprobar(resultado: UpdateScanResult, texto: str, tipo: str) -> None:
     aviso = _updates_feedback(resultado)

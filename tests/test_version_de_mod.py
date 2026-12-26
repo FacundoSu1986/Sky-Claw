@@ -27,6 +27,7 @@ _LA_MISMA_VERSION = [
     ("1.0 alpha", "1.0.0.0a"),
     ("1.0 and fixes", "1.0.0.0and fixes"),
     ("5.2SE", "5.2.0.0SE"),
+    ("1.0B1", "1.0.0.0B1"),
     ("5.2 SE", "5.2.0.0SE"),
     ("1.2.3.4.5", "1.2.3.4.5"),
     ("2024.03.15", "2024.3.15.0"),
@@ -55,6 +56,8 @@ def test_la_misma_version_escrita_de_las_dos_formas_no_es_una_actualizacion(en_n
         ("1.0.0.0rc9", "1.0 rc10"),
         ("n1.0.1.0a", "1.0.1c"),
         ("5.2.0.0", "5.2SE"),
+        # Para MO2 solo la minúscula es beta: la «B» suele ser una revisión posterior.
+        ("1.2.0.0", "1.2B"),
         ("1.0.0.0", "2024.03.15"),
     ],
 )

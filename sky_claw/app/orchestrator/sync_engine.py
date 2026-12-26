@@ -178,14 +178,16 @@ class UpdateScanResult(BaseModel):
     """Resultado de un chequeo READ-ONLY de actualizaciones (badge pending_updates).
 
     A diferencia de :class:`UpdatePayload` (ciclo completo que descarga+aplica),
-    esto solo detecta: cuántos mods se consultaron, cuáles tienen una versión más
-    nueva en Nexus (``updates``), cuáles no se pudieron consultar (``failed``) y
-    cuáles no se pueden comparar (``unknown``).
+    esto solo detecta: cuántos mods se consultaron, cuántos se compararon y están al
+    día (``up_to_date``), cuáles tienen una versión más nueva en Nexus (``updates``),
+    cuáles no se pudieron consultar (``failed``) y cuáles no se pueden comparar
+    (``unknown``).
     """
 
     model_config = ConfigDict(strict=True)
 
     checked: int = 0
+    up_to_date: int = 0
     updates: list[dict[str, Any]] = Field(default_factory=list)
     failed: list[dict[str, Any]] = Field(default_factory=list)
     unknown: list[str] = Field(default_factory=list)
@@ -615,6 +617,8 @@ class SyncEngine:
                         "nexus_version": nexus_version,
                     }
                 )
+            else:
+                result.up_to_date += 1
         logger.info(
             "Chequeo de updates: %d consultados, %d con update, %d fallidos, %d sin comparar.",
             result.checked,

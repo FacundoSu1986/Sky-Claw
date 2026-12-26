@@ -1411,7 +1411,11 @@ class TestVersionInstalada:
         session = MagicMock(spec=aiohttp.ClientSession)
         if busqueda == "panel":
             pendientes = await engine.detect_pending_updates(session)
-            listas = {"pendiente": pendientes.updates, "sin-comparar": pendientes.unknown}
+            listas = {
+                "pendiente": pendientes.updates,
+                "sin-comparar": pendientes.unknown,
+                "al-dia": ["SkyUI"] * pendientes.up_to_date,
+            }
             assert not pendientes.failed
         else:
             ciclo = await engine.check_for_updates(session)
@@ -1422,8 +1426,8 @@ class TestVersionInstalada:
                 "al-dia": ciclo.up_to_date_mods,
             }
         conclusiones = [nombre for nombre, mods in listas.items() if mods]
-        assert len(conclusiones) <= 1
-        return (conclusiones or ["al-dia"])[0], fetch
+        assert len(conclusiones) == 1
+        return conclusiones[0], fetch
 
     @pytest.mark.parametrize("busqueda", _BUSQUEDAS)
     @pytest.mark.parametrize(
