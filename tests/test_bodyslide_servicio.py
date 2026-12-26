@@ -1,14 +1,12 @@
 """BodySlide PR 2a — servicio compartido, estados tipados y anclas de superficie.
 
-PR 2a mueve la orquestación de ``run_bodyslide_batch`` (lock, validación del
-grupo, move-aside, puente fallo→rollback) a ``BodySlidePipelineService`` SIN
-cambiar el comportamiento observable: la batería existente de la tool pasa sin
-tocarla. Lo nuevo es:
+PR 2a movió la orquestación de ``run_bodyslide_batch`` a ``BodySlidePipelineService``; la
+Activación (PR C) dejó un solo camino, el que publica al mod de salida. Acá se fija:
 
 - el vocabulario cerrado de estados (``EstadoBodySlide``), congelado por
   igualdad literal y enlazado por AST con los estados que el runner emite;
-- la barrera productiva ``_CONTENCION_BODYSLIDE_VERIFICADA`` en ``False``;
-- el censo de superficies: la GUI de PR 4 tiene que pasar por el MISMO servicio
+- la barrera productiva ``_CONTENCION_BODYSLIDE_VERIFICADA``, con un solo sitio que la asigna;
+- el censo de superficies: la GUI y el agente pasan por el MISMO servicio
   (regla de los hermanos, AGENTS.md), así que una superficie nueva rompe el test.
 
 Diseño: ``docs/design/specs/2026-11-23-bodyslide-pr2-concepts-brief.md`` §13.3.
@@ -17,6 +15,7 @@ Diseño: ``docs/design/specs/2026-11-23-bodyslide-pr2-concepts-brief.md`` §13.3
 from __future__ import annotations
 
 import ast
+import dataclasses
 import json
 import pathlib
 from types import SimpleNamespace
@@ -35,7 +34,13 @@ from sky_claw.local.tools.bodyslide_service import (
     EstadoBodySlide,
     ResultadoDelServicio,
 )
-from sky_claw.local.tools.output_targets import bodyslide_output_target
+from tests.test_bodyslide_servicio_publicacion import (
+    MALLA,
+    Instancia,
+    _runner,
+    _runner_real,
+    cableado_de_prueba,
+)
 
 _RAIZ_DEL_REPO = pathlib.Path(__file__).resolve().parents[1]
 _SERVICIO = _RAIZ_DEL_REPO / "sky_claw" / "local" / "tools" / "bodyslide_service.py"
@@ -87,8 +92,9 @@ ESTADOS_ESPERADOS: frozenset[str] = frozenset(
     }
 )
 
-#: 2d-2c-2b liberó los ocho que emite la publicación; quedan los de timeout y cancelación.
-RESERVADOS_ESPERADOS: frozenset[str] = frozenset({"WRITE_OUTSIDE_STAGING", "TIMEOUT", "CANCELLED"})
+#: 2d-2c-2b liberó los ocho que emite la publicación; quedan los de timeout y cancelación. ``SUCCESS`` es el
+#: éxito del RUNNER: desde la Activación (PR C) el servicio no termina en él, solo en ``PUBLISHED``.
+RESERVADOS_ESPERADOS: frozenset[str] = frozenset({"SUCCESS", "WRITE_OUTSIDE_STAGING", "TIMEOUT", "CANCELLED"})
 
 #: Solo los emite el servicio al publicar: un runner que los reporte no se acepta.
 DE_LA_PUBLICACION_ESPERADOS: frozenset[str] = frozenset(
@@ -123,8 +129,8 @@ def test_los_reservados_estan_congelados_y_pertenecen_al_vocabulario() -> None:
 
 
 def test_exito_y_estados_de_la_publicacion_estan_congelados() -> None:
-    """``SUCCESS`` (legacy) y ``PUBLISHED`` son los únicos éxitos; los de la publicación son del servicio."""
-    assert {e.value for e in bodyslide_service.ESTADOS_DE_EXITO} == {"SUCCESS", "PUBLISHED"}
+    """``PUBLISHED`` es el único éxito; los estados de la publicación son del servicio."""
+    assert {e.value for e in bodyslide_service.ESTADOS_DE_EXITO} == {"PUBLISHED"}
     assert {e.value for e in bodyslide_service.ESTADOS_DE_LA_PUBLICACION} == DE_LA_PUBLICACION_ESPERADOS
     assert not (bodyslide_service.ESTADOS_DE_LA_PUBLICACION & ESTADOS_RESERVADOS)
 
@@ -207,22 +213,25 @@ def test_todo_estado_que_emite_pr1_pertenece_al_vocabulario() -> None:
     # Assert: no vacuo, y ninguno fuera del vocabulario cerrado ni entre los reservados.
     assert {"CAPABILITY_UNKNOWN", "ARGS_INVALID", "FAILURE", "EVIDENCE_INCOMPLETE", "SUCCESS"} <= emitidos
     assert emitidos <= ESTADOS_ESPERADOS, sorted(emitidos - ESTADOS_ESPERADOS)
-    assert not (emitidos & RESERVADOS_ESPERADOS)
+    # ``SUCCESS`` lo emite el runner; el servicio lo convierte en ``PUBLISHED`` o en un fallo, nunca lo devuelve.
+    assert emitidos & RESERVADOS_ESPERADOS == {"SUCCESS"}
 
 
 def test_el_resultado_tipado_exige_exito_si_y_solo_si_success() -> None:
     # Éxito coherente.
-    ok = ResultadoDelServicio(estado=EstadoBodySlide.SUCCESS, payload={"success": True, "message": ""})
+    ok = ResultadoDelServicio(estado=EstadoBodySlide.PUBLISHED, payload={"success": True, "message": ""})
     assert ok.success is True
     assert ok.message == ""
     # Cualquier otro estado con success=True es incoherente: falla cerrado al construir.
     with pytest.raises(ValueError):
         ResultadoDelServicio(estado=EstadoBodySlide.EVIDENCE_INCOMPLETE, payload={"success": True, "message": ""})
     with pytest.raises(ValueError):
-        ResultadoDelServicio(estado=EstadoBodySlide.SUCCESS, payload={"success": False, "message": "x"})
-    # Un reservado no puede construirse.
-    with pytest.raises(ValueError):
-        ResultadoDelServicio(estado=EstadoBodySlide.TIMEOUT, payload={"success": False, "message": "x"})
+        ResultadoDelServicio(estado=EstadoBodySlide.PUBLISHED, payload={"success": False, "message": "x"})
+    # Un reservado no puede construirse, ni como éxito ni como fallo.
+    for reservado in sorted(ESTADOS_RESERVADOS):
+        for exito in (True, False):
+            with pytest.raises(ValueError, match="reservado"):
+                ResultadoDelServicio(estado=reservado, payload={"success": exito, "message": ""})
 
 
 # ---------------------------------------------------------------------------
@@ -230,12 +239,14 @@ def test_el_resultado_tipado_exige_exito_si_y_solo_si_success() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_la_barrera_productiva_esta_en_false() -> None:
-    assert bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA is False
+def test_la_barrera_productiva_esta_levantada() -> None:
+    """La levantó el PR de Activación (brief §13.2 C5). Bajarla es la vuelta atrás: apaga la construcción."""
+    assert bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA is True
+    assert bodyslide_service.construccion_con_preset_habilitada() is True
 
 
 def test_nadie_reasigna_la_barrera_productiva() -> None:
-    """La barrera sólo se levanta en el PR de activación (brief §13.2 C5)."""
+    """Un solo sitio la asigna, con un literal: ninguna config ni variable de entorno la cambia."""
     asignaciones: list[tuple[str, object]] = []
     for archivo in sorted((_RAIZ_DEL_REPO / "sky_claw").rglob("*.py")):
         arbol = ast.parse(archivo.read_text(encoding="utf-8"))
@@ -251,7 +262,7 @@ def test_nadie_reasigna_la_barrera_productiva() -> None:
                 if nombre == "_CONTENCION_BODYSLIDE_VERIFICADA":
                     literal = valor.value if isinstance(valor, ast.Constant) else ast.dump(valor) if valor else None
                     asignaciones.append((archivo.relative_to(_RAIZ_DEL_REPO).as_posix(), literal))
-    assert asignaciones == [("sky_claw/local/tools/bodyslide_service.py", False)]
+    assert asignaciones == [("sky_claw/local/tools/bodyslide_service.py", True)]
 
 
 # ---------------------------------------------------------------------------
@@ -310,7 +321,7 @@ def test_toda_superficie_de_bodyslide_construye_el_mismo_servicio() -> None:
 
 
 #: Primitivas mutantes que sólo el servicio puede usar en el camino de BodySlide.
-_PRIMITIVAS_DEL_SERVICIO = {"SnapshotTransactionLock", "DirectoryRollback", "_BodySlideRunFallidoError"}
+_PRIMITIVAS_DEL_SERVICIO = {"SnapshotTransactionLock", "DirectoryRollback", "abrir_publicacion", "crear_staging"}
 
 
 def _nombres_usados_en_funcion(archivo: pathlib.Path, funcion: str) -> set[str]:
@@ -366,143 +377,117 @@ async def snapshot_manager(tmp_path: pathlib.Path) -> FileSnapshotManager:
     return FileSnapshotManager(snapshot_dir=d)
 
 
-def _runner(tmp_path: pathlib.Path, **resultado: Any) -> MagicMock:
-    runner = MagicMock()
-    runner.config = SimpleNamespace(game_path=tmp_path / "game")
-    base = {"success": True, "return_code": 0, "stdout": "", "stderr": "", "duration_seconds": 1.0, "message": ""}
-    base.update(resultado)
-    runner.run_batch = AsyncMock(return_value=SimpleNamespace(**base))
-    return runner
+@pytest.fixture
+def instancia(tmp_path: pathlib.Path) -> Instancia:
+    return Instancia(tmp_path)
 
 
-async def _ejecutar(runner: Any, lock_manager: Any, snapshot_manager: Any, **kwargs: Any) -> ResultadoDelServicio:
-    servicio = BodySlidePipelineService(runner=runner, lock_manager=lock_manager, snapshot_manager=snapshot_manager)
-    return await servicio.ejecutar(group=kwargs.pop("group", "CBBE"), preset=None, build_morphs=True, **kwargs)
+async def _ejecutar(
+    runner: Any, lock_manager: Any, snapshot_manager: Any, instancia: Instancia, group: str = "CBBE"
+) -> ResultadoDelServicio:
+    servicio = BodySlidePipelineService(
+        runner=runner,
+        lock_manager=lock_manager,
+        snapshot_manager=snapshot_manager,
+        **cableado_de_prueba(instancia, group),
+    )
+    return await servicio.ejecutar(group=group, preset=None, build_morphs=True)
 
 
-async def test_runner_ausente_es_runner_not_configured() -> None:
-    resultado = await _ejecutar(None, MagicMock(), MagicMock())
+async def test_runner_ausente_es_runner_not_configured(instancia: Instancia) -> None:
+    resultado = await _ejecutar(None, MagicMock(), MagicMock(), instancia)
     assert resultado.estado is EstadoBodySlide.RUNNER_NOT_CONFIGURED
     assert resultado.success is False
     assert set(resultado.payload) == {"error"}  # forma legacy de esta rama, intacta
 
 
-async def test_sin_gestores_es_protection_missing_y_no_corre(tmp_path: pathlib.Path) -> None:
+async def test_sin_gestores_es_protection_missing_y_no_corre(tmp_path: pathlib.Path, instancia: Instancia) -> None:
     runner = _runner(tmp_path)
-    resultado = await _ejecutar(runner, None, None)
+    resultado = await _ejecutar(runner, None, None, instancia)
     assert resultado.estado is EstadoBodySlide.PROTECTION_MISSING
     assert "lock_manager" in resultado.payload["error"]
     runner.run_batch.assert_not_awaited()
 
 
-async def test_sin_juego_es_staging_undetermined(lock_manager: Any, snapshot_manager: Any) -> None:
-    runner = MagicMock()
-    runner.config = SimpleNamespace(game_path=None)
-    runner.run_batch = AsyncMock()
-    resultado = await _ejecutar(runner, lock_manager, snapshot_manager)
+async def test_sin_juego_es_staging_undetermined(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    """Con el runner real: el juego sin configurar corta antes de lanzar y no deja nada."""
+    observado: dict[str, Any] = {}
+    runner = _runner_real(tmp_path, instancia, observado)
+    runner.config = dataclasses.replace(runner.config, game_path=None)
+    antes = instancia.foto_del_mod()
+    with patch("sky_claw.local.tools.bodyslide_runner.run_capture", observado["proceso"]):
+        resultado = await _ejecutar(runner, lock_manager, snapshot_manager, instancia)
     assert resultado.estado is EstadoBodySlide.STAGING_UNDETERMINED
     assert resultado.payload["success"] is False
-    runner.run_batch.assert_not_awaited()
+    observado["proceso"].assert_not_awaited()
+    assert instancia.foto_del_mod() == antes
+    assert instancia.corridas_en_staging() == []
 
 
-async def test_grupo_win32_invalido_es_args_invalid_sin_move_aside(
-    tmp_path: pathlib.Path, lock_manager: Any, snapshot_manager: Any
+@pytest.mark.parametrize("grupo", ["CBBE.", "CBBE ", "CON", "nul.body"])
+async def test_grupo_win32_invalido_es_args_invalid_sin_tocar_el_mod(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any, grupo: str
 ) -> None:
-    # Arrange: ya existe la carpeta del grupo "CBBE" con contenido propio.
+    # Arrange: el mod ya tiene publicado el grupo "CBBE"; "CBBE." nombraría lo mismo en Win32.
+    instancia.sembrar_grupo("CBBE", {MALLA: b"viejo"})
+    antes = instancia.foto_del_mod()
     runner = _runner(tmp_path)
-    previo = bodyslide_output_target(game=tmp_path / "game", group="CBBE")
-    assert previo is not None
-    previo.mkdir(parents=True)
-    (previo / "viejo.nif").write_bytes(b"viejo")
-    # Act: "CBBE." resolvería a la misma carpeta en Win32.
-    resultado = await _ejecutar(runner, lock_manager, snapshot_manager, group="CBBE.")
+    # Act
+    resultado = await _ejecutar(runner, lock_manager, snapshot_manager, instancia, group=grupo)
     # Assert
     assert resultado.estado is EstadoBodySlide.ARGS_INVALID
     runner.run_batch.assert_not_awaited()
-    assert (previo / "viejo.nif").read_bytes() == b"viejo"
-    assert sorted(p.name for p in previo.parent.iterdir()) == ["CBBE"]  # sin .rollback-*
+    assert instancia.foto_del_mod() == antes
+    assert instancia.corridas_en_staging() == []
 
 
 async def test_lock_tomado_es_lock_unavailable(
-    tmp_path: pathlib.Path, lock_manager: Any, snapshot_manager: Any
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
 ) -> None:
     await lock_manager.acquire_lock("bodyslide-meshes", "otro", ttl=30.0)
     runner = _runner(tmp_path)
-    resultado = await _ejecutar(runner, lock_manager, snapshot_manager)
+    resultado = await _ejecutar(runner, lock_manager, snapshot_manager, instancia)
     assert resultado.estado is EstadoBodySlide.LOCK_UNAVAILABLE
     runner.run_batch.assert_not_awaited()
 
 
-async def test_fallo_del_runner_propaga_su_estado_y_restaura_la_salida_previa(
-    tmp_path: pathlib.Path, lock_manager: Any, snapshot_manager: Any
+async def test_fallo_del_runner_propaga_su_estado_y_deja_la_salida_previa(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
 ) -> None:
-    # Arrange
-    previo = bodyslide_output_target(game=tmp_path / "game", group="CBBE")
-    assert previo is not None
-    previo.mkdir(parents=True)
-    (previo / "viejo.nif").write_bytes(b"viejo")
-
-    async def corrida_parcial(group: str, output_path: str, **_k: Any) -> SimpleNamespace:
-        pathlib.Path(output_path).mkdir(parents=True, exist_ok=True)
-        (pathlib.Path(output_path) / "parcial.nif").write_bytes(b"parcial")
-        return SimpleNamespace(
-            success=False,
-            return_code=0,
-            stdout="",
-            stderr="",
-            duration_seconds=1.0,
-            message="sin preset verificado",
-            estado="EVIDENCE_INCOMPLETE",
-        )
-
-    runner = _runner(tmp_path)
-    runner.run_batch = AsyncMock(side_effect=corrida_parcial)
+    # Arrange: el runner escribe una malla parcial en su destino y falla.
+    instancia.sembrar_grupo("CBBE", {MALLA: b"viejo"})
+    antes = instancia.foto_del_mod()
+    runner = _runner(tmp_path, success=False, estado="EVIDENCE_INCOMPLETE", message="sin preset verificado")
     # Act
-    resultado = await _ejecutar(runner, lock_manager, snapshot_manager)
+    resultado = await _ejecutar(runner, lock_manager, snapshot_manager, instancia)
     # Assert
     assert resultado.estado is EstadoBodySlide.EVIDENCE_INCOMPLETE
     assert resultado.success is False
     assert resultado.payload["message"] == "sin preset verificado"
-    assert sorted(p.name for p in previo.iterdir()) == ["viejo.nif"]
+    assert instancia.foto_del_mod() == antes
 
 
 async def test_fallo_sin_estado_reconocible_es_result_without_state(
-    tmp_path: pathlib.Path, lock_manager: Any, snapshot_manager: Any
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
 ) -> None:
     runner = _runner(tmp_path, success=False, return_code=3, stderr="boom", estado="INVENTADO")
-    resultado = await _ejecutar(runner, lock_manager, snapshot_manager)
+    resultado = await _ejecutar(runner, lock_manager, snapshot_manager, instancia)
     assert resultado.estado is EstadoBodySlide.RESULT_WITHOUT_STATE
     assert resultado.payload["success"] is False
-
-
-async def test_estado_reservado_reportado_por_un_runner_no_se_acepta(
-    tmp_path: pathlib.Path, lock_manager: Any, snapshot_manager: Any
-) -> None:
-    """Un runner no puede inventar un estado de 2b–2d (p. ej. PUBLISHED) en 2a."""
-    runner = _runner(tmp_path, success=False, return_code=0, estado="PUBLISHED")
-    resultado = await _ejecutar(runner, lock_manager, snapshot_manager)
-    assert resultado.estado is EstadoBodySlide.RESULT_WITHOUT_STATE
+    assert resultado.payload["message"] == "boom"
 
 
 async def test_excepcion_del_runner_es_execution_error(
-    tmp_path: pathlib.Path, lock_manager: Any, snapshot_manager: Any
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
 ) -> None:
     runner = _runner(tmp_path)
     runner.run_batch = AsyncMock(side_effect=RuntimeError("<tool_call>x</tool_call>"))
-    resultado = await _ejecutar(runner, lock_manager, snapshot_manager)
+    resultado = await _ejecutar(runner, lock_manager, snapshot_manager, instancia)
+    runner.run_batch.assert_awaited_once()
     assert resultado.estado is EstadoBodySlide.EXECUTION_ERROR
     assert "<tool_call>" not in resultado.payload["message"]
-
-
-async def test_exito_es_success(tmp_path: pathlib.Path, lock_manager: Any, snapshot_manager: Any) -> None:
-    runner = _runner(tmp_path, estado="SUCCESS")
-    resultado = await _ejecutar(runner, lock_manager, snapshot_manager)
-    assert resultado.estado is EstadoBodySlide.SUCCESS
-    assert resultado.success is True
-    assert resultado.payload["message"] == ""
-    # El runner recibe el target canónico, no el output_path del LLM.
-    args, _kwargs = runner.run_batch.await_args
-    assert args == ("CBBE", str(bodyslide_output_target(game=tmp_path / "game", group="CBBE")))
 
 
 # ---------------------------------------------------------------------------
@@ -521,17 +506,19 @@ async def test_exito_es_success(tmp_path: pathlib.Path, lock_manager: Any, snaps
 async def test_la_tool_devuelve_el_payload_del_servicio(
     tmp_path: pathlib.Path, lock_manager: Any, snapshot_manager: Any, resultado_del_runner: dict[str, Any]
 ) -> None:
-    # Arrange: dos corridas idénticas e independientes (cada una con su propio árbol).
-    juego_a, juego_b = tmp_path / "a", tmp_path / "b"
-    juego_a.mkdir()
-    juego_b.mkdir()
-    runner_a = _runner(juego_a, **resultado_del_runner)
-    runner_b = _runner(juego_b, **resultado_del_runner)
+    # Arrange: dos corridas idénticas e independientes (cada una con su propia instancia).
+    a, b = Instancia(tmp_path / "a"), Instancia(tmp_path / "b")
+    runner_a = _runner(tmp_path / "a", **resultado_del_runner)
+    runner_b = _runner(tmp_path / "b", **resultado_del_runner)
     # Act
     de_la_tool = json.loads(
-        await run_bodyslide_batch(runner_a, lock_manager=lock_manager, snapshot_manager=snapshot_manager)
+        await run_bodyslide_batch(
+            runner_a, lock_manager=lock_manager, snapshot_manager=snapshot_manager, **cableado_de_prueba(a)
+        )
     )
-    del_servicio = await _ejecutar(runner_b, lock_manager, snapshot_manager)
+    del_servicio = await _ejecutar(runner_b, lock_manager, snapshot_manager, b)
+    runner_a.run_batch.assert_awaited_once()
+    assert del_servicio.success is resultado_del_runner["success"]
     # Assert: el payload intacto, más el veredicto del contrato en su campo propio (PR 3c, D-F).
     assert de_la_tool == {**json.loads(json.dumps(del_servicio.payload)), "estado_contrato": del_servicio.estado.value}
 
@@ -552,73 +539,3 @@ async def test_la_tool_informa_estado_contrato_para_todo_estado_del_servicio(
         de_la_tool = json.loads(await run_bodyslide_batch(MagicMock()))
     # Assert: el veredicto viaja aparte; ``success``/``message`` no cambian.
     assert de_la_tool == {**payload, "estado_contrato": estado.value}
-
-
-# ---------------------------------------------------------------------------
-# Review Codex #1025 (P2): HOLD_TERMINALITY_UNKNOWN veta el rollback de la salida
-# ---------------------------------------------------------------------------
-#
-# Con terminalidad desconocida, BodySlide puede seguir escribiendo en el destino. El
-# journal deja la config en HOLD, pero el servicio convertía el resultado en un
-# ``_BodySlideRunFallidoError`` SIN veto: ``DirectoryRollback`` borraba el parcial y
-# restauraba el backup bajo un proceso posiblemente vivo. Propiedad: *sin terminalidad
-# probada no se restaura nada, ni la config ni la salida*.
-
-
-def _runner_que_escribe(tmp_path: pathlib.Path, estado: str) -> MagicMock:
-    destino = bodyslide_output_target(game=tmp_path / "game", group="CBBE")
-    assert destino is not None
-
-    async def _run_batch(*_a: Any, **_k: Any) -> SimpleNamespace:
-        destino.mkdir(parents=True, exist_ok=True)
-        (destino / "parcial.nif").write_bytes(b"a medio escribir")
-        return SimpleNamespace(
-            success=False, return_code=-1, stdout="", stderr="", duration_seconds=1.0, message="x", estado=estado
-        )
-
-    runner = MagicMock()
-    runner.config = SimpleNamespace(game_path=tmp_path / "game")
-    runner.run_batch = AsyncMock(side_effect=_run_batch)
-    return runner
-
-
-def _con_salida_previa(tmp_path: pathlib.Path) -> pathlib.Path:
-    previo = bodyslide_output_target(game=tmp_path / "game", group="CBBE")
-    assert previo is not None
-    previo.mkdir(parents=True)
-    (previo / "viejo.nif").write_bytes(b"viejo")
-    return previo
-
-
-async def test_con_terminalidad_desconocida_no_se_toca_la_salida_ni_el_backup(
-    tmp_path: pathlib.Path, lock_manager: Any, snapshot_manager: Any
-) -> None:
-    # Arrange
-    previo = _con_salida_previa(tmp_path)
-    runner = _runner_que_escribe(tmp_path, "HOLD_TERMINALITY_UNKNOWN")
-
-    # Act
-    resultado = await _ejecutar(runner, lock_manager, snapshot_manager)
-
-    # Assert: el parcial sigue (el proceso puede estar escribiendo) y el backup no se descartó.
-    assert resultado.estado is EstadoBodySlide.HOLD_TERMINALITY_UNKNOWN
-    assert resultado.success is False
-    assert (previo / "parcial.nif").read_bytes() == b"a medio escribir"
-    backups = [p for p in previo.parent.iterdir() if p.name.startswith("CBBE.rollback-")]
-    assert len(backups) == 1
-    assert (backups[0] / "viejo.nif").read_bytes() == b"viejo"
-
-
-async def test_un_fallo_con_terminalidad_probada_sigue_restaurando(
-    tmp_path: pathlib.Path, lock_manager: Any, snapshot_manager: Any
-) -> None:
-    """Contracara: el veto es solo para la terminalidad desconocida."""
-    previo = _con_salida_previa(tmp_path)
-    runner = _runner_que_escribe(tmp_path, "FAILURE")
-
-    resultado = await _ejecutar(runner, lock_manager, snapshot_manager)
-
-    assert resultado.estado is EstadoBodySlide.FAILURE
-    assert not (previo / "parcial.nif").exists()
-    assert (previo / "viejo.nif").read_bytes() == b"viejo"
-    assert sorted(p.name for p in previo.parent.iterdir()) == ["CBBE"]
