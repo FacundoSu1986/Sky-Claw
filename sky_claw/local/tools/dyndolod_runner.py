@@ -3598,6 +3598,7 @@ class DynDOLODRunner:
         *,
         run_texgen: bool,
         preset: str,
+        create_snapshot: bool = True,
     ) -> InteraccionDeCorrida | DynDOLODPipelineResult:
         """Contrato por build, huellas de presets y aprobación remota. SIN efectos en disco.
 
@@ -3701,6 +3702,7 @@ class DynDOLODRunner:
                     preset_pedido=preset,
                     run_texgen=run_texgen,
                     timeout_seconds=capacidad.aprobacion_timeout_segundos,
+                    create_snapshot=create_snapshot,
                 )
             ),
             timeout_segundos=capacidad.aprobacion_timeout_segundos,

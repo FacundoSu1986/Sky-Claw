@@ -50,7 +50,12 @@ from .crash_tools import diagnosticar_crash
 from .db_tools import install_mod, search_mod
 from .descriptor import ToolDescriptor
 from .external_tools import setup_tools
-from .lod_tools import generate_lods, lods_status
+from .lod_tools import (
+    MOTIVO_DE_APROBACION_DE_LA_CORRIDA,
+    detalle_de_la_corrida,
+    generate_lods,
+    lods_status,
+)
 from .nexus_tools import download_mod, search_nexus
 from .parallax_tools import diagnosticar_parallax_perfil, evaluar_parallax_elegibilidad
 from .schemas import (
@@ -951,14 +956,22 @@ class AsyncToolRegistry:
         # corrida dura horas); el resultado y las aprobaciones llegan por el canal
         # de avisos del HITLGuard. Delega en el mismo DynDOLODPipelineService que
         # el dispatcher de la GUI: mismo lock de etapa 9, coordinación y workspace.
+        # SEC-01: paridad de AUTORIZACIÓN, no sólo de serialización. La GUI ya
+        # preguntaba por su ``HitlGateMiddleware``; esta capa no preguntaba nada
+        # en modo asistido. El aprobador es el MISMO de ``aprobacion_corridas``
+        # que usan LOOT, Pandora y BodySlide, y el gestor lo exige antes de lanzar
+        # (``lod_tools._rechazo_de_aprobacion``), así que un segundo caller de
+        # ``iniciar`` tampoco lo saltea. En ``desatendido`` no se pregunta acá:
+        # ese modo pide la configuración exacta en el pipeline.
         self._tools["generate_lods"] = ToolDescriptor(
             name="generate_lods",
             description=(
                 "Generate distant LODs (stage 9: TexGen then DynDOLOD) as a background job and return "
                 "immediately with a job id. Use interaction_mode='desatendido' when the operator is remote: "
                 "Sky-Claw operates the TexGen/DynDOLOD windows itself after the operator approves the exact "
-                "configuration through this same channel, and reports the outcome when it finishes. Check "
-                "progress with lods_status."
+                "configuration through this same channel, and reports the outcome when it finishes. In "
+                "'asistido' mode the operator must approve this run first and be at the PC to operate the "
+                "windows; nothing starts without that approval. Check progress with lods_status."
             ),
             params_model=GenerateLodsParams,
             fn=lambda interaction_mode, preset="Medium", run_texgen=True, create_snapshot=True: generate_lods(
@@ -967,6 +980,16 @@ class AsyncToolRegistry:
                 run_texgen=run_texgen,
                 create_snapshot=create_snapshot,
                 interaction_mode=interaction_mode,
+                # Se arma en cada llamada (lee el guard vigente) con los argumentos ya
+                # validados por el schema: el modelo no aporta el texto del pedido.
+                aprobar=self._aprobador_de_corrida(
+                    "generate_lods",
+                    motivo=MOTIVO_DE_APROBACION_DE_LA_CORRIDA,
+                    detalle=detalle_de_la_corrida(
+                        preset=preset, run_texgen=run_texgen, create_snapshot=create_snapshot
+                    ),
+                    plazo=PLAZO_APROBACION_EN_ROUND_S,
+                ),
             ),
         )
         self._tools["lods_status"] = ToolDescriptor(

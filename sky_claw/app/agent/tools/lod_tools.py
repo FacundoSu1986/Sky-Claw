@@ -8,8 +8,11 @@ generación a mitad.
 
 **La forma.** Un TRABAJO en segundo plano, uno a la vez:
 
-* ``generate_lods`` lo lanza y responde enseguida (``estado="iniciado"``). Las
-  aprobaciones remotas (configuración desatendida, modales) y el resultado
+* ``generate_lods`` en modo ``desatendido`` lanza enseguida (``estado="iniciado"``)
+  y delega la aprobación al pipeline; en modo ``asistido`` verifica el preflight
+  del backend y espera la autorización de la corrida (hasta
+  ``PLAZO_APROBACION_EN_ROUND_S``) dentro del round antes de lanzar el trabajo.
+  Las aprobaciones remotas (configuración desatendida, modales) y el resultado
   llegan después por la superficie de avisos del ``HITLGuard`` —Telegram—.
 * ``lods_status`` responde el estado del trabajo en curso o el último.
 
@@ -29,9 +32,29 @@ Si falta algo, la etapa 9 no arranca sola: el override es una aprobación del
 OPERADOR por el canal remoto (``aprobar_sin_etapas_previas``), no un parámetro de
 la tool que el modelo pueda poner. Sin canal, se corta antes de lanzar.
 
-**Política HITL de esta capa**: lock-only, sin middleware general (#217). La
-aprobación que importa en modo desatendido la pide el propio pipeline con una
-categoría no auto-aprobable, por el canal remoto.
+**Autorización de la corrida (SEC-01).** Antes de ocupar el lugar del trabajo, el
+gestor le pide al operador que autorice ESTA corrida
+(:data:`MOTIVO_DE_APROBACION_DE_LA_CORRIDA`), con el plazo del round y el mismo
+``Aprobador`` de :mod:`sky_claw.app.agent.tools.aprobacion_corridas` que usan LOOT,
+Pandora y BodySlide. Sin canal de aprobación no arranca: falla cerrado, igual que
+ellas. La corrida muta el perfil (snapshot, move-aside de los mods de salida,
+publicación) y un modelo puede pedirla por un texto que leyó, no por el operador;
+la GUI ya la preguntaba por su ``HitlGateMiddleware`` y esta capa no.
+
+Dos cosas van antes de esa pregunta, en la misma compuerta
+(:meth:`GestorDeTrabajosDeLods._rechazo_antes_de_lanzar`): el **preflight del
+backend** —no se pregunta por una corrida que no puede arrancar (H-6/B-3,
+``sky_claw/local/mo2/AGENTS.md``)— y el **estado del apagado**, que manda sobre
+la respuesta del operador.
+
+La excepción a la pregunta es el modo ``desatendido``: ahí la aprobación la pide
+el propio pipeline, con la configuración EXACTA y una categoría no auto-aprobable
+(``dyndolod_desatendido``), y preguntar dos veces lo mismo sería ruido. La
+condición vive en el gestor y no en el cableado, para que un segundo caller de
+``iniciar`` no la saltee.
+
+El resto de la política de esta capa sigue siendo lock-only, sin middleware
+general (#217): lo que se mudó a la compuerta es la autorización de la corrida.
 """
 
 from __future__ import annotations
@@ -52,7 +75,12 @@ from sky_claw.local.tools.dyndolod_guia import (
     rechazo_temprano_por_corrida_en_curso,
 )
 from sky_claw.local.tools.dyndolod_progreso import progreso_en_hechos
-from sky_claw.local.tools.dyndolod_uia_contrato import CodigoDesatendido, modo_de_interaccion_desde
+from sky_claw.local.tools.dyndolod_runner import PreflightDeBackend
+from sky_claw.local.tools.dyndolod_uia_contrato import (
+    CodigoDesatendido,
+    ModoDeInteraccion,
+    modo_de_interaccion_desde,
+)
 from sky_claw.local.tools.dyndolod_uia_gate import ResultadoConfirmacion
 from sky_claw.local.tools.stage_readiness import StageReadinessState
 from sky_claw.local.tools.tool_result import aviso_de_historial
@@ -82,6 +110,70 @@ _SKIPPED_EXPLICIT = StageReadinessState.SKIPPED_EXPLICIT.value
 
 #: Override humano del guard de etapas previas: recibe las etapas faltantes.
 AprobadorDeEtapasPrevias = Callable[[tuple[str, ...]], Awaitable[ResultadoConfirmacion]]
+
+#: Autorización humana de la corrida. Contrato idéntico al de
+#: :mod:`sky_claw.app.agent.tools.aprobacion_corridas`: ``None`` = aprobada, o el
+#: JSON de rechazo (``success: false``, ``status: denied``, ``message``) que se le
+#: devuelve al modelo tal cual.
+AprobadorDeLaCorrida = Callable[[], Awaitable[str | None]]
+
+
+def detalle_de_la_corrida(*, preset: str, run_texgen: bool, create_snapshot: bool) -> str:
+    """Lo que el operador necesita para decidir, armado con los argumentos ya validados.
+
+    Texto fijo + parámetros: el modelo NO aporta prosa acá. Lo que el operador tiene que ver es
+    qué va a pasar con el perfil si dice que sí, incluida la reversibilidad.
+    """
+    snapshot = (
+        "se apartan los mods de LOD previos (se puede revertir)"
+        if create_snapshot
+        else "SIN snapshot: los mods de LOD previos no se apartan y la corrida no se puede revertir"
+    )
+    return (
+        f"Preset: {preset!r}  |  TexGen: {'sí' if run_texgen else 'no'}  |  Snapshot: {snapshot}. "
+        "La corrida escribe los mods de salida en el perfil y opera TexGen/DynDOLOD; en modo "
+        "asistido alguien tiene que estar en la PC para operar la ventana."
+    )
+
+
+def _dict_de_rechazo(crudo: str) -> dict[str, Any]:
+    """El rechazo del aprobador como dict, que es lo que devuelve el gestor.
+
+    ``crear_aprobador`` siempre devuelve JSON válido. Si un aprobador hecho a mano devolviera otra
+    cosa, se degrada a un rechazo legible con el texto crudo adentro: nunca se le propaga una
+    excepción al modelo, y nunca se deja correr por un contrato roto (fail-closed).
+    """
+    try:
+        datos = json.loads(crudo)
+    except (TypeError, ValueError):
+        datos = None
+    if not isinstance(datos, dict):
+        return {"success": False, "status": "denied", "message": str(crudo)}
+    return datos
+
+
+#: Lo que el operador lee si la corrida asistida no tiene a quién pedirle la aprobación.
+#: Falla cerrado: sin canal humano la etapa 9 no muta el perfil.
+MOTIVO_SIN_APROBACION = (
+    "La etapa 9 (TexGen/DynDOLOD) no se ejecutó: en modo asistido necesita la aprobación del operador "
+    "y no hay canal de aprobación configurado. La corrida mueve los mods de salida y escribe en el "
+    "perfil, así que no arranca sin que alguien la autorice."
+)
+
+#: El pedido de aprobación de ESTA corrida (SEC-01). Contiene «lods» a propósito: el ancla de
+#: ``tests/test_aprobacion_corridas_agente.py`` exige que el motivo nombre la herramienta.
+MOTIVO_DE_APROBACION_DE_LA_CORRIDA = "Generar los LODs de distancia (etapa 9: TexGen + DynDOLOD)"
+
+#: Lo que el operador lee si el servicio no puede decir si el backend está listo. Fail-closed: sin veredicto no
+#: se pregunta ni se lanza (H-6/B-3).
+MOTIVO_SIN_PREFLIGHT = "el servicio de la etapa 9 no puede decir si el backend está listo"
+
+#: Lo que el modelo lee si aprueba y la app se está cerrando en ese mismo momento (SEC-01, revisión).
+#: Falla cerrado: la corrida muta el perfil contra recursos que el apagado está desarmando.
+MOTIVO_APP_CERRANDOSE = (
+    "La etapa 9 (TexGen/DynDOLOD) no se lanzó: la app se está cerrando y la corrida escribiría en el perfil "
+    "mientras se cierran los recursos. Volvé a pedirla con la app abierta."
+)
 
 #: Lo que el operador lee cuando la etapa 9 no tiene servicio en esta sesión.
 MOTIVO_SIN_SERVICIO = (
@@ -187,11 +279,20 @@ def resumen_para_el_operador(trabajo: TrabajoDeLods) -> str:
     return f"❌ Etapa 9 ({modo}) falló tras {duracion} min: {criollo}{prefijo}{detalle[:900]}{accion}"
 
 
+def _rechazo_por_cierre() -> dict[str, Any]:
+    """El corte de un lanzamiento que llega cuando el apagado ya empezó (SEC-01, revisión).
+
+    No es un rechazo del operador: su aprobación puede haber llegado bien. Se distingue con ``status`` propio
+    para que el modelo no le cuente al operador que le dijo que no.
+    """
+    return {"success": False, "status": "app_cerrandose", "message": MOTIVO_APP_CERRANDOSE}
+
+
 def _resultado_por_backend_no_listo(motivo: str, trabajo: TrabajoDeLods) -> dict[str, Any]:
     """Resultado del trabajo cuando el backend no puede servir la corrida y por eso NO se le preguntó al operador."""
     mensaje = (
-        f"{CodigoDesatendido.BACKEND_NOT_READY.value}: la etapa 9 no se lanzó y no se te pidió confirmar las "
-        f"etapas previas faltantes porque el backend no está listo: {motivo}"
+        f"{CodigoDesatendido.BACKEND_NOT_READY.value}: la etapa 9 no se lanzó y no se te preguntó nada al "
+        f"operador porque el backend no está listo: {motivo}"
     )
     return {
         "success": False,
@@ -232,13 +333,22 @@ class GestorDeTrabajosDeLods:
         # lanzamientos concurrentes pasarían los dos el "ya hay uno en curso"
         # antes de que cualquiera ocupe el lugar.
         self._lanzamiento = asyncio.Lock()
+        # SEC-01 (revisión): bandera del apagado. La pone ``cerrar`` ANTES de leer ``_actual`` y sin ``await``
+        # en el medio, para que un lanzamiento que está esperando la aprobación no cree la tarea después.
+        self._cerrado = False
+        # SEC-01 (revisión): trabajo cuya aprobación de corrida se está esperando fuera de ``_lanzamiento``.
+        # Así un segundo ``iniciar`` falla rápido en vez de bloquear 60 s, y ``lods_status``/``en_curso`` ven
+        # la espera sin ocupar ``_actual`` (que sigue en ``None`` si el operador rechaza o vence el plazo).
+        self._aprobacion_en_curso: TrabajoDeLods | None = None
 
     @property
     def actual(self) -> TrabajoDeLods | None:
         return self._actual
 
     def en_curso(self) -> bool:
-        return self._actual is not None and self._actual.estado in _ESTADOS_VIVOS
+        return self._aprobacion_en_curso is not None or (
+            self._actual is not None and self._actual.estado in _ESTADOS_VIVOS
+        )
 
     async def iniciar(
         self,
@@ -247,8 +357,18 @@ class GestorDeTrabajosDeLods:
         run_texgen: bool,
         create_snapshot: bool,
         interaction_mode: str,
+        aprobar: AprobadorDeLaCorrida | None = None,
     ) -> dict[str, Any]:
-        """Lanza el trabajo y responde YA. Nunca espera una decisión humana en el round del router."""
+        """Lanza el trabajo de etapa 9.
+
+        En modo ``desatendido`` lanza enseguida y la aprobación ocurre en el pipeline. En modo
+        ``asistido`` verifica el preflight del backend y espera la aprobación de la corrida (hasta
+        ``PLAZO_APROBACION_EN_ROUND_S``) dentro del round, sin retener ``_lanzamiento``, antes de
+        ocupar ``_actual`` y crear la tarea en segundo plano.
+        """
+        if self._cerrado:
+            logger.warning("la etapa 9 remota no se lanza: %s", MOTIVO_APP_CERRANDOSE, extra=_EXTRA_DE_LA_ETAPA)
+            return _rechazo_por_cierre()
         try:
             interaction_mode = modo_de_interaccion_desde(interaction_mode).value
         except ValueError as exc:
@@ -257,6 +377,20 @@ class GestorDeTrabajosDeLods:
             return {"success": False, "message": mensaje}
 
         async with self._lanzamiento:
+            if self._cerrado:
+                logger.warning("la etapa 9 remota no se lanza: %s", MOTIVO_APP_CERRANDOSE, extra=_EXTRA_DE_LA_ETAPA)
+                return _rechazo_por_cierre()
+            if self._aprobacion_en_curso is not None:
+                mensaje = (
+                    f"ya hay una etapa 9 esperando aprobación (trabajo {self._aprobacion_en_curso.id}); "
+                    "consultá lods_status"
+                )
+                logger.warning("%s", mensaje, extra=_EXTRA_DE_LA_ETAPA)
+                return {
+                    "success": False,
+                    "message": mensaje,
+                    "trabajo_id": self._aprobacion_en_curso.id,
+                }
             if self.en_curso() and self._actual is not None:
                 mensaje = f"ya hay una etapa 9 en curso (trabajo {self._actual.id}); consultá lods_status"
                 logger.warning("%s", mensaje, extra=_EXTRA_DE_LA_ETAPA)
@@ -297,6 +431,9 @@ class GestorDeTrabajosDeLods:
                         evidencia, run_texgen=run_texgen, interaction_mode="remoto"
                     ),
                 }
+            # El trabajo se arma ANTES de la compuerta —pero no ocupa ``_actual`` ni lanza nada— porque el corte
+            # por backend no listo tiene que devolver el MISMO payload que devolvía el trabajo al fallar, y
+            # ``_aprobacion_en_curso`` evita que un segundo ``iniciar`` espere 60 s en ``_lanzamiento``.
             parametros = {
                 "preset": preset,
                 "run_texgen": run_texgen,
@@ -311,8 +448,33 @@ class GestorDeTrabajosDeLods:
                 etapas_faltantes=faltantes,
                 evidencia_etapas_previas=evidencia,
             )
-            trabajo.tarea = asyncio.create_task(self._correr(trabajo, servicio), name=f"etapa9-{trabajo.id}")
-            self._actual = trabajo
+            self._aprobacion_en_curso = trabajo
+
+        try:
+            # SEC-01: el preflight del backend y la autorización de ESTA corrida, fuera de ``_lanzamiento``,
+            # después de las precondiciones (no se le pide al operador aprobar algo que va a cortar igual) y
+            # ANTES de ocupar el lugar del trabajo y de que el servicio abra su transacción.
+            rechazo = await self._rechazo_antes_de_lanzar(
+                interaction_mode=interaction_mode, aprobar=aprobar, servicio=servicio, trabajo=trabajo
+            )
+            if rechazo is not None:
+                logger.warning(
+                    "la etapa 9 remota no se lanza: %s", rechazo.get("message", ""), extra=_EXTRA_DE_LA_ETAPA
+                )
+                return rechazo
+            async with self._lanzamiento:
+                if self._cerrado:
+                    logger.warning("la etapa 9 remota no se lanza: %s", MOTIVO_APP_CERRANDOSE, extra=_EXTRA_DE_LA_ETAPA)
+                    return _rechazo_por_cierre()
+                # Re-chequeo tras la espera de hasta 60 s: la GUI pudo lanzar una etapa 9 mientras tanto.
+                en_curso = rechazo_temprano_por_corrida_en_curso(servicio, interaction_mode=interaction_mode)
+                if en_curso is not None:
+                    logger.warning("la etapa 9 remota no se lanza: %s", en_curso["message"], extra=_EXTRA_DE_LA_ETAPA)
+                    return en_curso
+                trabajo.tarea = asyncio.create_task(self._correr(trabajo, servicio), name=f"etapa9-{trabajo.id}")
+                self._actual = trabajo
+        finally:
+            self._aprobacion_en_curso = None
         instruccion = (
             "Te llega por este canal la aprobación de la configuración; después Sky-Claw opera "
             "TexGen/DynDOLOD solo y te avisa al terminar."
@@ -336,6 +498,63 @@ class GestorDeTrabajosDeLods:
         if checklist is not None and checklist.avisos():
             respuesta["avisos"] = [f"{aviso.titulo} {aviso.arreglo}" for aviso in checklist.avisos()]
         return respuesta
+
+    async def _rechazo_antes_de_lanzar(
+        self,
+        *,
+        interaction_mode: str,
+        aprobar: AprobadorDeLaCorrida | None,
+        servicio: Any,
+        trabajo: TrabajoDeLods,
+    ) -> dict[str, Any] | None:
+        """Todo lo que tiene que pasar ANTES de lanzar: el backend, la autorización y el apagado.
+
+        Devuelve el JSON del corte o ``None`` si la corrida va.
+
+        **El backend primero (H-6/B-3).** Preguntar es anterior al ``spawn``: no se le pide al operador
+        autorizar una corrida que el backend no puede servir, porque aprobar nada y esperar el plazo
+        entero es peor que no preguntar (``sky_claw/local/mo2/AGENTS.md``, y el mismo orden que el
+        ``prepare_for_approval`` de la GUI). Corre antes de la pregunta de ESTA capa, que es la del
+        modo ``asistido``; en ``desatendido`` el preflight es el del pipeline que pregunta.
+
+        **Desatendido no pregunta acá.** Ese modo ya pide la configuración EXACTA en el pipeline
+        (``dyndolod_desatendido``, categoría no auto-aprobable): preguntar dos veces lo mismo entrena
+        al operador a aprobar sin leer. La condición vive en el gestor —dueño del recurso— y no en el
+        cableado, para que un segundo caller de :meth:`iniciar` tampoco la saltee.
+
+        **Asistido sí, y falla cerrado.** Es el modo en el que nadie aprueba nada aguas abajo: la
+        corrida mueve los mods de salida, snapshotea el perfil y publica. Sin canal humano no arranca.
+
+        **El cierre manda sobre la aprobación.** Si la app empieza a cerrarse mientras el operador
+        decide, su «sí» no alcanza: la corrida escribiría en el perfil contra recursos que el apagado
+        está desarmando y nadie la esperaría.
+
+        Si además faltan etapas previas, esta pregunta va primero y la del override llega después,
+        dentro del trabajo: por eso esa segunda puede esperar el plazo largo del guard y esta no.
+        """
+        if self._cerrado:
+            return _rechazo_por_cierre()
+        if interaction_mode == ModoDeInteraccion.DESATENDIDO.value:
+            # En desatendido el que pregunta es el pipeline, y lo hace después de su propio preflight
+            # (``preparar_interaccion_desatendida``): repetirlo acá sólo adelantaría un corte que ya existe.
+            return None
+        try:
+            backend = await servicio.verificar_backend_listo()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 -- no poder verificar es «no listo»: nunca autoriza
+            backend = PreflightDeBackend.bloqueado(f"{MOTIVO_SIN_PREFLIGHT} ({exc})")
+        if not backend.listo:
+            return _resultado_por_backend_no_listo(backend.motivo, trabajo)
+        if aprobar is None:
+            logger.warning("la etapa 9 remota no se lanza: %s", MOTIVO_SIN_APROBACION, extra=_EXTRA_DE_LA_ETAPA)
+            return {"success": False, "status": "denied", "message": MOTIVO_SIN_APROBACION}
+        crudo = await aprobar()
+        if self._cerrado:
+            return _rechazo_por_cierre()
+        if crudo is None:
+            return None
+        return _dict_de_rechazo(crudo)
 
     async def _evidencia_de_etapas_previas(self, servicio: Any) -> EvidenciaDeEtapasPrevias:
         """Evidencia TIPADA de las etapas 6–8 del servicio. Fail-closed: no poder verificar es ``STALE``."""
@@ -440,8 +659,15 @@ class GestorDeTrabajosDeLods:
             logger.warning("no se pudo avisar al operador del fin de la etapa 9", exc_info=True)
 
     def estado(self) -> dict[str, Any]:
-        if self._actual is None:
-            respuesta: dict[str, Any] = {"success": True, "message": "", "estado": "sin_trabajos"}
+        if self._aprobacion_en_curso is not None:
+            respuesta: dict[str, Any] = {
+                "success": True,
+                "message": "",
+                **self._aprobacion_en_curso.resumen(),
+                "estado": "esperando_aprobacion",
+            }
+        elif self._actual is None:
+            respuesta = {"success": True, "message": "", "estado": "sin_trabajos"}
         else:
             respuesta = {"success": True, "message": "", **self._actual.resumen()}
             # H-11: solo mientras la corrida DE ESTE trabajo está en curso. Antes de lanzarla (``iniciado``,
@@ -505,7 +731,15 @@ class GestorDeTrabajosDeLods:
             return None
 
     async def cerrar(self) -> None:
-        """Shutdown: cancela el trabajo vivo y espera a que el pipeline limpie."""
+        """Shutdown: cancela el trabajo vivo y espera a que el pipeline limpie.
+
+        La bandera se marca ANTES de leer ``_actual`` y sin ``await`` en el medio (SEC-01, revisión):
+        un ``iniciar`` que está esperando la aprobación no puede crear la tarea después de esta línea
+        —la ve al volver de la espera, antes de ``create_task``— y una tarea ya creada ya está en
+        ``_actual`` cuando se lee. Sin eso, aprobar durante el apagado lanzaba una corrida contra los
+        recursos que se estaban cerrando, y ni ``_background_tasks`` ni este método la veían.
+        """
+        self._cerrado = True
         trabajo = self._actual
         if trabajo is None or trabajo.tarea is None or trabajo.tarea.done():
             return
@@ -533,6 +767,7 @@ async def generate_lods(
     run_texgen: bool,
     create_snapshot: bool,
     interaction_mode: str,
+    aprobar: AprobadorDeLaCorrida | None = None,
 ) -> str:
     """Handler de la tool ``generate_lods`` del agente (JSON con ``success``/``message``)."""
     if gestor is None:
@@ -544,6 +779,7 @@ async def generate_lods(
             run_texgen=run_texgen,
             create_snapshot=create_snapshot,
             interaction_mode=interaction_mode,
+            aprobar=aprobar,
         ),
         ensure_ascii=False,
         default=str,

@@ -76,6 +76,12 @@ def texto_de_configuracion(solicitud: SolicitudAprobacionDesatendida) -> tuple[s
             f"preset {herramienta.preset} (huella {herramienta.preset_huella[:12]}…) · "
             f"Output {herramienta.output_esperado}"
         )
+    snapshot = (
+        "snapshot: sí (se apartan los mods de LOD previos para poder revertir)"
+        if solicitud.create_snapshot
+        else "snapshot: SIN snapshot (los mods de LOD previos no se apartan y la corrida no se puede revertir)"
+    )
+    lineas.append(snapshot)
     lineas.append(f"timeout de esta aprobación: {solicitud.timeout_seconds:.0f}s")
     return reason, "\n".join(lineas)
 

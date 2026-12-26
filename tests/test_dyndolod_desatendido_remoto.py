@@ -107,6 +107,16 @@ class Avisos:
         self.mensajes.append(mensaje)
 
 
+async def _aprobado() -> None:
+    """Aprobador de la corrida que dice que sí.
+
+    Desde SEC-01 la etapa 9 **asistida** exige la aprobación del operador antes de lanzar. Los casos
+    de este archivo que no son sobre esa compuerta la dan por aprobada para seguir midiendo lo suyo
+    (la compuerta tiene su archivo: ``tests/test_etapa9_pide_aprobacion.py``).
+    """
+    return None
+
+
 async def _esperar(gestor: GestorDeTrabajosDeLods) -> None:
     assert gestor.actual is not None and gestor.actual.tarea is not None
     await asyncio.wait_for(gestor.actual.tarea, timeout=5)
@@ -198,7 +208,9 @@ async def test_un_fallo_desatendido_llega_al_operador_con_su_codigo():
 async def test_un_servicio_que_lanza_no_deja_el_trabajo_colgado():
     avisos = Avisos()
     gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: ServicioFalso(lanzar=True), notificar=avisos)
-    await gestor.iniciar(preset="Medium", run_texgen=True, create_snapshot=True, interaction_mode="asistido")
+    await gestor.iniciar(
+        preset="Medium", run_texgen=True, create_snapshot=True, interaction_mode="asistido", aprobar=_aprobado
+    )
     await _esperar(gestor)
     assert gestor.actual.estado == "fallido"
     assert avisos.mensajes and avisos.mensajes[0].startswith("❌")
@@ -459,20 +471,35 @@ async def test_el_corte_sin_servicio_queda_registrado(superficie, caplog):
 
 
 async def test_el_backend_no_listo_corta_sin_preguntar_y_deja_un_registro(monkeypatch, caplog):
+    """H-6/B-3: no se pregunta por una corrida que el backend no puede servir, y el corte deja su registro.
+
+    Desde SEC-01 el preflight corre en la compuerta del lanzamiento, así que el corte llega ANTES de crear
+    el trabajo: no hay pregunta del operador (ni la de la corrida ni la del override) ni, por supuesto,
+    ``spawn``. El trabajo tampoco existe, así que ``lods_status`` no inventa una corrida que nunca empezó.
+    """
     servicio = ServicioFalso(faltantes=_FALTANTES)
     monkeypatch.setattr(
         servicio, "verificar_backend_listo", AsyncMock(return_value=PreflightDeBackend.bloqueado("bridge caído"))
     )
     aprobador = AsyncMock(return_value=ResultadoConfirmacion.APROBADA)
+    aprobador_de_la_corrida = AsyncMock()
     gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: servicio, aprobar_sin_etapas_previas=aprobador)
 
-    await gestor.iniciar(preset="Medium", run_texgen=True, create_snapshot=False, interaction_mode="asistido")
-    await _esperar(gestor)
+    respuesta = await gestor.iniciar(
+        preset="Medium",
+        run_texgen=True,
+        create_snapshot=False,
+        interaction_mode="asistido",
+        aprobar=aprobador_de_la_corrida,
+    )
 
-    assert gestor.actual.estado == "fallido"
-    assert "bridge caído" in gestor.actual.resultado["message"]
-    assert gestor.actual.resultado["message"] in _registro_remoto_antes_de_la_tx(caplog).getMessage()
+    assert gestor.actual is None
+    assert respuesta["success"] is False
+    assert "bridge caído" in respuesta["message"]
+    assert respuesta["backend_no_listo"] == "bridge caído"
+    assert respuesta["message"] in _registro_remoto_antes_de_la_tx(caplog).getMessage()
     aprobador.assert_not_called()
+    aprobador_de_la_corrida.assert_not_called()
     assert servicio.llamadas == []
 
 
@@ -482,7 +509,9 @@ async def test_el_error_del_aprobador_conserva_el_traceback_en_un_solo_registro(
     aprobador = AsyncMock(side_effect=error)
     gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: servicio, aprobar_sin_etapas_previas=aprobador)
 
-    await gestor.iniciar(preset="Medium", run_texgen=True, create_snapshot=False, interaction_mode="asistido")
+    await gestor.iniciar(
+        preset="Medium", run_texgen=True, create_snapshot=False, interaction_mode="asistido", aprobar=_aprobado
+    )
     await _esperar(gestor)
 
     assert gestor.actual.estado == "fallido"
@@ -822,6 +851,54 @@ def test_el_prompt_de_configuracion_muestra_lo_que_se_aprueba():
     assert "Preset=Medium" in detail
     assert "huella abcdef012345" in detail
     assert r"E:\Work\DynDOLOD\DynDOLOD" in detail
+
+
+def test_texto_de_configuracion_declara_irreversibilidad_sin_snapshot():
+    base = _solicitud_configuracion()
+    sin_snapshot = SolicitudAprobacionDesatendida(
+        herramientas=base.herramientas,
+        preset_pedido=base.preset_pedido,
+        run_texgen=base.run_texgen,
+        timeout_seconds=base.timeout_seconds,
+        create_snapshot=False,
+    )
+    _, detail_sin = texto_de_configuracion(sin_snapshot)
+    assert "SIN snapshot" in detail_sin
+    assert "no se puede revertir" in detail_sin
+
+    _, detail_con = texto_de_configuracion(base)
+    assert "snapshot: sí" in detail_con
+    assert "poder revertir" in detail_con
+
+
+def test_el_servicio_propaga_create_snapshot_a_la_aprobacion_desatendida():
+    """Ancla AST: ``DynDOLODPipelineService.execute`` reenvía ``create_snapshot`` al pedido remoto."""
+    arbol = _arbol("sky_claw/local/tools/dyndolod_service.py")
+    llamadas = [
+        n
+        for n in ast.walk(arbol)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and n.func.attr == "preparar_interaccion_desatendida"
+    ]
+    assert len(llamadas) == 1
+    keywords = {kw.arg: kw.value for kw in llamadas[0].keywords}
+    assert "create_snapshot" in keywords
+    assert ast.unparse(keywords["create_snapshot"]) == "create_snapshot"
+
+
+def test_el_runner_propaga_create_snapshot_a_la_solicitud_desatendida():
+    """Ancla AST: ``preparar_interaccion_desatendida`` pasa ``create_snapshot`` a la solicitud."""
+    arbol = _arbol("sky_claw/local/tools/dyndolod_runner.py")
+    solicitudes = [
+        n
+        for n in ast.walk(arbol)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "SolicitudAprobacionDesatendida"
+    ]
+    assert len(solicitudes) == 1
+    keywords = {kw.arg: kw.value for kw in solicitudes[0].keywords}
+    assert "create_snapshot" in keywords
+    assert ast.unparse(keywords["create_snapshot"]) == "create_snapshot"
 
 
 def test_el_prompt_del_modal_cita_la_instruccion_exacta():

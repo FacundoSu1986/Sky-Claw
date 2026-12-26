@@ -2135,7 +2135,9 @@ class DynDOLODPipelineService:
             # este `try`: una cancelación durante la espera cierra el ciclo de
             # eventos igual que una durante la consulta de resume.
             if modo_de_interaccion is ModoDeInteraccion.DESATENDIDO:
-                preparada = await runner.preparar_interaccion_desatendida(run_texgen=run_texgen, preset=preset)
+                preparada = await runner.preparar_interaccion_desatendida(
+                    run_texgen=run_texgen, preset=preset, create_snapshot=create_snapshot
+                )
                 if isinstance(preparada, DynDOLODPipelineResult):
                     msg = "; ".join(preparada.errors) or "corte desatendido antes del lock"
                     duration = time.monotonic() - start_time

@@ -19,6 +19,7 @@ from sky_claw.app.agent.tools.job_ids import nuevo_id_de_trabajo
 from sky_claw.app.agent.tools.lod_tools import GestorDeTrabajosDeLods
 from sky_claw.app.agent.tools.xedit_bridge_tools import GestorDeAdmisionesNativas
 from sky_claw.app.security.hitl import Decision
+from sky_claw.local.tools.dyndolod_runner import PreflightDeBackend
 from sky_claw.local.tools.xedit_bridge_service import ContextoAdmision
 from sky_claw.local.validators.etapas_previas_lods import EvidenciaDeEtapasPrevias
 
@@ -55,18 +56,40 @@ async def test_dos_gestores_distintos_no_generan_el_mismo_id() -> None:
     assert ids[0] != ids[1] and all(FORMATO.match(i) for i in ids)
 
 
+async def _corrida_aprobada() -> None:
+    """Aprobador de la corrida de la etapa 9 que dice que sí.
+
+    Desde SEC-01 la etapa 9 **asistida** exige la autorización del operador antes de lanzar; este
+    archivo mide la superficie, no la compuerta (esa vive en ``tests/test_etapa9_pide_aprobacion.py``),
+    así que aprueba para poder llegar a lo suyo.
+    """
+    return None
+
+
+class _ServicioConBackend:
+    """Lo único que la compuerta del gestor le pide al servicio antes de lanzar: el preflight (H-6/B-3)."""
+
+    async def verificar_backend_listo(self) -> PreflightDeBackend:
+        return PreflightDeBackend.ok()
+
+
 async def test_dos_gestores_de_lods_distintos_no_generan_el_mismo_id() -> None:
     """Hermano de la admisión (#920): ``lods-N`` salía del mismo contador por proceso."""
     ids = []
     for _ in range(2):
-        gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: object())
+        gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=_ServicioConBackend)
         # Se aísla el mecanismo del id: ni verificación de etapas ni corrida real.
         gestor._evidencia_de_etapas_previas = AsyncMock(  # type: ignore[method-assign]  # noqa: SLF001
             return_value=EvidenciaDeEtapasPrevias(faltantes=())
         )
         gestor._correr = AsyncMock(return_value=None)  # type: ignore[method-assign]  # noqa: SLF001
         respuesta = await gestor.iniciar(
-            preset="Medium", run_texgen=False, create_snapshot=False, interaction_mode="asistido"
+            preset="Medium",
+            run_texgen=False,
+            create_snapshot=False,
+            interaction_mode="asistido",
+            # SEC-01: la corrida asistida pide autorización; acá se aprueba para medir el id.
+            aprobar=_corrida_aprobada,
         )
         ids.append(respuesta["trabajo_id"])
         await asyncio.gather(*[t for t in (gestor.actual.tarea,) if t])  # type: ignore[union-attr]
