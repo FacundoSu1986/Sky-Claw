@@ -22,8 +22,8 @@ argumentos que la tool del agente (``tests/test_bodyslide_superficie_gui.py`` lo
   ``BodySlidePipelineService.ejecutar``, el mismo dueño del lock, el journal, el destino y la
   certificación que usa el agente. El preset es OBLIGATORIO (PR 4b2b, review Codex #1122): el cartel de
   aprobación nombra el preset exacto y la corrida usa ese valor, así que guardar otro mientras se espera
-  la aprobación no cambia lo que se construye (con la barrera alta, el servicio rechaza un preset distinto
-  del guardado sin spawn).
+  la aprobación no cambia lo que se construye (el servicio rechaza un preset distinto del guardado sin
+  spawn).
 
 El grupo, el preset y ``build_morphs`` salen del payload; el perfil, la instancia MO2 y el ejecutable no:
 son los de la sesión.

@@ -1,4 +1,4 @@
-"""PR 2c-2b: BodySlide bajo MO2/USVFS, DORMIDO.
+"""PR 2c-2b: BodySlide bajo MO2/USVFS.
 
 Contrato aprobado (brief §13.6):
 
@@ -8,7 +8,8 @@ Contrato aprobado (brief §13.6):
 - el worker re-hashea el exe por un handle retenido mientras corre (D7, mitad del worker);
 - *solo el fence del broker convierte ``LANZADO`` en ``TERMINAL``*: una excepción que veta el
   rollback es :class:`TerminalidadDesconocidaError` y el runner no restaura;
-- dormido: barrera en ``False`` y ningún call site productivo del resolvedor.
+- activo desde el PR C de la Activación, con un único call site productivo del resolvedor; con la barrera
+  en ``False`` el resolvedor devuelve la guardia y no se lanza nada.
 """
 
 from __future__ import annotations
@@ -592,8 +593,18 @@ def test_standalone_no_devuelve_lanzador() -> None:
 
 
 @pytest.mark.parametrize("backend", ["brokered", "BROKERED", "otro", None, 3])
-def test_con_la_barrera_baja_todo_pedido_no_standalone_falla_cerrado(backend: object) -> None:
-    assert bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA is False
+def test_con_la_barrera_baja_todo_pedido_no_standalone_falla_cerrado(
+    monkeypatch: pytest.MonkeyPatch, backend: object
+) -> None:
+    monkeypatch.setattr(bodyslide_service, "_CONTENCION_BODYSLIDE_VERIFICADA", False)
+    assert isinstance(_resolver(backend), VfsRequiredBodySlideLanzador)
+
+
+@pytest.mark.parametrize("backend", ["otro", None, 3])
+def test_un_backend_invalido_falla_cerrado_tambien_con_la_barrera_alta(
+    monkeypatch: pytest.MonkeyPatch, backend: object
+) -> None:
+    monkeypatch.setattr(bodyslide_service, "_CONTENCION_BODYSLIDE_VERIFICADA", True)
     assert isinstance(_resolver(backend), VfsRequiredBodySlideLanzador)
 
 
@@ -616,7 +627,7 @@ def test_con_la_barrera_alta_y_todo_presente_construye_el_lanzador(monkeypatch: 
 async def test_el_guard_no_lanza_y_su_error_prueba_terminalidad(tmp_path: pathlib.Path) -> None:
     """No se lanzó nada: error común (no TerminalidadDesconocidaError), así el runner restaura."""
     rutas = _escenario(tmp_path)
-    guard = _resolver("brokered")
+    guard = _resolver("brokered", broker=None)
     assert isinstance(guard, VfsRequiredBodySlideLanzador)
 
     with pytest.raises(RuntimeError) as info:
