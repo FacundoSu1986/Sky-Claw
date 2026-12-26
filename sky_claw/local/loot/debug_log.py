@@ -69,6 +69,7 @@ _LINEA: Final[re.Pattern[str]] = re.compile(r"^\[[^\]]*\] \[(?P<nivel>[a-z]+)\]:
 _GAME_HANDLE: Final[re.Pattern[str]] = re.compile(
     r'Attempting to create a game handle .* with game path "(?P<ruta>(?:[^"\\]|\\.)*)"'
 )
+_ESCAPE_RUTA_LOOT: Final[re.Pattern[str]] = re.compile(r"\\x([0-9a-fA-F]{2})|\\(.)|([^\\]+)")
 #: Tope de líneas devueltas por categoría (se conservan las ÚLTIMAS: las más cercanas al fallo).
 MAX_LINEAS_DEL_LOG: Final[int] = 20
 #: Largo máximo de cada línea devuelta.
@@ -108,13 +109,27 @@ def _es_fatal(mensaje: str) -> bool:
     return any(mensaje.startswith(firma) for firma in LOOT_LOG_FATAL_SIGNATURES)
 
 
+def _decodificar_ruta_loot(cruda: str) -> str:
+    """Decodifica escapes de barra y bytes UTF-8 ``\\xNN`` emitidos por libloot/spdlog."""
+    salida = bytearray()
+    for match in _ESCAPE_RUTA_LOOT.finditer(cruda):
+        hex_byte, escapado, literal = match.groups()
+        if hex_byte is not None:
+            salida.append(int(hex_byte, 16))
+        elif escapado is not None:
+            salida.extend(escapado.encode("utf-8"))
+        else:
+            salida.extend(literal.encode("utf-8"))
+    return salida.decode("utf-8", errors="replace")
+
+
 def _ultima_ruta_de_juego(lineas: list[str]) -> str | None:
     ruta: str | None = None
     for linea in lineas:
         coincidencia = _LINEA.match(linea)
         handle_del_juego = _GAME_HANDLE.search(coincidencia["mensaje"]) if coincidencia is not None else None
         if handle_del_juego is not None:
-            ruta = re.sub(r"\\(.)", r"\1", handle_del_juego["ruta"])
+            ruta = _decodificar_ruta_loot(handle_del_juego["ruta"])
     return ruta
 
 
@@ -160,7 +175,7 @@ def read_loot_log_findings(
             continue
         handle_del_juego = _GAME_HANDLE.search(coincidencia["mensaje"])
         if handle_del_juego is not None:
-            game_path = re.sub(r"\\(.)", r"\1", handle_del_juego["ruta"])
+            game_path = _decodificar_ruta_loot(handle_del_juego["ruta"])
         if coincidencia["nivel"] not in _NIVELES_DE_ERROR:
             continue
         mensaje = coincidencia["mensaje"]

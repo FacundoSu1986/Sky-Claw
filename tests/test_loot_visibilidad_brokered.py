@@ -311,6 +311,8 @@ _CONSTRUCTORES = {
     ("local/mo2/brokered_loot.py", "sort", "loot_sort"),
     ("local/mo2/brokered_synthesis.py", "run_pipeline", "synthesis"),
     ("local/mo2/wb315_candidate_lab.py", "_execute_owned", "health"),
+    # G54 pide la sonda de sólo lectura antes de cerrar MO2 y materializar la copia.
+    ("local/mo2/wb315_stock.py", "_consultar", "health"),
     # PR 2c-2b: BodySlide brokered (dormido); lleva expected_plugins como todo job mutante.
     ("local/mo2/brokered_bodyslide.py", "lanzar", "bodyslide"),
     # NGIO brokered: sonda health de sincronización + lanzamiento ngio con expected_plugins.
@@ -402,6 +404,19 @@ def test_los_constructores_de_vfsjob_estan_enumerados() -> None:
     assert censo == _CONSTRUCTORES
 
 
+def test_la_consulta_de_mo2_original_es_una_sonda_sin_mutacion() -> None:
+    """El único VfsJob nuevo es health. La construcción en la copia no se envía al VFS."""
+    modulo = "local/mo2/wb315_stock.py"
+    (sitio,) = [fila for fila in _censo() if fila[0] == modulo]
+    assert sitio[1:3] == ("_consultar", "health")
+    llamada = sitio[3]
+    assert not llamada.args and all(kw.arg is not None for kw in llamada.keywords)
+    valores = {kw.arg: kw.value for kw in llamada.keywords}
+    assert ast.literal_eval(valores["payload"]) == {}
+    assert ast.literal_eval(valores["mutation_targets"]) == ()
+    assert ast.unparse(valores["expected_fingerprint"]) == "plan.huella"
+
+
 def test_todo_job_mutante_lleva_expected_plugins() -> None:
     for modulo, nombre, tool_id, llamada, funcion, arbol in _censo():
         if tool_id in _SIN_EVIDENCIA_DE_VISIBILIDAD:
@@ -431,3 +446,103 @@ def test_el_detector_ve_las_formas_de_import() -> None:
         (expr,) = ast.parse(fuente).body
         assert isinstance(expr, ast.Expr)
         assert _es_vfsjob_create(expr.value)
+
+
+@pytest.mark.parametrize("falla_asentamiento", [False, True])
+async def test_asentar_tras_sort_corre_dentro_de_locks_y_antes_del_commit(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, falla_asentamiento: bool
+) -> None:
+    """Codex P1: `asentar_tras_sort` no puede correr fuera de `_mods_quietos`/TX ni tras `commit_transaction`."""
+    from contextlib import asynccontextmanager
+
+    from sky_claw.app.db.locks import DistributedLockManager
+    from sky_claw.app.db.snapshot_manager import FileSnapshotManager
+    from sky_claw.local.loot.outcome import LootSortOutcome, LootSortVerdict
+    from sky_claw.local.tools import loot_service as loot_service_mod
+    from sky_claw.local.tools.loot_service import LootSortingService
+
+    monkeypatch.setattr(
+        loot_service_mod,
+        "classify_loot_sort",
+        lambda **_kw: LootSortVerdict(outcome=LootSortOutcome.NO_CHANGE, failure_reason=None, detail="ok"),
+    )
+
+    eventos: list[str] = []
+    broker = _BrokerQueCaptura(
+        success=True,
+        tool_result=_tool_result_del_worker(
+            {"sorted_plugins": ["Skyrim.esm", "Mod A.esp"], "execution_witness": {"schema": 1, "state": "fresh"}}
+        ),
+    )
+
+    class _RunnerConAsentamiento:
+        def __init__(self, inner: Any) -> None:
+            self._inner = inner
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._inner, name)
+
+        async def sort(self, *, update_masterlist: bool = False) -> LOOTResult:
+            eventos.append("sort")
+            return await self._inner.sort(update_masterlist=update_masterlist)
+
+        async def asentar_tras_sort(self) -> None:
+            eventos.append("asentar")
+            if falla_asentamiento:
+                raise RuntimeError("fallo simulado al asentar")
+
+    base_runner = _runner(tmp_path, broker)
+    (tmp_path / "MO2" / "profiles" / "Default" / "loadorder.txt").write_text(
+        "Skyrim.esm\nMod A.esp\nMod B.esp\n", encoding="utf-8"
+    )
+    runner = _RunnerConAsentamiento(base_runner)
+    path_resolver = MagicMock()
+    path_resolver.get_mo2_path.return_value = tmp_path / "MO2"
+    path_resolver.get_mo2_instance_data_root.return_value = tmp_path / "MO2"
+    path_resolver.get_active_profile.return_value = "Default"
+    locks = DistributedLockManager(tmp_path / "locks.db", default_ttl=5.0, max_retries=1)
+    await locks.initialize()
+    snapshots_dir = tmp_path / "snapshots"
+    snapshots_dir.mkdir()
+    snapshots = FileSnapshotManager(snapshot_dir=snapshots_dir)
+    await snapshots.initialize()
+    journal = MagicMock(
+        begin_transaction=AsyncMock(return_value=1),
+        persist_action_manifest=AsyncMock(),
+        persist_flight_report=AsyncMock(side_effect=lambda *a, **kw: eventos.append("flight_report")),
+        commit_transaction=AsyncMock(side_effect=lambda *a, **kw: eventos.append("commit")),
+        mark_transaction_rolled_back=AsyncMock(side_effect=lambda *a, **kw: eventos.append("rollback")),
+    )
+    reporte = MagicMock(blocks_mutations=False)
+    preflight = MagicMock(run=AsyncMock(return_value=reporte), loot_version=None)
+    svc = LootSortingService(
+        lock_manager=locks,
+        snapshot_manager=snapshots,
+        path_resolver=path_resolver,
+        loot_runner=runner,  # type: ignore[arg-type]
+        preflight=preflight,
+        journal=journal,
+    )
+
+    @asynccontextmanager
+    async def _mods_quietos_traza(_runner_obj: Any):
+        eventos.append("enter_mods_quietos")
+        try:
+            yield
+        finally:
+            eventos.append("exit_mods_quietos")
+
+    svc._mods_quietos = _mods_quietos_traza  # type: ignore[method-assign]
+    try:
+        res = await svc.sort_load_order()
+    finally:
+        await locks.close()
+
+    assert eventos.index("enter_mods_quietos") < eventos.index("asentar") < eventos.index("exit_mods_quietos")
+    if falla_asentamiento:
+        assert res["success"] is False
+        assert res["failure_reason"] == "state_unobservable"
+        assert "commit" not in eventos
+    else:
+        assert res["success"] is True
+        assert eventos.index("asentar") < eventos.index("commit")

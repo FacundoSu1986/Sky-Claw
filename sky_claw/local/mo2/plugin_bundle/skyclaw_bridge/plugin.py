@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterator
 import mobase
 from PyQt6.QtCore import QCoreApplication, QObject, Qt, pyqtSignal, pyqtSlot, qInfo, qWarning
 
+from . import vista_stock
 from .kernel_launch import (
     NativeJobListLauncher,
     NativeLaunchError,
@@ -314,6 +315,18 @@ class SkyClawBridgePlugin(mobase.IPlugin):
     def _configurar_proveedor(self, config: dict[str, object], organizer: mobase.IOrganizer) -> str:
         self._native_launcher = None
         self._salida = None
+        if "stock_profile" in config and "stock_launch" not in config:
+            return "incompatible"
+        if "stock_launch" in config:
+            if "native_launch" in config:
+                return "incompatible"
+            try:
+                self._salida = vista_stock.sesion(
+                    pathlib.Path(__file__).resolve().parents[2], config["stock_launch"], config.get("stock_profile")
+                )
+            except (OSError, TypeError, ValueError, RuntimeError) as exc:
+                _qt_warning(f"Sky-Claw VFS Bridge no admitió la copia stock: {exc}")
+                return "incompatible"
         if "native_launch" not in config:
             # MO2 stock (instalación normal, sin el proveedor de laboratorio): asignación por HANDLE, sin PID. Sólo
             # cuando NO hay configuración nativa: un JobList configurado y roto sigue fallando cerrado abajo.
@@ -349,6 +362,12 @@ class SkyClawBridgePlugin(mobase.IPlugin):
 
     def _start_client(self) -> None:
         if self._client is not None:
+            if isinstance(self._salida, vista_stock.SalidaStock):
+                try:
+                    self._salida.exigir_juego(self._organizer)
+                except (AttributeError, OSError, RuntimeError, TypeError, ValueError) as exc:
+                    _qt_warning(f"Sky-Claw no puede abrir la sesión de MO2 original: {exc}")
+                    return
             self._client.start()
             _qt_info("Sky-Claw VFS Bridge iniciado tras inicializacion de la UI de MO2")
 
@@ -358,6 +377,13 @@ class SkyClawBridgePlugin(mobase.IPlugin):
             return
         if self._controller is not None and not self._controller.preparar_salida_normal():
             return
+        if isinstance(self._salida, vista_stock.SalidaStock):
+            try:
+                self._salida.exigir_juego(self._organizer)
+                self._salida.exportar(self._organizer)
+            except Exception as exc:
+                # La ausencia de una lectura completa impide el build. Qt puede salir igualmente.
+                _qt_warning(f"Sky-Claw no pudo exportar la vista de MO2: {type(exc).__name__}")
         try:
             self._salida.confirmar()
         except (OSError, ValueError) as exc:

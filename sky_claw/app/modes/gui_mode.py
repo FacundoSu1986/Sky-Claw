@@ -17,6 +17,13 @@ logger = logging.getLogger(__name__)
 
 
 def run_gui_mode(args) -> None:
+    wait_pid = getattr(args, "wait_pid", None)
+    if isinstance(wait_pid, int) and wait_pid > 0:
+        from sky_claw.local.mo2.wb315_sesion import esperar_salida_padre
+
+        logger.info("Traspaso de sesión: esperando cierre del proceso padre %d y puertos libres.", wait_pid)
+        esperar_salida_padre(wait_pid)
+
     # exit_on_last_client: el .exe se compila con console=False y la ventana es otro
     # proceso (Edge, Chrome o el navegador por defecto), así que cerrarla no le
     # manda NADA a éste. Sin el watchdog, app.on_shutdown nunca corre y el
