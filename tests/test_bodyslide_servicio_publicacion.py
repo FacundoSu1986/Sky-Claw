@@ -1,12 +1,11 @@
-"""BodySlide 2d-2c-2b — el servicio publica al mod de salida desde el staging (dormido).
+"""BodySlide 2d-2c-2b — el servicio publica al mod de salida desde el staging.
 
-Propiedad del mecanismo: *con la barrera alta, el mod de salida solo cambia por un rename
+Propiedad del mecanismo: *el mod de salida solo cambia por un rename
 journaleado de un árbol que se verificó completo; cualquier otro desenlace deja el mod como
 estaba, o lo deja en manos del journal para la recuperación del arranque*.
 
-- Barrera baja (producción hoy): el camino legacy no cambia, aunque el servicio reciba el
-  contexto de publicación.
-- Barrera alta: precondición del mod → staging nuevo → runner sobre el staging → revalidación
+- Barrera baja (la vuelta atrás de una línea): no se construye nada.
+- Barrera alta (producción desde la Activación): precondición del mod → staging nuevo → runner sobre el staging → revalidación
   → armado en ``mod_nuevo`` → journal ``PUBLISHING_ASIDE`` → move-aside externo → rename →
   verificación → ``PUBLISHED``. ``PUBLISHED`` es el único éxito.
 
@@ -19,6 +18,7 @@ Diseño: ``docs/design/specs/2026-11-23-bodyslide-pr2-concepts-brief.md`` §13.7
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hashlib
 import pathlib
 import re
@@ -33,6 +33,7 @@ from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 from sky_claw.local.tools import _dir_rollback, bodyslide_service
 from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
+from sky_claw.local.tools.bodyslide_lanzador import TerminalidadDesconocidaError
 from sky_claw.local.tools.bodyslide_publicacion import abrir_publicacion, listar_publicaciones
 from sky_claw.local.tools.bodyslide_salida import (
     MANIFIESTO_EN_EL_MOD,
@@ -47,7 +48,6 @@ from sky_claw.local.tools.bodyslide_service import (
     ResultadoDelServicio,
 )
 from sky_claw.local.tools.bodyslide_staging import StagingDeCorrida, raiz_de_staging
-from sky_claw.local.tools.output_targets import bodyslide_output_target
 
 MALLA = "meshes/actors/character/body.nif"
 MAQUINA = "maquina-de-prueba"
@@ -230,6 +230,14 @@ def _runner(tmp_path: pathlib.Path, escribir: dict[str, bytes] | None = None, **
     return runner
 
 
+def cableado_de_prueba(instancia: Instancia, *grupos: str) -> dict[str, Any]:
+    """Lo que el registry le pasa a ``run_bodyslide_batch``: el destino y el preset elegido de cada grupo."""
+    return {
+        "publicacion": instancia.destino(),
+        "presets": _elegidos(**{g: preset_base(g) for g in grupos or ("CBBE",)}),
+    }
+
+
 async def _ejecutar(
     runner: Any, lock_manager: Any, snapshot_manager: Any, destino: DestinoDePublicacion | None, group: str = "CBBE"
 ) -> ResultadoDelServicio:
@@ -244,26 +252,65 @@ async def _ejecutar(
 
 
 # ---------------------------------------------------------------------------
-# Barrera baja: el camino legacy no cambia
+# Barrera baja: no se construye nada (no hay otro camino)
 # ---------------------------------------------------------------------------
 
 
-async def test_con_la_barrera_baja_el_servicio_no_publica_aunque_tenga_destino(
-    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+@pytest.mark.parametrize("con_destino", [True, False], ids=["con-destino", "sin-destino"])
+async def test_con_la_barrera_baja_no_se_construye_nada(
+    tmp_path: pathlib.Path,
+    instancia: Instancia,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    con_destino: bool,
 ) -> None:
+    """La barrera es la vuelta atrás: bajarla apaga la construcción, no revive el camino viejo."""
     # Arrange
-    assert bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA is False
+    monkeypatch.setattr(bodyslide_service, "_CONTENCION_BODYSLIDE_VERIFICADA", False)
     antes = instancia.foto_del_mod()
+    lector = MagicMock(side_effect=AssertionError("con la barrera baja no se leen los presets"))
     runner = _runner(tmp_path)
+    servicio = BodySlidePipelineService(
+        runner=runner,
+        lock_manager=lock_manager,
+        snapshot_manager=snapshot_manager,
+        publicacion=instancia.destino() if con_destino else None,
+        presets=lector,
+    )
     # Act
-    resultado = await _ejecutar(runner, lock_manager, snapshot_manager, instancia.destino())
-    # Assert: destino legacy, sin staging, y el mod de salida intacto.
-    assert resultado.estado is EstadoBodySlide.SUCCESS
-    args, kwargs = runner.run_batch.await_args
-    assert args == ("CBBE", str(bodyslide_output_target(game=tmp_path / "game", group="CBBE")))
-    assert "staging" not in kwargs
+    resultado = await servicio.ejecutar(group="CBBE", preset=None, build_morphs=True)
+    # Assert
+    assert resultado.estado is EstadoBodySlide.PRECONDITION_FAILED
+    assert "no está habilitado" in resultado.message
+    runner.run_batch.assert_not_awaited()
+    lector.assert_not_called()
     assert instancia.foto_del_mod() == antes
     assert instancia.corridas_en_staging() == []
+    assert not (tmp_path / "game" / "BodySlide_Output").exists()
+
+
+def test_el_unico_llamador_productivo_de_run_batch_pasa_el_staging() -> None:
+    """El runner sin ``staging`` escribiría en ``<juego>/BodySlide_Output``: nadie productivo lo llama así.
+
+    Censo por igualdad: un llamador nuevo, o uno que deje de pasar algo, rompe el ancla.
+    """
+    import ast
+
+    raiz = pathlib.Path(__file__).resolve().parents[1]
+    llamadas: list[tuple[str, frozenset[str | None]]] = []
+    for archivo in sorted((raiz / "sky_claw").rglob("*.py")):
+        for nodo in ast.walk(ast.parse(archivo.read_text(encoding="utf-8"))):
+            if isinstance(nodo, ast.Call) and getattr(nodo.func, "attr", None) == "run_batch":
+                llamadas.append((archivo.relative_to(raiz).as_posix(), frozenset(k.arg for k in nodo.keywords)))
+    assert llamadas == [
+        (
+            "sky_claw/local/tools/bodyslide_service.py",
+            frozenset(
+                {"preset", "preset_verified", "build_morphs", "staging", "manifest", "project_path", "seleccion"}
+            ),
+        )
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -349,7 +396,7 @@ async def test_los_otros_grupos_se_conservan_y_el_propio_se_reemplaza(
 # informada, índice que falla después de publicar, excepción no declarada del informe).
 #
 # Desde PR 3b-2b el manifiesto llega certificado sobre la copia fija (ver el punta a punta con el
-# runner real al final). La publicación sigue inalcanzable en producción por la barrera; en estos
+# runner real al final). En estos
 # casos el runner es un doble que declara éxito.
 
 
@@ -988,6 +1035,83 @@ async def test_sin_terminalidad_probada_el_staging_se_preserva(
     assert len(instancia.corridas_en_staging()) == 1
 
 
+def _lanzador_que_falla(error: BaseException) -> Any:
+    """Lanzador que nunca devuelve un resultado: levanta ``error`` al pedir el spawn."""
+    return SimpleNamespace(lanzar=AsyncMock(side_effect=error), rutas_del_log=lambda exe: (exe.parent / "Log_BS.txt",))
+
+
+#: Qué deja en disco cada forma de salir del runner SIN un resultado publicable. Propiedad: *el staging se
+#: descarta solo si está probado que BodySlide no sigue vivo*; sin esa prueba podría seguir escribiendo ahí.
+#: ``None`` = la excepción se propaga (cancelación): el servicio no devuelve un resultado.
+SALIDAS_DEL_LANZADOR = [
+    # No se lanzó nada: la guardia (falta el mod scratch, sin broker, binario sin atestiguar) o MO2 cerrado.
+    ("no-se-lanzo", RuntimeError("falta el mod 'scratch' en la instancia MO2"), "EXECUTION_ERROR", 0),
+    ("timeout-con-worker-terminado", TimeoutError("plazo"), "EXECUTION_ERROR", 0),
+    ("terminalidad-desconocida", TerminalidadDesconocidaError("bridge perdido"), "HOLD_TERMINALITY_UNKNOWN", 1),
+    ("cancelacion-en-vuelo", asyncio.CancelledError(), None, 1),
+]
+
+
+@pytest.mark.parametrize(
+    ("error", "estado", "corridas"),
+    [c[1:] for c in SALIDAS_DEL_LANZADOR],
+    ids=[c[0] for c in SALIDAS_DEL_LANZADOR],
+)
+async def test_el_staging_se_descarta_solo_con_la_terminalidad_probada(
+    tmp_path: pathlib.Path,
+    instancia: Instancia,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    error: BaseException,
+    estado: str | None,
+    corridas: int,
+) -> None:
+    """Con el runner real: un lanzamiento que falló no deja basura; uno que pudo seguir vivo, no se toca."""
+    # Arrange
+    antes = instancia.foto_del_mod()
+    runner = _runner_real(tmp_path, instancia, {})
+    runner.config = dataclasses.replace(runner.config, lanzador=_lanzador_que_falla(error))
+    # Act
+    if estado is None:
+        with pytest.raises(asyncio.CancelledError):
+            await _ejecutar(runner, lock_manager, snapshot_manager, instancia.destino())
+    else:
+        resultado = await _ejecutar(runner, lock_manager, snapshot_manager, instancia.destino())
+        assert resultado.estado.value == estado
+        assert resultado.success is False
+        assert resultado.message
+    # Assert
+    assert len(instancia.corridas_en_staging()) == corridas
+    assert instancia.foto_del_mod() == antes
+
+
+async def test_una_excepcion_sin_prueba_de_terminalidad_conserva_el_staging(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    """Una excepción que no trae la marca no prueba nada: falla cerrado hacia conservar."""
+    runner = _runner(tmp_path)
+    runner.run_batch = AsyncMock(side_effect=RuntimeError("boom inesperado"))
+    resultado = await _ejecutar(runner, lock_manager, snapshot_manager, instancia.destino())
+    assert resultado.estado is EstadoBodySlide.EXECUTION_ERROR
+    assert len(instancia.corridas_en_staging()) == 1
+
+
+@pytest.mark.parametrize("marca_de_veto", [False, True], ids=["solo-confirmada", "confirmada-y-vetada"])
+async def test_el_veto_de_rollback_le_gana_a_la_terminalidad_confirmada(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any, marca_de_veto: bool
+) -> None:
+    from sky_claw.app.db.rollback_veto import mark_confirmed_terminality, mark_unknown_terminality
+
+    error = RuntimeError("x")
+    mark_confirmed_terminality(error)
+    if marca_de_veto:
+        mark_unknown_terminality(error)
+    runner = _runner(tmp_path)
+    runner.run_batch = AsyncMock(side_effect=error)
+    await _ejecutar(runner, lock_manager, snapshot_manager, instancia.destino())
+    assert len(instancia.corridas_en_staging()) == (1 if marca_de_veto else 0)
+
+
 @pytest.mark.usefixtures("barrera_alta")
 async def test_un_staging_alterado_es_staging_tampered_y_no_publica(
     tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
@@ -1530,7 +1654,7 @@ async def test_sin_identidad_de_maquina_no_se_publica(
 # ---------------------------------------------------------------------------
 
 
-def test_published_es_exito_y_success_del_runner_solo_vale_en_legacy() -> None:
+def test_published_es_exito_y_solo_con_success_true() -> None:
     ok = ResultadoDelServicio(estado=EstadoBodySlide.PUBLISHED, payload={"success": True, "message": ""})
     assert ok.success is True
     with pytest.raises(ValueError):
@@ -1955,29 +2079,6 @@ async def test_el_preset_elegido_llega_a_p_certificado(
     kwargs = runner.run_batch.await_args.kwargs
     assert kwargs["preset"] == "Base CBBE"
     assert kwargs["preset_verified"] is True
-
-
-async def test_con_la_barrera_baja_el_camino_legacy_no_consulta_los_presets(
-    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
-) -> None:
-    """4a no cambia el camino legacy: ``preset=None`` sigue lanzando sin ``-p`` y sin leer la config."""
-    # Arrange
-    assert bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA is False
-    lector = MagicMock(side_effect=AssertionError("el camino legacy no lee los presets"))
-    runner = _runner(tmp_path)
-    servicio = BodySlidePipelineService(
-        runner=runner,
-        lock_manager=lock_manager,
-        snapshot_manager=snapshot_manager,
-        publicacion=instancia.destino(),
-        presets=lector,
-    )
-    # Act
-    resultado = await servicio.ejecutar(group="CBBE", preset=None, build_morphs=True)
-    # Assert
-    assert resultado.estado is EstadoBodySlide.SUCCESS
-    assert runner.run_batch.await_args.kwargs["preset"] is None
-    lector.assert_not_called()
 
 
 def test_la_resolucion_del_preset_vive_solo_en_el_servicio() -> None:

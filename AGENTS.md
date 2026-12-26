@@ -300,8 +300,9 @@ tocar el área.
 - **Perfil aislado (`SKYCLAW_ISOLATED=1`).** Todo arnés, rig o script que construya
   `AppContext`/`Config` fuera de producción la activa. Propiedad: *el aislamiento solo
   protege si TODOS los accesos participan* (keyring por el backend global que falla, sin
-  descubrir la máquina real). Excepción abierta: la lectura de `CurrentInstance` de
-  `mo2_instance.py`. Anclas: `tests/test_aislamiento_perfil.py` y
+  descubrir la máquina real). La identidad de máquina que exige el journal de BodySlide la
+  declara el rig con `SKYCLAW_ISOLATED_MACHINE_ID`, que sin el perfil aislado se ignora.
+  Excepción abierta: la lectura de `CurrentInstance` de `mo2_instance.py`. Anclas: `tests/test_aislamiento_perfil.py` y
   `tests/test_aislamiento_localappdata.py`.
 - **Propiedad del `external_work_root`** ([ADR 0011](docs/adr/0011-dyndolod-external-work-root.md)).
   `sky_claw/local/tools/dyndolod_workspace.py` contesta **una sola vez** admisión, binding,

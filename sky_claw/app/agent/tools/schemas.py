@@ -420,10 +420,8 @@ class BodySlideBatchParams(pydantic.BaseModel):
         min_length=1,
         max_length=256,
         description=(
-            "Legacy hint for where generated meshes should conceptually land. U-04: no longer the "
-            "literal write destination — Sky-Claw manages BodySlide's physical output as an isolated "
-            "per-group directory (see output_targets.bodyslide_output_target) so a directory-level "
-            "rollback can never touch the shared Data/meshes tree that other mods write to."
+            "Legacy hint, ignored as a destination: Sky-Claw builds in its own per-run directory and "
+            "publishes the result to the MO2 mod 'Sky-Claw BodySlide Output'. Leave the default."
         ),
     )
     preset: str | None = pydantic.Field(
@@ -488,8 +486,8 @@ class BodySlideBatchParams(pydantic.BaseModel):
     def _group_is_not_a_bare_dot_segment(cls, v: str) -> str:
         """Reject ``"."`` / ``".."`` as the full value.
 
-        U-04: ``group`` pasa a ser el componente único de ruta bajo
-        ``BodySlide_Output/<group>`` (``output_targets.bodyslide_output_target``).
+        U-04: ``group`` es un componente de ruta (``output_targets.bodyslide_output_target``, el destino
+        por defecto del runner aislado) y un token del argv.
         ``_SAFE_NAME_PATTERN`` ya bloquea separadores de ruta, así que ningún
         valor puede formar MÁS de un componente — pero sí permite ``.``
         (nombres reales como "Preset 1.0"), y un valor de solo puntos es

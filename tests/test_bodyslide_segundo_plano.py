@@ -31,6 +31,7 @@ from sky_claw.app.agent.tools.bodyslide_tools import (
     bodyslide_status,
     iniciar_run_bodyslide,
 )
+from sky_claw.local.tools import bodyslide_service
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
 from tests._aprobacion_agente import GuardQueAprueba
 
@@ -298,32 +299,28 @@ def _registry(tmp_path: pathlib.Path, runner: Any, gestor: GestorDeTrabajosDeBod
 async def test_el_registry_lanza_la_corrida_en_segundo_plano_con_los_parametros_validados(
     tmp_path: pathlib.Path,
 ) -> None:
-    from sky_claw.local.tools.output_targets import bodyslide_output_target
-
-    # Arrange: el runner no termina hasta que el test lo suelta.
-    game = tmp_path / "game"
+    # Arrange: la corrida del servicio no termina hasta que el test la suelta.
     entro = asyncio.Event()
     soltar = asyncio.Event()
 
-    async def _run_batch(*_args: Any, **_kwargs: Any) -> MagicMock:
+    async def _ejecutar(**_kwargs: Any) -> bodyslide_service.ResultadoDelServicio:
         entro.set()
         await soltar.wait()
-        return MagicMock(success=True, message="", return_code=0, stdout="", stderr="", duration_seconds=1.0)
+        return bodyslide_service.ResultadoDelServicio(
+            estado=bodyslide_service.EstadoBodySlide.PUBLISHED, payload={"success": True, "message": ""}
+        )
 
     runner = MagicMock(spec=BodySlideRunner)
-    runner.config = BodySlideConfig(bodyslide_exe=tmp_path / "BodySlide.exe", game_path=game)
-    runner.run_batch = AsyncMock(side_effect=_run_batch)
+    runner.config = BodySlideConfig(bodyslide_exe=tmp_path / "BodySlide.exe", game_path=tmp_path / "game")
     gestor = GestorDeTrabajosDeBodySlide(notificar=_Avisos())
     reg = _registry(tmp_path, runner, gestor)
-    transaction = MagicMock()
-    transaction.lease_lost = False
-    transaction.__aenter__ = AsyncMock(return_value=transaction)
-    transaction.__aexit__ = AsyncMock(return_value=None)
 
     # El gate que pregunta el preset (test_bodyslide_agente_pide_preset) se deja pasar: acá se prueba la
     # mecánica del trabajo en segundo plano, no la elección.
     with (
-        patch("sky_claw.app.db.locks.SnapshotTransactionLock", return_value=transaction),
+        patch.object(
+            bodyslide_service.BodySlidePipelineService, "ejecutar", new=AsyncMock(side_effect=_ejecutar)
+        ) as ejecutar,
         patch("sky_claw.app.agent.tools.respuesta_sin_construir_bodyslide", new=AsyncMock(return_value=None)),
     ):
         # Act
@@ -339,8 +336,7 @@ async def test_el_registry_lanza_la_corrida_en_segundo_plano_con_los_parametros_
         soltar.set()
         await _terminar(gestor)
 
-    esperado = bodyslide_output_target(game=game, group="3BA")
-    runner.run_batch.assert_awaited_once_with("3BA", str(esperado), preset="Zeroed Sliders", build_morphs=False)
+    ejecutar.assert_awaited_once_with(group="3BA", preset="Zeroed Sliders", build_morphs=False)
     assert gestor.actual is not None and gestor.actual.parametros == {
         "group": "3BA",
         "preset": "Zeroed Sliders",
@@ -611,8 +607,7 @@ async def test_el_registry_construye_el_destino_desde_la_instancia_mo2(tmp_path:
 
 
 def test_sin_instancia_mo2_no_hay_destino_y_el_servicio_decide(tmp_path: pathlib.Path) -> None:
-    """Sin ``mo2`` el resolvedor devuelve ``None``: no rompe el camino legacy (barrera baja) y con la
-    barrera alta el servicio falla cerrado con PROTECTION_MISSING."""
+    """Sin ``mo2`` el resolvedor devuelve ``None`` y el servicio falla cerrado con PROTECTION_MISSING."""
     reg = _registry(tmp_path, None, GestorDeTrabajosDeBodySlide(notificar=_Avisos()))
     reg._mo2 = None
     assert reg._resolve_bodyslide_destino() is None
@@ -622,7 +617,7 @@ def test_todo_constructor_productivo_del_servicio_recibe_el_destino_y_los_preset
     """Enumera los ``BodySlidePipelineService(...)`` de producción: todos pasan ``publicacion=`` y
     ``presets=``.
 
-    Sin el destino, la barrera alta falla cerrado con PROTECTION_MISSING; sin el lector de presets
+    Sin el destino, el servicio falla cerrado con PROTECTION_MISSING; sin el lector de presets
     guardados, con PRECONDITION_FAILED (PR 4a, D-I). Un constructor nuevo (la GUI de PR 4b) rompe el
     censo hasta que decide de dónde salen los dos.
     """

@@ -15,8 +15,7 @@ golden de ``tests/test_publicacion_de_mod.py``.
 
 **Cableado (2d-2c):** la recuperación corre en el arranque (consumidor ``bodyslide-publicacion``
 del reconciliador) y ``abrir_publicacion`` la llama la corrida del servicio
-(``BodySlidePipelineService._confirmar``, 2d-2c-2b), solo con la barrera productiva alta. Ancla
-del censo en ``tests/test_bodyslide_publicacion.py``.
+(``BodySlidePipelineService._confirmar``, 2d-2c-2b). Ancla del censo en ``tests/test_bodyslide_publicacion.py``.
 """
 
 from __future__ import annotations

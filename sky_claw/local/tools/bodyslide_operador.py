@@ -109,7 +109,7 @@ def _confirmar_terminal(almacen: bj.AlmacenDeJournal, exe_dir: pathlib.Path | No
     if identidad is None:
         raise AccionDelOperadorRechazadaError(
             "no se pudo establecer la identidad de la máquina o de la instalación de BodySlide "
-            "(con SKYCLAW_ISOLATED=1 no se lee): sin ella no se registra nada"
+            "(con SKYCLAW_ISOLATED=1 la declara SKYCLAW_ISOLATED_MACHINE_ID): sin ella no se registra nada"
         )
     ruta = almacen.ruta_de(identidad.instancia)
     try:

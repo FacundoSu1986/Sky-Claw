@@ -139,7 +139,7 @@ está liberando. Cerrá Sky-Claw antes. Tres acciones:
 Las dos últimas exigen `--bodyslide-evidence`. Ninguna restaura la configuración de BodySlide: la restaura
 el próximo arranque, si los archivos siguen siendo los que dejó la corrida. Después de `confirm-terminal`,
 `Config.xml` solo se restaura si sigue igual a lo que sembró Sky-Claw: si alguien lo editó, no se toca
-ningún archivo. `BodySlide.xml` y `BuildSelection.xml` se restauran desde lo que tengan al confirmar. Un rechazo sale con código `1`
+ningún archivo, el journal queda pendiente y no se lanza otra construcción; ninguna acción de este modo lo cierra. `BodySlide.xml` y `BuildSelection.xml` se restauran desde lo que tengan al confirmar. Un rechazo sale con código `1`
 y el motivo en el log, sin cambiar nada. Anclas: `tests/test_bodyslide_operador.py` y
 `tests/test_bodyslide_terminalidad_operador.py`.
 

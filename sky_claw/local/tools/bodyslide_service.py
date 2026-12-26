@@ -1,25 +1,23 @@
-"""Servicio compartido de BodySlide (PR 2a).
+"""Servicio compartido de BodySlide.
 
 Propiedad del mecanismo: *toda superficie que lanza BodySlide pasa por el MISMO
-servicio*, y por lo tanto por el mismo lock, la misma validación del grupo, el
-mismo move-aside y el mismo puente fallo→rollback. Hoy la única superficie viva
-es la tool del agente (``run_bodyslide_batch``); la GUI de PR 4 tiene que
-construir este servicio y no una copia de la orquestación — el defecto dominante
-del repo es arreglar un hermano y dejar al otro (AGENTS.md). Ancla:
+servicio*, y por lo tanto por el mismo lock, la misma validación del grupo y la
+misma publicación. Las superficies son la tool del agente (``run_bodyslide_batch``)
+y el dispatcher de la GUI; ninguna tiene una copia de la orquestación — el defecto
+dominante del repo es arreglar un hermano y dejar al otro (AGENTS.md). Ancla:
 ``tests/test_bodyslide_servicio.py`` (censo AST de superficies).
 
-PR 2a mueve el código que vivía inline en ``run_bodyslide_batch`` SIN cambiar el
-comportamiento: mismo orden, mismos mensajes, mismo dict de salida. Lo nuevo es
-el estado tipado (:class:`EstadoBodySlide`) en :class:`ResultadoDelServicio`;
-desde PR 3c la tool del agente lo agrega como ``estado_contrato`` (D-F), aparte de ``success``/``message``.
+El estado tipado (:class:`EstadoBodySlide`) viaja en :class:`ResultadoDelServicio`;
+las superficies lo agregan como ``estado_contrato`` (PR 3c, D-F), aparte de ``success``/``message``.
 
-**Publicación (2d-2c-2b, detrás de la barrera).** Con ``_CONTENCION_BODYSLIDE_VERIFICADA``
-alta, la corrida publica al mod de salida (brief D10): precondición del mod → staging nuevo
+**Un solo camino (Activación, PR C).** Toda corrida
+publica al mod de salida (brief D10): precondición del mod → staging nuevo
 (D2) retenido (D9) → runner sobre el staging → revalidación → armado en ``mod_nuevo`` → journal
 ``PUBLISHING_ASIDE`` → fence de lease → move-aside externo (C2) → rename → verificación →
 ``PUBLISHED``. Propiedad: *el mod de salida solo cambia por un rename journaleado de un árbol que
 se verificó completo*; cualquier otro desenlace lo deja como estaba o en manos del journal, que
-resuelve el arranque. Con la barrera baja, el camino legacy no cambia. Ancla:
+resuelve el arranque. Con la barrera ``_CONTENCION_BODYSLIDE_VERIFICADA`` baja no se construye
+nada: el camino que escribía en ``<juego>/BodySlide_Output`` sin publicar se retiró. Ancla:
 ``tests/test_bodyslide_servicio_publicacion.py`` (desenlaces enumerados).
 
 Diseño: ``docs/design/specs/2026-11-23-bodyslide-pr2-concepts-brief.md`` §13.3 y §13.7.
@@ -28,7 +26,6 @@ Diseño: ``docs/design/specs/2026-11-23-bodyslide-pr2-concepts-brief.md`` §13.3
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import enum
 import functools
 import json
@@ -40,7 +37,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
-from sky_claw.app.db.rollback_veto import mark_unknown_terminality
+from sky_claw.app.db.rollback_veto import exception_confirms_terminality, exception_forbids_rollback
 from sky_claw.app.security.sanitize import sanitize_for_prompt
 from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID
 
@@ -57,20 +54,23 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("SkyClaw.BodySlideService")
 
-#: Barrera productiva de la ejecución brokered de BodySlide (brief §13.2 C5).
-#: En PR 2a no hay backend brokered que habilitar; la barrera existe para que el
-#: backend de 2c nazca detrás de ella. Sólo el PR de activación —con 2a–2d
-#: mergeados, PR 3 (catálogo/preset/manifiesto certificados), el rig real con
-#: preregistro y la firma del propietario— puede ponerla en ``True``. Ancla:
+#: Barrera productiva de la ejecución brokered de BodySlide (brief §13.2 C5). La levanta el PR de
+#: activación, que se mergea solo con el rig real en PASS, el auditor y la firma del propietario
+#: (plan de Activación, §4). Es el interruptor de una línea para volver atrás: en ``False`` ninguna
+#: superficie ofrece construir y el servicio no lanza nada. Ancla:
 #: ``test_nadie_reasigna_la_barrera_productiva``.
-_CONTENCION_BODYSLIDE_VERIFICADA = False
+_CONTENCION_BODYSLIDE_VERIFICADA = True
+
+_MOTIVO_CON_LA_BARRERA_BAJA = (
+    "Construir con BodySlide desde Sky-Claw no está habilitado en esta versión. No se construyó nada."
+)
 
 
 def construccion_con_preset_habilitada() -> bool:
-    """``True`` solo con la barrera alta: el único camino que construye con el preset elegido (``-p`` verificado).
+    """``True`` solo con la barrera alta: el único camino que construye.
 
-    La única lectura de la barrera para las superficies (GUI y agente LLM): con ella baja, la corrida no
-    puede honrar un preset explícito, así que ninguna superficie ofrece construir; solo guardar la elección.
+    La única lectura de la barrera para las superficies (GUI y agente LLM): con ella baja el servicio no
+    lanza nada, así que ninguna superficie ofrece construir; solo guardar la elección.
     """
     return bool(_CONTENCION_BODYSLIDE_VERIFICADA)
 
@@ -79,11 +79,11 @@ class EstadoBodySlide(enum.StrEnum):
     """Vocabulario CERRADO de estados de una corrida de BodySlide.
 
     Congelado por igualdad literal en ``tests/test_bodyslide_servicio.py``.
-    Los éxitos son :data:`ESTADOS_DE_EXITO`: ``SUCCESS`` en el camino legacy (barrera baja) y
-    ``PUBLISHED`` cuando se publica (barrera alta).
+    El único éxito del servicio es ``PUBLISHED`` (:data:`ESTADOS_DE_EXITO`).
     """
 
     # Contrato y runner de PR 1 (``bodyslide_headless`` / ``bodyslide_runner``).
+    #: Éxito del RUNNER: el build salió bien, pero todavía no se publicó. Reservado para el servicio.
     SUCCESS = "SUCCESS"
     FAILURE = "FAILURE"
     EVIDENCE_INCOMPLETE = "EVIDENCE_INCOMPLETE"
@@ -124,9 +124,9 @@ class EstadoBodySlide(enum.StrEnum):
     HOLD_SHADOW_UNVERIFIED = "HOLD_SHADOW_UNVERIFIED"
 
 
-#: Estados de 2c-2/2d: existen en el vocabulario para que el contrato no cambie de
-#: forma en cada PR, pero un :class:`ResultadoDelServicio` no puede llevarlos todavía
-#: y un runner que los reporte no se acepta. PR 2c-1 liberó los cuatro que el runner
+#: Estados que un :class:`ResultadoDelServicio` no puede llevar y que un resultado FALLIDO del runner no
+#: puede declarar. ``SUCCESS`` es el éxito del runner; sin el camino legacy ya no es un final del
+#: servicio (PR C). Los demás no tienen emisor. PR 2c-1 liberó los cuatro que el runner
 #: emite con el journal: PRECONDITION_FAILED, CONFIG_IO_HUNG, CONCURRENT_MODIFICATION y
 #: RESTORE_FAILED. PR 2c-2b liberó HOLD_TERMINALITY_UNKNOWN: lo emite el runner cuando el
 #: lanzador no puede probar que el proceso terminó.
@@ -135,6 +135,7 @@ class EstadoBodySlide(enum.StrEnum):
 #: PUBLISH_ROLLBACK_PENDING y PUBLISHED.
 ESTADOS_RESERVADOS: frozenset[EstadoBodySlide] = frozenset(
     {
+        EstadoBodySlide.SUCCESS,
         EstadoBodySlide.WRITE_OUTSIDE_STAGING,
         EstadoBodySlide.TIMEOUT,
         EstadoBodySlide.CANCELLED,
@@ -159,9 +160,8 @@ ESTADOS_DE_LA_PUBLICACION: frozenset[EstadoBodySlide] = frozenset(
     }
 )
 
-#: Los únicos estados con ``success=True``. ``SUCCESS`` es el éxito del camino legacy (barrera
-#: baja); con la barrera alta el único éxito es ``PUBLISHED`` (brief §6.4).
-ESTADOS_DE_EXITO: frozenset[EstadoBodySlide] = frozenset({EstadoBodySlide.SUCCESS, EstadoBodySlide.PUBLISHED})
+#: Los únicos estados con ``success=True``: el único éxito es ``PUBLISHED`` (brief §6.4).
+ESTADOS_DE_EXITO: frozenset[EstadoBodySlide] = frozenset({EstadoBodySlide.PUBLISHED})
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,35 +222,8 @@ class RunnerDeBodySlide(Protocol):
     ) -> Any: ...
 
 
-class _BodySlideRunFallidoError(Exception):
-    """Interno (U-04): un resultado con ``success=False`` se convierte en excepción
-    DENTRO del lock para disparar el rollback real de la salida.
-
-    Mismo patrón que ``pandora_service._RunFallidoError``: tanto
-    ``SnapshotTransactionLock`` como ``DirectoryRollback`` sólo restauran en la
-    rama de excepción de su ``__aexit__``; un resultado ``success=False`` sale
-    "limpio" del ``async with`` si no se puentea, y el backup se descartaría con
-    el parcial fallido pisando la salida previa.
-
-    Carga el resultado completo para que el ``except`` arme el MISMO dict de
-    salida que el camino no excepcional.
-    """
-
-    def __init__(self, result: Any) -> None:
-        self.result = result
-        super().__init__(getattr(result, "stderr", "") or getattr(result, "stdout", "") or "BodySlide run failed")
-
-
-def _entradas_del_staging(raiz: pathlib.Path) -> list[str]:
-    """Nombres de la raíz del staging de BodySlide; raíz ausente ⇒ ninguno (cierre #1003)."""
-    try:
-        return [entrada.name for entrada in os.scandir(raiz)]
-    except FileNotFoundError:
-        return []
-
-
 def _dict_de_resultado(result: Any) -> dict[str, Any]:
-    """Dict de salida compartido por el camino exitoso y el de ``_BodySlideRunFallidoError``.
+    """Dict de salida de un resultado del runner, con éxito o sin él.
 
     Contrato ``success``/``message`` (AGENTS.md, mismo patrón que
     ``pandora_service._dict_de_resultado``): ``message`` canónico vacío en
@@ -276,15 +249,12 @@ def _dict_de_resultado(result: Any) -> dict[str, Any]:
 
 
 def _estado_del_resultado(result: Any) -> EstadoBodySlide:
-    """Estado tipado de un resultado del runner.
+    """Estado tipado de un resultado FALLIDO del runner.
 
-    ``success is True`` ⇒ ``SUCCESS`` (el dict del agente dice éxito y el tipo no
-    puede contradecirlo). En fallo se toma el ``estado`` del runner sólo si
-    pertenece al vocabulario, no es ``SUCCESS`` y no es reservado; cualquier otra
-    cosa es ``RESULT_WITHOUT_STATE`` (fail-closed, nunca éxito).
+    Se toma el ``estado`` del runner sólo si pertenece al vocabulario y no es un éxito, un
+    reservado (incluye ``SUCCESS``) ni uno de la publicación; cualquier otra cosa es
+    ``RESULT_WITHOUT_STATE`` (fail-closed, nunca éxito).
     """
-    if getattr(result, "success", False) is True:
-        return EstadoBodySlide.SUCCESS
     crudo = getattr(result, "estado", None)
     if isinstance(crudo, str):
         try:
@@ -760,11 +730,10 @@ class BodySlidePipelineService:
         runner: ``BodySlideRunner`` (o ``None`` si no está configurado).
         lock_manager: gestor de locks distribuidos; sin él, falla cerrada.
         snapshot_manager: gestor de snapshots; sin él, falla cerrada.
-        publicacion: destino de la publicación (2d-2c-2b). Solo se usa con la barrera
-            ``_CONTENCION_BODYSLIDE_VERIFICADA`` alta; con la barrera alta y sin destino, falla cerrada.
+        publicacion: destino de la publicación (2d-2c-2b); sin destino, falla cerrada.
         presets: lector BLOQUEANTE de los presets que eligió el operador, ``{grupo: preset}`` (PR 4a,
             D-H/D-I). Se llama en cada corrida, en un hilo, para ver lo que otra superficie haya
-            guardado. Solo se usa con la barrera alta; sin lector, falla cerrada.
+            guardado. Sin lector, falla cerrada.
         ganadores: lector BLOQUEANTE de los ganadores guardados, ``{grupo: {clave: outfit}}``
             (4c-1c, D-N4). Sin lector no hay ganadores: un choque sigue siendo ``CONFLICT_IN_GROUP``.
     """
@@ -787,12 +756,10 @@ class BodySlidePipelineService:
         self._ganadores = ganadores
 
     async def ejecutar(self, *, group: str, preset: str | None, build_morphs: bool) -> ResultadoDelServicio:
-        """Corre BodySlide para ``group`` bajo el lock ``bodyslide-meshes``.
+        """Construye ``group`` con el preset que eligió el operador y lo publica al mod de salida.
 
-        U-04: el destino físico es ``output_targets.bodyslide_output_target``, un
-        subárbol propio POR GRUPO que Sky-Claw administra (la misma propiedad que
-        habilita el move-aside de Pandora/DynDOLOD), nunca un path que mande el
-        LLM. Sin lock manager o snapshot manager, la ejecución falla cerrada.
+        El destino sale de la instancia MO2 inyectada, nunca de un path que mande el LLM. Sin lock
+        manager, snapshot manager, destino o barrera alta, falla cerrada sin lanzar nada.
         """
         runner = self._runner
         if runner is None:
@@ -821,113 +788,34 @@ class BodySlidePipelineService:
         lock_manager: Any = self._lock_manager
         snapshot_manager: Any = self._snapshot_manager
 
-        # La barrera se lee en cada corrida (como ``resolve_bodyslide_lanzador``): una sola
-        # barrera para toda la tool. Con ella baja, el camino legacy de abajo no cambia.
-        if _CONTENCION_BODYSLIDE_VERIFICADA:
-            if self._publicacion is None:
-                return _fallo(
-                    EstadoBodySlide.PROTECTION_MISSING,
-                    "BodySlide con la barrera alta publica al mod de salida; falta el destino de publicación.",
-                )
-            resuelto = await self._resolver_preset(group, preset)
-            if isinstance(resuelto, ResultadoDelServicio):
-                return resuelto
-            return await self._publicar(
-                runner,
-                self._publicacion,
-                lock_manager=lock_manager,
-                snapshot_manager=snapshot_manager,
-                group=group,
-                preset=resuelto,
-                build_morphs=build_morphs,
+        # La barrera se lee en cada corrida (como ``resolve_bodyslide_lanzador``): una sola barrera para
+        # toda la tool. Con ella baja no hay otro camino: no se lanza nada.
+        if not _CONTENCION_BODYSLIDE_VERIFICADA:
+            return _fallo(EstadoBodySlide.PRECONDITION_FAILED, _MOTIVO_CON_LA_BARRERA_BAJA)
+        if self._publicacion is None:
+            return _fallo(
+                EstadoBodySlide.PROTECTION_MISSING,
+                "BodySlide publica al mod de salida; falta el destino de publicación.",
             )
-
-        # Imports diferidos, como en la tool original: los tests (y los dobles)
-        # parchean ``sky_claw.app.db.locks.SnapshotTransactionLock`` en su módulo.
-        from sky_claw.app.db.locks import LockAcquisitionError, SnapshotTransactionLock
-        from sky_claw.local.tools._dir_rollback import DirectoryRollback
-        from sky_claw.local.tools.bodyslide_headless import (
-            HeadlessContractError,
-            exigir_identidad_de_grupo_unica,
-            validar_nombre_de_grupo,
+        resuelto = await self._resolver_preset(group, preset)
+        if isinstance(resuelto, ResultadoDelServicio):
+            return resuelto
+        return await self._publicar(
+            runner,
+            self._publicacion,
+            lock_manager=lock_manager,
+            snapshot_manager=snapshot_manager,
+            group=group,
+            preset=resuelto,
+            build_morphs=build_morphs,
         )
-        from sky_claw.local.tools.output_targets import bodyslide_output_target
-
-        game_path = getattr(getattr(runner, "config", None), "game_path", None)
-        target = bodyslide_output_target(game=game_path, group=group)
-        if target is None:
-            return _fallo(
-                EstadoBodySlide.STAGING_UNDETERMINED,
-                "No se pudo resolver el destino administrado de BodySlide (game_path no configurado).",
-            )
-
-        try:
-            async with contextlib.AsyncExitStack() as stack:
-                tx = await stack.enter_async_context(
-                    SnapshotTransactionLock(
-                        lock_manager=lock_manager,
-                        snapshot_manager=snapshot_manager,
-                        resource_id=BODYSLIDE_MESHES_RESOURCE_ID,
-                        agent_id="bodyslide-tool",
-                        target_files=[],
-                        metadata={"source": "bodyslide_batch", "group": group},
-                    )
-                )
-                # U-04: move-aside DENTRO del lock (mismo orden que pandora_service) —
-                # el AsyncExitStack cierra en orden LIFO, así que el restore corre
-                # mientras todavía se tiene la exclusividad del lock. El veto de
-                # lease (`not tx.lease_lost`) hace que el move-aside y el lock que
-                # lo envuelve apliquen el MISMO criterio (review Codex #399).
-                # Cierre #1003: identidad del grupo y reglas Win32 ANTES del
-                # move-aside — en NTFS el rename de ``.../cbbe`` (o ``CBBE.``)
-                # movería la carpeta ``CBBE``.
-                try:
-                    validar_nombre_de_grupo(group)
-                    nombres = await asyncio.to_thread(_entradas_del_staging, target.parent)
-                    exigir_identidad_de_grupo_unica(group, nombres)
-                except (HeadlessContractError, OSError) as exc:
-                    return _fallo(EstadoBodySlide.ARGS_INVALID, sanitize_for_prompt(f"BodySlide no se lanzó: {exc}"))
-                await stack.enter_async_context(DirectoryRollback(target, should_rollback=lambda: not tx.lease_lost))
-                result = await runner.run_batch(
-                    group,
-                    str(target),
-                    preset=preset,
-                    build_morphs=build_morphs,
-                )
-                if not result.success:
-                    # U-04: el puente fallo→excepción. Sin esto, un fallo sale limpio
-                    # del stack, DirectoryRollback DESCARTA el backup y el árbol
-                    # parcial queda en disco.
-                    fallo = _BodySlideRunFallidoError(result)
-                    if getattr(result, "estado", None) == EstadoBodySlide.HOLD_TERMINALITY_UNKNOWN:
-                        # Review Codex #1025: sin terminalidad probada BodySlide puede seguir
-                        # escribiendo en el destino. El veto llega a DirectoryRollback y a
-                        # SnapshotTransactionLock: ni se borra el parcial ni se descarta el backup.
-                        mark_unknown_terminality(fallo)
-                    raise fallo
-        except LockAcquisitionError as exc:
-            return _fallo(
-                EstadoBodySlide.LOCK_UNAVAILABLE,
-                sanitize_for_prompt(f"Could not acquire '{BODYSLIDE_MESHES_RESOURCE_ID}' lock: {exc}"),
-            )
-        except _BodySlideRunFallidoError as exc:
-            return ResultadoDelServicio(
-                estado=_estado_del_resultado(exc.result), payload=_dict_de_resultado(exc.result)
-            )
-        except Exception as exc:  # noqa: BLE001 — boundary de la tool: el contrato devuelve dict, nunca propaga
-            # Mismo patrón que ``run_pandora``: una excepción inesperada puede
-            # envolver salida cruda del runner.
-            return _fallo(EstadoBodySlide.EXECUTION_ERROR, sanitize_for_prompt(str(exc)))
-
-        return ResultadoDelServicio(estado=_estado_del_resultado(result), payload=_dict_de_resultado(result))
 
     async def _resolver_preset(self, group: str, preset: str | None) -> str | ResultadoDelServicio:
         """PR 4a (D-I): el preset de la corrida es el que eligió el operador para el grupo.
 
         Propiedad: *el preset efectivo es conocido solo si TODAS las superficies lo resuelven en el
         mismo lugar*: acá, antes de tomar el lock y sin mutar nada. Sin lector, con un lector que falla
-        o sin elección guardada, BodySlide no se lanza (``PRECONDITION_FAILED``). Solo corre con la
-        barrera alta: el camino legacy no cambia en 4a (brief §3, «Alcance de D-I»).
+        o sin elección guardada, BodySlide no se lanza (``PRECONDITION_FAILED``).
         """
         from sky_claw.local.tools.bodyslide_presets import resolver_preset
 
@@ -1165,22 +1053,28 @@ class BodySlidePipelineService:
             if isinstance(preparado, ResultadoDelServicio):
                 return preparado
             esperado, copia, preset_verified, plan = preparado
-            # Sin un resultado del runner, la terminalidad de BodySlide no está probada: el staging se
-            # preserva (puede seguir escribiendo ahí). Solo un resultado con terminalidad probada lo libera.
+            # Mientras la terminalidad de BodySlide no esté probada el staging se preserva: puede seguir
+            # escribiendo ahí. Lo libera un resultado del runner o un error que trae esa prueba.
             conservar_staging = True
             try:
                 with retener_staging(staging):
-                    result = await runner.run_batch(
-                        group,
-                        str(staging.salida),
-                        preset=preset,
-                        preset_verified=preset_verified,
-                        build_morphs=build_morphs,
-                        staging=staging,
-                        manifest=esperado,
-                        project_path=copia.raiz,
-                        seleccion=plan,
-                    )
+                    try:
+                        result = await runner.run_batch(
+                            group,
+                            str(staging.salida),
+                            preset=preset,
+                            preset_verified=preset_verified,
+                            build_morphs=build_morphs,
+                            staging=staging,
+                            manifest=esperado,
+                            project_path=copia.raiz,
+                            seleccion=plan,
+                        )
+                    except Exception as exc:
+                        # Falló el lanzamiento (MO2 cerrado, falta el mod scratch, timeout): si el runner
+                        # probó que no queda un BodySlide vivo, la carpeta de la corrida no sirve más.
+                        conservar_staging = not exception_confirms_terminality(exc) or exception_forbids_rollback(exc)
+                        raise
                     terminalidad_desconocida = (
                         getattr(result, "estado", None) == EstadoBodySlide.HOLD_TERMINALITY_UNKNOWN
                     )
