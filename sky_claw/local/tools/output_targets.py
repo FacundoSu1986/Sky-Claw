@@ -17,9 +17,9 @@ Synthesis apuntando al ``overwrite``.
 
 De ahí sale la regla que este módulo materializa: **el ``overwrite`` solo se
 alcanza por (b), nunca por (a)**. Quien no lleva la ruta en su línea de comandos
-—BodySlide (``-o`` relativo al ``cwd``), y **históricamente** Wrye Bash con
+—**históricamente**, BodySlide con ``-o`` relativo al ``cwd`` (hoy recibe ``-t`` absoluto) y Wrye Bash con
 ``[bash, -b, <BASHED_PATCH_NAME>]`` y ``cwd=game_path``— escribe **físicamente**
-relativo a su ``cwd``. (Ese comando es histórico: el runner headless que lo
+relativo a su ``cwd``. (Este último comando es histórico: el runner headless que lo
 intentaba se retiró en ADR 0016 §7.1 porque ``-b`` no construye nada. Se conserva
 acá porque sigue explicando por qué ``bashed_patch_target`` apunta al ``Data``
 físico, y porque hay un consumidor vivo de esa ruta: el sensor de permisos del
@@ -91,7 +91,9 @@ SYNTHESIS_MOD_NAME = "Synthesis Output"
 #: que el usuario pudo haber creado a mano para la GUI upstream.
 SYNTHESIS_MANAGED_MOD_NAME = "Sky-Claw Synthesis Output"
 
-#: Directorio administrado por Sky-Claw para la salida de BodySlide (U-04).
+#: Directorio administrado por Sky-Claw para la salida de BodySlide (U-04). Desde la Activación
+#: (plan 2026-12-16) el servicio construye en ``bodyslide_staging`` y publica en el mod de salida: esta
+#: raíz queda como destino por defecto del runner aislado y para el reconciliador de arranque.
 #: Sustituye al ``output_path`` que antes elegía el LLM como ruta física
 #: literal: ese valor podía resolver bajo ``Data/meshes``, un árbol compartido
 #: por miles de archivos de otros mods donde un move-aside de directorio

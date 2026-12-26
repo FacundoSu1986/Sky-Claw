@@ -23,10 +23,12 @@ import subprocess
 import sys
 import time
 from typing import Any
+from unittest.mock import patch
 
 import psutil
 import pytest
 
+from sky_claw.aislamiento import ENV_MAQUINA_AISLADA
 from sky_claw.app.db.locks import _LOCKS_SCHEMA_SQL, DistributedLockManager
 from sky_claw.local.tools import bodyslide_journal as bj
 from sky_claw.local.tools.bodyslide_journal import (
@@ -267,7 +269,59 @@ def test_sin_identidad_de_maquina_no_se_inicia(almacen: AlmacenDeJournal, exe_di
 
 def test_con_el_perfil_aislado_no_se_lee_la_identidad_de_la_maquina(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SKYCLAW_ISOLATED", "1")
+    monkeypatch.delenv(ENV_MAQUINA_AISLADA, raising=False)
     assert identidad_de_maquina() is None
+
+
+def test_con_el_perfil_aislado_vale_la_identidad_que_declara_el_rig(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sin identidad no hay journal, así que un rig aislado no podía construir. La declara él; nadie lee la máquina."""
+    monkeypatch.setenv("SKYCLAW_ISOLATED", "1")
+    monkeypatch.setenv(ENV_MAQUINA_AISLADA, " rig-bodyslide.01 ")
+    with patch.object(pathlib.Path, "read_text", side_effect=AssertionError("se leyó la máquina real")):
+        assert identidad_de_maquina() == "aislada:rig-bodyslide.01"
+
+
+@pytest.mark.parametrize("aislado", [None, "", "0", "false"])
+def test_sin_el_perfil_aislado_la_identidad_declarada_se_ignora(
+    monkeypatch: pytest.MonkeyPatch, aislado: str | None
+) -> None:
+    """En el uso normal la variable no existe para el producto: la identidad sale siempre de la máquina."""
+    if aislado is None:
+        monkeypatch.delenv("SKYCLAW_ISOLATED", raising=False)
+    else:
+        monkeypatch.setenv("SKYCLAW_ISOLATED", aislado)
+    monkeypatch.delenv(ENV_MAQUINA_AISLADA, raising=False)
+    de_la_maquina = identidad_de_maquina()
+    monkeypatch.setenv(ENV_MAQUINA_AISLADA, "rig-bodyslide.01")
+    assert identidad_de_maquina() == de_la_maquina
+
+
+@pytest.mark.parametrize("valor", ["", "   ", "con espacio", "C:\\Users", "a/b", "ñandú", "x" * 65, "a\nb"])
+def test_una_identidad_declarada_invalida_falla_cerrada(monkeypatch: pytest.MonkeyPatch, valor: str) -> None:
+    monkeypatch.setenv("SKYCLAW_ISOLATED", "1")
+    monkeypatch.setenv(ENV_MAQUINA_AISLADA, valor)
+    assert identidad_de_maquina() is None
+
+
+def test_un_journal_del_rig_no_se_recupera_en_la_maquina_real(
+    monkeypatch: pytest.MonkeyPatch, almacen: AlmacenDeJournal, exe_dir: pathlib.Path, duenio_muerto: IdentidadDeProceso
+) -> None:
+    """El prefijo impide que la identidad declarada coincida con la de una máquina, aunque el rig copie su GUID."""
+    monkeypatch.setenv("SKYCLAW_ISOLATED", "1")
+    monkeypatch.setenv(ENV_MAQUINA_AISLADA, "maquina-1")
+    del_rig = identidad_de_maquina()
+    assert del_rig is not None and del_rig != "maquina-1"
+    tx = iniciar_transaccion(
+        almacen=almacen,
+        identidad=_identidad(exe_dir, maquina=del_rig),
+        exe_dir=exe_dir,
+        bytes_sembrados=SEMBRADO,
+        duenio=duenio_muerto,
+    )
+    tx.sembrar()
+    informe = _recuperar(almacen, exe_dir, identidad=_identidad(exe_dir, maquina="maquina-1"))
+    assert informe.veredicto is Veredicto.HOLD_IDENTIDAD
+    assert (exe_dir / "Config.xml").read_bytes() == SEMBRADO
 
 
 def test_la_instancia_ajena_a_la_carpeta_no_se_inicia(
@@ -1298,13 +1352,9 @@ def test_los_importadores_del_journal_estan_congelados() -> None:
         "sky_claw/local/tools/grass_activacion.py",
         # PR 2d-2c-2b: el servicio toma ``JournalError`` para clasificar el journal de publicación.
         "sky_claw/local/tools/bodyslide_service.py",
+        # #1265: el lanzador solo lee ``ARCHIVOS_JOURNALEADOS``, para rechazar una copia que tape lo que el journal siembra.
+        "sky_claw/local/mo2/brokered_bodyslide.py",
     }
-
-
-def test_la_barrera_productiva_sigue_en_false() -> None:
-    from sky_claw.local.tools import bodyslide_service
-
-    assert bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA is False
 
 
 def test_el_journal_no_deja_estado_fuera_de_su_directorio(

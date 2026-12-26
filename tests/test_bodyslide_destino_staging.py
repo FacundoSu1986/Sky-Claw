@@ -1,4 +1,4 @@
-"""BodySlide 2d-2c-2a: el destino de la corrida es el staging de 2d-1, dormido.
+"""BodySlide 2d-2c-2a: el destino de la corrida es el staging de 2d-1.
 
 Propiedad del mecanismo: *el destino de BodySlide solo queda confinado si TODOS los caminos que lo
 validan aceptan el MISMO staging, derivado de la misma fuente*. Hay dos validadores del destino: el
@@ -9,7 +9,7 @@ seguiría escribiendo en la carpeta legacy o fallaría siempre.
 - El staging se deriva en UN solo lugar (``bodyslide_staging.salida_de_corrida``): lo usan
   ``crear_staging`` y el worker. El worker la recalcula con el ``mods_dir`` de su manifiesto y el
   ``run_id`` del payload (decisión del propietario, 2026-12-03): nunca acepta la ruta recibida.
-- Sin staging, el runner conserva el destino legacy sin cambios (barrera baja).
+- Sin staging, el runner aislado conserva el destino legacy; el servicio siempre lo pasa.
 - El censo de validadores del destino se congela por AST: uno nuevo rompe el ancla hasta tener su
   receta acá.
 
