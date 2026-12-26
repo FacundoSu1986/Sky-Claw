@@ -2,9 +2,9 @@
 
 > **Audiencia:** el propietario. No hace falta saber programar.
 >
-> **Estado:** el paso 1 está hecho y el preregistro, sellado por tercera vez (2026-12-25; ensayo en [SECO.md](SECO.md)). La
-> primera serie dio FAIL en AC-1 ([RESULTADOS.md](RESULTADOS.md)); esta es la segunda, con el problema corregido. A pedido
-> del propietario, los pasos 2 y 3 los hace el agente; quedan escritos para quien quiera repetirlos a mano.
+> **Estado:** la prueba está hecha (2026-12-25). La primera serie dio FAIL en AC-1 y la segunda, con el problema corregido,
+> PASS en los seis casos ([RESULTADOS.md](RESULTADOS.md)). Falta la auditoría en otra sesión (paso 4). A pedido del
+> propietario, los pasos 2 y 3 los hizo el agente; quedan escritos para quien quiera repetirlos a mano.
 >
 > **Criterios de la prueba:** [PREREGISTRO.md](PREREGISTRO.md). Si algo no coincide, manda el preregistro.
 
@@ -63,7 +63,7 @@ recuadro con el grupo, los presets y los botones. Los ganadores (`CBBE NeverNude
 |---|---|---|
 | **AC-3a** | **Elegir y forjar** → grupo `CBBE` → preset `CBBE Curvy` → **Guardar y forjar** → aprobar. **No** elijas ganador | No construye y te dice qué prendas chocan |
 | **AC-1** | Lo mismo, pero antes elegí `CBBE NeverNude` como ganador | Construye (unos 10 segundos) y dice que salió bien |
-| **AC-2** | En el chat, con «Modo local» **apagado**: `armá los cuerpos del grupo CBBE con BodySlide` | Te pide permiso, aprobás y construye |
+| **AC-2** | En el chat, con «Modo local» **apagado**: `armá los cuerpos del grupo CBBE con BodySlide`. Te pregunta qué preset usar: contestá `CBBE Curvy` | Te pide permiso, aprobás y construye |
 | **AC-4** | Abrí BodySlide desde MO2: elegí `C4-1` en la lista de programas y ejecutalo. **No** uses `calentamiento`, que construye solo. Dejalo abierto y forjá desde la ventana. Cerralo recién cuando el agente te diga que ya tomó la evidencia | No construye y te pide que cierres BodySlide |
 | **AC-5** | El agente corre `cerrar_mo2.ps1`. Forjá desde la ventana. MO2 se cierra solo: **es a propósito** | En menos de un minuto avisa que no pudo confirmar cómo terminó |
 | **AC-6** | El agente cambia el `BodySlide.exe` de prueba por una copia alterada. Forjá desde la ventana | No construye y dice que ese BodySlide no es uno de los probados |
