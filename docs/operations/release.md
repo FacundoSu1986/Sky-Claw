@@ -5,6 +5,8 @@
 > La referencia con ambos perfiles y sus paquetes de fuentes es
 > [v0.3.0](https://github.com/FacundoSu1986/Sky-Claw/releases/tag/v0.3.0).
 > Consultar [Releases](https://github.com/FacundoSu1986/Sky-Claw/releases) para la versión vigente.
+> La sección `[Unreleased]` de [CHANGELOG.md](../../CHANGELOG.md) reúne cambios pendientes.
+> Para confirmar qué recibió el usuario, cotejar el tag publicado y los adjuntos de esa versión.
 >
 > **Fuentes canónicas:** `.github/workflows/ci.yml`,
 > `.github/workflows/release.yml`, `sky_claw.spec`, `build.bat`,
