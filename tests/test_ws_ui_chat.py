@@ -11,6 +11,7 @@ import aiohttp
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
+from sky_claw.app.agent.nueva_charla import AVISO_NO_SE_PUDO_BORRAR
 from sky_claw.app.web.app import WebApp
 
 
@@ -123,3 +124,50 @@ async def test_ws_ui_router_error_returns_warning_frame(monkeypatch):
             assert reply2["type"] == "response"
     finally:
         await client.close()
+
+
+# ── «Nueva charla» (#1271) ──────────────────────────────────────────────────────
+
+
+class _RouterConCharla(_StubRouter):
+    def __init__(self, falla: Exception | None = None) -> None:
+        super().__init__()
+        self.borradas: list[str] = []
+        self._falla = falla
+
+    async def nueva_charla(self, chat_id: str) -> None:
+        if self._falla is not None:
+            raise self._falla
+        self.borradas.append(chat_id)
+
+
+async def _pedir_nueva_charla(router, monkeypatch) -> dict:
+    monkeypatch.setenv("SKY_CLAW_DEV_NO_AUTH", "1")
+    client = TestClient(TestServer(WebApp(router=router, session=None).create_app()))
+    await client.start_server()
+    try:
+        async with client.ws_connect("/ws/ui") as ws:
+            await ws.send_json({"type": "command", "command": "new_chat", "payload": {}})
+            return await ws.receive_json(timeout=5)
+    finally:
+        await client.close()
+
+
+async def test_nueva_charla_borra_la_de_la_ventana_y_avisa(monkeypatch):
+    router = _RouterConCharla()
+    respuesta = await _pedir_nueva_charla(router, monkeypatch)
+    assert respuesta == {"type": "chat_reset", "payload": {}}
+    assert router.borradas == ["web-session"], "la misma charla que usan /ws/ui y /api/chat"
+    assert router.messages == [], "no es un mensaje para el modelo"
+
+
+async def test_nueva_charla_que_falla_no_dice_que_borro(monkeypatch):
+    respuesta = await _pedir_nueva_charla(_RouterConCharla(falla=RuntimeError("base trabada")), monkeypatch)
+    assert respuesta == {"type": "response", "payload": {"response": AVISO_NO_SE_PUDO_BORRAR}}
+    assert "base trabada" not in str(respuesta)
+
+
+async def test_nueva_charla_sin_configurar_lo_dice(monkeypatch):
+    respuesta = await _pedir_nueva_charla(None, monkeypatch)
+    assert respuesta["type"] == "response"
+    assert "no está configurado" in respuesta["payload"]["response"]

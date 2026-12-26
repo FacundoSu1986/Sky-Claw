@@ -67,6 +67,9 @@ igualdad exacta sobre el texto recortado (con `/` inicial opcional y sin
 distinguir mayúsculas), así que una frase como `salir del juego` se envía al
 agente en vez de cortar la sesión.
 
+`/nueva` borra lo que el asistente recuerda de la sesión y empieza otra. Cada
+`--mode oneshot` es una charla aparte: no recuerda lo que preguntaste en la corrida anterior.
+
 La CLI configura logging antes de ejecutar el modo. Usar `Ctrl+C` para que
 `AppContext.stop()` tenga oportunidad de cerrar recursos. Si una ejecución
 falla, conservar el `correlation_id` y consultar

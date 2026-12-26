@@ -6,6 +6,7 @@ import sys
 import uuid
 from typing import TYPE_CHECKING
 
+from sky_claw.app.agent.nueva_charla import COMANDO_NUEVA_CHARLA
 from sky_claw.avisos_legales import AVISO_LEGAL
 from sky_claw.logging_config import correlation_id_var, flush_logging
 
@@ -40,6 +41,7 @@ async def _run_cli(ctx: AppContext) -> None:
         "Sky-Claw interactive mode. Type %s (or Ctrl-D) to leave.",
         ", ".join(f"'{comando}'" for comando in sorted(_COMANDOS_DE_SALIDA)),
     )
+    logger.info("Escribí '%s' para borrar esta charla y empezar otra.", COMANDO_NUEVA_CHARLA)
     chat_id = "cli-session"
     while True:
         try:
@@ -75,7 +77,8 @@ async def _run_oneshot(ctx: AppContext, command: str) -> None:
     correlation_id_var.set(str(uuid.uuid4()))
     try:
         response = await asyncio.wait_for(
-            ctx.router.chat(command, ctx.session, chat_id="oneshot"),
+            # Un id por corrida: con uno fijo el modelo recibía lo que se preguntó la vez anterior.
+            ctx.router.chat(command, ctx.session, chat_id=f"oneshot-{uuid.uuid4()}"),
             timeout=_CHAT_TIMEOUT_SECONDS,
         )
         logger.info("%s", response)

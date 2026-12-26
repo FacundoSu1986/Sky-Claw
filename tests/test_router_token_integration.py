@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from sky_claw.app.agent.nueva_charla import AVISO_CHARLA_LLENA
 from sky_claw.app.agent.providers import AnthropicProvider
 from sky_claw.app.agent.router import LLMRouter
 from sky_claw.app.agent.token_budget import TokenBudgetConfig, TokenBudgetManager
@@ -155,7 +156,7 @@ class TestBudgetRejection:
 
         session = MagicMock()
         result = await r.chat("test message", session, chat_id="chat1")
-        assert "presupuesto de tokens" in result
+        assert result == AVISO_CHARLA_LLENA
         await r.close()
 
 
@@ -515,7 +516,7 @@ class TestBudgetCircuitBreakerInteraction:
         result = await r.chat("test", session, chat_id="chat_int")
 
         # Budget rejection message, not circuit breaker
-        assert "presupuesto de tokens" in result
+        assert result == AVISO_CHARLA_LLENA
         await r.close()
 
     @pytest.mark.asyncio

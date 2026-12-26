@@ -216,13 +216,17 @@ class TestAnclaDeRetornosDeChat:
     #: filtrado (ruta nativa y ruta XML) por ``_texto_para_mostrar``, que quita el razonamiento y después
     #: recorta; ``loop_response`` es la respuesta fija del corte de bucle de herramientas;
     #: ``MENSAJE_SIN_PROVEEDOR`` es una constante de texto fijo del módulo (no hay proveedor, así que
-    #: tampoco hay texto del modelo que filtrar).
+    #: tampoco hay texto del modelo que filtrar). Las tres de «Nueva charla» son constantes de texto fijo de
+    #: ``nueva_charla.py``: el comando no llega al modelo y el aviso de charla llena sale antes de llamarlo.
     EXPRESIONES_CONGELADAS = frozenset(
         {
             "self._texto_para_mostrar(final_text)",
             "self._texto_para_mostrar(full_text)",
             "loop_response",
             "MENSAJE_SIN_PROVEEDOR",
+            "RESPUESTA_NUEVA_CHARLA",
+            "AVISO_NO_SE_PUDO_BORRAR",
+            "AVISO_CHARLA_LLENA",
         }
     )
 

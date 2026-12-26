@@ -1201,6 +1201,8 @@ _CONSUMIDORES_C2: dict[str, str] = {
     "_ritual_feedback_panel:r": "gold",
     "_ritual_card:fase2": "gold",
     "_hero:btn": "gold",
+    # «Nueva charla», en la cabecera del chat.
+    "_asistente:nueva": "ghost",
     "_mods_screen:upd_btn": "gold",
     "_conflicts_screen:scan_btn": "gold",
     "_conflict_row:btn": "gold",
@@ -1746,6 +1748,8 @@ _CONSUMIDORES_FRAGMENTO = frozenset(
         "_fragua_panel",
         # P-3c-2: el panel de progreso/cuarentena de la etapa 9.
         "_etapa9_estado_panel",
+        # La cabecera del chat: emblema, título y «Nueva charla» en la misma fila.
+        "_asistente",
     }
 )
 

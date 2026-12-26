@@ -8,7 +8,7 @@ import contextlib
 import json
 import logging
 import pathlib
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -255,7 +255,7 @@ class TestOneshot:
             await _main(["--mode", "oneshot", "search Requiem"])
 
             mock_instance.start.assert_awaited_once()
-            mock_router.chat.assert_awaited_once_with("search Requiem", mock_instance.session, chat_id="oneshot")
+            mock_router.chat.assert_awaited_once_with("search Requiem", mock_instance.session, chat_id=ANY)
             mock_instance.stop.assert_awaited_once()
 
 

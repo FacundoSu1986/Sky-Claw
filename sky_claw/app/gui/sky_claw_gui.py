@@ -504,6 +504,8 @@ def _handle_daemon_message(data: dict[str, Any]) -> None:
                 source="daemon",
             )
         )
+    elif msg_type == "chat_reset":
+        event_bus.publish(SkyClawEvent(type=EventType.CHAT_RESET, data={}, source="daemon"))
     elif msg_type == "broadcast":
         event_bus.publish(
             SkyClawEvent(
@@ -915,6 +917,7 @@ def main_page() -> None:
         callbacks["on_send_message"] = lambda msg: create_tracked_task(
             _chat_controller.handle_send_message(msg, modo_local=modo_local_enabled()), name="gui-send-message"
         )
+        callbacks["on_new_chat"] = lambda: create_tracked_task(_chat_controller.handle_new_chat(), name="gui-new-chat")
     if _mod_controller is not None:
         callbacks["on_view_all_mods"] = _mod_controller.handle_view_all_mods
         callbacks["on_mod_click"] = _mod_controller.handle_mod_click
