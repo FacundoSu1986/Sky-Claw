@@ -40,7 +40,9 @@ import pytest
 from sky_claw.app.agent.tools import AsyncToolRegistry, system_tools
 from sky_claw.app.security.path_validator import PathViolationError
 from sky_claw.local.fomod.installer import InstallResult
+from sky_claw.local.mo2.vfs import CambioDeEstado
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
+from tests._candado_libre import GestorQueConcede
 
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
 PAQUETE = RAIZ / "sky_claw"
@@ -120,7 +122,8 @@ FAMILIA_DEL_PERFIL = {
     "launch_game",
     "run_loot_sort",
     "toggle_mod",
-    "uninstall_mod",
+    # ``uninstall_mod`` SALIÓ a propósito: ``mods/`` es de la instancia, así que quita la entrada de TODOS
+    # los perfiles y no recibe ninguno (``test_desinstalar_mod_papelera.py`` lo prueba sobre disco).
 }
 
 
@@ -146,14 +149,12 @@ class _FakeMO2:
     async def add_mod_to_modlist(self, mod_name: str, profile: str = "Default") -> None:
         self.perfiles_vistos.append(("add_mod_to_modlist", profile))
 
+    async def inspeccionar_cambio_de_estado(self, mod_name: str, profile: str, enable: bool) -> CambioDeEstado:
+        self.perfiles_vistos.append(("inspeccionar_cambio_de_estado", profile))
+        return CambioDeEstado(nombre=mod_name, ya_esta=False)
+
     async def toggle_mod_in_modlist(self, mod_name: str, profile: str, enable: bool) -> None:
         self.perfiles_vistos.append(("toggle_mod_in_modlist", profile))
-
-    async def remove_mod_from_modlist(self, mod_name: str, profile: str) -> None:
-        self.perfiles_vistos.append(("remove_mod_from_modlist", profile))
-
-    async def delete_mod_files(self, mod_name: str) -> None:
-        return None
 
     async def launch_game(self, profile: str) -> dict[str, str]:
         self.perfiles_vistos.append(("launch_game", profile))
@@ -211,7 +212,6 @@ RECETAS: dict[str, dict[str, Any]] = {
     "launch_game": {},
     "run_loot_sort": {},
     "toggle_mod": {"mod_name": "TestMod", "enable": True},
-    "uninstall_mod": {"mod_name": "TestMod"},
 }
 
 
@@ -235,6 +235,7 @@ async def test_el_tool_usa_el_perfil_de_sesion(tool: str, monkeypatch: pytest.Mo
         fomod_installer=_FakeFomodInstaller(),
         loot_service=_FakeLootService(mo2),
         xedit_runner=_FakeXEditRunner(),
+        lock_manager=GestorQueConcede(),
         mo2_profile=PERFIL,
     )
 
@@ -266,6 +267,8 @@ async def test_el_tool_usa_el_perfil_de_sesion(tool: str, monkeypatch: pytest.Mo
     )
     equivocados = [(op, visto) for op, visto in mo2.perfiles_vistos if visto != PERFIL]
     assert not equivocados, f"{tool} operó sobre otro perfil: {equivocados}"
+    # Una tool que rechaza antes de llegar a MO2 (sin candado de mods, sin HITL) no prueba nada de su perfil.
+    assert mo2.perfiles_vistos or perfiles_del_servicio, f"{tool} no llegó a operar: {salida}"
     # Los tools que devuelven el perfil en su payload también tienen que nombrar el
     # de la sesión: es lo que el LLM lee y repite al operador.
     payload = json.loads(salida)

@@ -478,7 +478,7 @@ def _raiz_datos_instancia_para_sandbox(mo2_root: pathlib.Path) -> pathlib.Path |
 
     Trust boundary explícito:
       - fuente: SOLO la metadata de la instancia MO2 (portable INI junto al
-        ejecutable, o única instancia global bajo LOCALAPPDATA) — NO
+        ejecutable, o la instancia global elegida bajo LOCALAPPDATA) — NO
         ``base_directory`` crudo del INI sin canonicalizar;
       - exclusiones: drive root (rechazado para no ampliar el sandbox a
         una unidad completa), path inexistente o que no es directorio;
@@ -768,6 +768,9 @@ class AppContext:
         # fallback que `_resolve_mo2_profile` para que nunca sea None.
         self.mo2_profile: str = PERFIL_MO2_POR_DEFECTO
         self.mo2: MO2Controller | None = None
+        #: Gestor de candados de la sesión, el mismo que reciben LOOT y el agente. La GUI toma con él el
+        #: candado de `mods/` antes de activar lo que instala (`local/mo2/candado_de_mods.py`).
+        self.lock_manager: DistributedLockManager | None = None
         # #661: declarados desde el constructor (y re-sanitizados en
         # `_sanitize_full_references`) porque `stop()` los consulta aunque el
         # arranque nunca haya llegado a armarlos.
@@ -803,6 +806,7 @@ class AppContext:
 
         # Background task tracking for proper cleanup
         self._background_tasks: set[asyncio.Task] = set()
+        self._completar_mods: asyncio.Task | None = None
 
         # Colas de comunicación de la GUI. logic_queue es asyncio.Queue para que el
         # loop de lógica de la GUI la consuma con ``await get()`` (cancelable de
@@ -909,6 +913,11 @@ class AppContext:
     def session(self):
         """Shortcut to the network session."""
         return self.network.session
+
+    @property
+    def completando_mods(self) -> bool:
+        """``True`` mientras Nexus completa de fondo los datos de los mods importados en este arranque."""
+        return self._completar_mods is not None and not self._completar_mods.done()
 
     def _track_task(self, coro, *, name: str = "") -> asyncio.Task:
         """Create a background task and track it for cleanup on shutdown."""
@@ -1160,6 +1169,7 @@ class AppContext:
         self.sync_engine = None
         self.tools_installer = None
         self.mo2 = None
+        self.lock_manager = None
         #: Coordinación cross-process de etapa 9 (P0.2 de ADR 0011), sobre
         #: estado durable POR USUARIO — no bajo `.skyclaw_backups/`, que es
         #: relativo al cwd y por eso no excluye dos instancias lanzadas desde
@@ -2159,44 +2169,23 @@ class AppContext:
             # reach-around privado que usa Telegram (_router._tools._sync_engine).
             sync_engine = SyncEngine(mo2, masterlist, self.database.registry, hitl=hitl)
 
-            if await self._await_startup(self.database.registry.is_empty()):
-                enrich_remote = bool(nexus_key)
-                if enrich_remote:
-                    logger.info("Database empty, initial Sync from MO2 with Nexus enrichment")
-                else:
-                    logger.warning(
-                        "Database empty and Nexus API key missing; "
-                        "importing local MO2 identity without remote enrichment"
-                    )
-                try:
-                    result = await self._await_startup(
-                        sync_engine.run(
-                            self.network.session,
-                            profile=active_profile,
-                            enrich_remote=enrich_remote,
-                        )
-                    )
-                    # Fallback: si el enriquecimiento remoto no persistió NINGUNA
-                    # fila pero hubo fallos (Nexus offline/timeout en el primer
-                    # arranque), los errores de red se absorben por-mod dentro de
-                    # run() y no propagan, así que el except de abajo no corre y el
-                    # registry quedaría vacío. Reimportamos la identidad local de
-                    # MO2 sin requests a Nexus. Condición estrecha: excluye éxito
-                    # parcial (processed>0, esos fallos se reintentan en el próximo
-                    # check) y MO2 vacío (failed==0).
-                    if enrich_remote and result.processed == 0 and result.failed > 0:
-                        logger.warning(
-                            "Enriquecimiento remoto falló para todos los mods; reintentando import local-only sin Nexus"
-                        )
-                        await self._await_startup(
-                            sync_engine.run(
-                                self.network.session,
-                                profile=active_profile,
-                                enrich_remote=False,
-                            )
-                        )
-                except Exception as exc:
-                    logger.exception("Initial synchronization failed: %s", exc)
+            # En cada arranque, porque los mods se instalan, apagan y quitan desde MO2. Sin red: Nexus puede tardar minutos
+            # o cortar por límite de pedidos, y un mod que falle ahí no puede faltar en el panel. Se completa después.
+            try:
+                await self._await_startup(sync_engine.importar_lista(active_profile))
+            except Exception as exc:
+                logger.exception("No se pudo leer la lista de mods de MO2; queda la del último arranque: %s", exc)
+
+            # En cada arranque, no sólo en el primero: completar tarda minutos y cerrar antes dejaba esos mods sin versión
+            # para siempre, y sin versión no se detectan actualizaciones.
+            ids_sin_version: set[int] = set()
+            if nexus_key:
+                registrados = await self._await_startup(self.database.registry.search_mods(""))
+                ids_sin_version = {
+                    mod["nexus_id"]
+                    for mod in registrados
+                    if mod["installed"] and mod["nexus_id"] is not None and not mod["version"]
+                }
 
             # T-31: lock cross-process de instalación. Se crea ANTES de
             # ToolsInstaller (que lo exige obligatorio) y apunta al MISMO
@@ -2392,6 +2381,7 @@ class AppContext:
             )
             self._push_startup_cleanup(lock_manager.close)
             await self._await_startup(lock_manager.initialize())
+            self.lock_manager = lock_manager
             snapshot_manager = FileSnapshotManager(snapshot_dir=_SNAPSHOT_STAGING_DIR)
             await self._await_startup(snapshot_manager.initialize())
 
@@ -3053,6 +3043,12 @@ class AppContext:
             )
             self._full_start_committed = True
             full_published = True
+            if ids_sin_version:
+                # Recién con el arranque publicado: desde acá la cancela stop(), antes de cerrar la base y la red.
+                self._completar_mods = self._track_task(
+                    sync_engine.run(self.network.session, profile=active_profile, solo=ids_sin_version),
+                    name="completar-mods-con-nexus",
+                )
 
         except BaseException:
             raise

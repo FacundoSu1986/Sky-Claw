@@ -55,6 +55,7 @@ from sky_claw.app.gui.controllers.etapa9_estado import (
 )
 from sky_claw.app.gui.controllers.ritual_runner import (
     STORE_KEY_BODYSLIDE_ELECCION,
+    STORE_KEY_DIAGNOSTICO_CRASH,
     STORE_KEY_DIAGNOSTICO_PARALLAX,
     STORE_KEY_PENDING_HITL,
     STORE_KEY_RITUAL_EN_CURSO,
@@ -67,6 +68,7 @@ from sky_claw.app.gui.controllers.ritual_runner import (
     resolve_visible_pending_hitl,
     run_construir_bodyslide,
     run_descarga_por_id,
+    run_diagnostico_crash,
     run_diagnostico_parallax,
     run_eleccion_bodyslide,
     run_guardar_ganador_bodyslide,
@@ -94,7 +96,9 @@ from sky_claw.app.gui.views.forge_dashboard import (
     STORE_KEY_MODO_LOCAL_DEFECTO,
     _asistente_panel,
     _bodyslide_eleccion_panel,
+    _fragua_panel,
     _hitl_modal_panel,
+    _informe_de_crash,
     _parallax_diagnostico_panel,
     _ritual_feedback_panel,
     _ritual_loot_result_panel,
@@ -1030,6 +1034,16 @@ def main_page() -> None:
         name="gui-parallax-elegibilidad",
     )
 
+    callbacks["on_crash_diagnosticar"] = lambda crash_id: create_tracked_task(
+        run_diagnostico_crash(
+            crash_id,
+            supervisor=runtime.supervisor,
+            store=get_store(),
+            tab_id=current_tab_id(),
+        ),
+        name="gui-crash-diagnostico",
+    )
+
     # BodySlide PR 4b2b: la tarjeta abre la elección (grupos), el select lee la elección del grupo y «Guardar» /
     # «Guardar y forjar» confirman el preset. Todo por ``ritual_runner`` (único llamador de ``dispatch_tool`` de la
     # GUI); la corrida es ``run_ritual`` con grupo y preset explícitos, así que lleva el Modo local de ESTE cliente.
@@ -1446,7 +1460,10 @@ def setup_app() -> None:
     # tarjeta. Las tres claves la despiertan; ninguna refresca la página.
     for clave_ritual in (STORE_KEY_RITUAL_IN_FLIGHT, STORE_KEY_RITUAL_EN_CURSO, STORE_KEY_RITUAL_LAST_RESULT):
         store.subscribe(clave_ritual, _rituales.refresh)
-    # #997: la guía de la tarjeta de DynDOLOD se repinta con cada checklist nuevo, y el checklist se vuelve a
+    # El cartel «ESTADO DE LA FORJA» arde mientras algo corre: las dos claves de «en curso», igual que la grilla.
+    for clave_en_curso in (STORE_KEY_RITUAL_IN_FLIGHT, STORE_KEY_RITUAL_EN_CURSO):
+        store.subscribe(clave_en_curso, _fragua_panel.refresh)
+    # #997: la guía de DynDOLOD y su botón se repintan con cada checklist nuevo, y el checklist se vuelve a
     # revisar cuando el runtime queda publicado y cuando termina un ritual (lo que el operador arregló o lo que la
     # corrida cambió). La revisión escribe SOLO su clave, que no está suscripta a revisar: no hay bucle.
     store.subscribe(STORE_KEY_CHECKLIST_ETAPA9, _rituales.refresh)
@@ -1459,6 +1476,7 @@ def setup_app() -> None:
     store.subscribe(STORE_KEY_RITUAL_LAST_RESULT, _ritual_loot_result_panel.refresh)
     # NP-A0i: el diagnóstico de parallax también va por su propio @ui.refreshable (no resetea el chat).
     store.subscribe(STORE_KEY_DIAGNOSTICO_PARALLAX, _parallax_diagnostico_panel.refresh)
+    store.subscribe(STORE_KEY_DIAGNOSTICO_CRASH, _informe_de_crash.refresh)
     # BodySlide PR 4b2b: la elección de grupo y preset va por su propio @ui.refreshable (no resetea el chat).
     store.subscribe(STORE_KEY_BODYSLIDE_ELECCION, _bodyslide_eleccion_panel.refresh)
 

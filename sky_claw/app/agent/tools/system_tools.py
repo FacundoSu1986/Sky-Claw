@@ -23,8 +23,12 @@ from sky_claw.app.agent.tools.aprobacion_corridas import Aprobador
 from sky_claw.app.comandos import ordenar_loot
 from sky_claw.app.security.hitl import Decision, new_hitl_request_id
 from sky_claw.app.security.sanitize import sanitize_for_prompt
+from sky_claw.local.mo2.candado_de_mods import SIN_CANDADO, CandadoDeModsError, candado_de_mods
 from sky_claw.local.mo2.grass_consumo import GCH_DLL_REL, GrassCacheHelperSinCacheError, contiene_grass_cache_helper
+from sky_claw.local.mo2.papelera import resumir
+from sky_claw.local.mo2.vfs import ModADesinstalar
 from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID  # noqa: F401 — re-export público
+from sky_claw.local.tools.tool_result import aviso_de_historial
 from sky_claw.local.tools.wrye_bash_asistida import FASE_PREPARAR
 
 logger = logging.getLogger(__name__)
@@ -45,6 +49,7 @@ _CLAVES_DEL_SERVICIO: tuple[str, ...] = (
     "masterlist_telemetria",
     "cutover_requerido",
     "reserva_pendiente",
+    "aviso_historial",
 )
 
 
@@ -52,7 +57,7 @@ async def check_load_order(mo2: Any, *, profile: str) -> str:
     """Read the MO2 modlist for the session profile.
 
     ``profile`` es keyword-only y sin default, como toda la familia — ver
-    :func:`uninstall_mod`. La tool ya no lo expone al LLM.
+    :func:`toggle_mod`. La tool ya no lo expone al LLM.
     """
     entries: list[dict[str, Any]] = []
     idx = 0
@@ -66,7 +71,7 @@ async def detect_conflicts(registry: Any, mo2: Any, *, profile: str) -> str:
     """Detect missing-master conflicts among active ESPs.
 
     ``profile`` es keyword-only y sin default, como toda la familia — ver
-    :func:`uninstall_mod`. La tool ya no lo expone al LLM.
+    :func:`toggle_mod`. La tool ya no lo expone al LLM.
     """
     enabled_mods: list[str] = []
     async for mod_name, enabled in mo2.read_modlist(profile):
@@ -131,6 +136,9 @@ async def run_loot_sort(loot_service: Any | None, *, profile: str, aprobar: Apro
         # Contrato success/message (AGENTS.md): el canónico del servicio,
         # vacío en éxito. Antes faltaba y el FAIL tipado llegaba sin mensaje.
         "message": res.get("message", ""),
+        # H-3: antes de las listas, porque el router corta el JSON por posición (``MAX_TOOL_RESULT_CHARS``). El bucle de
+        # abajo vuelve a escribir la misma clave y no la mueve de lugar.
+        **({"aviso_historial": aviso} if (aviso := aviso_de_historial(res)) is not None else {}),
         "return_code": res.get("return_code", -1),
         "sorted_plugins": res.get("sorted_plugins", []),
         "warnings": res.get("warnings", []),
@@ -283,7 +291,7 @@ async def install_mod_from_archive(
     selections: dict[str, list[str]] | None = None,
     *,
     profile: str,
-    lock_manager: Any | None = None,
+    lock_manager: Any | None,
 ) -> str:
     """Install a mod from archive into MO2 with mandatory HITL approval.
 
@@ -294,11 +302,9 @@ async def install_mod_from_archive(
     estructurado; el fallo parcial (archivos copiados pero modlist no
     actualizado) se reporta como fallo sin perder los campos estructurados.
 
-    Con ``lock_manager`` cableado (producción vía ``app_context``), todo el
-    flujo mutante (extracción+copia en ``mods/`` y ``modlist.txt``) corre bajo
-    el lock cross-process de la familia T-31 — el lock solo protege si TODOS
-    los mutadores participan. Sin lock (legacy/tests) el flujo corre directo,
-    igual que ``run_loot_sort`` sin lock_manager.
+    Todo el flujo mutante (extracción+copia en ``mods/`` y ``modlist.txt``)
+    corre bajo :func:`candado_de_mods` — el lock solo protege si TODOS los
+    mutadores participan, y LOOT también lo toma. Sin candado no se instala.
     """
     if hitl is None:
         return json.dumps({"success": False, "message": "HITL guard is not configured. Installation blocked."})
@@ -340,12 +346,8 @@ async def install_mod_from_archive(
         return json.dumps({"success": False, "message": "FOMOD installer is not configured."})
 
     mo2_mods_dir = mo2.mods_dir
-    if lock_manager is not None:
-        # API pública de la familia de instalación (T-31): el mismo recurso que
-        # los autoinstaladores de tools sobre mods/.
-        from sky_claw.local.tools_installer import bajo_lock_de_instalacion, install_lock_resource_id
-
-        async with bajo_lock_de_instalacion(lock_manager, install_lock_resource_id(mo2_mods_dir)):
+    try:
+        async with candado_de_mods(lock_manager, mo2_mods_dir):
             return await _instalar_con_contrato(
                 mo2,
                 fomod_installer,
@@ -354,7 +356,8 @@ async def install_mod_from_archive(
                 mo2_mods_dir,
                 profile,
             )
-    return await _instalar_con_contrato(mo2, fomod_installer, archive_path, selections, mo2_mods_dir, profile)
+    except CandadoDeModsError as exc:
+        return _sin_cambios(exc)
 
 
 async def _instalar_con_contrato(
@@ -565,56 +568,202 @@ async def analyze_esp_conflicts(
     return json.dumps(result)
 
 
-async def uninstall_mod(mo2: Any, mod_name: str, *, profile: str) -> str:
-    """Uninstall a mod completely by deleting its files from MO2.
+def _sin_cambios(exc: CandadoDeModsError | str) -> str:
+    """Respuesta de una tool que no pudo tomar el candado de mods: no llegó a tocar nada."""
+    return json.dumps({"success": False, "message": f"No se cambió nada. {exc}"})
+
+
+def _fallo_de_papelera(exc: Exception) -> str:
+    return json.dumps({"success": False, "message": sanitize_for_prompt(str(exc), max_length=512)})
+
+
+def _mod_fuera_del_perfil(mod_name: str, profile: str) -> str:
+    mensaje = f"No se cambió nada: el perfil '{profile}' no tiene ningún mod '{mod_name}'."
+    return json.dumps({"success": False, "message": sanitize_for_prompt(mensaje, max_length=512)})
+
+
+def _detalle_de_desinstalacion(mod: ModADesinstalar) -> str:
+    """Lo que el operador lee antes de aprobar: qué usa el mod, qué riesgo tiene y que se puede deshacer."""
+    lineas = [f"Activo en: {resumir(mod.activo_en)}." if mod.activo_en else "No está activo en ningún perfil."]
+    if mod.deshabilitado_en:
+        lineas.append(f"Deshabilitado en: {resumir(mod.deshabilitado_en)}.")
+    if mod.plugins:
+        lineas.append(f"Trae plugins: {resumir(mod.plugins)}. Una partida guardada con ellos puede fallar sin el mod.")
+    if mod.mo2_abierto:
+        lineas.append("Mod Organizer está abierto: al terminar, actualizalo con F5.")
+    lineas.append("No se borra nada: va a la papelera de Sky-Claw y se puede restaurar.")
+    return "\n".join(lineas)
+
+
+async def uninstall_mod(
+    mo2: Any,
+    mod_name: str,
+    *,
+    lock_manager: Any | None,
+    crear_aprobador_de: Callable[[str, str], Aprobador],
+) -> str:
+    """Aparta un mod en la papelera de Sky-Claw, con la aprobación del operador. No borra nada.
 
     Args are pre-validated by AsyncToolRegistry.execute() via UninstallModParams.
 
-    ``profile`` es keyword-only y SIN default a propósito: el default silencioso
-    `"Default"` era lo que hacía que esta tool quitara la entrada del perfil
-    equivocado mientras `delete_mod_files` borraba igual — dejando el modlist del
-    perfil de sesión apuntando a un directorio inexistente. El perfil sale de
-    ``AsyncToolRegistry(mo2_profile=…)``; un caller que no lo pase falla al invocar,
-    no en producción.
+    No recibe ``profile``: ``mods/`` es de la instancia, así que la entrada se quita de TODOS los
+    perfiles (quitarla solo del de la sesión dejaba a los demás apuntando a una carpeta inexistente).
+
+    ``crear_aprobador_de(motivo, detalle)`` arma el aprobador: el texto depende del disco (qué
+    perfiles lo usan, qué plugins trae), así que sale de la inspección y no de los argumentos del LLM.
+    El orden es el de la familia: precondiciones → aprobación → candado → mutación. El candado es
+    :func:`candado_de_mods`, el que LOOT toma mientras ordena; sin ``lock_manager`` se rechaza antes de preguntar.
+    """
+    if lock_manager is None:
+        return _sin_cambios(SIN_CANDADO)
+    try:
+        mod = await mo2.inspeccionar_desinstalacion(mod_name)
+        rechazo = await crear_aprobador_de(f"Desinstalar el mod '{mod.nombre}'", _detalle_de_desinstalacion(mod))()
+        if rechazo is not None:
+            return rechazo
+
+        async with candado_de_mods(lock_manager, mo2.mods_dir):
+            resultado = await mo2.desinstalar_mod(mod)
+    except CandadoDeModsError as exc:
+        return _sin_cambios(exc)
+    except Exception as exc:  # frontera deliberada: JSON para el LLM, nunca propagar crudo
+        logger.warning("No se desinstaló '%s': %s", mod_name, exc)
+        return _fallo_de_papelera(exc)
+
+    sin_actualizar = list(resultado.perfiles_sin_actualizar)
+    return json.dumps(
+        {
+            "success": not sin_actualizar,
+            "message": (
+                f"El mod está a salvo en la papelera, pero no se pudo quitar de estos perfiles: "
+                f"{resumir(sin_actualizar)}. Abrí Mod Organizer y actualizá con F5."
+                if sin_actualizar
+                else ""
+            ),
+            "status": "uninstalled_partial" if sin_actualizar else "uninstalled",
+            "mod_name": resultado.nombre,
+            "perfiles": list(resultado.perfiles),
+            "perfiles_sin_actualizar": sin_actualizar,
+            "papelera": str(resultado.papelera),
+            "como_deshacer": f"restore_mod con mod_name='{resultado.nombre}' lo devuelve como estaba.",
+            "avisos": (
+                ["Mod Organizer está abierto: apretá F5 para que deje de mostrar el mod."]
+                if resultado.mo2_abierto
+                else []
+            ),
+        }
+    )
+
+
+async def restore_mod(mo2: Any, mod_name: str, *, lock_manager: Any | None) -> str:
+    """Devuelve el último mod desinstalado con ese nombre, con su estado y prioridad en cada perfil.
+
+    Args are pre-validated by AsyncToolRegistry.execute() via RestoreModParams.
+
+    No pide aprobación: no borra ni pisa nada (si ya hay un mod con ese nombre, se rechaza) y deja las
+    cosas como el operador las tenía. Toma el mismo candado que :func:`uninstall_mod`.
     """
     try:
-        await mo2.remove_mod_from_modlist(mod_name, profile)
-        await mo2.delete_mod_files(mod_name)
-        return json.dumps(
-            {
-                "mod_name": mod_name,
-                "status": "uninstalled",
-                "profile": profile,
-            }
-        )
-    except Exception as exc:
-        return json.dumps({"error": str(exc)})
+        async with candado_de_mods(lock_manager, mo2.mods_dir):
+            resultado = await mo2.restaurar_mod(mod_name)
+    except CandadoDeModsError as exc:
+        return _sin_cambios(exc)
+    except Exception as exc:  # frontera deliberada: JSON para el LLM, nunca propagar crudo
+        logger.warning("No se restauró '%s': %s", mod_name, exc)
+        return _fallo_de_papelera(exc)
+
+    sin_actualizar = list(resultado.perfiles_sin_actualizar)
+    apagado_en = list(resultado.perfiles_deshabilitado)
+    como_seguir = (
+        "Guardé cómo estaba: cerrá lo que esté usando esos perfiles y volvé a pedir que lo restaure, antes de "
+        "abrir Mod Organizer."
+        if resultado.se_puede_completar
+        else "Activalo a mano en Mod Organizer."
+    )
+    return json.dumps(
+        {
+            "success": not sin_actualizar,
+            "message": (
+                f"Los archivos del mod volvieron, pero no se pudo reponer en estos perfiles: "
+                f"{resumir(sin_actualizar)}. {como_seguir}"
+                if sin_actualizar
+                else ""
+            ),
+            "status": "restored_partial" if sin_actualizar else "restored",
+            "mod_name": resultado.nombre,
+            "perfiles": list(resultado.perfiles),
+            "perfiles_sin_actualizar": sin_actualizar,
+            "avisos": (
+                [
+                    f"Volvió deshabilitado en {resumir(apagado_en)}: activarlo ahora podría dejar a Skyrim sin "
+                    "pasto (Grass Cache Helper NG sin su caché)."
+                ]
+                if apagado_en
+                else []
+            ),
+        }
+    )
 
 
-async def toggle_mod(mo2: Any, mod_name: str, enable: bool, *, profile: str) -> str:
-    """Enable or disable an installed mod in the session's MO2 profile load order.
+async def toggle_mod(
+    mo2: Any,
+    mod_name: str,
+    enable: bool,
+    *,
+    profile: str,
+    lock_manager: Any | None,
+    crear_aprobador_de: Callable[[str, str], Aprobador],
+) -> str:
+    """Activa o desactiva un mod en el perfil de la sesión, con la aprobación del operador.
 
     Args are pre-validated by AsyncToolRegistry.execute() via ToggleModParams.
-    ``profile`` es keyword-only y sin default — ver :func:`uninstall_mod`.
+
+    ``profile`` es keyword-only y SIN default a propósito: el default silencioso ``"Default"`` hacía que
+    estas tools editaran el perfil equivocado. El perfil sale de ``AsyncToolRegistry(mo2_profile=…)``; un
+    caller que no lo pase falla al invocar, no en producción. ``lock_manager`` tampoco tiene default: el
+    cambio va bajo :func:`candado_de_mods`, el que LOOT toma mientras ordena.
+
+    El orden es el de :func:`uninstall_mod`: precondiciones → aprobación → candado → mutación. Si el mod no está en
+    el perfil o ya está como se pide, contesta sin preguntar. El perfil se vuelve a mirar con el candado tomado,
+    porque pudo cambiar durante la espera.
     """
+    if lock_manager is None:
+        return _sin_cambios(SIN_CANDADO)
+    respuesta = {"success": True, "message": "", "status": "enabled" if enable else "disabled", "profile": profile}
     try:
-        await mo2.toggle_mod_in_modlist(mod_name, profile, enable)
-        state_str = "enabled" if enable else "disabled"
-        return json.dumps(
-            {
-                "mod_name": mod_name,
-                "status": state_str,
-                "profile": profile,
-            }
-        )
-    except Exception as exc:
-        return json.dumps({"error": str(exc)})
+        cambio = await mo2.inspeccionar_cambio_de_estado(mod_name, profile, enable)
+        if cambio is None:
+            return _mod_fuera_del_perfil(mod_name, profile)
+        if cambio.ya_esta:
+            return json.dumps({**respuesta, "mod_name": cambio.nombre, "sin_cambios": True})
+
+        accion = "Activar" if enable else "Desactivar"
+        rechazo = await crear_aprobador_de(
+            f"{accion} el mod '{cambio.nombre}'",
+            f"Perfil de Mod Organizer: {profile}.\nNo se borra ni se instala nada: se deshace con el cambio contrario.",
+        )()
+        if rechazo is not None:
+            return rechazo
+
+        async with candado_de_mods(lock_manager, mo2.mods_dir):
+            ahora = await mo2.inspeccionar_cambio_de_estado(cambio.nombre, profile, enable)
+            if ahora is None:
+                return _mod_fuera_del_perfil(cambio.nombre, profile)
+            if ahora.ya_esta:
+                return json.dumps({**respuesta, "mod_name": ahora.nombre, "sin_cambios": True})
+            await mo2.toggle_mod_in_modlist(cambio.nombre, profile, enable)
+    except CandadoDeModsError as exc:
+        return _sin_cambios(exc)
+    except Exception as exc:  # frontera deliberada: JSON para el LLM, nunca propagar crudo
+        logger.warning("No se cambió el estado de '%s': %s", mod_name, exc)
+        return json.dumps({"success": False, "message": sanitize_for_prompt(str(exc), max_length=512)})
+    return json.dumps({**respuesta, "mod_name": cambio.nombre})
 
 
 async def launch_game(mo2: Any, *, profile: str) -> str:
     """Launch Skyrim Special Edition via MO2 using SKSE.
 
-    ``profile`` es keyword-only y sin default — ver :func:`uninstall_mod`. La tool ya
+    ``profile`` es keyword-only y sin default — ver :func:`toggle_mod`. La tool ya
     no declara ``params_model``: no le queda ningún argumento que el LLM elija.
     """
     try:
@@ -848,6 +997,9 @@ async def run_pandora(
     out: dict[str, Any] = {
         "success": res.get("success", False),
         "message": sanitize_for_prompt(raw_message) if raw_message else "",
+        # H-3: antes de ``stdout``, que en una corrida real supera los 50.000 caracteres: el router corta el JSON por
+        # posición. Se sanea porque el de ``Settings.json`` trae una ruta y un error del sistema.
+        **({"aviso_historial": sanitize_for_prompt(aviso)} if (aviso := aviso_de_historial(res)) is not None else {}),
         "return_code": res.get("return_code", -1),
         "stdout": sanitize_for_prompt(str(res.get("stdout", ""))) if res.get("stdout") else "",
         "stderr": sanitize_for_prompt(str(res.get("stderr", ""))) if res.get("stderr") else "",

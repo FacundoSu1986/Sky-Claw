@@ -20,6 +20,7 @@ from typing import Any
 import aiohttp
 
 from sky_claw.app.security.network_gateway import GatewayTCPConnector, NetworkGateway
+from sky_claw.local.mo2.candado_de_mods import CandadoDeModsError, candado_de_mods
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +80,7 @@ _AVISO_SYNTHESIS_EXE = (
 
 
 async def _activar_en_modlist(
-    mods: list[Any], mo2: Any | None, profile: str | None, herramienta: str
+    mods: list[Any], mo2: Any | None, profile: str | None, herramienta: str, *, lock_manager: Any | None
 ) -> dict[str, Any]:
     """Activa ``mods`` en el ``modlist.txt`` del perfil y devuelve los campos del contrato.
 
@@ -91,6 +92,9 @@ async def _activar_en_modlist(
     ``activacion`` ∈ ``ok|parcial|fallo|no_disponible|vacio``; ``success`` es exactamente
     ``activacion == "ok"`` y ``message`` es vacío sólo en éxito. ``vacio`` impide que
     ``0 == 0`` se lea como «todo activado» (ningún instalador actual devuelve ``[]``).
+
+    La activación va entera bajo :func:`candado_de_mods`: mientras LOOT ordena no se activa nada y el
+    ``message`` dice por qué.
     """
     activados: list[str] = []
     activacion = "no_disponible"
@@ -100,10 +104,15 @@ async def _activar_en_modlist(
         error = "el instalador no devolvió componentes"
     elif mo2 is not None and profile:
         try:
-            for m in mods:
-                await mo2.add_mod_to_modlist(m.mod_name, profile=profile)
-                activados.append(m.mod_name)
+            async with candado_de_mods(lock_manager, mo2.mods_dir):
+                for m in mods:
+                    await mo2.add_mod_to_modlist(m.mod_name, profile=profile)
+                    activados.append(m.mod_name)
             activacion = "ok" if len(activados) == len(mods) else "parcial"
+        except CandadoDeModsError as exc:
+            logger.warning("%s quedó sin activar: %s", herramienta, exc)
+            activacion = "fallo"
+            error = str(exc)
         except Exception as exc:  # noqa: BLE001 — degradar a fallo parcial, no perder el resultado
             logger.exception("Activación en modlist falló para %s", herramienta)
             activacion = "parcial" if activados else "fallo"
@@ -260,6 +269,7 @@ async def setup_tools(
     mods_dir: pathlib.Path | None = None,
     mo2: Any | None = None,
     profile: str | None = None,
+    lock_manager: Any | None = None,
     synthesis_jobs: Any | None = None,
 ) -> str:
     """Download and install tools (loot, xedit, pandora, bodyslide, ngio, community_shaders, synthesis).
@@ -285,6 +295,8 @@ async def setup_tools(
         config_path: Path to local config file.
         downloader: NexusDownloader instance (may be None).
         tools: List of tools to install. Defaults to all.
+        lock_manager: Gestor del candado de mods (``ngio`` y ``community_shaders`` activan mods).
+            Sin él se instalan pero no se activan.
         synthesis_jobs: ``GestorDeTrabajosDeSynthesis`` de ``run_synthesis``. ``synthesis`` se
             instala como trabajo en segundo plano ahí; sin gestor esa rama falla cerrada.
 
@@ -438,7 +450,9 @@ async def setup_tools(
                     marcas_gch = await asyncio.to_thread(_marcar_grass_cache_helper, mods)
                     gch_inactivos = [m.mod_name for m, es in zip(mods, marcas_gch, strict=True) if es]
                     activables = [m for m, es in zip(mods, marcas_gch, strict=True) if not es]
-                    activacion_campos = await _activar_en_modlist(activables, mo2, profile, "NGIO")
+                    activacion_campos = await _activar_en_modlist(
+                        activables, mo2, profile, "NGIO", lock_manager=lock_manager
+                    )
                     gch_habilitados, advertencias = await asyncio.to_thread(_estado_de_consumo_de_pasto, mo2, profile)
                     results["ngio"] = {
                         "status": ("already_installed" if all(m.already_existed for m in mods) else "installed"),
@@ -499,7 +513,9 @@ async def setup_tools(
                         escribir_campo(local_cfg, "community_shaders_mods", [m.mod_name for m in mods])
                     # Sin `+Nombre` en modlist.txt, USVFS no monta los mods y el juego
                     # nunca ve CommunityShaders.dll: misma activación que NGIO.
-                    activacion_campos = await _activar_en_modlist(mods, mo2, profile, "Community Shaders")
+                    activacion_campos = await _activar_en_modlist(
+                        mods, mo2, profile, "Community Shaders", lock_manager=lock_manager
+                    )
                     results["community_shaders"] = {
                         "status": ("already_installed" if all(m.already_existed for m in mods) else "installed"),
                         "edition": edition.value,

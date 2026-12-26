@@ -2,16 +2,16 @@
 
 > **Audiencia:** usuarios de Sky-Claw con Mod Organizer 2.
 >
-> **Estado:** Implementado. La construcción desde la ventana y desde el agente
-> está pendiente de validar en un rig real
-> ([preregistro](../validation/2026-12-24_bodyslide_rig_activacion/PREREGISTRO.md)).
+> **Estado:** Implementado. La construcción desde la ventana y desde el agente se
+> probó en un rig real el 2026-12-25
+> ([resultados](../validation/2026-12-24_bodyslide_rig_activacion/RESULTADOS.md)).
 >
 > **Fuentes canónicas:** `sky_claw/local/tools/bodyslide_service.py`,
 > `sky_claw/local/tools/bodyslide_binarios.py`,
 > `sky_claw/local/tools/bodyslide_salida.py` y
 > `sky_claw/local/tools/bodyslide_cableado.py`.
 >
-> **Última verificación:** 2026-12-24 sobre `origin/main` `c0a550c9` más este cambio.
+> **Última verificación:** 2026-12-26 sobre `origin/main` `5b8c6484` más este cambio.
 
 ## Preparación, una sola vez
 
@@ -36,15 +36,16 @@
    Si al abrir MO2 Sky-Claw no se conecta, mirá la sección `[pluginBlacklist]`
    de `ModOrganizer.ini`: no tiene que figurar `plugin_python` ni el puente.
 3. **Dos mods vacíos en MO2** (clic derecho en la lista → *Create empty mod*),
-   con estos nombres exactos:
+   con estos nombres exactos, también las mayúsculas:
 
    | Mod | Para qué | ¿Habilitado? |
    |---|---|---|
    | `Sky-Claw BodySlide Output` | Ahí quedan los cuerpos y la ropa construidos | Sí |
-   | `Sky-Claw BodySlide Scratch` | Recibe los archivos sueltos que escribe BodySlide, como su log | No hace falta |
+   | `Sky-Claw BodySlide Scratch` | Recibe los archivos sueltos que escribe BodySlide, como su log | Sí |
 
-4. Poné `Sky-Claw BodySlide Output` **debajo** de los mods de cuerpo y de ropa en
-   la lista de MO2, para que gane sobre ellos.
+4. Acomodalos en la lista de MO2: `Sky-Claw BodySlide Scratch` **arriba de todo**,
+   para que no tape nada, y `Sky-Claw BodySlide Output` **debajo** de los mods de
+   cuerpo y de ropa, para que gane sobre ellos.
 
 ## Construir desde la ventana
 
@@ -59,9 +60,9 @@ La elección queda guardada para la próxima vez.
 ## Construir desde el agente
 
 Pedíselo en el chat, por ejemplo: «armá los cuerpos del grupo CBBE con
-BodySlide». Si el grupo no tiene un preset guardado, te pregunta cuál usar. Pide
-aprobación antes de construir, salvo en el chat de la ventana con «Modo local»
-prendido.
+BodySlide». Si no le decís qué preset usar, te pregunta, aunque el grupo ya tenga
+uno guardado. Pide aprobación antes de construir, salvo en el chat de la ventana
+con «Modo local» prendido.
 
 ## Qué cuida Sky-Claw
 
@@ -83,6 +84,8 @@ El mensaje dice qué falta. Los más comunes:
 | Que tu `BodySlide.exe` no es uno de los probados | Instalá la 6.2.0 |
 | Que hay un conflicto en el grupo | Elegí qué prenda gana en **Forjar Cuerpos** |
 | Que otro mod tapa lo construido | Bajá `Sky-Claw BodySlide Output` en la lista de MO2 |
+| Que hay otra copia de la configuración de BodySlide | Mové los archivos que nombra a la carpeta que te indica. Pasa si antes usaste BodySlide a mano: MO2 los deja en su carpeta `overwrite` |
+| Nada: sigue en «Ejecutando…» | Mirá la ventana de MO2. Con Steam cerrado pregunta «Launch Steam» y espera: elegí *Continue without starting Steam*. Si nadie contesta, a los 11 minutos y medio Sky-Claw corta y hay que hacer los pasos de abajo |
 
 ### Si MO2 se cerró mientras construía
 

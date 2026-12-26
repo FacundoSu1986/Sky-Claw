@@ -270,6 +270,19 @@ a = Analysis(
     cipher=block_cipher,
 )
 
+# H-7: el SQLite que trae Python 3.11 para Windows puede corromper una base en modo WAL (falla «WAL-reset»). Se cambia
+# acá porque por esta spec pasan todos los builds; el porqué y la versión están en scripts/sqlite_fijado.py.
+if sys.platform == "win32":
+    import importlib.util
+
+    # SPECPATH y no `import scripts`: la carpeta desde la que se corre PyInstaller no decide qué archivo se carga.
+    _modulo = importlib.util.spec_from_file_location(
+        "sqlite_fijado", os.path.join(SPECPATH, "scripts", "sqlite_fijado.py")
+    )
+    _sqlite_fijado = importlib.util.module_from_spec(_modulo)
+    _modulo.loader.exec_module(_sqlite_fijado)
+    a.binaries = _sqlite_fijado.fijar_sqlite(a.binaries, workpath)
+
 
 def _es_recurso_plotly_excluido(ruta_destino: str) -> bool:
     """Devuelve True únicamente para recursos bajo el subárbol nicegui/elements/plotly/."""
@@ -321,7 +334,8 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
-    upx_exclude=[],
+    # Comprimida cambiaría de huella y el gate de SQLite rechazaría un build bueno.
+    upx_exclude=["sqlite3.dll"],
     runtime_tmpdir=None,
     console=False,
     disable_windowed_traceback=False,

@@ -1,7 +1,7 @@
 # BodySlide — plan de Activación
 
-Fecha: 2026-12-16. Base: `origin/main` `0964584d`. Estado: **PR A (#1217) y PR B (#1244)
-mergeados; PR C en borrador, a la espera del rig, la auditoría y la firma** (§8).
+Fecha: 2026-12-16. Base: `origin/main` `0964584d`. Estado: **cerrado con el PR C (#1265),
+con el rig en PASS, la auditoría y la firma del propietario** (§8). Antes, PR A (#1217) y PR B (#1244).
 Antecedentes: [brief de PR 2](2026-11-23-bodyslide-pr2-concepts-brief.md) (D3, D7, D8, C5, §9),
 [brief de 4c](2026-12-09-bodyslide-pr4c-brief.md) y la fila de BodySlide en
 [`pending_ooda_status.md`](../../pending_ooda_status.md).
@@ -46,7 +46,7 @@ ventana y el agente hasta la construcción nunca se ejecutó.**
 - `_CONTENCION_BODYSLIDE_VERIFICADA = True`.
 - Retirar el camino legacy (`preset=None` sin publicar ni manifiesto) y actualizar sus censos y tests.
 - Guía del operador: bridge instalado y fuera de `[pluginBlacklist]`, mod
-  `Sky-Claw BodySlide Output` creado y habilitado, mod scratch.
+  `Sky-Claw BodySlide Output` y mod scratch, creados y habilitados los dos.
 - README, `pending_ooda_status.md` y mensajes de la GUI.
 
 ### Rig de Activación (antes de mergear PR C)
@@ -100,8 +100,16 @@ aplicar nada:
 | Carpetas de staging que quedan tras un rechazo previo al spawn | Resuelto en el PR C (§8) | Era el servicio, que conserva el staging mientras no haya un resultado con terminalidad probada (`conservar_staging`). Un rechazo anterior al spawn sí prueba que nada se lanzó: decidirlo es cambiar esa regla y va con la Activación, no en un PR dormido |
 | El rig con `SKYCLAW_ISOLATED=1` no puede construir | Resuelto en el PR C (§8), decisión del propietario del 2026-12-24 | `identidad_de_maquina()` devolvía `None` bajo aislamiento (lo dice su docstring) y sin identidad la corrida no empieza. El rig 4c usó una identidad sintética. Opciones: inyectar una identidad de rig por variable de entorno, o exentar esa lectura como la de `CurrentInstance`. Hasta decidirlo, el §2 de este plan no puede cumplirse tal cual |
 
-Además queda sin medir en el rig si MO2 acepta como «overwrite personalizado» un mod deshabilitado en el
-perfil: hoy solo se exige que la carpeta exista y sea propia.
+El rig del 2026-12-25 midió que MO2 2.5.2 **no** acepta como «overwrite personalizado» un mod deshabilitado en el perfil
+([AC-1](../../validation/2026-12-24_bodyslide_rig_activacion/RESULTADOS.md)). `motivo_de_entorno_invalido` exige ahora que la
+carpeta exista, sea propia, esté habilitada y tenga el nombre exacto: MO2 lo compara letra por letra.
+
+La misma función rechaza ahora una copia de `Config.xml`, `BodySlide.xml` o `BuildSelection.xml` en una capa de mayor
+prioridad que la de `BodySlide.exe`. El brief del PR 2 (§13, D4) pide sembrar y restaurar sobre el ganador físico, y el
+journal lo hace siempre junto al exe: con otra copia encima, BodySlide no lee el ganador elegido. C4-3 midió que construir
+a mano desde MO2 deja dos de esos archivos en el `overwrite`. Los seis casos del rig no lo muestran, porque sus tres XML están
+en el mod de BodySlide y nada los tapa: se midió aparte, con una copia en el `overwrite` (M7). Scratch va arriba de todo en la
+lista de MO2.
 
 La rama quedaba atrás de `main` (que avanza solo): se sincroniza con merge antes de mergear.
 
@@ -147,17 +155,24 @@ las demás herramientas.
 **Hallazgo al escribir la guía:** cerrar MO2 a mitad deja **dos** trabas, el journal en `LANZADO` y la instancia
 MO2 en cuarentena del broker. El mensaje nombraba solo la primera. Ahora nombra las dos.
 
-**Rig:** [preregistro](../../validation/2026-12-24_bodyslide_rig_activacion/PREREGISTRO.md) en borrador y
-[guía del operador](../../validation/2026-12-24_bodyslide_rig_activacion/GUIA_DEL_OPERADOR.md). La construcción dura unos
-9 s en ese rig, así que el caso 5 cierra MO2 con un script.
+**Rig:** [preregistro](../../validation/2026-12-24_bodyslide_rig_activacion/PREREGISTRO.md) sellado y
+[guía del operador](../../validation/2026-12-24_bodyslide_rig_activacion/GUIA_DEL_OPERADOR.md). La primera serie dio FAIL en AC-1
+([resultados](../../validation/2026-12-24_bodyslide_rig_activacion/RESULTADOS.md)); la segunda, con las dos correcciones, dio PASS
+en los seis casos. La construcción dura entre 9 y 19 s en ese rig, así que el caso 5 cierra MO2 con un script. La
+[auditoría](../../validation/2026-12-24_bodyslide_rig_activacion/AUDITORIA.md) dio APTO CON LIMITACIONES y el propietario firmó el
+2026-12-26.
 
 **Límites (🟡):**
 
 - El runner conserva su destino por defecto `<juego>/BodySlide_Output/<grupo>` para usarlo aislado. El único
   llamador productivo pasa siempre el staging; lo ancla un censo por AST.
 - D7, exe pisado por otro mod del perfil: sigue fallando cerrado en el worker, no antes.
-- Un BodySlide abierto y cerrado durante la construcción no se detecta. El rig mide si BodySlide reescribe
-  `Config.xml` (M2), que es lo que hace falta para decidirlo.
+- Un BodySlide abierto y cerrado durante la construcción no se detecta. El rig midió que el BodySlide de la construcción no
+  reescribe `Config.xml` (M2) y que uno abierto a mano tampoco lo cambió al cerrarse (AC-4). Si ese archivo cambia, lo cambió
+  otro programa; que no cambie no prueba nada.
+- Con Steam cerrado, MO2 pregunta «Launch Steam» antes de lanzar y Sky-Claw no avisa que está esperando. Si nadie contesta,
+  corta a los 11 minutos y medio y pide los dos comandos de recuperación (M5).
+- Una corrida cortada deja su carpeta de trabajo en `mo2\.skyclaw\bodyslide` (29 MB con `CBBE`): Sky-Claw no la borra.
 - `recuperar_todos` y `confirm-terminal` no miran el censo de procesos.
 - Seguir después de un `HOLD` pide dos comandos. Un botón en la ventana sería más simple: queda para después.
 - El usuario crea a mano los dos mods de MO2. Que los cree Sky-Claw es una mejora aparte.

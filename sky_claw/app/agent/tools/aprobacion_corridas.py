@@ -1,4 +1,5 @@
-"""Aprobación humana de las corridas que el agente LLM lanza sobre el juego: LOOT, Pandora, BodySlide y el build headless.
+"""Aprobación humana de lo que el agente LLM corre sobre el juego: LOOT, Pandora, BodySlide, el build headless y
+activar, desactivar o desinstalar un mod.
 
 **La propiedad.** Cuando el agente LLM (chat de la GUI, Telegram, ``/api/chat``, CLI) corre una de las herramientas de
 :data:`HERRAMIENTAS_CON_APROBACION_DE_CORRIDA`, la corrida solo arranca si el operador la aprueba. Sin
@@ -10,8 +11,8 @@ serializa las corridas, pero no es una autorización humana.
 de protección) y ANTES de tomar el lock o mutar nada: no se le pide al operador aprobar algo que la tool
 va a rechazar igual (mismo criterio que la instalación de mods, review Codex #1150 P19).
 
-**El plazo del router.** El round de tools corta cada llamada CANCELÁNDOLA. LOOT y Pandora corren
-dentro del round, así que su pedido usa :data:`PLAZO_APROBACION_EN_ROUND_S` (60 s) para TODA la fase,
+**El plazo del router.** El round de tools corta cada llamada CANCELÁNDOLA. LOOT, Pandora,
+``toggle_mod``, ``uninstall_mod`` y el build headless corren dentro del round, así que su pedido usa :data:`PLAZO_APROBACION_EN_ROUND_S` (60 s) para TODA la fase,
 envío del aviso incluido: una aprobación que no llega termina en un rechazo legible ("no se aprobó a
 tiempo"), nunca en una cancelación muda. El
 router les suma ese mismo plazo al round (``presupuesto_del_round``: 120 s + 60 s), así que aprobar
@@ -28,9 +29,13 @@ juego, que ya eligió no confirmar. La señal viaja en el frame del chat de ``/w
 y atado a ``127.0.0.1``) y ``/ws/ui`` la arma solo alrededor de ESE turno
 (``sky_claw.app.security.modo_local_del_pedido``). Es un ContextVar a propósito: Telegram, ``/api/chat`` y la
 CLI corren en otras tasks con el default ``False`` y siguen preguntando aunque la ventana tenga «Modo
-local» prendido. El atajo vive acá y no en el bridge de la GUI: cubre estas tools y nada más (la
-instalación de mods y el resto de ``tool_execution`` del agente siguen pidiendo aprobación). Sin
+local» prendido. El atajo vive acá y no en el bridge de la GUI: cubre estas tools, menos las que preguntan
+siempre, y nada más (la instalación de mods y el resto de ``tool_execution`` del agente siguen pidiendo aprobación). Sin
 ``HITLGuard`` tampoco corre: el atajo no reemplaza el fail-closed.
+
+**Las que preguntan siempre** (:data:`HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE`). «Modo local» elige no confirmar
+corridas que se rehacen solas; sacar, activar o desactivar un mod cambia lo que el operador armó a mano, y el modelo pudo leer el
+pedido en una página o en un archivo. Igual que instalar un mod, pregunta también con «Modo local».
 
 Los Rituales de la GUI no pasan por acá: ya tienen el ``HitlGateMiddleware``. Este módulo es de la capa del
 agente y no se le pide dos veces lo mismo al operador.
@@ -61,9 +66,13 @@ HERRAMIENTAS_CON_APROBACION_DE_CORRIDA: frozenset[str] = frozenset(
         "run_bodyslide",
         # Pregunta sólo cuando va a construir (``headless_experimental`` + ``preparar``): la vía asistida no muta.
         "generate_bashed_patch",
+        "toggle_mod",
+        "uninstall_mod",
     }
 )
 
+#: Las de arriba que NO toman el atajo de «Modo local». Congelado en el mismo test.
+HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE: frozenset[str] = frozenset({"toggle_mod", "uninstall_mod"})
 
 #: Lo que la tool espera antes de correr: ``None`` si el operador aprobó, o el JSON de rechazo que la
 #: tool devuelve tal cual (contrato ``success``/``message``, con ``status="denied"``).
@@ -88,7 +97,7 @@ def crear_aprobador(
     solicitud del guard (``None`` = su plazo global). Solo ``APPROVED`` deja correr: un rechazo, un
     plazo vencido o un fallo del canal devuelven el JSON de rechazo. La única excepción es un pedido
     del chat de la GUI con «Modo local» prendido (:func:`pedido_local_con_modo_local`), que corre sin
-    preguntar.
+    preguntar salvo para :data:`HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE`.
     """
 
     async def _aprobar() -> str | None:
@@ -96,7 +105,7 @@ def crear_aprobador(
             return _rechazo(
                 f"{herramienta} no se ejecutó: requiere la aprobación del operador y no hay canal de aprobación configurado."
             )
-        if pedido_local_con_modo_local():
+        if herramienta not in HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE and pedido_local_con_modo_local():
             logger.info(
                 "Aprobación de %s: pedido de la GUI con «Modo local» prendido, corre sin preguntar", herramienta
             )
@@ -138,6 +147,7 @@ def crear_aprobador(
 
 __all__ = [
     "HERRAMIENTAS_CON_APROBACION_DE_CORRIDA",
+    "HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE",
     "PLAZO_APROBACION_EN_ROUND_S",
     "Aprobador",
     "crear_aprobador",

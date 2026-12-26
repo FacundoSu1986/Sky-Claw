@@ -277,12 +277,16 @@ tocar el área.
   (`sky_claw/local/tools/tool_result.py`) conoce las claves legacy; "error desconocido" sale
   únicamente de su fallback. Anclas: `tests/test_tool_result.py` y
   `tests/test_tool_result_contract.py`.
+- **Aviso de historial.** Una corrida exitosa nunca calla que el journal no la registró: el commit
+  de cambios ya aplicados pasa por `commitear_o_avisar` y, si falla dos veces, el resultado sigue
+  siendo un éxito y lleva `aviso_historial`. Ancla: `tests/test_commit_de_historial.py`.
 - **Capa del agente LLM.** Lock-only, **sin middleware HITL general** (#217). `run_loot_sort`,
-  `run_pandora`, `run_bodyslide` y el build headless de `generate_bashed_patch` (no su vía
-  asistida) piden aprobación propia vía `crear_aprobador`; «Modo local»
-  solo las libera en el turno del chat de la GUI que lo trae, y el único que lo arma es
-  `/ws/ui`. Anclas: `tests/test_aprobacion_corridas_agente.py` y
-  `tests/test_modo_local_del_pedido.py`.
+  `run_pandora`, `run_bodyslide`, `toggle_mod`, `uninstall_mod` y el build headless de `generate_bashed_patch`
+  (no su vía asistida) piden aprobación propia vía `crear_aprobador`; «Modo local» las libera, menos
+  a `toggle_mod` y `uninstall_mod`, solo en el turno del chat de la GUI que lo trae, y el único que lo arma es
+  `/ws/ui`. Desinstalar nunca borra: aparta el mod en la papelera y `restore_mod` lo devuelve.
+  Anclas: `tests/test_aprobacion_corridas_agente.py`, `tests/test_toggle_mod_aprobacion.py`,
+  `tests/test_modo_local_del_pedido.py` y `tests/test_desinstalar_mod_papelera.py`.
 - **Persistencia de config.** `Config` (TOML) y `LocalConfig` (JSON legacy) **no** son
   intercambiables. Escribí con `escribir_campo` y persistí con `guardar_config` /
   `persistir_campo` (las variantes `_bloqueante` desde código nuevo); nunca `load`/`save`

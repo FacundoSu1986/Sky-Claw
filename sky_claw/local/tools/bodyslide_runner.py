@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING
 
 from sky_claw.app.db.rollback_veto import mark_confirmed_terminality, mark_unknown_terminality
 from sky_claw.app.security.links import exigir_contencion_fisica, iter_archivos_propios
+from sky_claw.local.mo2.vfs_quarantine import _lanzador
 from sky_claw.local.tools._dir_rollback import mutar_hasta_terminal
 from sky_claw.local.tools._process import run_capture
 from sky_claw.local.tools.bodyslide_binarios import versiones_probadas
@@ -984,12 +985,14 @@ class BodySlideRunner:
                 mark_unknown_terminality(cancelacion)
                 raise
             except TerminalidadDesconocidaError as exc:
+                programa = _lanzador()
                 message = (
-                    f"BodySlide se lanzó y Sky-Claw no puede confirmar que haya terminado ({exc}). No se publicó "
-                    "nada y la configuración de BodySlide todavía no se restauró. Para volver a construir: cerrá "
-                    "Sky-Claw, MO2 y BodySlide, y confirmalo con estos dos comandos (cada uno pide que escribas qué "
-                    "verificaste): `--mode vfs-quarantine --vfs-quarantine-action release` y "
-                    "`--mode bodyslide-recovery --bodyslide-recovery-action confirm-terminal`."
+                    "Sky-Claw le pidió a MO2 que abriera BodySlide y no puede confirmar si se abrió ni si terminó "
+                    f"({exc}). No se publicó nada y la configuración de BodySlide todavía no se restauró. Para volver a "
+                    "construir: cerrá Sky-Claw, MO2 y BodySlide, y corré estos dos comandos, escribiendo entre las comillas "
+                    f"qué verificaste: `{programa} --mode vfs-quarantine --vfs-quarantine-action release --vfs-evidence "
+                    f'"<qué verificaste>"` y `{programa} --mode bodyslide-recovery --bodyslide-recovery-action '
+                    'confirm-terminal --bodyslide-evidence "<qué verificaste>"`.'
                 )
                 logger.error("BodySlide: %s", message)
                 resultado = resultado_de_fallo("HOLD_TERMINALITY_UNKNOWN", message)
@@ -1106,7 +1109,7 @@ class BodySlideRunner:
             return
         if lanzado and not terminal:
             logger.error(
-                "BodySlide: corrida %s cancelada con el proceso lanzado y sin terminalidad demostrada; "
+                "BodySlide: corrida %s con el lanzamiento pedido y sin terminalidad demostrada; "
                 "la config NO se restaura (journal en LANZADO, HOLD hasta tener evidencia).",
                 tx.run_id,
             )
