@@ -103,6 +103,8 @@ CAMINOS_AL_HOGAR_REAL: dict[str, dict[str, str | None]] = (
             "HOMEDRIVE": HOGAR.real.drive,
             "HOMEPATH": str(HOGAR.real)[len(HOGAR.real.drive) :],
         },
+        "LOCALAPPDATA": {"LOCALAPPDATA": str(HOGAR.real / "AppData" / "Local")},
+        "APPDATA": {"APPDATA": str(HOGAR.real / "AppData" / "Roaming")},
     }
     if sys.platform == "win32"
     else {"HOME": {"HOME": str(HOGAR.real)}, "sin HOME": {"HOME": None}}
@@ -333,6 +335,7 @@ def test_una_sesion_entera_no_toca_el_hogar_que_recibe_ni_deja_el_suyo(tmp_path:
         check=False,
     )
 
-    assert "4 passed" in corrida.stdout, corrida.stdout + corrida.stderr
+    # El código además del texto: el guard de hilos del conftest sale con 3 DESPUÉS de imprimir el resumen.
+    assert (corrida.returncode, "4 passed" in corrida.stdout) == (0, True), corrida.stdout + corrida.stderr
     assert list(canario.iterdir()) == []
     assert not pathlib.Path((sesion / "hogar.txt").read_text(encoding="utf-8")).exists()

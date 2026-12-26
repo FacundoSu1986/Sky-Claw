@@ -51,6 +51,9 @@ _VARIABLES = (
     "XDG_STATE_HOME",
 )
 
+#: Las que la guarda compara tal cual; ``HOMEDRIVE`` y ``HOMEPATH`` solo dicen algo juntas.
+_DIRECTAS = ("USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA")
+
 #: Windows arma sus Known Folders con ``USERPROFILE`` y no contesta por una carpeta que no existe: con un perfil vacío,
 #: ``known_folders`` la da por indeterminada y la admisión del ``external_work_root`` falla cerrada.
 _CARPETAS_DEL_PERFIL = ("AppData/Local", "AppData/Roaming", "Desktop", "Documents", "Downloads")
@@ -96,11 +99,11 @@ def _clave(ruta: str) -> str:
 
 
 def _hogares(entorno: Mapping[Any, Any]) -> dict[str, str]:
-    """Variable -> hogar al que lleva, para las que consultan ``Path.home()`` y git en *entorno*."""
+    """Variable -> carpeta del usuario a la que lleva en *entorno*: el hogar y, en Windows, su ``AppData``."""
     valores = {os.fsdecode(nombre): os.fsdecode(valor) for nombre, valor in entorno.items()}
     if sys.platform == "win32":
         valores = {nombre.upper(): valor for nombre, valor in valores.items()}
-    hogares = {nombre: valores[nombre] for nombre in ("USERPROFILE", "HOME") if valores.get(nombre)}
+    hogares = {nombre: valores[nombre] for nombre in _DIRECTAS if valores.get(nombre)}
     if valores.get("HOMEPATH"):
         hogares["HOMEDRIVE+HOMEPATH"] = valores.get("HOMEDRIVE", "") + valores["HOMEPATH"]
     return hogares
@@ -116,7 +119,7 @@ class HogarDeSesion:
         #: Módulos de ``sky_claw`` ya importados al aislar: congelaron el hogar real. Tiene que estar vacío.
         self.importados_antes = sorted(m for m in sys.modules if m.partition(".")[0] == "sky_claw")
         self._originales = _leer()
-        self._reales = {_clave(ruta) for ruta in (str(self.real), *_hogares(self._originales).values())}
+        self._reales = {_clave(r) for e in (_perfil(self.real), self._originales) for r in _hogares(e).values()}
         self._real_autorizado = False
 
     @classmethod
