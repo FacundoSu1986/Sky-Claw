@@ -343,6 +343,8 @@ def test_h1_f_false_red_adversarial(tmp_path: pathlib.Path) -> None:
 KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
     # Family A: Priority Readers (lector canónico o parser canónico de captura)
     "FAMILY_A_PRIORITY_READERS": {
+        # G54 lee el orden canónico y compara los ganadores con la API de MO2 original.
+        "sky_claw/local/mo2/wb315_vista.py",
         "sky_claw/local/mo2/vfs_attestation.py",
         "sky_claw/local/assets/asset_scanner.py",
         "sky_claw/local/mo2/brokered_dyndolod.py",
@@ -387,6 +389,9 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
     },
     # Family B: Writers (mutadores autorizados de modlist.txt)
     "FAMILY_B_WRITERS": {
+        # El asistente duplica modlist.txt byte a byte en un perfil nuevo. La lectura de
+        # prioridad queda en wb315_vista.habilitados, registrada en la familia A.
+        "sky_claw/local/mo2/wb315_preparacion.py",
         # Opt-in VM-only: crea un perfil sintético nuevo; no interpreta prioridad.
         "sky_claw/local/mo2/wb315_candidate_lab.py",
         "sky_claw/local/mo2/vfs.py",
@@ -447,6 +452,9 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # sin leer ni escribir `modlist.txt` ni interpretar prioridad (análogo a `wrye_bash_asistida.py` y
         # `grass_publicacion.py`). `FAMILY_D` subestimaría esa interacción real en código productivo.
         "sky_claw/local/tools/grass_cache_safety.py",
+        # G58: `asentar_mo2_post_loot` calcula el digest SHA-256 de `modlist.txt` antes y después de la sesión
+        # limpia de MO2 original para confirmar que no mutó; no interpreta prioridad ni escribe el archivo.
+        "sky_claw/local/mo2/wb315_stock.py",
     },
     # Family D: Documentación, payloads o referencias estáticas de nombre
     "FAMILY_D_DOC_OR_REFERENCE": {
