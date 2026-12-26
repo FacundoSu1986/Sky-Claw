@@ -1017,8 +1017,8 @@ def destino_de_bodyslide(mo2: Any, perfil: str) -> Any:
     """``DestinoDePublicacion`` de la instancia MO2 del registry (BodySlide 2d-2c-2c). Bloqueante.
 
     Vive acá, el único módulo de la capa del agente que importa el servicio (censo
-    ``MODULOS_QUE_IMPORTAN_EL_SERVICIO``). Sin instancia no hay destino: con la barrera alta el
-    servicio falla cerrado (``PROTECTION_MISSING``); con la baja corre el camino legacy.
+    ``MODULOS_QUE_IMPORTAN_EL_SERVICIO``). Sin instancia no hay destino y el servicio falla cerrado
+    (``PROTECTION_MISSING``).
     """
     if mo2 is None:
         return None
@@ -1027,7 +1027,7 @@ def destino_de_bodyslide(mo2: Any, perfil: str) -> Any:
     return destino_de_instancia(mods_dir=mo2.mods_dir, data_root=mo2.data_root, perfil=perfil)
 
 
-#: Lo que el agente hace con un preset explícito mientras la barrera está baja (igual que la GUI).
+#: Lo que el agente hace con un preset explícito si se baja la barrera (igual que la GUI).
 MOTIVO_CONSTRUCCION_NO_HABILITADA = (
     "Construir BodySlide desde Sky-Claw con un preset elegido todavía no está habilitado. "
     "No se construyó nada: guardá la elección del operador con save_bodyslide_preset."
@@ -1048,7 +1048,7 @@ async def respuesta_sin_construir_bodyslide(
     """El gate de ``run_bodyslide`` del agente, igual que la GUI. ``None`` = se puede construir.
 
     - Sin preset: no lanza nada y devuelve la elección del grupo para preguntarle al operador.
-    - Con preset y la barrera baja: no construye (la corrida no puede honrarlo); se guarda con
+    - Con preset y la barrera baja: no construye (el servicio no lanza nada); se guarda con
       ``save_bodyslide_preset``, como el botón «Guardar elección» de la GUI.
     """
     from sky_claw.local.tools.bodyslide_service import construccion_con_preset_habilitada
@@ -1158,19 +1158,17 @@ async def run_bodyslide_batch(
 
     Args are pre-validated by AsyncToolRegistry.execute() via BodySlideBatchParams.
 
-    PR 2a: la orquestación (lock ``bodyslide-meshes`` + ``SnapshotTransactionLock``,
-    validación Win32 del grupo antes del move-aside, ``DirectoryRollback`` del
-    target por grupo y puente fallo→rollback) vive en
+    La orquestación (lock ``bodyslide-meshes``, validación del grupo, staging y publicación
+    journaleada al mod de salida) vive en
     :class:`~sky_claw.local.tools.bodyslide_service.BodySlidePipelineService`, el
-    MISMO servicio que construirá la GUI de PR 4 — el lock cross-process sólo
-    protege si TODOS los mutadores participan (Codex #213). Esta tool sólo delega
-    y serializa el dict; su contrato de salida no cambia.
+    MISMO servicio que usa la GUI — el lock cross-process sólo protege si TODOS los
+    mutadores participan (Codex #213). Esta tool sólo delega y serializa el dict.
 
     ``output_path`` se conserva en la firma por compatibilidad de contrato pero no
-    determina dónde escribe BodySlide (U-04: destino administrado por grupo).
+    determina dónde escribe BodySlide (se publica siempre al mod de salida).
 
     ``publicacion`` (2d-2c-2c) es el ``DestinoDePublicacion`` de la instancia MO2: lo arma el
-    registry, nunca el LLM. Con la barrera baja el servicio lo ignora.
+    registry, nunca el LLM. Sin él el servicio falla cerrado.
 
     ``presets`` (PR 4a, D-I) lee los presets que eligió el operador; lo arma el registry. La resolución
     del preset vive en el servicio, no acá: esta tool solo reenvía el ``preset`` que pidió el LLM.
@@ -1181,9 +1179,9 @@ async def run_bodyslide_batch(
         runner=bodyslide_runner,
         lock_manager=lock_manager,
         snapshot_manager=snapshot_manager,
-        # 2d-2c-2c: el destino viene de la instancia MO2 del registry; solo se usa con la barrera alta.
+        # 2d-2c-2c: el destino viene de la instancia MO2 del registry, nunca del LLM.
         publicacion=publicacion,
-        # PR 4a: el lector de los presets guardados; solo se usa con la barrera alta.
+        # PR 4a: el lector de los presets guardados.
         presets=presets,
         ganadores=ganadores,
     )

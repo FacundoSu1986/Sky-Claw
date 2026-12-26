@@ -582,7 +582,8 @@ CENSO_DE_LECTORES = {
     # PR-C telemetría masterlist: enumera capas MO2 (overwrite > mods > Data) para verificar CRC32 de plugins sucios.
     "sky_claw/local/loot/masterlist_telemetry.py": 1,
     # #1139: ``rutas_del_log`` enumera las capas (mods habilitados) donde BodySlide puede dejar su log.
-    "sky_claw/local/mo2/brokered_bodyslide.py": 1,
+    # #1265: ``motivo_de_entorno_invalido`` exige habilitado el mod Scratch antes de pedir el lanzamiento.
+    "sky_claw/local/mo2/brokered_bodyslide.py": 2,
     "sky_claw/local/mo2/brokered_dyndolod.py": 2,
     # PR-B grass cache: el lector único del overlay de grass/ enumera las capas habilitadas.
     "sky_claw/local/mo2/grass_overlay.py": 1,
@@ -590,6 +591,8 @@ CENSO_DE_LECTORES = {
     "sky_claw/local/mo2/plugin_sources.py": 1,
     "sky_claw/local/mo2/vfs_attestation.py": 1,
     "sky_claw/local/mo2/wb315_candidate_lab.py": 1,
+    # G54 coteja la lista exacta y vuelve a leerla para recorrer las capas efectivas.
+    "sky_claw/local/mo2/wb315_vista.py": 2,
     "sky_claw/local/native_parallax/diagnostico_perfil.py": 1,
     # #997: la guía de la etapa 9 lista las capas de Data donde buscar el DLL de DynDOLOD DLL NG.
     "sky_claw/local/tools/dyndolod_guia.py": 1,
@@ -619,8 +622,9 @@ CLASIFICACION_DE_CONSUMIDORES = {
     "sky_claw/local/crash_juego/correlacion.py": "enumera_capas",
     # PR-C telemetría masterlist: enumera capas (overwrite, mods habilitados, Data) para ubicar el .esp/.esm ganador.
     "sky_claw/local/loot/masterlist_telemetry.py": "enumera_capas",
-    # #1139: enumera capas (mods habilitados) para declarar dónde puede caer ``Log_BS.txt``; no resuelve identidad.
-    "sky_claw/local/mo2/brokered_bodyslide.py": "enumera_capas",
+    # #1265: «¿está habilitado `Sky-Claw BodySlide Scratch`?» se contesta con la primitiva canónica. ``rutas_del_log``
+    # (#1139) solo enumera capas para declarar dónde puede caer ``Log_BS.txt``.
+    "sky_claw/local/mo2/brokered_bodyslide.py": "resuelve_indice",
     "sky_claw/local/mo2/brokered_dyndolod.py": "resuelve_indice",
     "sky_claw/local/mo2/ganadores.py": "exige_unico",
     # PR-B grass cache: enumera capas (mods habilitados y overwrite) para resolver el .cgid ganador por ruta.
@@ -630,6 +634,7 @@ CLASIFICACION_DE_CONSUMIDORES = {
     "sky_claw/local/mo2/mod_effectivity.py": "resuelve_indice",
     "sky_claw/local/mo2/vfs_attestation.py": "lee_y_resuelve_indice",
     "sky_claw/local/mo2/wb315_candidate_lab.py": "resuelve_indice",
+    "sky_claw/local/mo2/wb315_vista.py": "valida_capas",
     "sky_claw/local/native_parallax/diagnostico_perfil.py": "delega_a_indexar_ganadores",
     # #997: enumera capas (Data, overwrite, mods habilitados) para buscar un archivo; no resuelve identidad de mods.
     "sky_claw/local/tools/dyndolod_guia.py": "enumera_capas",
@@ -660,6 +665,7 @@ MECANISMO_POR_CLASE = {
     "resuelve_indice": "_coincidencias_de_mod",
     "lee_y_resuelve_indice": "_coincidencias_de_mod",
     "exige_unico": "_exigir_sin_repetidos",
+    "valida_capas": "_exigir_enabled",
     "delega_a_indexar_ganadores": "indexar_ganadores",
     "delega_a_bashed_patch_en_overlay": "bashed_patch_en_overlay",
     "enumera_capas": None,
@@ -781,6 +787,8 @@ def test_los_resolutores_de_identidad_estan_enumerados() -> None:
         "sky_claw/local/mo2/mod_effectivity.py",
         "sky_claw/local/mo2/vfs_attestation.py",
         "sky_claw/local/mo2/brokered_dyndolod.py",
+        # #1265: ¿está habilitado el mod Scratch que BodySlide usa como carpeta de escritura?
+        "sky_claw/local/mo2/brokered_bodyslide.py",
         "sky_claw/local/mo2/wb315_candidate_lab.py",
         "sky_claw/local/tools/synthesis_activacion.py",
         # PR-L grass cache: política del embudo y verificación de la activación.

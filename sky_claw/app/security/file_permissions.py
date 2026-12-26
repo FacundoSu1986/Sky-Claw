@@ -30,9 +30,11 @@ import locale
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
+from pathlib import Path as _Path
 from typing import TYPE_CHECKING
 
 from sky_claw.sin_consola import creationflags_sin_consola
@@ -46,6 +48,51 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _IS_WINDOWS = sys.platform == "win32"
+# Mismo umbral que frozen_runtime.clones._WIN32_LONG_PATH_THRESHOLD (248 UTF-16).
+_WIN32_LONG_PATH_THRESHOLD = 248
+
+
+def _longitud_utf16(texto: str) -> int:
+    """Devuelve el número de unidades de código UTF-16 (límite real de MAX_PATH en Win32)."""
+    return len(texto.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def _ruta_icacls(path: Path) -> str:
+    """Normaliza rutas largas (>= 248 UTF-16) con ``\\\\?\\`` para ``icacls`` y Win32.
+
+    Las rutas cortas se devuelven sin prefijo para no alterar compatibilidad ni
+    los mensajes de diagnóstico. Si la ruta ya trae ``\\\\?\\``, se preserva tal cual.
+    """
+    cruda = os.fspath(path)
+    if cruda.startswith("\\\\?\\"):
+        return cruda
+    absoluta = os.path.normpath(os.path.abspath(cruda))
+    if absoluta.startswith("\\\\?\\") or _longitud_utf16(absoluta) < _WIN32_LONG_PATH_THRESHOLD:
+        return cruda
+    if absoluta.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + absoluta[2:]
+    return "\\\\?\\" + absoluta
+
+
+def _ruta_fs(path: Path) -> Path:
+    """Devuelve un ``Path`` apto para E/S en rutas largas en Windows (con ``\\\\?\\`` si aplica)."""
+    if not _IS_WINDOWS:
+        return path
+    normalizada = _ruta_icacls(path)
+    return path if normalizada == os.fspath(path) else _Path(normalizada)
+
+
+def _ejecutable_powershell() -> str | None:
+    """Resuelve ``powershell.exe`` aun cuando ``PATH`` omite ``System32\\WindowsPowerShell\\v1.0``."""
+    if not _IS_WINDOWS:
+        return None
+    if shutil.which("powershell") is not None:
+        return None
+    sys_root = os.environ.get("SYSTEMROOT") or os.environ.get("WINDIR")
+    if not sys_root:
+        return None
+    candidato = _Path(sys_root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    return str(candidato) if candidato.is_file() else None
 
 
 class EtiquetaIntegridadInseguraError(PermissionError):
@@ -175,15 +222,16 @@ def restrict_to_owner(path: Path) -> None:
     # T1-04 (review): is_symlink ANTES de exists. lstat() no sigue el link,
     # asi que detecta dangling symlinks tambien (para esos exists()==False
     # y hubieramos retornado silenciosamente — bug del fix original).
+    ruta_fs = _ruta_fs(path)
     try:
-        is_link = path.is_symlink()
+        is_link = ruta_fs.is_symlink()
     except OSError:
         is_link = False
     if is_link:
         logger.error("Refusing to harden symlink %s — possible TOCTOU attack", path)
         raise PermissionError(f"Refusing to harden symlink {path} — possible TOCTOU attack")
 
-    if not path.exists():
+    if not ruta_fs.exists():
         return
 
     if _IS_WINDOWS:
@@ -254,6 +302,7 @@ def _get_current_user_sid() -> str | None:
                 "-Command",
                 "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
             ],
+            executable=_ejecutable_powershell(),
             capture_output=True,
             **_DECODIFICACION_CONSOLA,
             timeout=10,
@@ -283,6 +332,7 @@ def _get_current_user_name() -> str | None:
                 "-Command",
                 "[System.Security.Principal.WindowsIdentity]::GetCurrent().Name",
             ],
+            executable=_ejecutable_powershell(),
             capture_output=True,
             **_DECODIFICACION_CONSOLA,
             timeout=10,
@@ -382,7 +432,7 @@ def _owner_grant_spec(path: Path, principal: str) -> str:
     inheritance flags are meaningless, so a plain ``(F)`` is used.
     """
     try:
-        is_dir = path.is_dir()
+        is_dir = _ruta_fs(path).is_dir()
     except OSError:
         is_dir = False
     return f"{principal}:(OI)(CI)(F)" if is_dir else f"{principal}:(F)"
@@ -396,7 +446,7 @@ def _build_harden_command(path: Path, principal: str) -> list[str]:
     full control; the well-known principals are stripped **by SID** so the
     command is locale-independent.
     """
-    cmd = ["icacls", str(path), "/inheritance:r", "/grant:r", _owner_grant_spec(path, principal)]
+    cmd = ["icacls", _ruta_icacls(path), "/inheritance:r", "/grant:r", _owner_grant_spec(path, principal)]
     for sid in _STRIP_SIDS:
         cmd += ["/remove", sid]
     return cmd
@@ -603,9 +653,10 @@ def _fail_closed(path: Path, reason: str) -> None:
     Always raises; never returns.
     """
     destroyed = False
+    ruta_fs = _ruta_fs(path)
     try:
-        if path.is_file():
-            path.unlink(missing_ok=True)
+        if ruta_fs.is_file():
+            ruta_fs.unlink(missing_ok=True)
             destroyed = True
     except OSError as exc:
         # Best-effort destruction; the security error must still propagate.
@@ -680,7 +731,7 @@ def _exigir_etiqueta_integridad_segura(path: Path) -> None:
         ) from exc
 
     try:
-        es_carpeta = path.is_dir()
+        es_carpeta = _ruta_fs(path).is_dir()
     except OSError as exc:
         # Sin saber si es carpeta no se puede evaluar la etiqueta heredable: asumir
         # archivo la saltearía. Fail-closed, sin destruir.
@@ -738,11 +789,13 @@ def _principal_de_la_linea_de_ruta(path: Path, icacls_output: str) -> str | None
         if ":(" not in line or not line or line[0].isspace():
             continue
         segmento = line.split(":(", 1)[0]
-        ruta = str(path)
-        if segmento.startswith(ruta + " "):
-            return segmento[len(ruta) + 1 :]
-        if len(segmento) > len(ruta) and segmento[len(ruta)] == " ":
-            return segmento[len(ruta) + 1 :]
+        candidatos = sorted({_ruta_icacls(path), str(path)}, key=len, reverse=True)
+        for ruta in candidatos:
+            if segmento.startswith(ruta + " "):
+                return segmento[len(ruta) + 1 :]
+        for ruta in candidatos:
+            if len(segmento) > len(ruta) and segmento[len(ruta)] == " ":
+                return segmento[len(ruta) + 1 :]
         return segmento
     return None
 
@@ -816,7 +869,7 @@ def _verify_dacl(path: Path, allowed_identifiers: list[str]) -> None:
     """
     try:
         result = subprocess.run(
-            ["icacls", str(path)],
+            ["icacls", _ruta_icacls(path)],
             capture_output=True,
             check=True,
             timeout=10,
@@ -915,7 +968,7 @@ def _effective_dacl_grants_inherited_owner_only(
     """
     try:
         result = subprocess.run(
-            ["icacls", str(path)],
+            ["icacls", _ruta_icacls(path)],
             capture_output=True,
             check=True,
             timeout=10,
@@ -947,7 +1000,7 @@ def _verificar_concesion_por_sid(path: Path, sid: str) -> bool:
     nombre corto por coincidencia de sufijo en esta ruta.
     """
     try:
-        es_directorio = path.is_dir()
+        es_directorio = _ruta_fs(path).is_dir()
     except OSError:
         return False
     identificadores = [sid]

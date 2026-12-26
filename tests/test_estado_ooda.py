@@ -56,8 +56,8 @@ _ITEMS = frozenset(
         # desde #912 y tiene aceptación real (2026-11-17, 19/19 PASS) pero no tenía fila. Va al lado de QAC
         # porque el ritual «Limpiar Archivos» NO usa el bridge: son dos caminos de xEdit distintos.
         "xEdit Bridge — auditoría nativa y admisión de plugins (ADR 0018)",
-        # BodySlide: PR 2 a 4c mergeados y rigs N1 y 4c en PASS, pero la barrera de producción sigue en False
-        # hasta el PR de Activación. La crónica estaba en la sección de contratos CLI, sin fila propia.
+        # BodySlide: PR 2 a 4c, rigs N1 y 4c, y la Activación (#1265), que levantó la barrera de producción.
+        # La crónica estaba en la sección de contratos CLI, sin fila propia.
         "BodySlide — build headless con publicación al mod de salida",
         "Smokes reales restantes",
         "Residuos OODA de bajo valor",

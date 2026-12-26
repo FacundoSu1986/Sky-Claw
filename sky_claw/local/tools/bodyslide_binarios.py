@@ -33,6 +33,11 @@ BODYSLIDE_BINARIOS_ATESTIGUADOS: frozenset[BinarioAtestiguado] = frozenset(
 )
 
 
+def versiones_probadas() -> str:
+    """Las versiones del registro, para decirle al operador cuál instalar."""
+    return ", ".join(sorted({b.version for b in BODYSLIDE_BINARIOS_ATESTIGUADOS}))
+
+
 def es_hash_atestiguado(sha256: str) -> bool:
     """``True`` si ese contenido está en el registro."""
     return any(b.sha256 == sha256.lower() for b in BODYSLIDE_BINARIOS_ATESTIGUADOS)

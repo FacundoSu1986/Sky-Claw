@@ -52,7 +52,26 @@ def test_solo_cuatro_modulos_de_produccion_tocan_el_campo_job_object() -> None:
         # el lector del recibo exige que ack y salida nombren el Job que eligió el broker (exigir_salida_del_job_elegido).
         "sky_claw/local/mo2/wb315_candidate_lab.py",
         "sky_claw/local/mo2/wrye_bash_binding.py",
+        # G54 sólo contrasta launch_ack con worker_exit del health, nunca el Job propio del motor.
+        "sky_claw/local/mo2/wb315_stock.py",
     }
+
+
+def test_mo2_original_solo_lee_el_nombre_en_la_comprobacion_de_health() -> None:
+    arbol = _arbol(MO2 / "wb315_stock.py")
+    nombres = [n for n in ast.walk(arbol) if isinstance(n, ast.Constant) and n.value in ("job_object", "--job-object")]
+    (control,) = [f for f in arbol.body if isinstance(f, ast.FunctionDef) and f.name == "exigir_health"]
+    lecturas = [
+        n.args[0]
+        for n in ast.walk(control)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and n.func.attr == "get"
+        and len(n.args) == 1
+        and isinstance(n.args[0], ast.Constant)
+        and n.args[0].value == "job_object"
+    ]
+    assert len(nombres) == len(lecturas) == 2 and set(nombres) == set(lecturas)
 
 
 def test_los_dos_arranques_verifican_y_abortan_sin_limpieza_por_pid() -> None:

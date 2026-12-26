@@ -27,8 +27,7 @@ TOCTOU. En POSIX se cierra con ``O_NOFOLLOW``; en Windows no existe ese flag. Po
 copiado se compara contra el manifiesto **después** de escribir, y la verificación final recorre
 el árbol publicado entero.
 
-Único usuario: el servicio (``BodySlidePipelineService``, 2d-2c-2b), solo con la barrera
-productiva alta (ancla en ``tests/test_bodyslide_salida.py``).
+Único usuario: el servicio (``BodySlidePipelineService``, 2d-2c-2b) (ancla en ``tests/test_bodyslide_salida.py``).
 """
 
 from __future__ import annotations
@@ -302,11 +301,15 @@ def _exigir_habilitado(modlist: pathlib.Path, nombre: str) -> None:
     lineas = [linea.strip() for linea in texto.splitlines()]
     propias = [linea for linea in lineas if linea[:1] in ("+", "-") and linea[1:].strip() == nombre]
     if not propias:
-        raise ModDeSalidaNoListoError(f"el mod '{nombre}' no figura en '{modlist}': el operador lo tiene que agregar")
+        raise ModDeSalidaNoListoError(
+            f"falta el mod '{nombre}' en tu perfil de MO2 ('{modlist}'): actualizá la lista de MO2 (F5) y habilitalo"
+        )
     if len(propias) > 1:
         raise ModDeSalidaNoListoError(f"el mod '{nombre}' figura {len(propias)} veces en '{modlist}'")
     if propias[0][0] != "+":
-        raise ModDeSalidaNoListoError(f"el mod '{nombre}' está deshabilitado en '{modlist}': el operador lo habilita")
+        raise ModDeSalidaNoListoError(
+            f"el mod '{nombre}' está deshabilitado en tu perfil de MO2 ('{modlist}'): habilitalo"
+        )
 
 
 def _leer_manifiesto(mod: pathlib.Path) -> ManifiestoDePropiedad:
@@ -337,7 +340,9 @@ def exigir_mod_de_salida(
     try:
         estado = os.lstat(mod)
     except FileNotFoundError as exc:
-        raise ModDeSalidaNoListoError(f"el mod de salida no existe: '{mod}'; el operador lo crea (P-1)") from exc
+        raise ModDeSalidaNoListoError(
+            f"falta el mod '{nombre}' en MO2 ('{mod}'): crealo vacío y habilitalo; ahí deja Sky-Claw lo que construye"
+        ) from exc
     except OSError as exc:
         raise ModDeSalidaNoListoError(f"no se pudo inspeccionar el mod de salida '{mod}': {exc}") from exc
     if _es_enlace(estado):

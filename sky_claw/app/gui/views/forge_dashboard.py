@@ -68,6 +68,7 @@ from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 from .sections import create_preflight_panel
 from .sections.acerca_de import crear_tarjeta_acerca_de
 from .sections.cofre import crear_tarjeta_cofre
+from .sections.copia_wb import boton_copia_wb
 from .sections.crash_juego import crear_informe_de_crash
 from .sections.guia_etapa9 import crear_guia_antes_de_arrancar, html_del_paso, vista_de_checklist
 
@@ -553,6 +554,9 @@ def render_forge_dashboard(
                             _cb(callbacks, "on_cofre_accion"),
                             _cb(callbacks, "on_cofre_configurar"),
                         )
+                        nueva_copia = _cb(callbacks, "on_copia_wb")
+                        if nueva_copia is not None:
+                            boton_copia_wb(nueva_copia, current_tab_id, _dialogo_fuera_de_paneles)
                         _informe_de_crash(callbacks)
                         _rituales(callbacks)
                         with ui.element("div").classes("sc-dos"):
@@ -1666,7 +1670,7 @@ def _bodyslide_choques(vista: dict[str, Any], texto: str) -> None:
         return
     ui.label("Outfits que escriben la misma malla: elegí cuál gana en cada una.").style(texto)
     if not vista["construccion_habilitada"]:
-        ui.label("La elección se guarda y se va a usar cuando BodySlide se active.").style(
+        ui.label("La elección se guarda para cuando construir desde Sky-Claw esté habilitado.").style(
             texto + " font-size:11.5px; color:#8a8270;"
         )
     on_ganador = _BODYSLIDE_CALLBACKS.get("ganador")
@@ -1770,9 +1774,9 @@ def _bodyslide_eleccion_panel() -> None:
                             ),
                         )
                     else:
-                        ui.label("Forjar desde Sky-Claw se habilita con la activación de BodySlide.").style(
-                            texto + " font-size:11.5px; color:#8a8270;"
-                        )
+                        ui.label(
+                            "Construir desde Sky-Claw no está habilitado en esta versión: solo se guarda la elección."
+                        ).style(texto + " font-size:11.5px; color:#8a8270;")
             _bodyslide_choques(vista, texto)
         x = ui.element("button").props('aria-label="Cerrar la elección de BodySlide"').classes("sc-dismiss")
         x.on(

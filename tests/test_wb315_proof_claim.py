@@ -92,3 +92,6 @@ else:
             if process.poll() is None:
                 process.terminate()
                 process.wait(timeout=5)
+            for stream in (process.stdin, process.stdout, process.stderr):
+                if stream is not None and not stream.closed:
+                    stream.close()
