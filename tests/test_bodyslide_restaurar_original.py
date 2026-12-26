@@ -442,6 +442,11 @@ def test_las_salidas_estan_congeladas_y_todas_tienen_texto() -> None:
         "QUITAR_ENLACE",
         "APARTAR_ARCHIVO",
         "PEDIR_AYUDA",
+        # Del journal de publicación (``publicacion_de_mod.diagnosticar``): tests/test_publicacion_rescate.py
+        "REABRIR_PUBLICACION",
+        "ABRIR_OTRO_MO2",
+        "QUITAR_ENLACE_DEL_MOD",
+        "DEVOLVER_EL_MOD",
     }
     assert set(bj.QUE_HACER) == set(SalidaDelPendiente)
 

@@ -1264,6 +1264,28 @@ async def test_si_marcar_publicada_falla_no_se_restaura_y_el_journal_queda_al_ar
     assert instancia.foto_del_mod()[MALLA] == b"malla nueva"
     assert len(listar_publicaciones(instancia.almacen)) == 1
     assert len(instancia.backups()) == 1
+    # El mensaje sale del journal que quedó en disco: confirmado, la versión nueva vale; sin confirmar, se aparta.
+    mensaje = resultado.payload["message"]
+    assert "Para volver a construir: cerrá Sky-Claw, MO2 y el juego" in mensaje
+    assert ("rescate" in mensaje) is (falla is _journal_ilegible_antes_de_escribir)
+
+
+@pytest.mark.usefixtures("barrera_alta")
+async def test_con_el_mod_apartado_el_rechazo_no_manda_a_crear_uno_vacio(
+    tmp_path: pathlib.Path, instancia: Instancia, lock_manager: Any, snapshot_manager: Any
+) -> None:
+    """El corte entre apartar el mod e instalar el nuevo: el mod no está, pero su versión anterior sí."""
+    _publicacion_pendiente(instancia, tmp_path)
+    (publicacion,) = listar_publicaciones(instancia.almacen)
+    apartado = instancia.backups()[0] / NOMBRE_DEL_MOD_DE_SALIDA
+    instancia.mod.rename(apartado)
+
+    resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
+
+    assert resultado.estado is EstadoBodySlide.PRECONDITION_FAILED
+    assert "vuelve la versión anterior" in resultado.payload["message"]
+    assert "crealo vacío" not in resultado.payload["message"]
+    assert publicacion.exists() and apartado.exists()
 
 
 @pytest.mark.usefixtures("barrera_alta")
@@ -1291,6 +1313,7 @@ async def test_si_el_rollback_falla_el_journal_queda_para_el_arranque(
     resultado = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
     # Assert: el journal sigue en PUBLISHING_ASIDE con el backup: lo resuelve el arranque.
     assert resultado.estado is EstadoBodySlide.PUBLISH_ROLLBACK_PENDING
+    assert "Para volver a construir: cerrá Sky-Claw, MO2 y el juego" in resultado.payload["message"]
     assert len(listar_publicaciones(instancia.almacen)) == 1
     assert len(instancia.backups()) == 1
 
@@ -1400,9 +1423,18 @@ async def test_lease_perdida_durante_la_publicacion_no_restaura_y_el_arranque_lo
     assert instancia.foto_del_mod()[MALLA] == b"malla nueva"
     assert (instancia.backups()[0] / NOMBRE_DEL_MOD_DE_SALIDA / "meta.ini").read_bytes() == b"[General]\n"
 
-    # Antes, cada arranque lo dejaba igual y el servicio rechazaba toda corrida nueva.
+    # Antes, cada arranque lo dejaba igual y el servicio rechazaba toda corrida nueva. El usuario, además, tocó el
+    # mod a mano: eso no puede tapar el motivo real con «contenido ajeno».
+    (instancia.mod / "a mano.txt").write_bytes(b"del usuario")
     trabada = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
     assert trabada.estado is EstadoBodySlide.PRECONDITION_FAILED
+    destino_del_rescate = (
+        raiz_de_staging(instancia.mods) / "rescate" / instancia.backups()[0].name / NOMBRE_DEL_MOD_DE_SALIDA
+    )
+    for mensaje in (resultado.payload["message"], trabada.payload["message"]):
+        assert "Para volver a construir: cerrá Sky-Claw, MO2 y el juego" in mensaje
+        assert str(destino_del_rescate).casefold() in mensaje.casefold()
+        assert "hayas cambiado a mano" in mensaje and "deja de estar activo" in mensaje
     (informe,) = recuperar_publicaciones(
         almacen=instancia.almacen,
         mods_dir=instancia.mods,
@@ -1412,7 +1444,9 @@ async def test_lease_perdida_durante_la_publicacion_no_restaura_y_el_arranque_lo
     assert informe.veredicto is Veredicto.RESTAURADO
     assert instancia.foto_del_mod() == {"meta.ini": b"[General]\n"}
     (rescate,) = (raiz_de_staging(instancia.mods) / "rescate").iterdir()
-    assert (rescate / NOMBRE_DEL_MOD_DE_SALIDA / MALLA).read_bytes() == b"malla nueva"
+    assert rescate / NOMBRE_DEL_MOD_DE_SALIDA == destino_del_rescate
+    assert (destino_del_rescate / MALLA).read_bytes() == b"malla nueva"
+    assert (destino_del_rescate / "a mano.txt").read_bytes() == b"del usuario"
 
     otra = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
     assert otra.estado is EstadoBodySlide.PUBLISHED

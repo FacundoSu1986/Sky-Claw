@@ -43,6 +43,10 @@ Cada paso es un rename dentro del volumen: un corte entre el rescate y la restau
 misma tabla, que termina el arranque siguiente. Con la salida en uso (MO2 o el juego), Windows rechaza el
 primer rename y no se mueve nada.
 
+**Lo que se le dice al usuario** sale de ``diagnosticar``, con las mismas miradas que la recuperación: qué cierra
+la publicación y, si la salida se va a apartar, en qué carpeta exacta queda y que deja de estar activa (puede
+tener cambios hechos a mano).
+
 **Esquema v1 sin campo de perfil, a propósito:** un journal escrito antes del refactor se lee igual.
 El perfil se elige por el almacén y el prefijo del nombre de archivo; ``mod`` en el documento tiene
 que coincidir con el del perfil o el journal es corrupto.
@@ -78,12 +82,14 @@ from sky_claw.local.frozen_runtime.root_lock import OwnerLiveness, _check_proces
 from sky_claw.local.tools.bodyslide_journal import (
     AUSENTE,
     AlmacenDeJournal,
+    DiagnosticoDelPendiente,
     IdentidadDeProceso,
     InformeDeRecuperacion,
     JournalCorruptoError,
     JournalError,
     JournalOcupadoError,
     PrecondicionDelJournalError,
+    SalidaDelPendiente,
     TransicionNoAutorizadaError,
     Veredicto,
     _canonico,
@@ -99,17 +105,21 @@ from sky_claw.local.tools.bodyslide_journal import (
     cuarentena_activa,
     identidad_de_instancia,
 )
+from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID
 
 __all__ = [
     "CLAVES_DE_PUBLICACION",
     "NOMBRE_DE_RESCATES",
     "SCHEMA_VERSION",
     "TRANSICIONES",
+    "DiagnosticoDelPendiente",
     "DocumentoDePublicacion",
     "EstadoDePublicacion",
     "PerfilDePublicacion",
     "PublicacionEnCurso",
     "abrir",
+    "diagnosticar",
+    "leer",
     "listar",
     "recuperar",
     "recuperar_todas",
@@ -547,6 +557,25 @@ def _es_carpeta_vacia_real(ruta: pathlib.Path) -> bool:
     return _tipo_de_enlace(ruta) is None and ruta.is_dir() and not any(ruta.iterdir())
 
 
+def _destino_de_rescate(perfil: PerfilDePublicacion, mods: pathlib.Path, run_id: str) -> pathlib.Path:
+    """Dónde queda la salida sin confirmar. No crea nada: lo usan :func:`_rescatar` y :func:`diagnosticar`.
+
+    Raises:
+        PrecondicionDelJournalError: una carpeta del camino es un enlace o no es una carpeta.
+        OSError: no se pudo mirar una carpeta del camino.
+    """
+    cadena = _cadena_de_rescates(perfil, mods)
+    for carpeta in cadena:
+        if _tipo_de_enlace(carpeta) != AUSENTE:
+            _exigir_carpeta_real(carpeta, "una carpeta de rescate")
+    for intento in itertools.count(1):
+        propia = cadena[-1] / (run_id if intento == 1 else f"{run_id}-{intento}")
+        # Vacía: la dejó un intento cuyo rename falló. Con algo adentro es otro rescate, y no se pisa.
+        if _tipo_de_enlace(propia) == AUSENTE or _es_carpeta_vacia_real(propia):
+            break
+    return propia / perfil.nombre_del_mod
+
+
 def _rescatar(perfil: PerfilDePublicacion, mods: pathlib.Path, target: pathlib.Path, run_id: str) -> pathlib.Path:
     """Mueve la salida sin confirmar fuera de ``mods/`` y devuelve dónde quedó. No copia, no pisa y no borra.
 
@@ -554,24 +583,18 @@ def _rescatar(perfil: PerfilDePublicacion, mods: pathlib.Path, target: pathlib.P
         PrecondicionDelJournalError: una carpeta del camino es un enlace o no es una carpeta.
         OSError: no se pudo crear la carpeta o mover la salida; ``target`` sigue en su lugar.
     """
-    cadena = _cadena_de_rescates(perfil, mods)
-    for carpeta in cadena:
+    destino = _destino_de_rescate(perfil, mods, run_id)
+    for carpeta in (*_cadena_de_rescates(perfil, mods), destino.parent):
         with contextlib.suppress(FileExistsError):
             carpeta.mkdir()  # sin endurecer: Sky-Claw no vuelve a leer lo que se guarda acá
         _exigir_carpeta_real(carpeta, "una carpeta de rescate")
-    for intento in itertools.count(1):
-        propia = cadena[-1] / (run_id if intento == 1 else f"{run_id}-{intento}")
-        try:
-            propia.mkdir()
-        except FileExistsError:
-            # Vacía: la dejó un intento cuyo rename falló. Con algo adentro es otro rescate, y no se pisa.
-            if not _es_carpeta_vacia_real(propia):
-                continue
-        break
-    destino = propia / perfil.nombre_del_mod
     target.rename(destino)
     perfil.logger.warning(
-        "%s: la salida sin confirmar de '%s' se movió a '%s'; no se borró nada.", perfil.etiqueta, target, destino
+        "%s: la salida sin confirmar de '%s' se movió entera a '%s'; no se borró nada. Si habías cambiado ese mod a "
+        "mano, tus cambios están ahí, pero ya no están activos.",
+        perfil.etiqueta,
+        target,
+        destino,
     )
     return destino
 
@@ -636,15 +659,33 @@ def _mismo_backup(registrado: str, derivado: pathlib.Path) -> bool:
     return os.path.normcase(registrado) == os.path.normcase(str(derivado))
 
 
-def _decidir(
+@dataclass(frozen=True, slots=True)
+class _EnDisco:
+    """Lo que hay del mod de salida y de su backup, mirado una sola vez."""
+
+    hay_backup: bool
+    hay_target: bool
+    #: El mod es una carpeta vacía: la recreada tras el move-aside, nunca una salida.
+    vacio: bool
+
+    def se_rescata(self, documento: DocumentoDePublicacion) -> bool:
+        """Hay una salida sin confirmar que ocupa el lugar del mod. Sin backup y con previo, el mod ES el previo."""
+        return (
+            documento.estado is _P.APARTANDO
+            and self.hay_target
+            and not self.vacio
+            and (self.hay_backup or not documento.habia_previo)
+        )
+
+
+def _mirar(
     perfil: PerfilDePublicacion,
-    ruta: pathlib.Path,
-    documento: DocumentoDePublicacion,
     mods: pathlib.Path,
     target: pathlib.Path,
     backup: pathlib.Path,
     backup_dir: pathlib.Path,
-) -> InformeDeRecuperacion:
+) -> _EnDisco:
+    """Qué hay en disco. Un enlace en cualquier punto del camino es ``JournalError``: no se decide sobre él."""
     # Toda la cadena, no solo las dos puntas (review Codex #1060): una carpeta intermedia (para
     # BodySlide ``.skyclaw/``, ``bodyslide/`` o ``backups/``) reemplazada por un enlace redirige el
     # borrado o el rename a un árbol ajeno.
@@ -654,44 +695,57 @@ def _decidir(
     tipo_target = _tipo_de_enlace(target)
     if tipo_target not in {None, AUSENTE}:
         raise JournalError(f"el mod de salida '{target}' es un enlace")
-    hay_backup = _tipo_de_enlace(backup) is None
-    hay_target = tipo_target is None
+    return _EnDisco(
+        hay_backup=_tipo_de_enlace(backup) is None,
+        hay_target=tipo_target is None,
+        vacio=tipo_target is None and _es_carpeta_vacia_real(target),
+    )
 
+
+def _decidir(
+    perfil: PerfilDePublicacion,
+    ruta: pathlib.Path,
+    documento: DocumentoDePublicacion,
+    mods: pathlib.Path,
+    target: pathlib.Path,
+    backup: pathlib.Path,
+    backup_dir: pathlib.Path,
+) -> InformeDeRecuperacion:
+    disco = _mirar(perfil, mods, target, backup, backup_dir)
     if documento.estado is _P.PUBLICADA:
-        if not hay_target:
+        if not disco.hay_target:
             return _hold(perfil, Veredicto.RESTORE_FAILED, ruta, "publicación confirmada pero el mod de salida no está")
-        if hay_backup:
+        if disco.hay_backup:
             rmtree_link_aware(backup, limpiar_readonly=True)
         _cerrar(ruta, backup_dir)
         perfil.logger.info("%s: publicación '%s' confirmada; backup redundante descartado.", perfil.etiqueta, ruta.name)
         return InformeDeRecuperacion(Veredicto.SIN_CAMBIOS, ruta, "publicación confirmada")
 
-    if not hay_backup:
-        if documento.habia_previo and hay_target:
+    if not disco.hay_backup:
+        if documento.habia_previo and disco.hay_target:
             _cerrar(ruta, backup_dir)
             return InformeDeRecuperacion(Veredicto.SIN_CAMBIOS, ruta, "el move-aside no llegó a ocurrir")
         if documento.habia_previo:
             return _hold(
                 perfil, Veredicto.RESTORE_FAILED, ruta, "ni el backup ni el mod de salida están: no hay qué restaurar"
             )
-        if hay_target and not _es_carpeta_vacia_real(target):
+        if disco.se_rescata(documento):
             rescate = _rescatar(perfil, mods, target, documento.run_id)
             _cerrar(ruta, backup_dir)
             return InformeDeRecuperacion(
                 Veredicto.RESTAURADO, ruta, f"primera publicación sin confirmar: la salida quedó en '{rescate}'"
             )
-        if hay_target:
+        if disco.hay_target:
             target.rmdir()
         _cerrar(ruta, backup_dir)
         return InformeDeRecuperacion(Veredicto.SIN_CAMBIOS, ruta, "primera publicación interrumpida sin salida")
 
     detalle = "backup restaurado"
-    if hay_target:
-        if _es_carpeta_vacia_real(target):
-            target.rmdir()  # el mod de salida nunca es una carpeta vacía: es la recreada tras el move-aside
-        else:
-            rescate = _rescatar(perfil, mods, target, documento.run_id)
-            detalle += f"; la salida sin confirmar quedó en '{rescate}'"
+    if disco.se_rescata(documento):
+        rescate = _rescatar(perfil, mods, target, documento.run_id)
+        detalle += f"; la salida sin confirmar quedó en '{rescate}'"
+    elif disco.hay_target:
+        target.rmdir()  # el mod de salida nunca es una carpeta vacía: es la recreada tras el move-aside
     backup.rename(target)
     _cerrar(ruta, backup_dir)
     perfil.logger.info("%s: mod de salida restaurado desde '%s'.", perfil.etiqueta, backup)
@@ -711,3 +765,88 @@ def recuperar_todas(
         recuperar(perfil, ruta, almacen=almacen, mods_dir=mods_dir, maquina=maquina, vivacidad=vivacidad)
         for ruta in listar(perfil, almacen)
     )
+
+
+def leer(perfil: PerfilDePublicacion, almacen: AlmacenDeJournal, ruta: pathlib.Path) -> DocumentoDePublicacion:
+    """El journal validado, para mostrarlo.
+
+    Raises:
+        JournalCorruptoError: no es un journal v1 íntegro de este perfil.
+        OSError: no se pudo leer.
+    """
+    return _leer(perfil, almacen, ruta)
+
+
+def diagnosticar(
+    perfil: PerfilDePublicacion,
+    ruta: pathlib.Path,
+    *,
+    almacen: AlmacenDeJournal,
+    maquina: str | None,
+    mods_dir: pathlib.Path | None = None,
+) -> DiagnosticoDelPendiente:
+    """Qué tiene que hacer el usuario para cerrar esta publicación, y dónde queda lo que se aparta. No escribe.
+
+    Hermano de ``bodyslide_journal.diagnosticar_pendiente``: tampoco mira al dueño, porque todas las salidas
+    empiezan por cerrar Sky-Claw y la recuperación vuelve a exigir sus pruebas. ``mods_dir`` es la del MO2 abierto;
+    sin ella (la CLI no abre MO2) se mira la carpeta que registró la publicación.
+    """
+    try:
+        documento = _leer(perfil, almacen, ruta)
+    except JournalCorruptoError as exc:
+        return DiagnosticoDelPendiente(SalidaDelPendiente.PEDIR_AYUDA, str(exc))
+    except OSError as exc:  # se cerró entretanto, o el disco no contestó: el arranque vuelve a mirar
+        return DiagnosticoDelPendiente(SalidaDelPendiente.REABRIR_PUBLICACION, str(exc))
+    if documento.maquina != maquina:
+        return DiagnosticoDelPendiente(
+            SalidaDelPendiente.PEDIR_AYUDA, "la publicación es de otra máquina o no se la conoce"
+        )
+    mods = pathlib.Path(documento.mods_dir)
+    registrada = (documento.mods_dir, documento.mods_dir_volumen, documento.mods_dir_indice)
+    try:
+        es_la_misma = _identidad_fisica(mods) == registrada
+    except (OSError, JournalError):
+        es_la_misma = False
+    if not es_la_misma:
+        return DiagnosticoDelPendiente(
+            SalidaDelPendiente.PEDIR_AYUDA,
+            f"la carpeta de mods '{mods}' no está o no es la que registró la publicación",
+        )
+    if mods_dir is not None and os.path.normcase(os.path.abspath(mods_dir)) != documento.mods_dir:
+        return DiagnosticoDelPendiente(SalidaDelPendiente.ABRIR_OTRO_MO2, f"'{mods}'")
+    if cuarentena_activa(almacen):
+        if perfil.recurso == BODYSLIDE_MESHES_RESOURCE_ID:  # el único que ``bodyslide-recovery`` libera
+            return DiagnosticoDelPendiente(SalidaDelPendiente.LIBERAR_CUARENTENA)
+        return DiagnosticoDelPendiente(
+            SalidaDelPendiente.PEDIR_AYUDA, f"el recurso {perfil.recurso} está en cuarentena"
+        )
+    target = mods / perfil.nombre_del_mod
+    backup_dir = _backup_dir_de(perfil, mods, documento.run_id)
+    backup = backup_dir / perfil.nombre_del_mod
+    if not _mismo_backup(documento.backup, backup):
+        return DiagnosticoDelPendiente(
+            SalidaDelPendiente.PEDIR_AYUDA, "el backup registrado no es el que se deriva de mods_dir"
+        )
+    try:
+        disco = _mirar(perfil, mods, target, backup, backup_dir)
+        rescate = _destino_de_rescate(perfil, mods, documento.run_id) if disco.se_rescata(documento) else None
+    except JournalError as exc:
+        return DiagnosticoDelPendiente(SalidaDelPendiente.QUITAR_ENLACE_DEL_MOD, str(exc))
+    except OSError as exc:
+        return DiagnosticoDelPendiente(SalidaDelPendiente.REABRIR_PUBLICACION, str(exc))
+
+    if not disco.hay_target and (documento.estado is _P.PUBLICADA or (documento.habia_previo and not disco.hay_backup)):
+        return DiagnosticoDelPendiente(SalidaDelPendiente.DEVOLVER_EL_MOD, f"'{target}'")
+    vuelve = documento.estado is _P.APARTANDO and disco.hay_backup
+    if rescate is not None:
+        detalle = (
+            f"lo que hay ahora en el mod '{target}' no se llegó a confirmar: se mueve entero a '{rescate}', también "
+            "lo que hayas cambiado a mano, y deja de estar activo"
+        )
+        if vuelve:
+            detalle += ". En su lugar vuelve la versión anterior del mod"
+    elif vuelve:
+        detalle = f"vuelve la versión anterior del mod '{target}'"
+    else:
+        detalle = f"el mod '{target}' queda como está"
+    return DiagnosticoDelPendiente(SalidaDelPendiente.REABRIR_PUBLICACION, detalle)

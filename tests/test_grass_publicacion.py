@@ -651,6 +651,7 @@ async def test_con_una_publicacion_pendiente_no_se_publica_otra(
 
     assert resultado["estado"] == "PRECONDITION_FAILED"
     assert "sin recuperar" in resultado["message"]
+    assert "Para volver a publicar: cerrá Sky-Claw, MO2 y el juego" in resultado["message"]
     assert not mo2.mod.exists()
 
 
@@ -1295,6 +1296,9 @@ async def test_un_rollback_pendiente_con_el_journal_abierto_conserva_la_reserva(
 
     assert resultado["estado"] == "PUBLISH_ROLLBACK_PENDING"
     assert gp.COMANDO_LIBERAR_RESERVA in resultado["message"]
+    assert "Para volver a publicar: cerrá Sky-Claw, MO2 y el juego" in resultado["message"]
+    rescate = gp.raiz_de_grass(mo2.mods) / "rescate" / resultado["run_id"] / mo2.mod.name
+    assert str(rescate).casefold() in resultado["message"].casefold()
     assert len(gp.journals_de_grass(almacen)) == 1
     assert _reserva_load_order() == [(gp.AGENT_ID,)]
 
@@ -1325,6 +1329,9 @@ async def test_una_lease_perdida_con_el_journal_abierto_conserva_la_reserva(
     resultado = await _publicar(mo2, almacen, lock_manager, tmp_path, lock_factory=_fabrica)
 
     assert resultado["estado"] == "HOLD_LEASE_LOST"
+    assert "Para volver a publicar: cerrá Sky-Claw, MO2 y el juego" in resultado["message"]
+    rescate = gp.raiz_de_grass(mo2.mods) / "rescate" / resultado["run_id"] / mo2.mod.name
+    assert str(rescate).casefold() in resultado["message"].casefold()
     assert len(gp.journals_de_grass(almacen)) == 1
     assert _reserva_load_order() == [(gp.AGENT_ID,)]
 

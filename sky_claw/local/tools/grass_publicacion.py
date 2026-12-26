@@ -880,9 +880,10 @@ async def _publicar_bajo_locks(
         ) from exc
     pendientes = [j for j in journals if j.name.startswith(perfil.prefijo_de_journal)]
     if pendientes:
+        como_seguir = await asyncio.to_thread(como_seguir_con, perfil, pendientes[0], almacen, maquina, mods_dir)
         raise RechazoDePublicacionError(
             _E.PRECONDICION_FALLIDA,
-            f"hay una publicación de '{mod}' sin recuperar ({pendientes[0].name}): la resuelve el arranque.",
+            f"hay una publicación de '{mod}' sin recuperar ({pendientes[0].name}). {como_seguir}",
         )
     try:
         certificado = await asyncio.to_thread(
@@ -983,6 +984,18 @@ async def _publicar_bajo_locks(
                 logger.warning("Grass Cache: no se acreditó el cierre tras la cancelación", exc_info=True)
 
 
+def como_seguir_con(
+    perfil: generico.PerfilDePublicacion,
+    ruta: pathlib.Path,
+    almacen: AlmacenDeJournal,
+    maquina: str | None,
+    mods_dir: pathlib.Path,
+) -> str:
+    """Qué hacer con la publicación que quedó en disco. Solo lectura: el mismo diagnóstico que usa BodySlide."""
+    diagnostico = generico.diagnosticar(perfil, ruta, almacen=almacen, maquina=maquina, mods_dir=mods_dir)
+    return f"Para volver a publicar: {diagnostico.que_hacer}"
+
+
 async def _instalar(
     tx: Any,
     *,
@@ -1020,8 +1033,8 @@ async def _instalar(
         if journal.abierto:
             return _resultado(
                 _E.ROLLBACK_PENDIENTE,
-                f"No se journaleó la publicación ({exc}) y su journal quedó en disco: mods/ no se tocó y lo "
-                "resuelve el arranque.",
+                f"No se journaleó la publicación ({exc}) y su journal quedó en disco: mods/ no se tocó. Para volver a "
+                "publicar, cerrá Sky-Claw y volvé a abrirlo.",
                 **extra,
             )
         return _resultado(_E.PRECONDICION_FALLIDA, f"No se journaleó la publicación: {exc}", **extra)
@@ -1075,19 +1088,20 @@ async def _instalar(
                 return _resultado(
                     _E.ROLLBACK_PENDIENTE,
                     f"La publicación falló y el mod previo se restauró, pero su journal no se pudo cerrar "
-                    f"({exc_cierre}); lo resuelve el arranque: {detalle}",
+                    f"({exc_cierre}): {detalle}. Para volver a publicar, cerrá Sky-Claw y volvé a abrirlo.",
                     **extra,
                 )
             return _resultado(_E.REVERTIDA, f"La publicación falló y el mod previo se restauró: {detalle}", **extra)
+        como_seguir = await asyncio.to_thread(como_seguir_con, perfil, pub.ruta, almacen, maquina, mods_dir)
         if tx.lease_lost:
             return _resultado(
                 _E.LEASE_PERDIDA,
-                f"Se perdió la lease durante la publicación; backup y journal quedan: {detalle}",
+                f"Se perdió la lease durante la publicación y quedó a medias: {detalle}. {como_seguir}",
                 **extra,
             )
         return _resultado(
             _E.ROLLBACK_PENDIENTE,
-            f"La publicación falló y la restauración no terminó; el arranque restaura o deja el journal en HOLD: {detalle}",
+            f"La publicación falló y la restauración no terminó: {detalle}. {como_seguir}",
             **extra,
         )
     if rollback.finalization_completed:

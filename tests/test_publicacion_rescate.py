@@ -23,10 +23,18 @@ from typing import Any
 import pytest
 
 from sky_claw.app.db.locks import DistributedLockManager
+from sky_claw.app.security.sanitize import sanitize_for_prompt
 from sky_claw.local.frozen_runtime.root_lock import OwnerLiveness
 from sky_claw.local.tools import grass_publicacion as gp
 from sky_claw.local.tools import publicacion_de_mod as generico
-from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal, IdentidadDeProceso, Veredicto
+from sky_claw.local.tools.bodyslide_journal import (
+    AlmacenDeJournal,
+    IdentidadDeProceso,
+    SalidaDelPendiente,
+    Veredicto,
+    liberar_cuarentena,
+    poner_en_cuarentena,
+)
 from sky_claw.local.tools.bodyslide_publicacion import PERFIL_BODYSLIDE
 from sky_claw.local.tools.rollback_reconciler import reconcile_bodyslide_publicaciones, reconcile_grass_publicaciones
 
@@ -113,6 +121,11 @@ class Escenario:
         (ruta,) = generico.listar(self.perfil, self.almacen)
         argumentos: dict[str, Any] = {"maquina": MAQUINA, "vivacidad": _muerto, **opciones}
         return generico.recuperar(self.perfil, ruta, almacen=self.almacen, mods_dir=self.mods, **argumentos)
+
+    def diagnosticar(self, **opciones: Any) -> generico.DiagnosticoDelPendiente:
+        (ruta,) = generico.listar(self.perfil, self.almacen)
+        argumentos: dict[str, Any] = {"maquina": MAQUINA, "mods_dir": self.mods, **opciones}
+        return generico.diagnosticar(self.perfil, ruta, almacen=self.almacen, **argumentos)
 
     def exigir_como_antes(self, *, previo: bool) -> None:
         """``mods/`` tiene exactamente lo de antes, no queda journal ni backup y se puede volver a publicar."""
@@ -235,7 +248,10 @@ def test_el_informe_y_el_log_dicen_donde_quedo_la_salida(
     assert _arbol(pathlib.Path(destino)) == NUEVO
     assert pathlib.Path(destino).samefile(escenario.rescates / RUN_ID / escenario.perfil.nombre_del_mod)
     avisos = [r.getMessage() for r in caplog.records if r.name == escenario.perfil.logger.name]
-    assert any(destino in aviso and "no se borró nada" in aviso for aviso in avisos), avisos
+    assert any(
+        destino in aviso and "no se borró nada" in aviso and "a mano" in aviso and "ya no están activos" in aviso
+        for aviso in avisos
+    ), avisos
 
 
 # --------------------------------------------------------------------------- la clase entera, enumerada
@@ -452,3 +468,172 @@ def test_publicar_y_confirmar_no_crea_la_carpeta_de_rescate(escenario: Escenario
 
     assert _arbol(escenario.mod) == NUEVO
     assert not escenario.rescates.exists()
+
+
+# --------------------------------------------------------------------------- lo que se le dice al usuario
+
+
+def _seguir(escenario: Escenario, salida: SalidaDelPendiente) -> None:
+    """Hace lo que el texto de *salida* le pide al usuario."""
+    if salida is SalidaDelPendiente.REABRIR_PUBLICACION:
+        escenario.recuperar()
+        assert generico.listar(escenario.perfil, escenario.almacen) == [], "dijo que alcanzaba con reabrir y no"
+    elif salida is SalidaDelPendiente.LIBERAR_CUARENTENA:
+        assert liberar_cuarentena(escenario.almacen, evidencia="todo cerrado") is True
+    elif salida is SalidaDelPendiente.DEVOLVER_EL_MOD:
+        _escribir(escenario.mod, NUEVO)
+    else:
+        raise AssertionError(f"salida inesperada: {salida}")
+
+
+@pytest.mark.parametrize("cuarentena", [False, True], ids=["libre", "cuarentena"])
+@pytest.mark.parametrize("confirmada", [False, True], ids=["sin_confirmar", "confirmada"])
+@pytest.mark.parametrize(
+    ("previo", "backup", "salida"),
+    list(itertools.product([True, False], [True, False], ["ausente", "vacia", "con_datos"])),
+)
+def test_seguir_lo_que_dice_el_diagnostico_cierra_la_publicacion(
+    escenario: Escenario, previo: bool, backup: bool, salida: str, confirmada: bool, cuarentena: bool
+) -> None:
+    """Producto completo. Y si algo se va a mover, el texto ya decía la carpeta exacta donde quedó."""
+    if cuarentena and escenario.perfil is not PERFIL_BODYSLIDE:
+        pytest.skip("ninguna corrida de pasto escribe una cuarentena: ver el test que sigue")
+    pub = escenario.abrir()
+    if previo:
+        documento = dataclasses.replace(pub.documento, habia_previo=True)
+        generico._escribir(escenario.perfil, escenario.almacen, pub.ruta, documento)
+        pub.documento = documento
+    if backup:
+        _escribir(pub.backup, PREVIO)
+    if salida != "ausente":
+        _escribir(escenario.mod, NUEVO if salida == "con_datos" else {})
+    if confirmada:
+        pub.marcar_publicada()
+    if cuarentena:
+        poner_en_cuarentena(escenario.almacen, run_id=RUN_ID, motivo="siembra colgada")
+
+    textos: list[str] = []
+    while generico.listar(escenario.perfil, escenario.almacen):
+        assert len(textos) < 4, f"el diagnóstico no converge: {textos}"
+        diagnostico = escenario.diagnosticar()
+        textos.append(diagnostico.que_hacer)
+        _seguir(escenario, diagnostico.salida)
+
+    destino = escenario.rescates / RUN_ID / escenario.perfil.nombre_del_mod
+    if escenario.rescatados():
+        assert _arbol(destino) == NUEVO
+        assert str(destino).casefold() in textos[-1].casefold()
+        assert "hayas cambiado a mano" in textos[-1] and "deja de estar activo" in textos[-1]
+    else:
+        assert "deja de estar activo" not in textos[-1]
+
+
+def test_el_texto_adelanta_tambien_un_segundo_rescate(escenario: Escenario, renames: Callable[[int], None]) -> None:
+    """La carpeta de la corrida ya guarda otro rescate: el texto nombra la que se va a usar de verdad."""
+    escenario.cortar(previo=True)
+    renames(2)
+    escenario.recuperar()
+    _escribir(escenario.mod, {"otra.txt": b"otra cosa"})
+    texto = escenario.diagnosticar().que_hacer
+
+    escenario.recuperar()
+
+    destino = escenario.rescates / f"{RUN_ID}-2" / escenario.perfil.nombre_del_mod
+    assert _arbol(destino) == {"otra.txt": b"otra cosa"}
+    assert str(destino).casefold() in texto.casefold()
+
+
+@con_y_sin_previo
+def test_el_diagnostico_no_escribe(escenario: Escenario, tmp_path: pathlib.Path, previo: bool) -> None:
+    escenario.cortar(previo=previo)
+    antes = sorted(tmp_path.rglob("*")), _arbol(tmp_path)
+    escenario.diagnosticar()
+    assert (sorted(tmp_path.rglob("*")), _arbol(tmp_path)) == antes
+
+
+def test_una_cuarentena_ajena_a_bodyslide_no_ofrece_su_comando(escenario: Escenario) -> None:
+    """``release-quarantine`` actúa sobre el almacén de BodySlide: para el pasto no libera nada."""
+    escenario.cortar(previo=True)
+    _cuarentena(escenario)
+    diagnostico = escenario.diagnosticar()
+    if escenario.perfil is PERFIL_BODYSLIDE:
+        assert diagnostico.salida is SalidaDelPendiente.LIBERAR_CUARENTENA
+    else:
+        assert diagnostico.salida is SalidaDelPendiente.PEDIR_AYUDA
+        assert "--mode" not in diagnostico.que_hacer
+
+
+def _otra_maquina(_e: Escenario) -> dict[str, Any]:
+    return {"maquina": "otra"}
+
+
+def _corrupta(e: Escenario) -> dict[str, Any]:
+    (ruta,) = generico.listar(e.perfil, e.almacen)
+    ruta.write_bytes(b"basura")
+    return {}
+
+
+def _carpeta_cambiada(e: Escenario) -> dict[str, Any]:
+    _otra_carpeta_fisica(e)
+    return {}
+
+
+def _backup_ajeno(e: Escenario) -> dict[str, Any]:
+    (ruta,) = generico.listar(e.perfil, e.almacen)
+    documento = generico._leer(e.perfil, e.almacen, ruta)
+    ajeno = dataclasses.replace(documento, backup=str(e.mo2 / "otro" / e.perfil.nombre_del_mod))
+    generico._escribir(e.perfil, e.almacen, ruta, ajeno)
+    return {}
+
+
+@pytest.mark.parametrize("dano", [_otra_maquina, _corrupta, _carpeta_cambiada, _backup_ajeno])
+def test_lo_que_ningun_paso_cierra_no_promete_un_paso(
+    escenario: Escenario, dano: Callable[[Escenario], dict[str, Any]]
+) -> None:
+    escenario.cortar(previo=True)
+    diagnostico = escenario.diagnosticar(**dano(escenario))
+    assert diagnostico.salida is SalidaDelPendiente.PEDIR_AYUDA
+    assert diagnostico.detalle and diagnostico.detalle in diagnostico.que_hacer
+
+
+def test_una_publicacion_de_otro_mo2_dice_cual_abrir(escenario: Escenario, tmp_path: pathlib.Path) -> None:
+    """El arranque con este MO2 la deja en HOLD: reabrir no alcanza, hay que abrir el otro."""
+    escenario.cortar(previo=True)
+    otra = tmp_path / "otro MO2" / "mods"
+    otra.mkdir(parents=True)
+
+    diagnostico = escenario.diagnosticar(mods_dir=otra)
+
+    assert diagnostico.salida is SalidaDelPendiente.ABRIR_OTRO_MO2
+    assert str(escenario.mods).casefold() in diagnostico.que_hacer.casefold()
+    # Sin saber cuál está abierto (la CLI), se mira la carpeta de la propia publicación.
+    assert escenario.diagnosticar(mods_dir=None).salida is SalidaDelPendiente.REABRIR_PUBLICACION
+
+
+@pytest.mark.parametrize("cual", ["mod", "rescate"])
+def test_un_enlace_se_nombra_y_reemplazarlo_destraba(escenario: Escenario, tmp_path: pathlib.Path, cual: str) -> None:
+    escenario.cortar(previo=True)
+    ajena = tmp_path / "ajena"
+    enlace = escenario.rescates
+    if cual == "mod":
+        enlace = escenario.mod
+        enlace.rename(ajena)
+    else:
+        ajena.mkdir()
+    _enlazar(enlace, ajena)
+
+    diagnostico = escenario.diagnosticar()
+    assert diagnostico.salida is SalidaDelPendiente.QUITAR_ENLACE_DEL_MOD
+    assert str(enlace).casefold() in diagnostico.que_hacer.casefold()
+
+    enlace.rmdir() if sys.platform == "win32" else enlace.unlink()
+    enlace.mkdir()
+    assert escenario.diagnosticar().salida is SalidaDelPendiente.REABRIR_PUBLICACION
+    assert escenario.recuperar().veredicto is Veredicto.RESTAURADO
+
+
+def test_el_texto_del_rescate_llega_entero_al_usuario(escenario: Escenario) -> None:
+    """El servicio sanea el mensaje: una ruta cortada o alterada no sirve para encontrar la carpeta."""
+    escenario.cortar(previo=True)
+    texto = escenario.diagnosticar().que_hacer
+    assert sanitize_for_prompt(texto) == texto

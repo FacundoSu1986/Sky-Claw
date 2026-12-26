@@ -81,6 +81,7 @@ from sky_claw.local.tools.bodyslide_journal import (
     InformeDeRecuperacion,
     Veredicto,
     _escribir_y_sincronizar,
+    identidad_de_maquina,
 )
 from sky_claw.local.tools.gch_ini import GCH_INI_REL, editar_gch_bytes, parsear_gch_ini
 from sky_claw.local.tools.grass_ini import (
@@ -422,14 +423,16 @@ def _diagnosticar(
 
     # Journals: el de la publicación del perfil y TODO apartado (``overwrite`` es compartido).
     try:
-        prefijo = gp.perfil_de_publicacion(perfil).prefijo_de_journal
-        diags.extend(
-            Diagnostico(
-                EstadoGrass.BLOQUEADA_POR_JOURNAL, f"publicación sin recuperar: '{j.name}' (la resuelve el arranque)"
-            )
-            for j in gp.journals_de_grass(almacen)
-            if j.name.startswith(prefijo)
-        )
+        publicacion = gp.perfil_de_publicacion(perfil)
+        for j in gp.journals_de_grass(almacen):
+            if j.name.startswith(publicacion.prefijo_de_journal):
+                como_seguir = gp.como_seguir_con(publicacion, j, almacen, identidad_de_maquina(), mods_dir)
+                diags.append(
+                    Diagnostico(
+                        EstadoGrass.BLOQUEADA_POR_JOURNAL,
+                        f"publicación sin recuperar: '{j.name}'. {como_seguir}",
+                    )
+                )
         diags.extend(
             Diagnostico(EstadoGrass.BLOQUEADA_POR_JOURNAL, f"apartado de overwrite/Grass sin recuperar: '{j.name}'")
             for j in journals_de_apartado(data_root)

@@ -486,6 +486,8 @@ def test_la_fachada_conserva_su_api_publica() -> None:
             "PublicacionEnCurso",
             "TransicionNoAutorizadaError",
             "abrir_publicacion",
+            "diagnosticar_publicacion",
+            "leer_publicacion",
             "listar_publicaciones",
             "recuperar_publicacion",
             "recuperar_publicaciones",
