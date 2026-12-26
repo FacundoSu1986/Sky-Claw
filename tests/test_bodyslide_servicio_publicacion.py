@@ -31,10 +31,15 @@ import pytest
 
 from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
+from sky_claw.local.frozen_runtime.root_lock import OwnerLiveness
 from sky_claw.local.tools import _dir_rollback, bodyslide_service
-from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
+from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal, Veredicto
 from sky_claw.local.tools.bodyslide_lanzador import TerminalidadDesconocidaError
-from sky_claw.local.tools.bodyslide_publicacion import abrir_publicacion, listar_publicaciones
+from sky_claw.local.tools.bodyslide_publicacion import (
+    abrir_publicacion,
+    listar_publicaciones,
+    recuperar_publicaciones,
+)
 from sky_claw.local.tools.bodyslide_salida import (
     MANIFIESTO_EN_EL_MOD,
     NOMBRE_DEL_MOD_DE_SALIDA,
@@ -187,7 +192,7 @@ class Instancia:
         raiz = raiz_de_staging(self.mods)
         if not raiz.exists():
             return []
-        return sorted(p.name for p in raiz.iterdir() if p.name != "backups")
+        return sorted(p.name for p in raiz.iterdir() if p.name not in {"backups", "rescate"})
 
     def backups(self) -> list[pathlib.Path]:
         raiz = raiz_de_staging(self.mods) / "backups"
@@ -1365,31 +1370,53 @@ async def test_lease_perdida_durante_el_armado_corta_antes_del_move_aside(
 
 
 @pytest.mark.usefixtures("barrera_alta")
-async def test_lease_perdida_durante_la_publicacion_no_restaura_y_deja_el_journal(
-    tmp_path: pathlib.Path, instancia: Instancia, monkeypatch: pytest.MonkeyPatch
+async def test_lease_perdida_durante_la_publicacion_no_restaura_y_el_arranque_lo_destraba(
+    tmp_path: pathlib.Path,
+    instancia: Instancia,
+    lock_manager: Any,
+    snapshot_manager: Any,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Arrange: la lease se pierde justo en la verificación, y la verificación falla.
     from sky_claw.app.db import locks
     from sky_claw.local.tools import bodyslide_salida
-
-    monkeypatch.setattr(locks, "SnapshotTransactionLock", _LockConLeaseQueSePierde)
 
     def _pierde_y_falla(_mod: pathlib.Path, _m: Any) -> None:
         assert _LockConLeaseQueSePierde.instancia is not None
         _LockConLeaseQueSePierde.instancia.lease_lost = True
         raise bodyslide_salida.PublicacionNoVerificadaError("árbol distinto")
 
-    monkeypatch.setattr(bodyslide_salida, "verificar_mod_publicado", _pierde_y_falla)
     # Act
-    resultado = await _ejecutar(_runner(tmp_path), MagicMock(), MagicMock(), instancia.destino())
+    with monkeypatch.context() as cortada:
+        cortada.setattr(locks, "SnapshotTransactionLock", _LockConLeaseQueSePierde)
+        cortada.setattr(bodyslide_salida, "verificar_mod_publicado", _pierde_y_falla)
+        resultado = await _ejecutar(_runner(tmp_path), MagicMock(), MagicMock(), instancia.destino())
     # Assert: otro dueño puede haber tocado el mod; el backup y el journal quedan, y el mod queda
     # con la salida sin confirmar. Es la fila «PUBLISHING_ASIDE, backup presente, mod con datos» de la
-    # matriz de recuperación: HOLD que preserva ambos (ver ``test_bodyslide_publicacion.py``).
+    # matriz de recuperación.
     assert resultado.estado is EstadoBodySlide.HOLD_LEASE_LOST
     assert len(listar_publicaciones(instancia.almacen)) == 1
     assert len(instancia.backups()) == 1
     assert instancia.foto_del_mod()[MALLA] == b"malla nueva"
     assert (instancia.backups()[0] / NOMBRE_DEL_MOD_DE_SALIDA / "meta.ini").read_bytes() == b"[General]\n"
+
+    # Antes, cada arranque lo dejaba igual y el servicio rechazaba toda corrida nueva.
+    trabada = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
+    assert trabada.estado is EstadoBodySlide.PRECONDITION_FAILED
+    (informe,) = recuperar_publicaciones(
+        almacen=instancia.almacen,
+        mods_dir=instancia.mods,
+        maquina=MAQUINA,
+        vivacidad=lambda _pid, _creado: OwnerLiveness.DEAD,
+    )
+    assert informe.veredicto is Veredicto.RESTAURADO
+    assert instancia.foto_del_mod() == {"meta.ini": b"[General]\n"}
+    (rescate,) = (raiz_de_staging(instancia.mods) / "rescate").iterdir()
+    assert (rescate / NOMBRE_DEL_MOD_DE_SALIDA / MALLA).read_bytes() == b"malla nueva"
+
+    otra = await _ejecutar(_runner(tmp_path), lock_manager, snapshot_manager, instancia.destino())
+    assert otra.estado is EstadoBodySlide.PUBLISHED
+    assert instancia.foto_del_mod()[MALLA] == b"malla nueva"
 
 
 @pytest.mark.usefixtures("barrera_alta")
