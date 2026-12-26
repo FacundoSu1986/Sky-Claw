@@ -77,7 +77,7 @@ Sky-Claw invoca (SSEEdit, LOOT, DynDOLOD, MO2, etc.): reportalas a sus proyectos
 - Sandboxing de rutas con `PathValidator`
   (`sky_claw/app/security/path_validator.py`) relativo a `SystemPaths`.
 - Aprobación humana de las corridas del agente LLM: cuando el agente pide LOOT, Pandora,
-  BodySlide o la etapa 9 de LODs en modo asistido, Sky-Claw le pregunta al operador por su
+  BodySlide, el build headless de Bashed Patch o la etapa 9 de LODs en modo asistido, Sky-Claw le pregunta al operador por su
   canal (`HITLGuard`, categoría `tool_execution`) antes de tomar el lock o de lanzar el
   trabajo. Sin canal, con un rechazo, sin respuesta a tiempo o con un error del canal, no
   corre (falla cerrado). La etapa 9 muta el perfil (snapshot, move-aside de los mods de

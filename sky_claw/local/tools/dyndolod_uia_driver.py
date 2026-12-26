@@ -1407,6 +1407,7 @@ class SolicitudAprobacionDesatendida:
     preset_pedido: str
     run_texgen: bool
     timeout_seconds: float
+    create_snapshot: bool = True
 
 
 @dataclass(frozen=True, slots=True)

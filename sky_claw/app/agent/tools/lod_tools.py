@@ -8,8 +8,11 @@ generación a mitad.
 
 **La forma.** Un TRABAJO en segundo plano, uno a la vez:
 
-* ``generate_lods`` lo lanza y responde enseguida (``estado="iniciado"``). Las
-  aprobaciones remotas (configuración desatendida, modales) y el resultado
+* ``generate_lods`` en modo ``desatendido`` lanza enseguida (``estado="iniciado"``)
+  y delega la aprobación al pipeline; en modo ``asistido`` verifica el preflight
+  del backend y espera la autorización de la corrida (hasta
+  ``PLAZO_APROBACION_EN_ROUND_S``) dentro del round antes de lanzar el trabajo.
+  Las aprobaciones remotas (configuración desatendida, modales) y el resultado
   llegan después por la superficie de avisos del ``HITLGuard`` —Telegram—.
 * ``lods_status`` responde el estado del trabajo en curso o el último.
 
@@ -333,13 +336,19 @@ class GestorDeTrabajosDeLods:
         # SEC-01 (revisión): bandera del apagado. La pone ``cerrar`` ANTES de leer ``_actual`` y sin ``await``
         # en el medio, para que un lanzamiento que está esperando la aprobación no cree la tarea después.
         self._cerrado = False
+        # SEC-01 (revisión): trabajo cuya aprobación de corrida se está esperando fuera de ``_lanzamiento``.
+        # Así un segundo ``iniciar`` falla rápido en vez de bloquear 60 s, y ``lods_status``/``en_curso`` ven
+        # la espera sin ocupar ``_actual`` (que sigue en ``None`` si el operador rechaza o vence el plazo).
+        self._aprobacion_en_curso: TrabajoDeLods | None = None
 
     @property
     def actual(self) -> TrabajoDeLods | None:
         return self._actual
 
     def en_curso(self) -> bool:
-        return self._actual is not None and self._actual.estado in _ESTADOS_VIVOS
+        return self._aprobacion_en_curso is not None or (
+            self._actual is not None and self._actual.estado in _ESTADOS_VIVOS
+        )
 
     async def iniciar(
         self,
@@ -350,7 +359,13 @@ class GestorDeTrabajosDeLods:
         interaction_mode: str,
         aprobar: AprobadorDeLaCorrida | None = None,
     ) -> dict[str, Any]:
-        """Lanza el trabajo y responde YA. Nunca espera una decisión humana en el round del router."""
+        """Lanza el trabajo de etapa 9.
+
+        En modo ``desatendido`` lanza enseguida y la aprobación ocurre en el pipeline. En modo
+        ``asistido`` verifica el preflight del backend y espera la aprobación de la corrida (hasta
+        ``PLAZO_APROBACION_EN_ROUND_S``) dentro del round, sin retener ``_lanzamiento``, antes de
+        ocupar ``_actual`` y crear la tarea en segundo plano.
+        """
         if self._cerrado:
             logger.warning("la etapa 9 remota no se lanza: %s", MOTIVO_APP_CERRANDOSE, extra=_EXTRA_DE_LA_ETAPA)
             return _rechazo_por_cierre()
@@ -362,6 +377,20 @@ class GestorDeTrabajosDeLods:
             return {"success": False, "message": mensaje}
 
         async with self._lanzamiento:
+            if self._cerrado:
+                logger.warning("la etapa 9 remota no se lanza: %s", MOTIVO_APP_CERRANDOSE, extra=_EXTRA_DE_LA_ETAPA)
+                return _rechazo_por_cierre()
+            if self._aprobacion_en_curso is not None:
+                mensaje = (
+                    f"ya hay una etapa 9 esperando aprobación (trabajo {self._aprobacion_en_curso.id}); "
+                    "consultá lods_status"
+                )
+                logger.warning("%s", mensaje, extra=_EXTRA_DE_LA_ETAPA)
+                return {
+                    "success": False,
+                    "message": mensaje,
+                    "trabajo_id": self._aprobacion_en_curso.id,
+                }
             if self.en_curso() and self._actual is not None:
                 mensaje = f"ya hay una etapa 9 en curso (trabajo {self._actual.id}); consultá lods_status"
                 logger.warning("%s", mensaje, extra=_EXTRA_DE_LA_ETAPA)
@@ -402,8 +431,9 @@ class GestorDeTrabajosDeLods:
                         evidencia, run_texgen=run_texgen, interaction_mode="remoto"
                     ),
                 }
-            # El trabajo se arma ANTES de la compuerta —pero no ocupa el lugar ni lanza nada— porque el corte
-            # por backend no listo tiene que devolver el MISMO payload que devolvía el trabajo al fallar.
+            # El trabajo se arma ANTES de la compuerta —pero no ocupa ``_actual`` ni lanza nada— porque el corte
+            # por backend no listo tiene que devolver el MISMO payload que devolvía el trabajo al fallar, y
+            # ``_aprobacion_en_curso`` evita que un segundo ``iniciar`` espere 60 s en ``_lanzamiento``.
             parametros = {
                 "preset": preset,
                 "run_texgen": run_texgen,
@@ -418,9 +448,12 @@ class GestorDeTrabajosDeLods:
                 etapas_faltantes=faltantes,
                 evidencia_etapas_previas=evidencia,
             )
-            # SEC-01: el preflight del backend y la autorización de ESTA corrida, después de las
-            # precondiciones (no se le pide al operador aprobar algo que va a cortar igual) y ANTES de
-            # ocupar el lugar del trabajo y de que el servicio abra su transacción.
+            self._aprobacion_en_curso = trabajo
+
+        try:
+            # SEC-01: el preflight del backend y la autorización de ESTA corrida, fuera de ``_lanzamiento``,
+            # después de las precondiciones (no se le pide al operador aprobar algo que va a cortar igual) y
+            # ANTES de ocupar el lugar del trabajo y de que el servicio abra su transacción.
             rechazo = await self._rechazo_antes_de_lanzar(
                 interaction_mode=interaction_mode, aprobar=aprobar, servicio=servicio, trabajo=trabajo
             )
@@ -429,10 +462,19 @@ class GestorDeTrabajosDeLods:
                     "la etapa 9 remota no se lanza: %s", rechazo.get("message", ""), extra=_EXTRA_DE_LA_ETAPA
                 )
                 return rechazo
-            # El apagado ya está resuelto una sola vez, al final de la compuerta: volver a mirarlo acá sería una
-            # segunda copia que un mutante no puede distinguir. Entre ese chequeo y ``create_task`` no hay ``await``.
-            trabajo.tarea = asyncio.create_task(self._correr(trabajo, servicio), name=f"etapa9-{trabajo.id}")
-            self._actual = trabajo
+            async with self._lanzamiento:
+                if self._cerrado:
+                    logger.warning("la etapa 9 remota no se lanza: %s", MOTIVO_APP_CERRANDOSE, extra=_EXTRA_DE_LA_ETAPA)
+                    return _rechazo_por_cierre()
+                # Re-chequeo tras la espera de hasta 60 s: la GUI pudo lanzar una etapa 9 mientras tanto.
+                en_curso = rechazo_temprano_por_corrida_en_curso(servicio, interaction_mode=interaction_mode)
+                if en_curso is not None:
+                    logger.warning("la etapa 9 remota no se lanza: %s", en_curso["message"], extra=_EXTRA_DE_LA_ETAPA)
+                    return en_curso
+                trabajo.tarea = asyncio.create_task(self._correr(trabajo, servicio), name=f"etapa9-{trabajo.id}")
+                self._actual = trabajo
+        finally:
+            self._aprobacion_en_curso = None
         instruccion = (
             "Te llega por este canal la aprobación de la configuración; después Sky-Claw opera "
             "TexGen/DynDOLOD solo y te avisa al terminar."
@@ -617,8 +659,15 @@ class GestorDeTrabajosDeLods:
             logger.warning("no se pudo avisar al operador del fin de la etapa 9", exc_info=True)
 
     def estado(self) -> dict[str, Any]:
-        if self._actual is None:
-            respuesta: dict[str, Any] = {"success": True, "message": "", "estado": "sin_trabajos"}
+        if self._aprobacion_en_curso is not None:
+            respuesta: dict[str, Any] = {
+                "success": True,
+                "message": "",
+                **self._aprobacion_en_curso.resumen(),
+                "estado": "esperando_aprobacion",
+            }
+        elif self._actual is None:
+            respuesta = {"success": True, "message": "", "estado": "sin_trabajos"}
         else:
             respuesta = {"success": True, "message": "", **self._actual.resumen()}
             # H-11: solo mientras la corrida DE ESTE trabajo está en curso. Antes de lanzarla (``iniciado``,

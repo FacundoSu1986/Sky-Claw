@@ -853,6 +853,54 @@ def test_el_prompt_de_configuracion_muestra_lo_que_se_aprueba():
     assert r"E:\Work\DynDOLOD\DynDOLOD" in detail
 
 
+def test_texto_de_configuracion_declara_irreversibilidad_sin_snapshot():
+    base = _solicitud_configuracion()
+    sin_snapshot = SolicitudAprobacionDesatendida(
+        herramientas=base.herramientas,
+        preset_pedido=base.preset_pedido,
+        run_texgen=base.run_texgen,
+        timeout_seconds=base.timeout_seconds,
+        create_snapshot=False,
+    )
+    _, detail_sin = texto_de_configuracion(sin_snapshot)
+    assert "SIN snapshot" in detail_sin
+    assert "no se puede revertir" in detail_sin
+
+    _, detail_con = texto_de_configuracion(base)
+    assert "snapshot: sí" in detail_con
+    assert "poder revertir" in detail_con
+
+
+def test_el_servicio_propaga_create_snapshot_a_la_aprobacion_desatendida():
+    """Ancla AST: ``DynDOLODPipelineService.execute`` reenvía ``create_snapshot`` al pedido remoto."""
+    arbol = _arbol("sky_claw/local/tools/dyndolod_service.py")
+    llamadas = [
+        n
+        for n in ast.walk(arbol)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and n.func.attr == "preparar_interaccion_desatendida"
+    ]
+    assert len(llamadas) == 1
+    keywords = {kw.arg: kw.value for kw in llamadas[0].keywords}
+    assert "create_snapshot" in keywords
+    assert ast.unparse(keywords["create_snapshot"]) == "create_snapshot"
+
+
+def test_el_runner_propaga_create_snapshot_a_la_solicitud_desatendida():
+    """Ancla AST: ``preparar_interaccion_desatendida`` pasa ``create_snapshot`` a la solicitud."""
+    arbol = _arbol("sky_claw/local/tools/dyndolod_runner.py")
+    solicitudes = [
+        n
+        for n in ast.walk(arbol)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "SolicitudAprobacionDesatendida"
+    ]
+    assert len(solicitudes) == 1
+    keywords = {kw.arg: kw.value for kw in solicitudes[0].keywords}
+    assert "create_snapshot" in keywords
+    assert ast.unparse(keywords["create_snapshot"]) == "create_snapshot"
+
+
 def test_el_prompt_del_modal_cita_la_instruccion_exacta():
     reason, detail = texto_de_modal(
         SolicitudModalConocido(

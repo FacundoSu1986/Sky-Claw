@@ -44,7 +44,9 @@ HERRAMIENTAS_QUE_CONSTRUYEN_EL_BASHED_PATCH_EN_EL_ROUND: frozenset[str] = frozen
 PLAZO_PREFLIGHT_DEL_BACKEND_EN_ROUND_S = 10.0
 
 #: Las tools que hacen ese preflight dentro del round.
-HERRAMIENTAS_CON_PREFLIGHT_DEL_BACKEND_EN_EL_ROUND: frozenset[str] = frozenset({"run_loot_sort"})
+#: ``generate_lods`` ejecuta ``verificar_backend_listo()`` en ``_rechazo_antes_de_lanzar`` antes de
+#: preguntar en modo asistido (H-6, mismo ``_BRIDGE_CONNECT_TIMEOUT`` del broker que LOOT).
+HERRAMIENTAS_CON_PREFLIGHT_DEL_BACKEND_EN_EL_ROUND: frozenset[str] = frozenset({"run_loot_sort", "generate_lods"})
 
 __all__ = [
     "HERRAMIENTAS_CON_PREFLIGHT_DEL_BACKEND_EN_EL_ROUND",

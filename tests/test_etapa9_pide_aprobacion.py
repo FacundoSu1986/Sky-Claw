@@ -26,10 +26,12 @@ import json
 import pathlib
 import textwrap
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
 from sky_claw.app.agent.plazo_de_aprobacion import PLAZO_APROBACION_EN_ROUND_S
+from sky_claw.app.agent.tools import AsyncToolRegistry
 from sky_claw.app.agent.tools.aprobacion_corridas import crear_aprobador
 from sky_claw.app.agent.tools.lod_tools import (
     MOTIVO_APP_CERRANDOSE,
@@ -392,8 +394,135 @@ async def test_despues_de_cerrar_no_se_lanza_ni_se_pregunta() -> None:
 
 async def test_el_cierre_se_marca_antes_de_leer_el_trabajo_vivo() -> None:
     """El orden en ``cerrar`` es la propiedad: la bandera se escribe antes de leer ``_actual``."""
-    fuente = textwrap.dedent(inspect.getsource(GestorDeTrabajosDeLods.cerrar))
-    assert fuente.index("self._cerrado = True") < fuente.index("self._actual")
+    arbol = ast.parse(textwrap.dedent(inspect.getsource(GestorDeTrabajosDeLods.cerrar)))
+    escrituras_cerrado = [
+        nodo.lineno
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, ast.Assign)
+        and any(ast.unparse(objetivo) == "self._cerrado" for objetivo in nodo.targets)
+        and isinstance(nodo.value, ast.Constant)
+        and nodo.value.value is True
+    ]
+    lecturas_actual = [
+        nodo.lineno
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, ast.Attribute)
+        and isinstance(nodo.ctx, ast.Load)
+        and nodo.attr == "_actual"
+        and isinstance(nodo.value, ast.Name)
+        and nodo.value.id == "self"
+    ]
+    assert escrituras_cerrado, "cerrar tiene que marcar self._cerrado = True"
+    assert lecturas_actual, "cerrar tiene que leer self._actual"
+    assert min(escrituras_cerrado) < min(lecturas_actual)
+
+
+async def test_dos_lanzamientos_concurrentes_durante_la_aprobacion_no_se_bloquean_ni_repreguntan() -> None:
+    """Un segundo ``iniciar`` falla rápido mientras el primero espera aprobación, y ``lods_status`` lo refleja."""
+    servicio = _Servicio()
+    gestor = _gestor(servicio)
+    esperando = asyncio.Event()
+    soltar = asyncio.Event()
+    llamadas_aprobacion: list[str] = []
+
+    async def _primero_rechaza() -> str:
+        llamadas_aprobacion.append("primero")
+        esperando.set()
+        await soltar.wait()
+        return json.dumps({"success": False, "status": "denied", "message": "no"})
+
+    async def _segundo_no_debe_correr() -> None:
+        llamadas_aprobacion.append("segundo")
+        raise AssertionError("el segundo iniciar no tenía que preguntar")
+
+    primero = asyncio.create_task(_correr(gestor, _primero_rechaza))
+    await asyncio.wait_for(esperando.wait(), timeout=5)
+
+    assert gestor.en_curso() is True
+    assert gestor.estado()["estado"] == "esperando_aprobacion"
+
+    respuesta_segundo = await asyncio.wait_for(_correr(gestor, _segundo_no_debe_correr), timeout=2)
+    assert respuesta_segundo["success"] is False
+    assert "esperando aprobación" in respuesta_segundo["message"]
+    assert llamadas_aprobacion == ["primero"]
+
+    soltar.set()
+    respuesta_primero = await asyncio.wait_for(primero, timeout=5)
+    assert respuesta_primero["status"] == "denied"
+    assert gestor.actual is None
+    assert gestor.en_curso() is False
+    assert servicio.llamadas == []
+
+
+async def test_si_la_gui_ocupa_la_etapa9_durante_la_espera_de_aprobacion_no_se_lanza() -> None:
+    """Si la GUI inicia etapa 9 durante la espera de aprobación, el agente no lanza una segunda corrida."""
+
+    class _ServicioConTurno(_Servicio):
+        def __init__(self) -> None:
+            super().__init__()
+            self.corrida_en_curso = False
+
+        def rechazo_si_hay_corrida_en_curso(self, *, interaction_mode: str) -> dict[str, Any] | None:
+            if not self.corrida_en_curso:
+                return None
+            return {
+                "success": False,
+                "message": f"ya hay una etapa 9 en curso ({interaction_mode})",
+                "reason": "CorridaEnCurso",
+            }
+
+    servicio = _ServicioConTurno()
+    gestor = _gestor(servicio)
+
+    async def _gui_arranca_y_aprueba() -> None:
+        servicio.corrida_en_curso = True
+        return None
+
+    respuesta = await _correr(gestor, _gui_arranca_y_aprueba)
+
+    assert respuesta["success"] is False
+    assert "ya hay una etapa 9 en curso" in respuesta["message"]
+    assert gestor.actual is None
+    assert servicio.llamadas == []
+
+
+async def test_registro_e2e_propaga_parametros_no_default_al_detalle_y_al_servicio(
+    tmp_path: pathlib.Path,
+) -> None:
+    """E2E por ``AsyncToolRegistry.execute``: lo que se aprueba coincide con lo que se ejecuta."""
+    servicio = _Servicio()
+    gestor = _gestor(servicio)
+    guard = _Guard(Decision.APPROVED)
+    reg = AsyncToolRegistry(
+        registry=MagicMock(),
+        mo2=MagicMock(root=tmp_path, data_root=tmp_path),
+        sync_engine=MagicMock(),
+        hitl=guard,
+        lod_jobs=gestor,
+    )
+
+    respuesta = json.loads(
+        await reg.execute(
+            "generate_lods",
+            {
+                "interaction_mode": "asistido",
+                "preset": "High",
+                "run_texgen": False,
+                "create_snapshot": False,
+            },
+        )
+    )
+    assert gestor.actual is not None and gestor.actual.tarea is not None
+    await asyncio.wait_for(gestor.actual.tarea, timeout=5)
+
+    assert respuesta["success"] is True
+    assert servicio.llamadas == [
+        {"preset": "High", "run_texgen": False, "create_snapshot": False, "interaction_mode": "asistido"}
+    ]
+    [pedido] = guard.pedidos
+    assert "High" in pedido["detail"]
+    assert "TexGen: no" in pedido["detail"]
+    assert "no se puede revertir" in pedido["detail"]
 
 
 # =============================================================================
@@ -401,10 +530,36 @@ async def test_el_cierre_se_marca_antes_de_leer_el_trabajo_vivo() -> None:
 # =============================================================================
 
 
+def _lineas_de_llamada(arbol: ast.AST, nombre: str) -> list[int]:
+    return [
+        nodo.lineno
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, ast.Call)
+        and (
+            (isinstance(nodo.func, ast.Attribute) and nodo.func.attr == nombre)
+            or (isinstance(nodo.func, ast.Name) and nodo.func.id == nombre)
+        )
+    ]
+
+
 def test_la_compuerta_corre_antes_de_lanzar_el_trabajo() -> None:
-    """Por orden de aparición en el fuente de ``iniciar``: la compuerta va antes de ``create_task``."""
-    fuente = textwrap.dedent(inspect.getsource(GestorDeTrabajosDeLods.iniciar))
-    assert fuente.index("_rechazo_antes_de_lanzar") < fuente.index("create_task")
+    """Por AST (``ast.Call`` + ``lineno``) en ``iniciar``: la compuerta va antes de ``create_task``."""
+    arbol = ast.parse(textwrap.dedent(inspect.getsource(GestorDeTrabajosDeLods.iniciar)))
+    compuerta = _lineas_de_llamada(arbol, "_rechazo_antes_de_lanzar")
+    lanzar = _lineas_de_llamada(arbol, "create_task")
+    assert compuerta, "iniciar tiene que llamar a _rechazo_antes_de_lanzar"
+    assert lanzar, "iniciar tiene que llamar a create_task"
+    assert min(compuerta) < min(lanzar)
+
+
+def test_el_preflight_corre_antes_de_aprobar_en_la_compuerta() -> None:
+    """Por AST en ``_rechazo_antes_de_lanzar``: el preflight del backend va antes de llamar a ``aprobar``."""
+    arbol = ast.parse(textwrap.dedent(inspect.getsource(GestorDeTrabajosDeLods._rechazo_antes_de_lanzar)))
+    preflight = _lineas_de_llamada(arbol, "verificar_backend_listo")
+    pregunta = _lineas_de_llamada(arbol, "aprobar")
+    assert preflight, "_rechazo_antes_de_lanzar tiene que llamar a verificar_backend_listo"
+    assert pregunta, "_rechazo_antes_de_lanzar tiene que llamar a aprobar"
+    assert min(preflight) < min(pregunta)
 
 
 def test_la_compuerta_es_la_ultima_palabra_antes_de_mutar() -> None:
@@ -433,7 +588,7 @@ def test_la_compuerta_es_la_ultima_palabra_antes_de_mutar() -> None:
 
 
 def test_el_registro_le_pasa_el_aprobador_a_la_tool() -> None:
-    """Cableado: la tool recibe un aprobador armado con el guard del registry, no ``None``."""
+    """Cableado: la tool recibe una llamada a ``self._aprobador_de_corrida``, nunca ``None``."""
     arbol = ast.parse((RAIZ / "sky_claw/app/agent/tools/__init__.py").read_text(encoding="utf-8"))
     llamadas = [
         nodo
@@ -442,7 +597,11 @@ def test_el_registro_le_pasa_el_aprobador_a_la_tool() -> None:
     ]
     assert llamadas, "el detector tiene que ver la lambda de generate_lods"
     for llamada in llamadas:
-        assert "aprobar" in {kw.arg for kw in llamada.keywords}
+        keywords = {kw.arg: kw.value for kw in llamada.keywords}
+        assert "aprobar" in keywords
+        valor = keywords["aprobar"]
+        assert isinstance(valor, ast.Call), "aprobar tiene que ser una llamada, no None ni un literal"
+        assert ast.unparse(valor.func) == "self._aprobador_de_corrida"
 
 
 def test_el_motivo_del_pedido_nombra_la_herramienta() -> None:

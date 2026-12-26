@@ -407,8 +407,11 @@ def test_las_tools_que_esperan_en_el_round_son_las_de_plazo_propio() -> None:
 
 
 #: Tools que, ANTES de preguntar y dentro del round, esperan a que el backend pueda servir (H-6, #1204):
-#: LOOT espera al bridge de MO2 con el plazo corto del broker.
-PREFLIGHT_EN_EL_ROUND: dict[str, float] = {"run_loot_sort": PLAZO_PREFLIGHT_DEL_BACKEND_EN_ROUND_S}
+#: LOOT y la etapa 9 asistida esperan al bridge de MO2 con el plazo corto del broker.
+PREFLIGHT_EN_EL_ROUND: dict[str, float] = {
+    "run_loot_sort": PLAZO_PREFLIGHT_DEL_BACKEND_EN_ROUND_S,
+    "generate_lods": PLAZO_PREFLIGHT_DEL_BACKEND_EN_ROUND_S,
+}
 
 #: Tools cuya corrida dura más que el round de siempre: el build del Bashed Patch tiene su propio límite.
 CONSTRUCCION_EN_EL_ROUND: dict[str, float] = {"generate_bashed_patch": PLAZO_CONSTRUCCION_DEL_BASHED_PATCH_EN_ROUND_S}

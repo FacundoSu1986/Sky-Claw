@@ -12,7 +12,7 @@
 >
 > **Remediación:** SEC-01 corregido el 2026-12-25 en esta misma rama
 > (`sky_claw/app/agent/tools/lod_tools.py`, cableado en `__init__.py`, ancla
-> `tests/test_etapa9_pide_aprobacion.py`, 22 casos). SEC-02, SEC-03 y SEC-04 siguen
+> `tests/test_etapa9_pide_aprobacion.py`, 26 casos). SEC-02, SEC-03 y SEC-04 siguen
 > abiertos: no hay código que los cierre todavía.
 > **Fuera:** §2 prompt injection adversarial, §4 rutas/archives, §5 secretos, §6
 > suministro, §7 servicios locales (siguen abiertos en el brief).
@@ -45,7 +45,7 @@ dispatcher, que tiene `HitlGateMiddleware` · `—` = no pide.
 | # | Tool | Efecto | Gate | Dónde está el gate / evidencia |
 |---|---|---|---|---|
 | 1 | `search_mod` | Lee (SQLite local) | — | `db_tools.py` |
-| 2 | `install_mod` | **Muta** (instala mod) | HITL-h | `nexus_tools.py:68` (sin guard, corta) y `:141` |
+| 2 | `install_mod` | **Muta** (registro SQLite local) | — | `db_tools.py:86-117` (sin HITL; solo registra en SQLite local, no toca MO2 ni red) |
 | 3 | `download_mod` | **Muta** (descarga) | HITL-h | `nexus_tools.py:79-86` (gateway obligatorio), `:141` |
 | 4 | `search_nexus` | Red (egress) | — | `nexus_tools.py` (solo lectura remota) |
 | 5 | `check_load_order` | Lee | — | `system_tools.py` |
@@ -79,8 +79,10 @@ dispatcher, que tiene `HitlGateMiddleware` · `—` = no pide.
 | 33 | `evaluar_parallax_elegibilidad` | Lee | — | `parallax_tools.py` |
 | 34 | `setup_tools` | **Muta** (instala/ejecuta binarios) | HITL-h | `tools_installer.py`: 7 sitios de `request_approval`; `hitl` **obligatorio** en el constructor (`:1416-1424`) |
 
-**Resultado del censo:** 34 tools · 13 mutan · 11 piden autorización por corrida ·
-**1 muta sin autorización y sin que ninguna superficie alterna la cubra** (`generate_lods`).
+**Resultado del censo:** 34 tools · 17 mutan · 15 piden autorización por corrida (14 antes de SEC-01) ·
+de las otras dos sin gate, `install_mod` solo registra en SQLite local y `restore_mod` es SEC-03;
+**`generate_lods` era la única que mutaba el perfil MO2 en disco sin autorización y sin que ninguna
+superficie alterna la cubriera**.
 
 ---
 
@@ -157,7 +159,7 @@ gestor existe. La compuerta se puso entonces donde está el recurso:
   "generate_lods", …)` con `PLAZO_APROBACION_EN_ROUND_S`, y `generate_lods` se sumó a
   `HERRAMIENTAS_CON_APROBACION_DE_CORRIDA` y a
   `HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND` (el router le reserva los 60 s).
-- Ancla nueva: `tests/test_etapa9_pide_aprobacion.py` (22 casos), incluido el que exige que
+- Ancla nueva: `tests/test_etapa9_pide_aprobacion.py` (26 casos), incluido el que exige que
   el valor devuelto por la compuerta sea el que se retorna, y el que verifica que en
   `desatendido` esta capa **no** pregunta.
 
@@ -186,7 +188,7 @@ Correcciones menores del mismo review: el test de la corrida aprobada usa el MIS
 pedido y en la ejecución (antes «High» se aprobaba y «Medium» corría), y el CHANGELOG nombra la
 excepción de «Modo local».
 
-Verificación de esta remediación: `tests/test_etapa9_pide_aprobacion.py` (22),
+Verificación de esta remediación: `tests/test_etapa9_pide_aprobacion.py` (26),
 `tests/test_aprobacion_corridas_agente.py` (130) y
 `tests/test_dyndolod_desatendido_remoto.py` (58) en verde en el entorno de auditoría; el CI
 de Windows es la verificación canónica.
@@ -319,7 +321,7 @@ prosa, y quedan registradas para que no se re-investiguen:
   `uninstall_mod` están excluidas por `HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE`
   (`aprobacion_corridas.py:75`). **Residual real, para §3 del brief:** el flag lo manda el
   cliente en el frame, así que la confianza es el token; cualquier proceso local con acceso
-  al token puede auto-liberar esas 4 corridas. El token se escribe atómico y con permisos
+  al token puede auto-liberar esas 5 corridas. El token se escribe atómico y con permisos
   cerrados antes de exponerse (`auth_token_manager.py:79-93`), así que el control existe —
   lo que no existe es un segundo factor. Declararlo, no arreglarlo.
 

@@ -38,10 +38,11 @@ HITL es una propiedad de un camino concreto:
 
 La capa de tools del LLM no tiene HITL general: su política base es lock-only,
 pero un handler puede recibir un gate explícito, como ocurre con
-`download_mod`. `run_loot_sort`, `run_pandora`, `run_bodyslide`, `uninstall_mod` y el build headless
-de `generate_bashed_patch` (ADR 0020; su vía asistida no muta y no pregunta) también lo tienen: piden aprobación (categoría `tool_execution`, prefijo `agente-corrida`).
+`download_mod`. `run_loot_sort`, `run_pandora`, `run_bodyslide`, `toggle_mod`, `uninstall_mod`,
+`generate_lods` en modo asistido y el build headless
+de `generate_bashed_patch` (ADR 0020; su vía asistida no muta y no pregunta) también lo tienen: piden aprobación (categoría `tool_execution`, prefijo `agente-corrida`)
 después de sus precondiciones y antes del lock, y fallan cerrado sin guard, ante
-un rechazo, un timeout o un error del canal. LOOT, Pandora, `uninstall_mod`, la etapa 9 asistida y el build headless esperan la aprobación
+un rechazo, un timeout o un error del canal. LOOT, Pandora, `toggle_mod`, `uninstall_mod`, la etapa 9 asistida y el build headless esperan la aprobación
 como máximo 60 s, contando también el envío del aviso, y el router les suma esos
 60 s a su ronda de tools (120 s + 60 s,
 `presupuesto_del_round`), así que aprobar tarde no le recorta tiempo a la corrida
@@ -52,7 +53,7 @@ el build headless y la etapa 9 asistida solo cuando el pedido sale del chat de l
 toggle en el frame de `/ws/ui` y el daemon arma un ContextVar
 (`modo_local_del_pedido`) solo para ese turno. Telegram, `/api/chat` y la CLI corren
 en otras tasks y siguen preguntando; el atajo cubre estas cinco tools y no el resto de
-`tool_execution` del agente: `uninstall_mod` pregunta siempre, igual que instalar un mod.
+`tool_execution` del agente: `toggle_mod` y `uninstall_mod` preguntan siempre, igual que instalar un mod.
 Lo desinstalado no se borra: va a la papelera de Sky-Claw y `restore_mod` lo devuelve
 (sin aprobación, porque no borra ni pisa nada). Siguen sin
 aprobación `generate_bashed_patch` en su vía asistida y `run_xedit_script` (read-only). No
