@@ -68,6 +68,7 @@ from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 from .sections import create_preflight_panel
 from .sections.acerca_de import crear_tarjeta_acerca_de
 from .sections.cofre import crear_tarjeta_cofre
+from .sections.copia_wb import boton_copia_wb
 from .sections.crash_juego import crear_informe_de_crash
 from .sections.guia_etapa9 import crear_guia_antes_de_arrancar, html_del_paso, vista_de_checklist
 
@@ -553,6 +554,9 @@ def render_forge_dashboard(
                             _cb(callbacks, "on_cofre_accion"),
                             _cb(callbacks, "on_cofre_configurar"),
                         )
+                        nueva_copia = _cb(callbacks, "on_copia_wb")
+                        if nueva_copia is not None:
+                            boton_copia_wb(nueva_copia, current_tab_id, _dialogo_fuera_de_paneles)
                         _informe_de_crash(callbacks)
                         _rituales(callbacks)
                         with ui.element("div").classes("sc-dos"):

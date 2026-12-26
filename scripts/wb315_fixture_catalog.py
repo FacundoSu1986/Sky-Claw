@@ -79,7 +79,7 @@ def _require(condition: bool, message: str) -> None:
 
 
 def _describe_record(signature: str, form_id: int, canonical: bytes) -> ListRecord:
-    # El comparador MIT antepone profundidad, ascendencia GRUP, flags y versión
+    # El comparador limpio de Sky-Claw antepone profundidad, ascendencia GRUP, flags y versión
     # al payload. Estos fixtures sólo contienen grupos top-level sin compresión.
     _require(canonical[0] == 1, "jerarquía de registro sintético inesperada")
     _require(canonical[9:13] == bytes(4), "flags de registro sintético inesperados")

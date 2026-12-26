@@ -85,10 +85,17 @@ def preparacion(raiz: pathlib.Path, run_id: str) -> Iterator[None]:
 
 
 def _sello_de_instalacion(raiz: pathlib.Path, run_id: str, *, frozen: bool, executable: pathlib.Path) -> str:
-    from sky_claw.local.mo2 import wb315_candidate_lab as lab
-    from sky_claw.local.mo2 import wb315_lista_representativa as representativa
-
     exigir_operacion(raiz, run_id, "build", "WB315RC")
+    mo2 = raiz / "instances" / run_id / "mo2"
+    game = raiz / "runs" / run_id / "game"
+    _controlador(raiz, frozen, executable)
+    portable.verificar_instancia(raiz, mo2, game)
+    return _paquete(raiz, run_id, "wb315-g43-v1", _AUXILIAR)
+
+
+def _controlador(raiz: pathlib.Path, frozen: bool, executable: pathlib.Path) -> None:
+    from sky_claw.local.mo2 import wb315_candidate_lab as lab
+
     if not frozen or os.name != "nt":
         raise ValueError("se exige candidato congelado para Windows")
     paquete = raiz / "candidate"
@@ -103,15 +110,27 @@ def _sello_de_instalacion(raiz: pathlib.Path, run_id: str, *, frozen: bool, exec
             raise ValueError(f"directorio {clave} ajeno al controlador")
     if pathlib.Path.home() != controlador / "home":
         raise ValueError("home del controlador divergente")
-    mo2 = raiz / "instances" / run_id / "mo2"
-    game = raiz / "runs" / run_id / "game"
-    portable.verificar_instancia(raiz, mo2, game)
+
+
+def _paquete(raiz: pathlib.Path, run_id: str, edicion: str, auxiliar_pin: str) -> str:
+    from sky_claw.local.mo2 import wb315_candidate_lab as lab
+
+    sello = _catalogo(raiz, run_id, edicion, auxiliar_pin)
+    if lab.read(raiz / "portable.json") != {"edition": edicion, "run_id": run_id, "manifest_sha256": sello}:
+        raise ValueError("falta admisión de esta instalación física")
+    return sello
+
+
+def _catalogo(raiz: pathlib.Path, run_id: str, edicion: str, auxiliar_pin: str) -> str:
+    """Verificar contenido antes de emitir la admisión. El uso exige también portable.json."""
+    from sky_claw.local.mo2 import wb315_candidate_lab as lab
+    from sky_claw.local.mo2 import wb315_lista_representativa as representativa
+
+    paquete = raiz / "candidate"
     archivos = lab.hashes(paquete)
     sello = archivos.pop("manifest.json", None)
     if not sello:
         raise ValueError("instalación física sin manifiesto")
-    if lab.read(raiz / "portable.json") != {"edition": "wb315-g43-v1", "run_id": run_id, "manifest_sha256": sello}:
-        raise ValueError("falta admisión de esta instalación física")
     manifiesto = lab.read(paquete / "manifest.json")
     if type(manifiesto.get("schema")) is not int or manifiesto != {"schema": 1, "files": archivos}:
         raise ValueError("inventario de la instalación física divergente")
@@ -119,9 +138,24 @@ def _sello_de_instalacion(raiz: pathlib.Path, run_id: str, *, frozen: bool, exec
     huella = hashlib.sha256(
         json.dumps(auxiliar, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
     ).hexdigest()
-    if huella != _AUXILIAR:
+    if huella != auxiliar_pin:
         raise ValueError("auxiliar GPL ajeno a esta edición")
-    if lab.read(paquete / "fixtures/wb315-primary.json") != {"variant": representativa.VARIANTE}:
+    seleccion = lab.read(paquete / "fixtures/wb315-primary.json")
+    from sky_claw.local.mo2 import wb315_autoperfil as auto
+
+    if edicion == auto.EDICION:
+        if (
+            type(seleccion.get("schema")) is not int
+            or seleccion.get("schema") != 2
+            or seleccion.get("variant") != auto.VARIANTE
+            or seleccion.get("run_id") != run_id
+            or any(k.lower().startswith("fixtures/") and k != "fixtures/wb315-primary.json" for k in archivos)
+        ):
+            raise ValueError("la edición de cálculo exige una declaración del perfil sin resultados")
+    elif edicion == "wb315-perfiles-v1":
+        if seleccion.get("variant") != "perfil-ll-v1" or seleccion.get("run_id") != run_id:
+            raise ValueError("el paquete no corresponde al perfil de la copia")
+    elif seleccion != {"variant": representativa.VARIANTE}:
         raise ValueError("la edición física exige la lista representativa")
     return sello
 

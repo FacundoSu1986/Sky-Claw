@@ -372,3 +372,56 @@ async def test_servicio_acepta_el_sort_del_juego_pedido(lock_manager, snapshot_m
     res = await svc.sort_load_order()
 
     assert res["success"] is True, res
+
+
+def test_decodifica_escapes_utf8_de_loot_en_ambos_caminos(tmp_path: pathlib.Path) -> None:
+    """LOOT 0.29.2 (libloot/spdlog) escribe ``\\xNN`` UTF-8 en ``game path``; cola y cabeza deben coincidir."""
+    from sky_claw.local.loot.debug_log import _ultima_ruta_de_juego
+
+    linea = (
+        "[20:32:48.780004] [info]: Attempting to create a game handle for game type "
+        '"The Elder Scrolls V: Skyrim Special Edition" with game path '
+        '"G:\\\\Tests_Agentes\\\\Codex\\\\rc6\\\\g59\\\\Destinos Usuario \\xc3\\x91and\\xc3\\xba '
+        '\\xc3\\x81rbol B\\\\wb315-4e877774-81be-4c17-9eb3-c31f3fc7d090\\\\runs\\\\game" '
+        'and game local path "G:\\\\otra\\\\Bosque de \\xc3\\x91ire 86"'
+    )
+    esperada = (
+        r"G:\Tests_Agentes\Codex\rc6\g59\Destinos Usuario Ñandú Árbol B"
+        r"\wb315-4e877774-81be-4c17-9eb3-c31f3fc7d090\runs\game"
+    )
+    # Camino de cola normal (read_loot_log_findings).
+    hallazgos = read_loot_log_findings(_log(tmp_path, linea + "\n"))
+    assert hallazgos is not None
+    assert hallazgos.game_path == esperada
+    # Camino hermano de cabeza (_ultima_ruta_de_juego, usado cuando el log supera 8 MiB).
+    assert _ultima_ruta_de_juego([linea]) == esperada
+
+
+def test_no_confunde_barra_literal_con_escape_hex_y_conserva_utf8_literal(tmp_path: pathlib.Path) -> None:
+    """``\\\\xc3`` es una barra literal seguida de ``xc3``, no el byte ``0xc3``; el UTF-8 crudo se preserva."""
+    from sky_claw.local.loot.debug_log import _ultima_ruta_de_juego
+
+    linea_literal = (
+        '[20:32:48.780004] [info]: Attempting to create a game handle for game type "SSE" '
+        'with game path "G:\\\\xc3\\\\Ñandú\\\\game"'
+    )
+    esperada = r"G:\xc3\Ñandú\game"
+    hallazgos = read_loot_log_findings(_log(tmp_path, linea_literal + "\n"))
+    assert hallazgos is not None
+    assert hallazgos.game_path == esperada
+    assert _ultima_ruta_de_juego([linea_literal]) == esperada
+
+
+def test_escape_utf8_invalido_no_lanza_excepcion_y_mantiene_f04_fail_closed(tmp_path: pathlib.Path) -> None:
+    """Bytes inválidos ``\\xFF`` se reemplazan con ``\\ufffd`` sin romper el lector."""
+    from sky_claw.local.loot.debug_log import _ultima_ruta_de_juego
+
+    linea_invalida = (
+        '[20:32:48.780004] [info]: Attempting to create a game handle for game type "SSE" '
+        'with game path "G:\\\\dir\\\\\\xff\\\\game"'
+    )
+    esperada = "G:\\dir\\\ufffd\\game"
+    hallazgos = read_loot_log_findings(_log(tmp_path, linea_invalida + "\n"))
+    assert hallazgos is not None
+    assert hallazgos.game_path == esperada
+    assert _ultima_ruta_de_juego([linea_invalida]) == esperada
