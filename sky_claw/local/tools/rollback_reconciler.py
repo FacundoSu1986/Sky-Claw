@@ -733,20 +733,29 @@ async def restaurar_config_de_bodyslide_por_operador(
         AccionDelOperadorRechazadaError: falta una prueba, el recurso está en uso o no había nada ajeno que
             autorizar; no se cambió nada.
         AccionDelOperadorSinConfirmarError: se autorizó y la configuración no quedó repuesta, o no se pudo
-            comprobar. El mensaje dice dónde está la copia.
+            comprobar. El mensaje dice dónde está la copia y cómo seguir, igual que el panel.
     """
     exe_dir = exe.parent
     acc = _Acumulador()
     autorizadas: list[RestauracionAutorizada] = []
 
-    def _sin_confirmar(motivo: str) -> AccionDelOperadorSinConfirmarError:
-        copia = next((f" Copia de la que había: {a.copia}." for a in autorizadas if a.copia is not None), "")
-        return AccionDelOperadorSinConfirmarError(
-            f"{motivo}.{copia} Volvé a intentar; si se repite, cerrá Sky-Claw y volvé a abrirlo"
+    def _sin_confirmar(motivo: str, *, cambio_otra_vez: bool = False) -> AccionDelOperadorSinConfirmarError:
+        # Ya autorizada, repetir se rechaza (no queda nada ajeno) y el botón no está: la termina el arranque. Solo si
+        # alguien volvió a cambiarla hay algo nuevo que autorizar.
+        seguir = (
+            "Cerrá BodySlide y volvé a intentar"
+            if cambio_otra_vez
+            else "Cerrá Sky-Claw y volvé a abrirlo: al arrancar la repone sola y, si no puede, el panel dice cómo seguir"
         )
+        copia = next((f" Copia de la que había: {a.copia}." for a in autorizadas if a.copia is not None), "")
+        return AccionDelOperadorSinConfirmarError(f"{motivo}.{copia} {seguir}")
 
     def _autorizar_y_restaurar() -> None:
-        autorizada = autorizar_restauracion(almacen, exe_dir=exe_dir, exe=exe, evidencia=evidencia)
+        try:
+            autorizada = autorizar_restauracion(almacen, exe_dir=exe_dir, exe=exe, evidencia=evidencia)
+        except AccionDelOperadorSinConfirmarError as exc:
+            # Su texto manda a la terminal. La causa trae el motivo y dónde quedó la copia.
+            raise _sin_confirmar(str(exc.__cause__ or exc)) from exc
         if not autorizada.ajenos:
             raise AccionDelOperadorRechazadaError(
                 "nadie cambió la configuración de BodySlide después de construir. Cerrá Sky-Claw y volvé a abrirlo: "
@@ -763,7 +772,10 @@ async def restaurar_config_de_bodyslide_por_operador(
         except (JournalError, OSError) as exc:
             raise _sin_confirmar(str(exc)) from exc
         if informe.veredicto not in {Veredicto.RESTAURADO, Veredicto.SIN_CAMBIOS}:
-            raise _sin_confirmar(f"{informe.veredicto.value}, {informe.detalle}")
+            raise _sin_confirmar(
+                f"{informe.veredicto.value}, {informe.detalle}",
+                cambio_otra_vez=informe.veredicto is Veredicto.CONCURRENT_MODIFICATION,
+            )
 
     async def _accion() -> None:
         await mutar_hasta_terminal(_autorizar_y_restaurar)

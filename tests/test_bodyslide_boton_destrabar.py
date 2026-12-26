@@ -418,6 +418,60 @@ async def test_si_la_restauracion_no_cierra_no_se_cuenta_como_exito(
     assert "no se cambió nada" not in _aviso(store)["text"].lower()
 
 
+@pytest.mark.parametrize("fallo", ["disco", "cambio_otra_vez", "registro_incierto"])
+async def test_si_falla_el_mensaje_y_el_panel_dicen_lo_mismo(
+    contexto: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    almacen: bj.AlmacenDeJournal,  # noqa: F811
+    exe_dir: pathlib.Path,  # noqa: F811
+    duenio_muerto: IdentidadDeProceso,  # noqa: F811
+    fallo: str,
+) -> None:
+    """«Volvé a intentar» solo si el botón sigue ahí. Si no, reabrir Sky-Claw, que es lo que termina de reponerla."""
+    from sky_claw.local.tools import rollback_reconciler as rr
+
+    _trabado(almacen, exe_dir, duenio_muerto)
+    with monkeypatch.context() as roto:
+        if fallo == "disco":
+
+            def _disco(*_: Any) -> None:
+                raise OSError("disco")
+
+            roto.setattr(bj, "_reemplazar_atomico", _disco)
+        elif fallo == "cambio_otra_vez":
+            real = rr.recuperar_journal
+
+            def _guardan_en_el_medio(*args: Any, **kwargs: Any) -> Any:
+                (exe_dir / "Config.xml").write_bytes(AJENO + b"<!-- otra vez -->")
+                return real(*args, **kwargs)
+
+            roto.setattr(rr, "recuperar_journal", _guardan_en_el_medio)
+        else:
+            transicionar = bj._transicionar
+
+            def _sin_releer(*args: Any, **kwargs: Any) -> Any:
+                transicionar(*args, **kwargs)
+                raise bj.TransicionSinConfirmarError("no se pudo releer")
+
+            roto.setattr(bj, "_transicionar", _sin_releer)
+        store = ReactiveStore()
+        assert await ctl.volver_a_la_config_anterior(store=store, app_context=contexto) is False
+
+    texto = _aviso(store)["text"]
+    (copia,) = almacen.directorio_de_copias.iterdir()
+    assert str(copia) in texto
+    assert "--bodyslide" not in texto, "en la ventana no se manda a la terminal"
+    ofrecido = ctl.traba_de_bodyslide(store)["restaurable"]
+    assert ofrecido is (fallo == "cambio_otra_vez")
+    assert ("volvé a intentar" in texto.lower()) is ofrecido
+    assert ("volvé a abrirlo" in texto.lower()) is not ofrecido
+    if ofrecido:
+        assert await ctl.volver_a_la_config_anterior(store=store, app_context=contexto) is True
+    else:
+        bj.recuperar_todos(almacen=almacen, identidad_actual=bj.identidad_actual(exe_dir), exe_dir=exe_dir)
+    assert (almacen.listar(), (exe_dir / "Config.xml").read_bytes()) == ([], ORIGINAL), "lo que se le dijo, funciona"
+
+
 async def test_un_resultado_incierto_no_se_cuenta_como_rechazo() -> None:
     async def _incierto(_evidencia: str) -> Any:
         raise AccionDelOperadorSinConfirmarError("no se pudo releer")
@@ -469,6 +523,59 @@ async def test_antes_de_terminar_de_arrancar_avisa(app_context: Any) -> None:
     await ctl.mirar_traba(store=store, app_context=app_context)
     assert await ctl.volver_a_la_config_anterior(store=store, app_context=app_context) is False
     assert "arrancando" in _aviso(store)["text"]
+
+
+# --------------------------------------------------------------------------- lecturas que se cruzan
+
+
+async def test_una_lectura_vieja_no_vuelve_a_mostrar_el_boton_ya_resuelto(
+    contexto: Any,
+    almacen: bj.AlmacenDeJournal,  # noqa: F811
+    exe_dir: pathlib.Path,  # noqa: F811
+    duenio_muerto: IdentidadDeProceso,  # noqa: F811
+) -> None:
+    """Abrir la tarjeta y restaurar miran la traba por separado: la que empezó antes puede terminar después."""
+    _trabado(almacen, exe_dir, duenio_muerto)
+    leer = contexto.estado_de_bodyslide
+    leyo, seguir = asyncio.Event(), asyncio.Event()
+
+    async def _lenta() -> Any:
+        visto = await leer()
+        leyo.set()
+        await seguir.wait()
+        return visto
+
+    store = ReactiveStore()
+    contexto.estado_de_bodyslide = _lenta
+    vieja = asyncio.create_task(ctl.mirar_traba(store=store, app_context=contexto))
+    await leyo.wait()
+    contexto.estado_de_bodyslide = leer
+    assert await ctl.volver_a_la_config_anterior(store=store, app_context=contexto) is True
+    seguir.set()
+    await vieja
+    assert ctl.traba_de_bodyslide(store) is None
+
+
+async def test_si_la_ultima_lectura_falla_vale_la_anterior() -> None:
+    """Lo que se descarta es lo viejo frente a algo más nuevo YA publicado, no toda lectura superpuesta."""
+    seguir = asyncio.Event()
+
+    async def _buena() -> Any:
+        await seguir.wait()
+        return bo.EstadoParaLaVentana(("qué hacer",))
+
+    async def _rota() -> Any:
+        raise OSError("disco")
+
+    store = ReactiveStore()
+    anterior = asyncio.create_task(
+        ctl.mirar_traba(store=store, app_context=SimpleNamespace(estado_de_bodyslide=_buena))
+    )
+    await asyncio.sleep(0)
+    await ctl.mirar_traba(store=store, app_context=SimpleNamespace(estado_de_bodyslide=_rota))
+    seguir.set()
+    await anterior
+    assert ctl.traba_de_bodyslide(store) == {"mensajes": ["qué hacer"], "restaurable": False}
 
 
 # --------------------------------------------------------------------------- el aviso de lo que el arranque destrabó

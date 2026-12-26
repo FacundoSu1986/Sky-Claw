@@ -13,6 +13,7 @@ No importa NiceGUI para poder testearse en unidad.
 
 from __future__ import annotations
 
+import itertools
 import logging
 from typing import TYPE_CHECKING, Any, Final
 
@@ -31,6 +32,10 @@ logger = logging.getLogger(__name__)
 
 #: ``{"avisos": [...], "pendientes": [...], "restaurable": bool}`` o ``None``. Es de la instalación, no de una pestaña.
 STORE_KEY_BODYSLIDE_TRABA: Final[str] = "bodyslide_traba"
+
+#: Turno de la lectura que está publicada. Las lecturas se cruzan (abrir la tarjeta, restaurar) y gana la que empezó último.
+_STORE_KEY_TURNO: Final[str] = "bodyslide_traba_turno"
+_turnos = itertools.count(1)
 
 #: Lo que queda en el registro ``CRITICAL``: quién lo pidió y desde dónde, sin atribuirle nada que no haya comprobado.
 EVIDENCIA_DE_LA_VENTANA: Final[str] = f"el usuario confirmó «{TEXTO_DEL_BOTON}» en la ventana de Sky-Claw"
@@ -61,15 +66,20 @@ async def mirar_traba(*, store: ReactiveStore, app_context: Any) -> None:
     """Lee qué dejó pendiente BodySlide y lo publica para el panel. Nunca levanta.
 
     Una lectura fallida se loguea y deja lo que ya se mostraba: el botón vuelve a comprobar todo antes de tocar nada.
+    Una que empezó antes que la ya publicada se descarta: volvería a mostrar una traba que se acaba de resolver.
     """
     leer = getattr(app_context, "estado_de_bodyslide", None)
     if not callable(leer):
         return
+    turno = next(_turnos)
     try:
         estado = await leer()
     except Exception:
         logger.exception("No se pudo leer si BodySlide quedó trabado")
         return
+    if turno < store.get(_STORE_KEY_TURNO, 0):
+        return
+    store.set(_STORE_KEY_TURNO, turno)
     avisos = list(getattr(app_context, "avisos_de_bodyslide", ()))
     _publicar(store, avisos, list(estado.mensajes), estado.restaurable)
 
