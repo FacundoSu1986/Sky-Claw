@@ -10,7 +10,7 @@ import pathlib
 import socket
 import sys
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from sky_claw.app.db.load_order_coordination import LoadOrderCoordination, LoadOrderTransaction
@@ -20,8 +20,9 @@ from sky_claw.app.orchestrator.preview.flight_report import build_flight_report
 from sky_claw.config import SystemPaths
 from sky_claw.local.mo2 import wb315_candidate_lab as lab
 from sky_claw.local.mo2 import wb315_portable as port
+from sky_claw.local.mo2 import wb315_stock as stock
 from sky_claw.local.mo2 import wb315_transaction as transaction
-from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import portable
+from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import portable, vista_stock
 from sky_claw.local.mo2.vfs_broker import VfsInstanceQuarantinedError, vfs_instance_id
 from sky_claw.local.mo2.vfs_contracts import VFS_PROTOCOL_VERSION
 from sky_claw.local.mo2.wrye_bash_contract import (
@@ -129,6 +130,16 @@ class PreparedWryeBackend:
     snapshot_manager: Any
     journal: Any
     audit_case: str = "build"
+    seleccion: stock.SeleccionAprobable | None = None
+
+    async def para_aprobacion(self, profile: str) -> PreparedWryeBackend:
+        """Una copia inmutable por pregunta. Nunca compartir la aprobación entre solicitudes."""
+        if not vista_stock.es_de_perfiles(self.data_root.parent.parent.parent):
+            return self
+        root, run_id, sesion = await self._destino(profile)
+        with port.vincular(sesion):
+            previa = await transaction.fenced_io(stock.seleccionar, root, run_id, profile)
+        return replace(self, seleccion=previa)
 
     async def scope(self, profile: str) -> tuple[pathlib.Path, str]:
         root, run_id, _ = await self._destino(profile)
@@ -138,7 +149,7 @@ class PreparedWryeBackend:
         data = _path(self.data_root)
         run_id = data.parent.name
         if str(uuid.UUID(run_id)) != run_id or data.name != "mo2" or data.parent.parent.name != "instances":
-            raise ValueError("instancia fuera del binding de VM")
+            raise ValueError("instancia fuera de la copia preparada")
         root = data.parent.parent.parent
         controller = root / "controller"
         lock_db, journal_db = stage6_coordination_databases(controller)
@@ -150,7 +161,7 @@ class PreparedWryeBackend:
             raise ValueError("coordinación fuera de la base canónica del candidato")
         if (
             profile != self.selected_profile
-            or profile != "WB315RC"
+            or (profile != "WB315RC" and not vista_stock.es_de_perfiles(root))
             or _path(self.install_root) != data
             or _path(self.mods_dir) != data / "mods"
             or _path(self.game_path) != root / "runs" / run_id / "game"
@@ -158,7 +169,9 @@ class PreparedWryeBackend:
         ):
             raise ValueError("perfil/rutas/broker no coinciden con la sesión seleccionada")
         sesion = None
-        if root.parent == portable.PADRE:
+        if stock.es_copia(root):
+            sesion = await transaction.fenced_io(stock.admitir, root, run_id, profile, self.audit_case)
+        elif root.parent == portable.PADRE:
             port.exigir_operacion(root, run_id, self.audit_case, profile)
             sesion = await transaction.fenced_io(
                 port.admitir,
@@ -264,7 +277,16 @@ class PreparedWryeBackend:
                 await assert_owned()
                 self.broker.assert_instance_owned()
                 return verified
-        recipe = await transaction.fenced_io(lab.resolve_prepared, root, run_id, profile)
+        recipe = None
+        if vista_stock.es_de_perfiles(root):
+            if self.seleccion is None or self.seleccion != await transaction.fenced_io(
+                stock.seleccionar, root, run_id, profile
+            ):
+                raise ValueError("la autorización no corresponde a esta versión del perfil")
+        elif stock.es_copia(root):
+            await transaction.fenced_io(stock.receta, root, run_id, profile)
+        else:
+            recipe = await transaction.fenced_io(lab.resolve_prepared, root, run_id, profile)
         if (fallo := await previo()) is not None:
             return fallo
         orden.iniciar_mutacion()
@@ -306,6 +328,21 @@ class PreparedWryeBackend:
                 await self.journal.mark_transaction_rolled_back(tx_id)
 
         await assert_owned()
+        if recipe is None:
+            async with self.broker.hold_instance_ownership():
+                report = await stock.ejecutar(
+                    root, run_id, self.broker, tx_id, assert_owned, exigir_orden, seleccion=self.seleccion
+                )
+                verified = await transaction.fenced_io(self.verify_saved, root, run_id, profile)
+                ident = verified.pop("journal_transaction_id", None)
+                if type(ident) is not int or ident != tx_id:
+                    raise ValueError("transacción stock distinta de la ejecución")
+                await exigir_orden()
+                self.broker.assert_instance_owned()
+                await finish(report, "committed")
+                await assert_owned()
+                orden.acreditar_cierre()
+                return verified
         await lab.execute(
             root,
             recipe["scenario"],
@@ -450,6 +487,10 @@ class PreparedWryeBackend:
         from sky_claw.local.mo2.vfs_attestation import build_attestation_challenge
 
         self.broker.assert_instance_owned()
+        if stock.es_copia(root):
+            verified = stock.verificar(root, run_id, profile)
+            self.broker.assert_instance_owned()
+            return verified
         proof, run = root / "reports" / run_id, root / "runs" / run_id
         report, job = lab.read(proof / "report.json"), lab.read(proof / "job.json")
         if (

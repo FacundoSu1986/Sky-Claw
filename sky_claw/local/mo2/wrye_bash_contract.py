@@ -423,7 +423,19 @@ def same_json(left: object, right: object) -> bool:
 
 def read_wrye_physical_result(run: pathlib.Path, output_root: pathlib.Path) -> tuple[dict[str, object], pathlib.Path]:
     """Valida la salida en disco desde el worker y al releerla sin el overlay de MO2."""
-    result = _object(_json(run / "result.json"), _RESULT_KEYS, "result")
+    return _leer_resultado(run, output_root, snapshot=False)
+
+
+def read_wrye_snapshot_result(run: pathlib.Path) -> tuple[dict[str, object], pathlib.Path]:
+    """Admite el formato del motor de copia sólo en su directorio privado."""
+    return _leer_resultado(run, run / "out", snapshot=True)
+
+
+def _leer_resultado(
+    run: pathlib.Path, output_root: pathlib.Path, *, snapshot: bool
+) -> tuple[dict[str, object], pathlib.Path]:
+    keys = _RESULT_KEYS | {"resources"} if snapshot else _RESULT_KEYS
+    result = _object(_json(run / "result.json"), keys, "result")
     _schema(result)
     _require(result["success"] is True and result["message"] == "", "sidecar no reporta éxito canónico")
     audit = _object(_json(run / "audit.json"), {"path", "events_count", "violations"}, "audit")
@@ -450,11 +462,12 @@ def read_wrye_physical_result(run: pathlib.Path, output_root: pathlib.Path) -> t
             ),
             "import GUI prohibido",
         )
-    artifact = _object(result["artifact"], {"virtual_path", "physical_path", "size", "sha256"}, "artifact")
+    prefix = "snapshot_path" if snapshot else "virtual_path"
+    artifact = _object(result["artifact"], {prefix, "physical_path", "size", "sha256"}, "artifact")
     virtual_path = run / "game/Data" / PATCH_NAME
     physical_path = output_root / PATCH_NAME
     _require(
-        artifact["virtual_path"] == str(virtual_path) and artifact["physical_path"] == str(physical_path),
+        artifact[prefix] == str(virtual_path) and artifact["physical_path"] == str(physical_path),
         "artifact fuera del destino",
     )
     physical = _path(physical_path)
