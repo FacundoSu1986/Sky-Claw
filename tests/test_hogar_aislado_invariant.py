@@ -262,6 +262,7 @@ def test_git_autoriza_este_checkout_y_ningun_otro() -> None:
 
 #: Las cuatro formas en que la suite escribía en el hogar real, con las mismas API que usaban los tests que lo hacían.
 _ESCRITORES = """
+import os
 import pathlib
 import subprocess
 import sys
@@ -282,6 +283,8 @@ def test_un_proceso_hijo():
 def test_despues_de_deshacer_el_monkeypatch(monkeypatch):
     monkeypatch.undo()
     _dejar_huella(SystemPaths.runtime_state_dir())
+    for variable in ("LOCALAPPDATA", "APPDATA"):
+        _dejar_huella(pathlib.Path(os.environ.get(variable, pathlib.Path.home())) / "Programa")
 
 
 def test_el_hogar_por_fuera_de_system_paths():
@@ -302,7 +305,7 @@ def test_una_sesion_entera_no_toca_el_hogar_que_recibe_ni_deja_el_suyo(tmp_path:
     (sesion / "test_escritores.py").write_text(_ESCRITORES, encoding="utf-8")
     entorno = {
         **os.environ,
-        **dict.fromkeys(("USERPROFILE", "HOME"), str(canario)),
+        **dict.fromkeys(("USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA"), str(canario)),
         **dict.fromkeys(("TEMP", "TMP", "TMPDIR"), str(temporal)),
         "PYTHONPATH": os.pathsep.join(filter(None, (str(RAIZ), os.environ.get("PYTHONPATH")))),
     }

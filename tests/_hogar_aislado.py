@@ -6,7 +6,8 @@ la app. El aislamiento por test de ``conftest`` (``SystemPaths.runtime_state_dir
 * un **proceso hijo** importa ``sky_claw`` de cero y vuelve a preguntar ``Path.home()``: el parche vive en el proceso de
   pytest y no viaja;
 * un test que llama a ``monkeypatch.undo()`` deshace también los parches de los fixtures autouse, que usan ese mismo
-  ``monkeypatch``: desde ahí el propio proceso de pytest escribe en el hogar real;
+  ``monkeypatch``: desde ahí el propio proceso de pytest escribe en el hogar real (uno tomaba una reserva en
+  ``load_order/locks.db``, la base de candados de la app);
 * lo que sale de ``Path.home()`` por otro camino nunca estuvo cubierto: el token de métricas de ``AppContext``, la base
   ``dlq.db`` de los eventos y las rutas que se congelan al importar (``Config.DEFAULT_CONFIG_DIR`` y sus derivadas).
 
