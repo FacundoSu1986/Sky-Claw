@@ -2176,16 +2176,11 @@ class AppContext:
             except Exception as exc:
                 logger.exception("No se pudo leer la lista de mods de MO2; queda la del último arranque: %s", exc)
 
-            # En cada arranque, no sólo en el primero: completar tarda minutos y cerrar antes dejaba esos mods sin versión
-            # para siempre, y sin versión no se detectan actualizaciones.
-            ids_sin_version: set[int] = set()
+            # En cada arranque, no sólo en el primero: completar tarda minutos y cerrar antes dejaba esos mods sin datos
+            # para siempre.
+            ids_sin_datos: set[int] = set()
             if nexus_key:
-                registrados = await self._await_startup(self.database.registry.search_mods(""))
-                ids_sin_version = {
-                    mod["nexus_id"]
-                    for mod in registrados
-                    if mod["installed"] and mod["nexus_id"] is not None and not mod["version"]
-                }
+                ids_sin_datos = await self._await_startup(self.database.registry.ids_sin_datos_de_nexus())
 
             # T-31: lock cross-process de instalación. Se crea ANTES de
             # ToolsInstaller (que lo exige obligatorio) y apunta al MISMO
@@ -3043,10 +3038,10 @@ class AppContext:
             )
             self._full_start_committed = True
             full_published = True
-            if ids_sin_version:
+            if ids_sin_datos:
                 # Recién con el arranque publicado: desde acá la cancela stop(), antes de cerrar la base y la red.
                 self._completar_mods = self._track_task(
-                    sync_engine.run(self.network.session, profile=active_profile, solo=ids_sin_version),
+                    sync_engine.run(self.network.session, profile=active_profile, solo=ids_sin_datos),
                     name="completar-mods-con-nexus",
                 )
 

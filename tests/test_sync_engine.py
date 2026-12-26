@@ -17,8 +17,7 @@ from sky_claw.app.orchestrator.sync_engine import (
     SyncEngine,
     SyncMetrics,
     SyncResult,
-    _extract_nexus_id,
-    _update_available,
+    _meta_de_mo2,
 )
 from sky_claw.app.scraper.masterlist import (
     CircuitOpenError,
@@ -46,6 +45,11 @@ def _make_mo2(tmp_path: pathlib.Path, lines: str) -> MO2Controller:
     (profile_dir / "modlist.txt").write_text(lines, encoding="utf-8")
     validator = PathValidator(roots=[tmp_path])
     return MO2Controller(tmp_path, path_validator=validator)
+
+
+def _mo2_sin_carpetas() -> MagicMock:
+    """Un MO2 sin ``meta.ini``: rige lo que dice la base."""
+    return MagicMock(spec=MO2Controller, mods_dir=pathlib.Path("no-existe"))
 
 
 def _fake_mod_info(mod_id: int, name: str = "TestMod") -> dict[str, Any]:
@@ -80,7 +84,7 @@ def _make_retry_engine(
 
 
 # ------------------------------------------------------------------
-# _extract_nexus_id
+# _meta_de_mo2
 # ------------------------------------------------------------------
 
 
@@ -103,11 +107,11 @@ class TestExtractNexusId:
         ],
     )
     def test_id_desde_el_nombre(self, tmp_path: pathlib.Path, nombre: str, esperado: int | None) -> None:
-        assert _extract_nexus_id(nombre, tmp_path) == esperado
+        assert _meta_de_mo2(nombre, tmp_path).nexus_id == esperado
 
 
 # ------------------------------------------------------------------
-# _extract_nexus_id: meta.ini de MO2
+# _meta_de_mo2: meta.ini de MO2
 # ------------------------------------------------------------------
 
 
@@ -140,13 +144,13 @@ class TestExtractNexusIdMeta:
     def test_lee_el_modid_de_un_meta_ini_de_mo2(self, tmp_path: pathlib.Path) -> None:
         _instalar_mod(tmp_path, "SkyUI", 12604)
 
-        assert _extract_nexus_id("SkyUI", tmp_path) == 12604
+        assert _meta_de_mo2("SkyUI", tmp_path).nexus_id == 12604
 
     def test_el_meta_ini_le_gana_a_un_numero_del_nombre(self, tmp_path: pathlib.Path) -> None:
         """Un año en el nombre no es un ID: usarlo traería los datos de otro mod."""
         _instalar_mod(tmp_path, "Texturas - 2024", 42001)
 
-        assert _extract_nexus_id("Texturas - 2024", tmp_path) == 42001
+        assert _meta_de_mo2("Texturas - 2024", tmp_path).nexus_id == 42001
 
     @pytest.mark.parametrize(
         "contenido",
@@ -165,19 +169,19 @@ class TestExtractNexusIdMeta:
             (tmp_path / nombre).mkdir()
             (tmp_path / nombre / "meta.ini").write_bytes(contenido)
 
-        assert _extract_nexus_id("SinNumero", tmp_path) is None
-        assert _extract_nexus_id("Mod-12345", tmp_path) == 12345
+        assert _meta_de_mo2("SinNumero", tmp_path).nexus_id is None
+        assert _meta_de_mo2("Mod-12345", tmp_path).nexus_id == 12345
 
     def test_meta_ini_que_no_es_utf8_conserva_el_id(self, tmp_path: pathlib.Path) -> None:
         (tmp_path / "Viejo").mkdir()
         (tmp_path / "Viejo" / "meta.ini").write_bytes("[General]\ncomments=ñandú\nmodid=42001\n".encode("latin-1"))
 
-        assert _extract_nexus_id("Viejo", tmp_path) == 42001
+        assert _meta_de_mo2("Viejo", tmp_path).nexus_id == 42001
 
     def test_meta_ini_que_no_se_puede_leer_no_corta(self, tmp_path: pathlib.Path) -> None:
         (tmp_path / "Raro" / "meta.ini").mkdir(parents=True)
 
-        assert _extract_nexus_id("Raro", tmp_path) is None
+        assert _meta_de_mo2("Raro", tmp_path).nexus_id is None
 
 
 # ------------------------------------------------------------------
@@ -292,7 +296,7 @@ class TestSyncEngineRun:
         gw = NetworkGateway()
         masterlist = MasterlistClient(gateway=gw, api_key="fake")
 
-        async def fake_fetch(mod_id: int, session: aiohttp.ClientSession) -> dict[str, Any]:
+        async def fake_fetch(mod_id: int, session: aiohttp.ClientSession, **_: object) -> dict[str, Any]:
             return _fake_mod_info(mod_id, f"Mod-{mod_id}")
 
         engine = SyncEngine(
@@ -316,7 +320,7 @@ class TestSyncEngineRun:
         gw = NetworkGateway()
         masterlist = MasterlistClient(gateway=gw, api_key="fake")
 
-        async def flaky_fetch(mod_id: int, session: aiohttp.ClientSession) -> dict[str, Any]:
+        async def flaky_fetch(mod_id: int, session: aiohttp.ClientSession, **_: object) -> dict[str, Any]:
             if mod_id == 2001:
                 raise MasterlistFetchError("API 503")
             return _fake_mod_info(mod_id)
@@ -384,7 +388,7 @@ class TestSyncEngineRun:
         gw = NetworkGateway()
         masterlist = MasterlistClient(gateway=gw, api_key="fake")
 
-        async def fetch_without_mod_id(mod_id: int, session: aiohttp.ClientSession) -> dict[str, Any]:
+        async def fetch_without_mod_id(mod_id: int, session: aiohttp.ClientSession, **_: object) -> dict[str, Any]:
             return {"name": "SomeMod", "version": "1.0", "author": "auth"}
 
         engine = SyncEngine(
@@ -417,7 +421,7 @@ class TestSyncEngineRun:
         gw = NetworkGateway()
         masterlist = MasterlistClient(gateway=gw, api_key="fake")
 
-        async def selective_fetch(mod_id: int, session: aiohttp.ClientSession) -> dict[str, Any]:
+        async def selective_fetch(mod_id: int, session: aiohttp.ClientSession, **_: object) -> dict[str, Any]:
             if mod_id == 5001:
                 raise aiohttp.ClientError("network failure")
             return _fake_mod_info(mod_id, f"Mod-{mod_id}")
@@ -520,7 +524,8 @@ class TestImportarLista:
         with patch.object(masterlist, "fetch_mod_info", respuesta):
             assert (await engine.run(session, profile="Default")).processed == 1
         # El nombre es el de la carpeta: con el título de Nexus, el panel y el agente no encuentran el mod en MO2.
-        assert [(m["name"], m["version"]) for m in await adb.search_mods("")] == [("Reanudable-9101-v1", "1.0")]
+        assert [(m["name"], m["version"]) for m in await adb.search_mods("")] == [("Reanudable-9101-v1", "")]
+        assert dict(await adb.get_mod(9101))["author"] == "author"
 
 
 class TestSyncEngineBatchError:
@@ -541,7 +546,7 @@ class TestSyncEngineBatchError:
         gw = NetworkGateway()
         masterlist = MasterlistClient(gateway=gw, api_key="fake")
 
-        async def bug_fetch(mod_id: int, session: aiohttp.ClientSession) -> dict[str, Any]:
+        async def bug_fetch(mod_id: int, session: aiohttp.ClientSession, **_: object) -> dict[str, Any]:
             raise MasterlistFetchError("network error in fetch")
 
         engine = SyncEngine(
@@ -581,7 +586,7 @@ class TestConsumeExceptionHandling:
         gw = NetworkGateway()
         masterlist = MasterlistClient(gateway=gw, api_key="fake")
 
-        async def timeout_fetch(mod_id: int, session: aiohttp.ClientSession) -> dict[str, Any]:
+        async def timeout_fetch(mod_id: int, session: aiohttp.ClientSession, **_: object) -> dict[str, Any]:
             raise aiohttp.ClientConnectionError("simulated connection error")
 
         engine = SyncEngine(
@@ -616,7 +621,7 @@ class TestCheckForUpdates:
         mock_registry.search_mods.return_value = []
 
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=AsyncMock(),
             registry=mock_registry,
             fetch_retry_wait=wait_none(),
@@ -636,7 +641,7 @@ class TestCheckForUpdates:
         ]
 
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=AsyncMock(),
             registry=mock_registry,
             fetch_retry_wait=wait_none(),
@@ -654,7 +659,7 @@ class TestCheckForUpdates:
         ]
         mock_masterlist = AsyncMock()
         engine = SyncEngine(
-            mo2=AsyncMock(), masterlist=mock_masterlist, registry=mock_registry, fetch_retry_wait=wait_none()
+            mo2=_mo2_sin_carpetas(), masterlist=mock_masterlist, registry=mock_registry, fetch_retry_wait=wait_none()
         )
         session = MagicMock(spec=aiohttp.ClientSession)
 
@@ -682,7 +687,7 @@ class TestCheckForUpdates:
         )
 
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=mock_masterlist,
             registry=mock_registry,
             fetch_retry_wait=wait_none(),
@@ -696,8 +701,7 @@ class TestCheckForUpdates:
     @pytest.mark.asyncio
     async def test_mod_degradado_version_desconocida_no_se_actualiza(self) -> None:
         """Una fila degradada (version='') no debe descargarse en el ciclo
-        completo: sin versión local conocida se trata como al-día, no como
-        update pendiente (evita re-descargas de mods ya vigentes)."""
+        completo ni pasar por al día: no se sabe qué hay instalado."""
         mock_registry = AsyncMock()
         mock_registry.search_mods.return_value = [
             {"name": "SkyUI", "nexus_id": 12021, "version": "", "installed": True},
@@ -715,7 +719,7 @@ class TestCheckForUpdates:
         )
 
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=mock_masterlist,
             registry=mock_registry,
             fetch_retry_wait=wait_none(),
@@ -723,7 +727,8 @@ class TestCheckForUpdates:
         session = MagicMock(spec=aiohttp.ClientSession)
         payload = await engine.check_for_updates(session)
 
-        assert "SkyUI" in payload.up_to_date_mods
+        assert payload.unknown_mods == ["SkyUI"]
+        assert payload.up_to_date_mods == []
         assert payload.updated_mods == []
         assert payload.failed_mods == []
 
@@ -747,7 +752,7 @@ class TestCheckForUpdates:
         )
 
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=mock_masterlist,
             registry=mock_registry,
             fetch_retry_wait=wait_none(),
@@ -776,7 +781,7 @@ class TestCheckForUpdates:
         ]
 
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=AsyncMock(),
             registry=mock_registry,
             fetch_retry_wait=wait_none(),
@@ -812,7 +817,7 @@ class TestCheckForUpdates:
         mock_masterlist.fetch_mod_info = AsyncMock(side_effect=aiohttp.ClientError("network failure"))
 
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=mock_masterlist,
             registry=mock_registry,
             fetch_retry_wait=wait_none(),
@@ -835,7 +840,7 @@ class TestCheckForUpdates:
         mock_masterlist.fetch_mod_info = AsyncMock(return_value=None)
 
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=mock_masterlist,
             registry=mock_registry,
             fetch_retry_wait=wait_none(),
@@ -875,7 +880,7 @@ class TestCheckForUpdates:
         mock_hitl.request_approval = AsyncMock(return_value=Decision.DENIED)
 
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=mock_masterlist,
             registry=mock_registry,
             downloader=mock_downloader,
@@ -923,7 +928,7 @@ class TestCheckForUpdates:
 
         mock_masterlist = AsyncMock()
         mock_masterlist.fetch_mod_info = AsyncMock(
-            side_effect=lambda nexus_id, _session: {
+            side_effect=lambda nexus_id, _session, **_: {
                 "mod_id": nexus_id,
                 "name": f"Mod{nexus_id - 1000}",
                 "version": "2.0",
@@ -940,7 +945,7 @@ class TestCheckForUpdates:
 
         spy = _HitlConcurrenciaSpy()
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=mock_masterlist,
             registry=mock_registry,
             downloader=mock_downloader,
@@ -989,7 +994,7 @@ class TestCheckForUpdates:
         mock_downloader.download = AsyncMock(return_value=pathlib.Path("OldMod-2.0.7z"))
 
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=mock_masterlist,
             registry=mock_registry,
             downloader=mock_downloader,
@@ -1027,7 +1032,7 @@ class TestCheckForUpdates:
         mock_downloader.download = AsyncMock(return_value=orphan)
 
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=mock_masterlist,
             registry=mock_registry,
             downloader=mock_downloader,
@@ -1070,7 +1075,7 @@ class TestCheckForUpdates:
         mock_downloader.download = AsyncMock(return_value=downloaded)
 
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=mock_masterlist,
             registry=mock_registry,
             downloader=mock_downloader,
@@ -1109,7 +1114,7 @@ class TestCheckForUpdates:
         mock_rm = AsyncMock()
 
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=mock_masterlist,
             registry=mock_registry,
             downloader=mock_downloader,
@@ -1135,7 +1140,7 @@ class TestShutdown:
     async def test_shutdown_no_tasks_completes_cleanly(self) -> None:
         """shutdown() con cero tareas pendientes completa sin error."""
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=AsyncMock(),
             registry=AsyncMock(),
         )
@@ -1148,7 +1153,7 @@ class TestShutdown:
         registry = AsyncMock()
         registry.log_tasks_batch.return_value = None
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=AsyncMock(),
             registry=registry,
         )
@@ -1174,7 +1179,7 @@ class TestExecuteFileOperation:
     async def test_no_rollback_manager_runs_operation_directly(self, tmp_path: pathlib.Path) -> None:
         """Sin rollback_manager, execute_file_operation delega directo y retorna el resultado."""
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=AsyncMock(),
             registry=AsyncMock(),
         )
@@ -1194,7 +1199,7 @@ class TestExecuteFileOperation:
     async def test_passive_pruning_no_rollback_manager_noop(self) -> None:
         """_passive_pruning retorna inmediatamente cuando no hay rollback_manager."""
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=AsyncMock(),
             registry=AsyncMock(),
         )
@@ -1203,7 +1208,7 @@ class TestExecuteFileOperation:
     def test_get_max_backup_size_bytes_uses_config(self) -> None:
         """_get_max_backup_size_bytes retorna rollback_max_size_mb × 1024²."""
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=AsyncMock(),
             registry=AsyncMock(),
             config=SyncConfig(rollback_max_size_mb=256),
@@ -1263,7 +1268,7 @@ class TestEnqueueDownloadRegistry:
         registry = AsyncMock()
         registry.log_tasks_batch = AsyncMock(side_effect=RuntimeError("DB unavailable"))
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=AsyncMock(),
             registry=registry,
         )
@@ -1291,7 +1296,7 @@ class TestPassivePruningWithRollback:
         # Use proxy method (get_snapshot_stats), not the private _snapshots attribute
         mock_rm.get_snapshot_stats = AsyncMock(return_value=stats)
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=AsyncMock(),
             registry=AsyncMock(),
             rollback_manager=mock_rm,
@@ -1305,7 +1310,7 @@ class TestPassivePruningWithRollback:
         mock_rm = MagicMock()
         mock_rm.get_snapshot_stats = AsyncMock(side_effect=OSError("disk error"))
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=AsyncMock(),
             registry=AsyncMock(),
             rollback_manager=mock_rm,
@@ -1320,7 +1325,7 @@ class TestConsumeCancelledError:
     async def test_cancelled_error_propagates_from_process_batch(self) -> None:
         """CancelledError en _process_batch se re-lanza inmediatamente (line 800)."""
         engine = SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=AsyncMock(),
             registry=AsyncMock(),
         )
@@ -1375,31 +1380,148 @@ class TestSyncConfig:
 
 
 # ------------------------------------------------------------------
-# _update_available (seam puro) + detect_pending_updates (read-only)
+# Versión instalada + detect_pending_updates (read-only)
 # ------------------------------------------------------------------
 
 
-class TestUpdateAvailable:
-    """Seam puro de comparación de versiones para el badge pending_updates."""
+#: Lo que dicen las dos búsquedas de actualizaciones de un mod: la del panel y la automática de Telegram.
+_BUSQUEDAS = ["panel", "telegram"]
 
-    def test_version_nueva_es_update(self) -> None:
-        assert _update_available("1.0", "2.0") is True
 
-    def test_misma_version_no_es_update(self) -> None:
-        assert _update_available("1.0", "1.0") is False
+class TestVersionInstalada:
+    """Contra Nexus se compara la versión que MO2 tiene instalada (#1277, paso 3), en las dos búsquedas."""
 
-    def test_nexus_vacio_no_es_update(self) -> None:
-        # Metadata sin versión: no inventar un update.
-        assert _update_available("1.0", "") is False
+    async def _buscar(
+        self, busqueda: str, tmp_path: pathlib.Path, meta_ini: str, *, en_la_base: str = "9.9", en_nexus: Any = "9.9"
+    ) -> tuple[str, AsyncMock]:
+        """Qué se concluye del mod: ``pendiente``, ``al-dia`` o ``sin-comparar``."""
+        (tmp_path / "SkyUI").mkdir()
+        (tmp_path / "SkyUI" / "meta.ini").write_text(f"[General]\nmodid=12604\n{meta_ini}", encoding="utf-8")
+        registro = AsyncMock()
+        registro.search_mods.return_value = [
+            {"name": "SkyUI", "nexus_id": 12604, "version": en_la_base, "installed": True}
+        ]
+        fetch = AsyncMock(return_value=_fake_mod_info(12604) | {"version": en_nexus})
+        engine = SyncEngine(
+            mo2=MagicMock(spec=MO2Controller, mods_dir=tmp_path),
+            masterlist=AsyncMock(fetch_mod_info=fetch),
+            registry=registro,
+            fetch_retry_wait=wait_none(),
+        )
+        session = MagicMock(spec=aiohttp.ClientSession)
+        if busqueda == "panel":
+            pendientes = await engine.detect_pending_updates(session)
+            listas = {
+                "pendiente": pendientes.updates,
+                "sin-comparar": pendientes.unknown,
+                "al-dia": ["SkyUI"] * pendientes.up_to_date,
+            }
+            assert not pendientes.failed
+        else:
+            ciclo = await engine.check_for_updates(session)
+            # Sin descargador, lo que falta actualizar sale como fallido.
+            listas = {
+                "pendiente": ciclo.failed_mods,
+                "sin-comparar": ciclo.unknown_mods,
+                "al-dia": ciclo.up_to_date_mods,
+            }
+        conclusiones = [nombre for nombre, mods in listas.items() if mods]
+        assert len(conclusiones) == 1
+        return conclusiones[0], fetch
 
-    def test_nexus_none_no_es_update(self) -> None:
-        assert _update_available("1.0", None) is False
+    @pytest.mark.parametrize("busqueda", _BUSQUEDAS)
+    @pytest.mark.parametrize(
+        ("meta_ini", "en_nexus", "conclusion"),
+        [
+            pytest.param("version=5.1.0.0\n", "5.2", "pendiente", id="ya-estaba-viejo-al-importar"),
+            pytest.param("version=5.2.0.0\n", "5.2", "al-dia", id="la-misma-con-cuatro-numeros"),
+            pytest.param("version=f1.05\n", "1.05", "al-dia", id="la-misma-con-prefijo"),
+            pytest.param('version="1.0.0.0, hotfix"\n', "1.0, hotfix", "al-dia", id="la-misma-entre-comillas"),
+            pytest.param("version=5.3.0.0\n", "5.2", "al-dia", id="mas-nueva-que-la-pagina"),
+            pytest.param("version=5.1.0.0\n", None, "sin-comparar", id="nexus-no-dice-la-version"),
+        ],
+    )
+    async def test_se_compara_con_la_que_dice_mo2_y_no_con_la_de_la_base(
+        self, tmp_path: pathlib.Path, busqueda: str, meta_ini: str, en_nexus: Any, conclusion: str
+    ) -> None:
+        assert (await self._buscar(busqueda, tmp_path, meta_ini, en_nexus=en_nexus))[0] == conclusion
 
-    def test_version_local_desconocida_no_es_update(self) -> None:
-        # Fila degradada (import local-only sin Nexus): version='' es
-        # "desconocida", no un update disponible aunque Nexus publique versión.
-        assert _update_available("", "5.2") is False
-        assert _update_available(None, "5.2") is False
+    @pytest.mark.parametrize("busqueda", _BUSQUEDAS)
+    @pytest.mark.parametrize(
+        "meta_ini",
+        [
+            pytest.param("version=d2024.3.15.0\n", id="mo2-no-sabe-la-version"),
+            # Un parche en 1.0 no está atrasado porque la página del mod diga 5.2.
+            pytest.param("version=1.0.0.0\nnexusFileStatus=3\n", id="archivo-opcional"),
+            pytest.param("version=1.0.0.0\nnexusFileStatus=5\n", id="archivo-miscelaneo"),
+            pytest.param("version=1.0.0.0\ngameName=Morrowind\n", id="otro-juego"),
+        ],
+    )
+    async def test_por_lo_que_no_se_puede_comparar_no_se_pregunta(
+        self, tmp_path: pathlib.Path, busqueda: str, meta_ini: str
+    ) -> None:
+        conclusion, fetch = await self._buscar(busqueda, tmp_path, meta_ini)
+
+        assert conclusion == "sin-comparar"
+        fetch.assert_not_awaited()
+
+    @pytest.mark.parametrize("busqueda", _BUSQUEDAS)
+    @pytest.mark.parametrize(
+        ("juego", "pagina"),
+        [
+            ("SkyrimSE", "skyrimspecialedition"),
+            ("SkyrimVR", "skyrimspecialedition"),
+            ("", "skyrimspecialedition"),
+            ("Skyrim", "skyrim"),
+            ("EnderalSE", "enderalspecialedition"),
+            # Con el nombre largo, como aparece en un MO2 real.
+            ("Skyrim Special Edition", "skyrimspecialedition"),
+            ("Skyrim VR", "skyrimspecialedition"),
+            ("Enderal Special Edition", "enderalspecialedition"),
+        ],
+    )
+    async def test_se_pregunta_en_la_pagina_del_juego_del_mod(
+        self, tmp_path: pathlib.Path, busqueda: str, juego: str, pagina: str
+    ) -> None:
+        """Cada juego numera aparte: el 12604 de Skyrim LE es otro mod que el 12604 de Special Edition."""
+        _, fetch = await self._buscar(busqueda, tmp_path, f"version=1.0.0.0\ngameName={juego}\n")
+
+        assert [llamada.kwargs["game_domain"] for llamada in fetch.await_args_list] == [pagina]
+
+    async def test_al_completar_los_datos_tambien(self, tmp_path: pathlib.Path, adb: AsyncModRegistry) -> None:
+        mo2 = _make_mo2(tmp_path, "+De LE\n+De SE\n+De otro\n")
+        for nombre, juego in (("De LE", "Skyrim"), ("De SE", "SkyrimSE"), ("De otro", "Morrowind")):
+            (tmp_path / "mods" / nombre).mkdir(parents=True)
+            (tmp_path / "mods" / nombre / "meta.ini").write_text(
+                f"[General]\nmodid=12604\nversion=1.0.0.0\ngameName={juego}\n", encoding="utf-8"
+            )
+        fetch = AsyncMock(return_value=_fake_mod_info(12604) | {"version": "9.9"})
+        engine = SyncEngine(mo2=mo2, masterlist=AsyncMock(fetch_mod_info=fetch, circuit_state="closed"), registry=adb)
+
+        await engine.run(MagicMock(spec=aiohttp.ClientSession), profile="Default")
+
+        assert [llamada.kwargs["game_domain"] for llamada in fetch.await_args_list] == [
+            "skyrim",
+            "skyrimspecialedition",
+        ]
+        assert {m["name"]: m["version"] for m in await adb.search_mods("")} == {"De LE": "1.0", "De SE": "1.0"}
+
+    async def test_un_mod_de_otro_juego_no_se_descarga_de_la_pagina_de_special_edition(self) -> None:
+        descargador = AsyncMock()
+        engine = SyncEngine(
+            mo2=_mo2_sin_carpetas(),
+            masterlist=AsyncMock(fetch_mod_info=AsyncMock(return_value=_fake_mod_info(12604) | {"version": "2.0"})),
+            registry=AsyncMock(),
+            downloader=descargador,
+            fetch_retry_wait=wait_none(),
+        )
+        mod = {"nexus_id": 12604, "version": "1.0", "name": "De LE", "game_domain": "skyrim"}
+
+        resultado = await engine._check_and_update_mod(mod, MagicMock(spec=aiohttp.ClientSession), asyncio.Semaphore(1))
+
+        assert resultado["status"] == "error"
+        assert "2.0" in resultado["error"]
+        assert descargador.method_calls == []
 
 
 class TestDetectPendingUpdates:
@@ -1411,7 +1533,7 @@ class TestDetectPendingUpdates:
         mock_masterlist = AsyncMock()
         mock_masterlist.fetch_mod_info = fetch
         return SyncEngine(
-            mo2=AsyncMock(),
+            mo2=_mo2_sin_carpetas(),
             masterlist=mock_masterlist,
             registry=mock_registry,
             downloader=downloader,
@@ -1484,14 +1606,15 @@ class TestDetectPendingUpdates:
             AsyncMock(return_value=_fake_mod_info(12021, "SkyUI") | {"version": "5.2"}),
         )
         result = await engine.detect_pending_updates(MagicMock(spec=aiohttp.ClientSession))
-        assert result.checked == 1
+        assert result.checked == 0
+        assert result.unknown == ["SkyUI"]
         assert result.updates == []
 
     @pytest.mark.asyncio
     async def test_fallo_de_fetch_se_aisla_en_failed(self) -> None:
         """Un mod que falla en Nexus va a `failed` sin abortar el resto."""
 
-        async def _selective(nexus_id: int, session: Any) -> dict[str, Any]:
+        async def _selective(nexus_id: int, session: Any, **_: object) -> dict[str, Any]:
             if nexus_id == 1:
                 raise MasterlistFetchError("Nexus caído")
             return _fake_mod_info(nexus_id, "Bueno") | {"version": "9.9"}
@@ -1527,7 +1650,7 @@ class TestDetectPendingUpdates:
     def test_set_nexus_api_key_propaga_al_masterlist(self) -> None:
         """Refrescar la key la delega al MasterlistClient (review Codex #228)."""
         ml = MagicMock()
-        engine = SyncEngine(mo2=AsyncMock(), masterlist=ml, registry=AsyncMock())
+        engine = SyncEngine(mo2=_mo2_sin_carpetas(), masterlist=ml, registry=AsyncMock())
         engine.set_nexus_api_key("clave-fresca")
         ml.set_api_key.assert_called_once_with("clave-fresca")
 
