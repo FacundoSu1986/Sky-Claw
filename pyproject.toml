@@ -599,6 +599,10 @@ extra_checks = true
 [tool.hatch.version]
 source = "vcs"
 
+[tool.hatch.build.targets.sdist]
+# La receta GPL independiente y su prueba se entregan aparte. Pytest y CI siguen ejecutando la prueba.
+exclude = ["/auxiliares/wb315/", "/tests/test_wb315_fuentes_publicas.py"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["sky_claw"]
 

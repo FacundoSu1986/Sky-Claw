@@ -53,6 +53,14 @@ punta a punta en el rig, con un solo mod de prueba y la evidencia fuera del repo
 `DONE_WITH_LIMITATIONS`). Es una corrida, no una garantía: usá Sky-Claw sobre un
 **perfil descartable** de MO2 con backup.
 
+### Wrye Bash con MO2 original
+
+Para crear el Bashed Patch hoy, usá el recorrido asistido con Wrye Bash. La
+[receta independiente de WB315](auxiliares/wb315/README.md) permite reconstruir
+el auxiliar experimental de listas niveladas en Windows. Compilarlo no habilita
+la ejecución desatendida en la versión pública. El paquete de la aplicación
+no incluye el auxiliar, MO2 ni archivos del juego.
+
 El inventario completo de pendientes, verificado contra el código, está en
 [`docs/pending_ooda_status.md`](docs/pending_ooda_status.md).
 
