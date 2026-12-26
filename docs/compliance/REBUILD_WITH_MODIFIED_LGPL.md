@@ -54,6 +54,8 @@ La recombinación normal **no** requiere privilegios de administrador ni desacti
 3. **Acceso de red a PyPI** (o caché local verificada) para descargar las ruedas binarias no modificadas
    fijadas por `--hash=sha256` en `requirements-build.lock` y `requirements*.lock`. Si no hay red y no
    se provee caché local, `pip` fallará de forma explícita y cerrada sin instalar paquetes sin verificar.
+   También hace falta `api.nuget.org`: `sky_claw.spec` baja de ahí el `sqlite3.dll` fijado por SHA-256 en
+   `scripts/sqlite_fijado.py` (dominio público) y corta la compilación si no lo consigue.
 
 ---
 
