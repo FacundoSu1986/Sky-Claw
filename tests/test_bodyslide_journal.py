@@ -1311,6 +1311,10 @@ def test_los_call_sites_productivos_del_journal_estan_congelados() -> None:
     assert _llamadores_en_produccion("registrar_terminalidad_por_operador") == {
         "sky_claw/local/tools/bodyslide_operador.py"
     }
+    # Solo el operador vuelve restaurable un contenido ajeno: ningún camino automático lo adopta.
+    assert _llamadores_en_produccion("autorizar_restauracion_por_operador") == {
+        "sky_claw/local/tools/bodyslide_operador.py"
+    }
 
 
 def test_los_importadores_del_journal_estan_congelados() -> None:

@@ -94,7 +94,7 @@ def _lanzado(almacen: AlmacenDeJournal, exe_dir: pathlib.Path, duenio: Identidad
 
 
 def test_las_acciones_estan_congeladas() -> None:
-    assert ACCIONES_DEL_OPERADOR == ("status", "release-quarantine", "confirm-terminal")
+    assert ACCIONES_DEL_OPERADOR == ("status", "release-quarantine", "confirm-terminal", "restore-original")
     assert tuple(a.value for a in AccionDelOperador) == ACCIONES_DEL_OPERADOR
 
 
@@ -188,7 +188,7 @@ def test_release_quarantine_sin_cuarentena_no_cambia_nada(almacen: AlmacenDeJour
 
 
 @pytest.mark.parametrize(
-    "accion", [AccionDelOperador.RELEASE_QUARANTINE, AccionDelOperador.CONFIRM_TERMINAL], ids=lambda a: a.value
+    "accion", [a for a in AccionDelOperador if a is not AccionDelOperador.STATUS], ids=lambda a: a.value
 )
 @pytest.mark.parametrize("evidencia", [None, "", "   "])
 def test_las_acciones_que_escriben_exigen_evidencia(

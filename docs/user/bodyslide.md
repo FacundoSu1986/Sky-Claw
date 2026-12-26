@@ -103,11 +103,24 @@ $que = "Cerre todo; el Administrador de tareas no muestra BodySlide"
 
 Después abrí Sky-Claw **antes que BodySlide**: al arrancar, restaura sola la
 configuración de BodySlide. Para comprobarlo, construí de nuevo: si te dice que hay
-una corrida anterior sin recuperar, no la restauró.
+una corrida anterior sin recuperar, no la restauró. El mensaje dice qué hacer.
 
-Eso pasa si alguien cambió las opciones de BodySlide (`Config.xml`) mientras tanto:
-Sky-Claw no pisa ese cambio y no vuelve a construir. Hoy no hay un comando que lo
-destrabe. El detalle está en la [referencia de CLI](../api/cli_ref.md).
+### Si dice que la configuración de BodySlide cambió
+
+Pasa si algo cambió la configuración de BodySlide después de una construcción cortada;
+puede alcanzar con abrirlo y cerrarlo. Sky-Claw no pisa ese cambio sin tu permiso y no
+vuelve a construir hasta que lo resuelvas. Cerrá Sky-Claw y BodySlide y corré:
+
+```powershell
+.\SkyClawApp.exe --mode bodyslide-recovery --bodyslide-recovery-action restore-original --bodyslide-evidence "Cerre BodySlide; quiero la configuracion de antes"
+```
+
+Guarda una copia de la configuración actual y te dice en qué carpeta. Después abrí
+Sky-Claw **antes que BodySlide**: repone la que tenías antes de construir. Si querés
+recuperar algo de la copia, hacelo a mano desde BodySlide. No reemplaces `Config.xml`
+por el de la copia: puede tener carpetas temporales de Sky-Claw.
+
+El detalle está en la [referencia de CLI](../api/cli_ref.md).
 
 ## Límites
 

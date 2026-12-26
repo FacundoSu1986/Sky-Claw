@@ -40,7 +40,6 @@ from typing import TYPE_CHECKING
 
 from sky_claw.app.db.rollback_veto import mark_confirmed_terminality, mark_unknown_terminality
 from sky_claw.app.security.links import exigir_contencion_fisica, iter_archivos_propios
-from sky_claw.local.mo2.vfs_quarantine import _lanzador
 from sky_claw.local.tools._dir_rollback import mutar_hasta_terminal
 from sky_claw.local.tools._process import run_capture
 from sky_claw.local.tools.bodyslide_binarios import versiones_probadas
@@ -62,17 +61,20 @@ from sky_claw.local.tools.bodyslide_headless import (
 )
 from sky_claw.local.tools.bodyslide_journal import (
     ARCHIVOS_JOURNALEADOS,
+    QUE_HACER,
     AlmacenDeJournal,
     EstadoDelJournal,
     InformeDeRecuperacion,
     JournalError,
     JournalOcupadoError,
     ModificacionConcurrenteError,
+    SalidaDelPendiente,
     SiembraColgadaError,
     SiembraConPlazo,
     TransaccionDeConfig,
     Veredicto,
     cuarentena_activa,
+    diagnosticar_pendiente,
     identidad_actual,
     iniciar_transaccion,
     leer_config_original,
@@ -764,8 +766,9 @@ class BodySlideRunner:
             return resultado_de_fallo("CONFIG_PRECONDITION_FAILED", message)
         if await asyncio.to_thread(cuarentena_activa, almacen):
             message = (
-                "El recurso bodyslide-meshes está en cuarentena: una siembra anterior quedó en vuelo. "
-                "No se lanza hasta que termine y se restaure, o el operador la libere con evidencia."
+                "El recurso bodyslide-meshes está en cuarentena: una siembra anterior quedó en vuelo y no se lanza "
+                "otra hasta que termine. Si sigue así, para volver a construir: "
+                f"{QUE_HACER[SalidaDelPendiente.LIBERAR_CUARENTENA]}"
             )
             logger.error("BodySlide aborted: %s", message)
             return resultado_de_fallo("PRECONDITION_FAILED", message)
@@ -844,11 +847,19 @@ class BodySlideRunner:
                     await mutar_hasta_terminal(abiertas[0].abortar_sin_mutar)
             raise
         except JournalOcupadoError as exc:
-            message = (
-                f"Hay una corrida anterior de BodySlide sin recuperar ({exc}). El reconciliador la resuelve "
-                "al arrancar; hasta entonces no se lanza otra."
+            # «La resuelve al arrancar» es cierto para una sola de las salidas: el journal dice cuál toca.
+            pendiente = await asyncio.to_thread(
+                diagnosticar_pendiente,
+                almacen.ruta_de(identidad.instancia),
+                almacen=almacen,
+                maquina=identidad.maquina,
+                exe_dir=exe_dir,
             )
-            logger.error("BodySlide aborted before spawn: %s", message)
+            message = (
+                "Hay una corrida anterior de BodySlide sin recuperar y no se lanzó otra. Para volver a construir: "
+                f"{pendiente.que_hacer}"
+            )
+            logger.error("BodySlide aborted before spawn: %s (%s; %s)", message, exc, pendiente.detalle or "-")
             return resultado_de_fallo("PRECONDITION_FAILED", message)
         except (JournalError, OSError) as exc:
             # Incluye una config enlazada: el journal no escribe a través de enlaces.
@@ -973,14 +984,10 @@ class BodySlideRunner:
                 mark_unknown_terminality(cancelacion)
                 raise
             except TerminalidadDesconocidaError as exc:
-                programa = _lanzador()
                 message = (
                     "Sky-Claw le pidió a MO2 que abriera BodySlide y no puede confirmar si se abrió ni si terminó "
                     f"({exc}). No se publicó nada y la configuración de BodySlide todavía no se restauró. Para volver a "
-                    "construir: cerrá Sky-Claw, MO2 y BodySlide, y corré estos dos comandos, escribiendo entre las comillas "
-                    f"qué verificaste: `{programa} --mode vfs-quarantine --vfs-quarantine-action release --vfs-evidence "
-                    f'"<qué verificaste>"` y `{programa} --mode bodyslide-recovery --bodyslide-recovery-action '
-                    'confirm-terminal --bodyslide-evidence "<qué verificaste>"`.'
+                    f"construir: {QUE_HACER[SalidaDelPendiente.CONFIRMAR_TERMINALIDAD]}"
                 )
                 logger.error("BodySlide: %s", message)
                 resultado = resultado_de_fallo("HOLD_TERMINALITY_UNKNOWN", message)
@@ -1117,7 +1124,10 @@ class BodySlideRunner:
             if resultado is not None:
                 resultado.success = False
                 resultado.estado = "RESTORE_FAILED"
-                resultado.message = f"No se pudo restaurar la configuración de BodySlide: {exc}"
+                resultado.message = (
+                    f"No se pudo restaurar la configuración de BodySlide: {exc}. Para volver a construir: "
+                    f"{(await asyncio.to_thread(tx.diagnosticar)).que_hacer}"
+                )
             return
         if informe.veredicto in {Veredicto.RESTAURADO, Veredicto.SIN_CAMBIOS}:
             if resultado is not None:
@@ -1130,7 +1140,8 @@ class BodySlideRunner:
             resultado.success = False
             resultado.estado = informe.veredicto.value
             resultado.message = (
-                f"La configuración de BodySlide no se restauró ({informe.veredicto.value}): {informe.detalle}"
+                f"La configuración de BodySlide no se restauró ({informe.veredicto.value}): {informe.detalle}. "
+                f"Para volver a construir: {(await asyncio.to_thread(tx.diagnosticar)).que_hacer}"
             )
 
     @staticmethod
