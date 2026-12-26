@@ -165,10 +165,10 @@ def _nombres_directos_de(arbol: ast.AST, modulo: str, atributos: set[str]) -> se
 LANZADORES_ESPERADOS = {
     # Infraestructura: lanzan procesos pero no cargan flags de herramientas de
     # terceros (helpers, brokers USVFS, wslpath, workers de prueba, utilidades
-    # de sistema como taskkill/icacls/whoami/powershell).
+    # de sistema como taskkill/icacls/whoami).
     "sky_claw/app/agent/executor.py": 1,
     "sky_claw/app/core/vfs_orchestrator.py": 1,
-    "sky_claw/app/security/file_permissions.py": 7,
+    "sky_claw/app/security/file_permissions.py": 5,
     # PR-586A: `run_grandchild_probe` (probe nieto de la attestation) + la
     # primitive de sesión `run_brokered_process`, que spawnea el proceso que un
     # handler ALLOWLISTED declara en el payload firmado (no flags propios de

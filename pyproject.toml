@@ -222,7 +222,7 @@ ignore = [
 # - RUF022 (unsorted-dunder-all): 4 cosmetics; sin valor de seguridad.
 # - ASYNC230/240: 52 violations en async asyncio (no trio/anyio); false-positive
 #   ratio alta. Lint actual ya delega a `to_thread()` donde importa.
-# - S603/S607: 22 violations en file_permissions (icacls/powershell por PATH —
+# - S603/S607: 7 violations en file_permissions (icacls/whoami por PATH —
 #   tooling Windows estandar). Per-line noqa cuando se evalue contra threat model.
 
 [tool.ruff.lint.per-file-ignores]
