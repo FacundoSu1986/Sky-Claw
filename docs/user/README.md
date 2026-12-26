@@ -17,8 +17,9 @@
 3. [Interfaz gráfica](gui.md) o [CLI](cli.md).
 4. [Community Shaders](community_shaders.md), capacidad opt-in de preparación del
    entorno que no hace falta para el flujo base.
-5. [Flujo seguro](safe_workflows.md) antes de ejecutar un ritual.
-6. [Diagnóstico](troubleshooting.md) si el preflight o una operación falla.
+5. [BodySlide](bodyslide.md), para armar cuerpos y ropa. También es opcional.
+6. [Flujo seguro](safe_workflows.md) antes de ejecutar un ritual.
+7. [Diagnóstico](troubleshooting.md) si el preflight o una operación falla.
 
 El modo [Telegram](telegram.md) es opcional. La documentación de usuario no
 reemplaza el [SOP técnico del pipeline](../pipeline/skyrim_sop.md), que define

@@ -218,7 +218,7 @@ def test_mod_no_habilitado_no_esta_listo(rig: _Rig, modlist: str | bytes | None)
 def test_mod_inexistente_no_esta_listo(rig: _Rig) -> None:
     rig.mod.rmdir()
 
-    with pytest.raises(ModDeSalidaNoListoError, match="no existe"):
+    with pytest.raises(ModDeSalidaNoListoError, match="falta el mod .* crealo vacío y habilitalo"):
         exigir_mod_de_salida(rig.mods, rig.modlist)
 
 

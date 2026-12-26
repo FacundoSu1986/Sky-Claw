@@ -23,6 +23,8 @@ import ast
 import asyncio
 import json
 import pathlib
+import re
+import shlex
 from typing import Any
 
 import pytest
@@ -150,6 +152,43 @@ async def test_la_tabla_de_terminalidad(tmp_path: pathlib.Path, desenlace: str) 
 
     # Assert
     assert observado == TABLA_DE_TERMINALIDAD[desenlace]
+
+
+async def test_sin_terminalidad_el_mensaje_nombra_los_dos_pasos_para_volver_a_construir(tmp_path: pathlib.Path) -> None:
+    """Perder el bridge deja DOS trabas: la instancia MO2 en cuarentena y el journal en ``LANZADO``.
+
+    El mensaje nombraba solo la segunda: con esa sola, la próxima construcción volvía a rechazarse. Cada comando que
+    nombra tiene que servir copiado tal cual: lleva el programa, la CLI lo parsea y trae la evidencia. Sin ella los dos
+    se niegan, así que copiarlos del mensaje no destrababa nada (review CodeRabbit #1265).
+    """
+    from sky_claw.__main__ import _build_parser
+    from sky_claw.local.mo2.vfs_quarantine import _lanzador as programa
+
+    destino = _destino(tmp_path)
+    exe = tmp_path / "BodySlide" / "BodySlide.exe"
+    runner = _runner(tmp_path, _Lanzador("terminalidad_desconocida", destino, exe))
+
+    resultado = await runner.run_batch("CBBE", str(destino), manifest=_MANIFIESTO)
+
+    mensaje = resultado.message
+    comandos = [shlex.split(comando) for comando in re.findall(r"`([^`]+)`", mensaje)]
+    prefijo = shlex.split(programa())
+    assert [comando[: len(prefijo)] for comando in comandos] == [prefijo, prefijo]
+    liberar, confirmar = (_build_parser().parse_args(comando[len(prefijo) :]) for comando in comandos)
+    evidencia = "<qué verificaste>"
+    assert (liberar.mode, liberar.vfs_quarantine_action, liberar.vfs_evidence) == (
+        "vfs-quarantine",
+        "release",
+        evidencia,
+    )
+    assert (confirmar.mode, confirmar.bodyslide_recovery_action, confirmar.bodyslide_evidence) == (
+        "bodyslide-recovery",
+        "confirm-terminal",
+        evidencia,
+    )
+    assert "cerrá Sky-Claw" in mensaje
+    # AC-1 del rig (2026-12-25): MO2 rechazó el lanzamiento y el mensaje afirmaba que BodySlide se había lanzado.
+    assert "se lanzó" not in mensaje
 
 
 def test_la_tabla_enumera_todos_los_desenlaces_del_contrato() -> None:
