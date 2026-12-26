@@ -33,7 +33,8 @@ restaurado se clasifica como original y no se vuelve a escribir.
 **Salida del tercero:** ``CONCURRENT_MODIFICATION`` se repite en cada arranque, así que la cierra el
 operador (``autorizar_restauracion_por_operador``): copia lo actual en ``directorio_de_copias`` y recién
 entonces lo registra como esperado. El reconciliador sigue siendo el único que restaura, con las pruebas de
-arriba. ``diagnosticar_pendiente`` dice cuál es la salida de un journal pendiente (``QUE_HACER``).
+arriba: en el próximo arranque o, si lo pide el botón de la ventana, en el acto. ``diagnosticar_pendiente`` dice
+cuál es la salida de un journal pendiente (``QUE_HACER``).
 
 **Fuera de alcance (PR 2c):** plazo de la siembra, escritura del marcador de
 cuarentena y la evidencia de terminalidad del broker (``worker_exit``). El estado
@@ -211,6 +212,9 @@ def _comando_del_operador(accion: str) -> str:
     )
 
 
+#: El botón de «Forjar Cuerpos». Vive acá porque el texto de abajo lo nombra y la ventana lo dibuja: son el mismo.
+TEXTO_DEL_BOTON_DE_RESTAURAR: Final[str] = "Volver a la configuración anterior"
+
 #: Lo que lee el usuario, después de «Para volver a construir: ». El ancla sigue cada texto hasta cerrar el journal.
 QUE_HACER: Final[Mapping[SalidaDelPendiente, str]] = types.MappingProxyType(
     {
@@ -228,9 +232,10 @@ QUE_HACER: Final[Mapping[SalidaDelPendiente, str]] = types.MappingProxyType(
         ),
         SalidaDelPendiente.RESTAURAR_ORIGINAL: (
             "la configuración de BodySlide cambió después de esa construcción y Sky-Claw no la pisa sin tu permiso. "
-            "Cerrá Sky-Claw, BodySlide y Outfit Studio y corré este comando, escribiendo entre las comillas qué verificaste: "
-            f"{_comando_del_operador('restore-original')}. Guarda una copia de la configuración actual. Después volvé "
-            "a abrir Sky-Claw: repone la que tenías antes de construir."
+            "Cerrá Sky-Claw, BodySlide y Outfit Studio, volvé a abrir Sky-Claw y, en «Forjar Cuerpos», tocá "
+            f"«{TEXTO_DEL_BOTON_DE_RESTAURAR}»: guarda una copia de la configuración actual y repone la que tenías "
+            "antes de construir. Si preferís la terminal, con los tres cerrados corré este comando, escribiendo entre "
+            f"las comillas qué verificaste: {_comando_del_operador('restore-original')}. Después volvé a abrir Sky-Claw."
         ),
         SalidaDelPendiente.QUITAR_ENLACE: (
             "un archivo de configuración de BodySlide es un enlace o no es un archivo normal. Reemplazalo por un "
@@ -1718,6 +1723,34 @@ def _diagnosticar(
     return DiagnosticoDelPendiente(SalidaDelPendiente.REABRIR)
 
 
+def restauracion_disponible(
+    ruta: pathlib.Path,
+    *,
+    almacen: AlmacenDeJournal,
+    identidad_actual: IdentidadDeEjecucion | None,
+    exe_dir: pathlib.Path,
+    vivacidad: Callable[[int, float], OwnerLiveness] = _check_process_liveness,
+) -> bool:
+    """Si ``autorizar_restauracion_por_operador`` puede funcionar AHORA con este journal. No escribe ni autoriza.
+
+    ``diagnosticar_pendiente`` no mira al dueño; esto sí, con la misma ``_prueba_que_falta`` que exige la acción.
+    Es lo que decide si la ventana ofrece el botón.
+    """
+    maquina = None if identidad_actual is None else identidad_actual.maquina
+    if _diagnosticar(ruta, almacen=almacen, maquina=maquina, exe_dir=exe_dir).salida is not (
+        SalidaDelPendiente.RESTAURAR_ORIGINAL
+    ):
+        return False
+    try:
+        documento = almacen.leer(ruta)
+    except (JournalError, OSError):
+        return False
+    falta = _prueba_que_falta(
+        documento, almacen=almacen, identidad_actual=identidad_actual, exe_dir=exe_dir, vivacidad=vivacidad
+    )
+    return falta is None
+
+
 def _guardar_copia(almacen: AlmacenDeJournal, contenidos: Mapping[str, bytes]) -> pathlib.Path:
     """Copia durable y releída, en una carpeta nueva: nunca pisa una copia anterior."""
     almacen.asegurar_directorio()
@@ -1748,8 +1781,9 @@ def autorizar_restauracion_por_operador(
     """Salida de ``CONCURRENT_MODIFICATION``: el operador acepta volver a los originales (2026-12-24).
 
     Orden: las mismas pruebas que el reconciliador, copia durable de todo lo que se va a reescribir y recién
-    entonces los bytes COPIADOS pasan a ser esperados. No restaura: lo hace el reconciliador en el próximo
-    arranque, y si un archivo cambió después de la copia vuelve a frenar. Usa ``RESTAURACION_FALLIDA``
+    entonces los bytes COPIADOS pasan a ser esperados. No restaura: lo hace el reconciliador (en el próximo
+    arranque, o en el acto si lo pidió la ventana), y si un archivo cambió después de la copia vuelve a frenar.
+    Usa ``RESTAURACION_FALLIDA``
     («falta restaurar, con la terminalidad probada»), que ya se alcanza desde todo estado salvo ``LANZADO``:
     ni el schema ni las transiciones cambian.
 
