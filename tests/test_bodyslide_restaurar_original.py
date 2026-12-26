@@ -15,6 +15,8 @@ from __future__ import annotations
 import dataclasses
 import logging
 import pathlib
+import re
+import shlex
 import subprocess
 import sys
 from typing import Any
@@ -22,8 +24,10 @@ from typing import Any
 import psutil
 import pytest
 
+from sky_claw.__main__ import _parse_args
 from sky_claw.app.security.sanitize import sanitize_for_prompt
 from sky_claw.local.frozen_runtime.root_lock import OwnerLiveness
+from sky_claw.local.mo2.vfs_quarantine import _lanzador
 from sky_claw.local.tools import bodyslide_journal as bj
 from sky_claw.local.tools import bodyslide_operador as bo
 from sky_claw.local.tools import bodyslide_procesos as bp
@@ -523,6 +527,30 @@ def test_los_textos_llegan_enteros_al_usuario() -> None:
 # ---------------------------------------------------------------------------
 # status y la CLI
 # ---------------------------------------------------------------------------
+
+
+def test_los_comandos_que_se_muestran_corren_tal_como_estan_escritos() -> None:
+    """Con el programa adelante y la evidencia puesta: copiado del mensaje, el comando pasa por el parser real."""
+    vistos: dict[SalidaDelPendiente, list[tuple[str, str]]] = {}
+    for salida, texto in bj.QUE_HACER.items():
+        for comando in re.findall(r"`([^`]+)`", texto):
+            programa = f"{_lanzador()} "
+            assert comando.startswith(programa), comando
+            args = _parse_args(shlex.split(comando.removeprefix(programa)))
+            accion, evidencia = {
+                "vfs-quarantine": (args.vfs_quarantine_action, args.vfs_evidence),
+                "bodyslide-recovery": (args.bodyslide_recovery_action, args.bodyslide_evidence),
+            }[args.mode]
+            assert evidencia == "<qué verificaste>"
+            vistos.setdefault(salida, []).append((args.mode, accion))
+    assert vistos == {
+        SalidaDelPendiente.LIBERAR_CUARENTENA: [("bodyslide-recovery", "release-quarantine")],
+        SalidaDelPendiente.CONFIRMAR_TERMINALIDAD: [
+            ("vfs-quarantine", "release"),
+            ("bodyslide-recovery", "confirm-terminal"),
+        ],
+        SalidaDelPendiente.RESTAURAR_ORIGINAL: [("bodyslide-recovery", "restore-original")],
+    }
 
 
 def test_status_dice_que_hacer_con_el_journal_de_esta_instalacion(

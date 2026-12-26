@@ -79,6 +79,7 @@ from sky_claw.app.security.file_permissions import restrict_to_owner
 from sky_claw.app.security.links import link_kind_or_raise, path_present
 from sky_claw.config import SystemPaths
 from sky_claw.local.frozen_runtime.root_lock import OwnerLiveness, _check_process_liveness
+from sky_claw.local.mo2.vfs_quarantine import _lanzador
 
 logger = logging.getLogger("SkyClaw.BodySlideJournal")
 
@@ -196,7 +197,13 @@ class SalidaDelPendiente(enum.StrEnum):
     PEDIR_AYUDA = "PEDIR_AYUDA"
 
 
-_MODO_DEL_OPERADOR: Final[str] = "--mode bodyslide-recovery --bodyslide-recovery-action"
+def _comando_del_operador(accion: str) -> str:
+    """El comando entero, con su programa y el lugar de la evidencia: se copia, se completa y se corre."""
+    return (
+        f"`{_lanzador()} --mode bodyslide-recovery --bodyslide-recovery-action {accion} "
+        '--bodyslide-evidence "<qué verificaste>"`'
+    )
+
 
 #: Lo que lee el usuario, después de «Para volver a construir: ». El ancla sigue cada texto hasta cerrar el journal.
 QUE_HACER: Final[Mapping[SalidaDelPendiente, str]] = types.MappingProxyType(
@@ -205,19 +212,19 @@ QUE_HACER: Final[Mapping[SalidaDelPendiente, str]] = types.MappingProxyType(
             "cerrá Sky-Claw y volvé a abrirlo. Al arrancar restaura sola la configuración de BodySlide."
         ),
         SalidaDelPendiente.LIBERAR_CUARENTENA: (
-            f"cerrá Sky-Claw y BodySlide, corré `{_MODO_DEL_OPERADOR} release-quarantine` (pide que escribas qué "
-            "verificaste) y volvé a abrir Sky-Claw."
+            "cerrá Sky-Claw y BodySlide, corré este comando, escribiendo entre las comillas qué verificaste: "
+            f"{_comando_del_operador('release-quarantine')}. Después volvé a abrir Sky-Claw."
         ),
         SalidaDelPendiente.CONFIRMAR_TERMINALIDAD: (
-            "cerrá Sky-Claw, MO2 y BodySlide, y confirmalo con estos dos comandos (cada uno pide que escribas qué "
-            "verificaste): `--mode vfs-quarantine --vfs-quarantine-action release` y "
-            f"`{_MODO_DEL_OPERADOR} confirm-terminal`. Después volvé a abrir Sky-Claw."
+            "cerrá Sky-Claw, MO2 y BodySlide, y corré estos dos comandos, escribiendo entre las comillas qué "
+            f"verificaste: `{_lanzador()} --mode vfs-quarantine --vfs-quarantine-action release --vfs-evidence "
+            f'"<qué verificaste>"` y {_comando_del_operador("confirm-terminal")}. Después volvé a abrir Sky-Claw.'
         ),
         SalidaDelPendiente.RESTAURAR_ORIGINAL: (
             "la configuración de BodySlide cambió después de esa construcción y Sky-Claw no la pisa sin tu permiso. "
-            f"Cerrá Sky-Claw y BodySlide, corré `{_MODO_DEL_OPERADOR} restore-original` (pide que escribas qué "
-            "verificaste) y volvé a abrir Sky-Claw: guarda una copia de la configuración actual y repone la que "
-            "tenías antes de construir."
+            "Cerrá Sky-Claw y BodySlide y corré este comando, escribiendo entre las comillas qué verificaste: "
+            f"{_comando_del_operador('restore-original')}. Guarda una copia de la configuración actual. Después volvé "
+            "a abrir Sky-Claw: repone la que tenías antes de construir."
         ),
         SalidaDelPendiente.QUITAR_ENLACE: (
             "un archivo de configuración de BodySlide es un enlace o no es un archivo normal. Reemplazalo por un "
