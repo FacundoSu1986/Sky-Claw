@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, Final
 import aiohttp
 from aiohttp import web
 
+from sky_claw.app.agent.nueva_charla import AVISO_NO_SE_PUDO_BORRAR
 from sky_claw.app.security.modo_local_del_pedido import modo_local_del_pedido
 from sky_claw.logging_config import correlation_id_var
 
@@ -49,6 +50,9 @@ _CONFIG_PATH = _get_exe_dir() / "sky_claw_config.json"
 # Tope de espera al cerrar cada socket /ws/ui durante la rotación del token
 # (mismo valor que usaba el ops-hub eliminado en #219).
 ROTATION_CLOSE_TIMEOUT_SECONDS: Final[float] = 5.0
+
+
+_AVISO_SIN_CONFIGURAR: Final[str] = "⚠️ Sky-Claw no está configurado todavía. Completá el setup wizard."
 
 
 def _dev_no_auth_enabled() -> bool:
@@ -322,7 +326,7 @@ class WebApp:
         return ws
 
     async def _handle_ws_ui_message(self, ws: web.WebSocketResponse, raw: str) -> None:
-        """Handle one text frame: route command/chat to the LLM router."""
+        """Handle one text frame: route command/chat to the LLM router; command/new_chat empieza otra charla."""
         try:
             data = json.loads(raw)
         except ValueError:  # JSONDecodeError es subclase de ValueError
@@ -330,6 +334,9 @@ class WebApp:
             return
         if not isinstance(data, dict):
             await ws.send_json({"type": "response", "payload": {"response": "⚠️ Invalid chat frame."}})
+            return
+        if data.get("type") == "command" and data.get("command") == "new_chat":
+            await self._handle_new_chat(ws)
             return
         if not (data.get("type") == "command" and data.get("command") == "chat"):
             return  # YAGNI: non-chat commands ignored gracefully (future agentic phase)
@@ -346,12 +353,7 @@ class WebApp:
             await ws.send_json({"type": "response", "payload": {"response": message}})
             return
         if self._router is None:
-            await ws.send_json(
-                {
-                    "type": "response",
-                    "payload": {"response": "⚠️ Sky-Claw no está configurado todavía. Completá el setup wizard."},
-                }
-            )
+            await ws.send_json({"type": "response", "payload": {"response": _AVISO_SIN_CONFIGURAR}})
             return
         try:
             # «Modo local», solo en la PC: el chat de la GUI manda su toggle en el frame y se arma SOLO
@@ -370,6 +372,19 @@ class WebApp:
             )
             return
         await ws.send_json({"type": "response", "payload": {"response": response}})
+
+    async def _handle_new_chat(self, ws: web.WebSocketResponse) -> None:
+        """Borra la charla de la ventana y lo confirma con ``chat_reset``; si no pudo, contesta un aviso."""
+        if self._router is None:
+            await ws.send_json({"type": "response", "payload": {"response": _AVISO_SIN_CONFIGURAR}})
+            return
+        try:
+            await self._router.nueva_charla(self._chat_id)
+        except Exception as exc:  # igual que el chat: no se corta el socket ni se filtra el detalle
+            logger.exception("/ws/ui no pudo empezar una charla nueva: %s", exc)
+            await ws.send_json({"type": "response", "payload": {"response": AVISO_NO_SE_PUDO_BORRAR}})
+            return
+        await ws.send_json({"type": "chat_reset", "payload": {}})
 
     async def _handle_chat(self, request: web.Request) -> web.Response:
         """Process a chat message and return the assistant's response.

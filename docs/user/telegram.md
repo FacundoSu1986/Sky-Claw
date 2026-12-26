@@ -34,6 +34,12 @@ No copiar tokens en la línea de comandos, commits o logs.
 router, sesión y gateway de red, y mantiene el polling hasta cancelación. El gateway Node es otro borde de comunicaciones; no es una precondición declarada
 por `_run_telegram()`.
 
+## Empezar una charla nueva
+
+Escribí `/nueva`. Borra lo que el asistente recuerda de la charla de Telegram y no se puede
+deshacer. No toca tus mods, las aprobaciones pendientes ni la charla de la ventana. Si había una
+respuesta en camino, igual te llega, pero ya no queda en la charla nueva.
+
 ## Lifecycle visible de aprobaciones HITL
 
 Una solicitud pendiente se muestra con botones inline **Aprobar** y **Denegar**.

@@ -2371,12 +2371,26 @@ def _asistente_panel(callbacks: dict[str, Callable]) -> None:
 
 def _asistente(chat_messages: list[dict[str, Any]], is_thinking: bool, callbacks: dict[str, Callable]) -> None:
     with ui.element("section").classes("sc-placa sc-panel sc-panel--frio"):
-        ui.html(
-            '<div class="sc-panel-cab">'
-            f'<span class="sc-ranura" aria-hidden="true">{emblema_html("cuervo", 41)}</span>'
-            "<div><div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.06em; color:#ecdfc2;\">Asistente Arcano</div>"
-            "<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:12.5px; color:#a69d88;\">Consejero de la forja</div></div></div>"
-        )
+        with ui.element("div").classes("sc-panel-cab"):
+            ui.html(
+                f'<span class="sc-ranura" aria-hidden="true">{emblema_html("cuervo", 41)}</span>'
+                "<div><div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.06em; color:#ecdfc2;\">Asistente Arcano</div>"
+                "<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:12.5px; color:#a69d88;\">Consejero de la forja</div></div>"
+            ).style(_FRAGMENTO)
+            on_new_chat = _cb(callbacks, "on_new_chat")
+            nueva = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--ghost")
+                .style("margin-left:auto; padding:7px 12px; font-size:11px; white-space:nowrap;")
+            )
+            # Con una respuesta en camino queda deshabilitado: aparecería suelta en la charla nueva.
+            if is_thinking or on_new_chat is None:
+                nueva.props('disabled title="Esperá a que termine la respuesta"')
+            else:
+                nueva.props('title="Borra esta charla y empieza de cero. No toca tus mods."')
+                nueva.on("click", lambda _=None: on_new_chat())
+            with nueva:
+                ui.html("Nueva charla")
         # Messages
         with (
             ui.element("div")
