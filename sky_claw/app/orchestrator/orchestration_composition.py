@@ -442,6 +442,7 @@ def build_orchestration_composition(
         bodyslide_cableado=bodyslide_cableado,
         lock_manager=lock_manager,
         snapshot_manager=snapshot_manager,
+        rutas_de_la_sesion=path_resolver,
     )
 
     # ------------------------------------------------------------------

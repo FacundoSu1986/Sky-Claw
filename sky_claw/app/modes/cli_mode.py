@@ -6,6 +6,7 @@ import sys
 import uuid
 from typing import TYPE_CHECKING
 
+from sky_claw.avisos_legales import AVISO_LEGAL
 from sky_claw.logging_config import correlation_id_var, flush_logging
 
 if TYPE_CHECKING:
@@ -32,6 +33,9 @@ def _es_comando_de_salida(texto: str) -> bool:
 
 async def _run_cli(ctx: AppContext) -> None:
     assert ctx.router and ctx.session
+    for linea in AVISO_LEGAL:
+        logger.info(linea)
+    logger.info("Licencia completa y avisos de terceros: Sky-Claw con --export-licenses <CARPETA_NUEVA>")
     logger.info(
         "Sky-Claw interactive mode. Type %s (or Ctrl-D) to leave.",
         ", ".join(f"'{comando}'" for comando in sorted(_COMANDOS_DE_SALIDA)),

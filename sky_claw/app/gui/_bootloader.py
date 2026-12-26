@@ -341,12 +341,18 @@ async def _gui_mod_update_loop(ctx: AppContext) -> None:
     """Periodically refresh active-mod count and mod list in the reactive store."""
     from sky_claw.app.gui.state import get_store
 
+    publicados: list[tuple[int | None, str, bool]] | None = None
     while True:
         try:
             if ctx.registry:
-                mods_dicts = await ctx.registry.search_mods("")
-                get_state().active_mods.set(len(mods_dicts))
-                get_store().set("mods_list", mods_dicts)
+                mods_dicts = [mod for mod in await ctx.registry.search_mods("") if mod["installed"]]
+                get_state().active_mods.set(sum(1 for mod in mods_dicts if mod["enabled_in_vfs"]))
+                # Una lista distinta redibuja la página entera y borra lo que se esté escribiendo. Los datos de Nexus
+                # llegan de a tandas durante minutos: se muestran juntos al terminar.
+                actuales = [(mod["nexus_id"], mod["name"], mod["enabled_in_vfs"]) for mod in mods_dicts]
+                if actuales != publicados or not ctx.completando_mods:
+                    get_store().set("mods_list", mods_dicts)
+                    publicados = actuales
             await asyncio.sleep(10)
         except asyncio.CancelledError:
             break

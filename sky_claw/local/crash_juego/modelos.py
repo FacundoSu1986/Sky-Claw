@@ -39,7 +39,7 @@ class Logger(StrEnum):
 
 
 class MotivoInconcluso(StrEnum):
-    """Por qué un log no alcanza para diagnosticar. Conjunto cerrado: quien decide, decide sobre esto y no sobre el texto."""
+    """Por qué no se puede diagnosticar. Conjunto cerrado: quien decide, decide sobre esto y no sobre el texto."""
 
     ILEGIBLE = "ilegible"  #: No existe, no es un archivo común o Windows no deja leerlo.
     VACIO = "vacio"
@@ -47,6 +47,13 @@ class MotivoInconcluso(StrEnum):
     EN_ESCRITURA = "en_escritura"  #: Cambió mientras se leía.
     FORMATO_DESCONOCIDO = "formato_desconocido"
     TRUNCADO = "truncado"  #: Falta la lista de plugins, que es lo último que se escribe, o está incompleta.
+    SIN_CRASH_LOG = "sin_crash_log"
+    FECHA_DUDOSA = "fecha_dudosa"  #: No dice cuándo fue, o el archivo es de otro momento.
+    SESION_ANTERIOR = "sesion_anterior"  #: Después de ese crash, Skyrim se volvió a abrir.
+    PERFIL_ILEGIBLE = "perfil_ilegible"
+    PERFIL_DISTINTO = "perfil_distinto"  #: El juego no tenía cargado lo mismo que está activado ahora.
+    VARIOS_SOSPECHOSOS = "varios_sospechosos"
+    SIN_SOSPECHOSO = "sin_sospechoso"
 
 
 class OrigenDeObjeto(StrEnum):
@@ -64,8 +71,10 @@ class TextoDeLog:
     nombre: str
     huella: str  #: SHA-256 de los bytes: identifica el crash aunque renombren el archivo.
     modificado_ns: int
+    #: Un nulo adentro de una línea dice que ahí falta texto: es lo que deja un corte de luz donde no se llegó a escribir, y con lo que
+    #: termina una línea que pasaba el tope de largo.
     lineas: tuple[str, ...]
-    recortado: bool  #: Alguna línea pasaba el tope de largo.
+    recortado: bool  #: A alguna línea le falta texto.
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,4 +197,5 @@ class SesionDeSkse:
     vr: bool
     inicio: datetime  #: UTC. Es la hora que SKSE escribe en la cabecera, no la fecha del archivo.
     plugins: tuple[PluginDeSkse, ...]
-    recortado: bool  #: Hubo algún renglón que no se pudo leer entero: que una DLL no figure no prueba que no estaba.
+    #: A esta corrida puede faltarle texto, o tuvo un renglón que no se entendió: que una DLL no figure no prueba que no estaba.
+    recortado: bool

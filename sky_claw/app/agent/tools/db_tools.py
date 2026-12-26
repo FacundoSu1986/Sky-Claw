@@ -99,9 +99,11 @@ async def install_mod(registry: AsyncModRegistry, nexus_id: int, version: str) -
     Returns:
         JSON string confirming registration.
     """
+    registrado = await registry.get_mod(nexus_id)
     mod_id = await registry.upsert_mod(
         nexus_id=nexus_id,
-        name=f"nexus-{nexus_id}",
+        # El de su carpeta en MO2 si ya se conoce: con él actúan el panel y el agente.
+        name=registrado["name"] if registrado is not None else f"nexus-{nexus_id}",
         version=version,
     )
     await registry.log_tasks_batch([(mod_id, "install_mod", "registered", f"v{version}")])

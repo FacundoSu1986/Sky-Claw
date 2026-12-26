@@ -18,6 +18,7 @@ import asyncio
 import dataclasses
 import hashlib
 import html
+import inspect
 import os
 import pathlib
 import threading
@@ -76,6 +77,7 @@ from sky_claw.local.frozen_runtime.owner_consent import (
     DecisionConsentimiento,
     verificar_identidad_telegram,
 )
+from sky_claw.local.frozen_runtime.root_lock import LockDisposition, inspect_frozen_runtime_root_lock
 from sky_claw.local.frozen_runtime.storage import (
     issuances_state_dir,
     transition_journal_path,
@@ -83,6 +85,7 @@ from sky_claw.local.frozen_runtime.storage import (
 from tests._rig_p7_a5 import (
     RigStockManual,
     aplicar_parche_identidad_pe,
+    morir_con_el_lock,
     snapshot_sha256_recursivo,
 )
 
@@ -1122,6 +1125,99 @@ class TestReanudacionCrashYAbandono:
             sender_b.answer_callback_query.assert_awaited()
         finally:
             await coord.cerrar()
+
+
+class TestLockDeUnProcesoMuerto:
+    """Si Sky-Claw murió con el lock del cofre tomado, lo que apruebe el propietario tiene que poder escribir."""
+
+    @SOLO_WINDOWS
+    async def test_aprobar_el_sellado(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, exclusion_de_test: str
+    ) -> None:
+        rig = RigStockManual(tmp_path, steam_activo=True)
+        monkeypatch.setattr(approval_module, "EMISION_PRODUCTIVA_HABILITADA", True)
+        coord, _webhook, polling, sender, _router = _construir_entorno(rig)
+        try:
+            await polling._process_raw_update(_update_texto(900, "/gm_preparar"))
+            await coord.esperar_idle()
+            aprobar, mensaje_id, _ = _extraer_token_de_ultimo_envio(sender, "approve")
+            morir_con_el_lock(rig.storage)
+
+            await polling._process_raw_update(_update_callback(901, aprobar, message_id=mensaje_id))
+            await coord.esperar_idle()
+
+            arranque = leer_game_path_de_mo2(rig.mo2_active_global / "modorganizer.ini").path
+            assert pathlib.Path(arranque or "").resolve() == rig.clone_root.resolve()
+        finally:
+            await coord.cerrar()
+
+    @SOLO_WINDOWS
+    async def test_reanudar(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, exclusion_de_test: str
+    ) -> None:
+        rig = RigStockManual(tmp_path, steam_activo=True)
+        transicion = _simular_crash_pre_pending(rig, monkeypatch)
+        morir_con_el_lock(rig.storage)
+        coord, _webhook, polling, _sender, _router = _construir_entorno(rig)
+        try:
+            await polling._process_raw_update(_update_texto(910, f"/gm_reanudar {transicion}"))
+            await coord.esperar_idle()
+
+            assert diagnosticar_estado_durable(rig.storage).estado is EstadoDurable.LIMPIO
+            arranque = leer_game_path_de_mo2(rig.mo2_active_global / "modorganizer.ini").path
+            assert pathlib.Path(arranque or "").resolve() == rig.clone_root.resolve()
+        finally:
+            await coord.cerrar()
+
+    async def test_abandonar(self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        rig = RigStockManual(tmp_path, steam_activo=True)
+        transicion = _simular_crash_pre_pending(rig, monkeypatch)
+        morir_con_el_lock(rig.storage)
+        coord, _webhook, polling, _sender, _router = _construir_entorno(rig)
+        try:
+            await polling._process_raw_update(_update_texto(920, f"/gm_abandonar {transicion} se cortó la luz"))
+            await coord.esperar_idle()
+
+            assert diagnosticar_estado_durable(rig.storage).estado is EstadoDurable.LIMPIO
+        finally:
+            await coord.cerrar()
+
+    async def test_en_otro_estado_el_lock_queda_como_estaba(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Reanudar no destraba un cofre que no espera reanudación: con un PENDING decide la recuperación."""
+        rig = RigStockManual(tmp_path, steam_activo=True)
+        assert diagnosticar_estado_durable(rig.storage).estado is EstadoDurable.LIMPIO
+        morir_con_el_lock(rig.storage)
+        coord, _webhook, polling, _sender, _router = _construir_entorno(rig)
+        try:
+            await polling._process_raw_update(_update_texto(930, "/gm_reanudar 7a1c0f8e-7074-4f4e-84f7-ffab9af5852f"))
+            await coord.esperar_idle()
+
+            assert inspect_frozen_runtime_root_lock(rig.storage).disposition is LockDisposition.ORPHANED
+        finally:
+            await coord.cerrar()
+
+    def test_cada_trabajo_del_coordinador_declara_que_hace_con_ese_lock(self) -> None:
+        """Un trabajo nuevo rompe la igualdad hasta que alguien decida si tiene que soltarlo."""
+        arbol = ast.parse(inspect.getsource(CoordinadorTelegramGoldenMaster).lstrip())
+        sueltan = {
+            nodo.name: any(
+                isinstance(llamada, ast.Call) and getattr(llamada.func, "id", "") == "_soltar_lock_huerfano"
+                for llamada in ast.walk(nodo)
+            )
+            for nodo in ast.walk(arbol)
+            if isinstance(nodo, ast.FunctionDef) and nodo.name.startswith("_trabajo_")
+        }
+        assert sueltan == {
+            "_trabajo_diagnostico": False,  # solo lee
+            "_trabajo_preparar": False,  # presenta la solicitud sin tomar el lock
+            "_trabajo_consentimiento": True,
+            "_trabajo_reanudar": True,
+            "_trabajo_abandonar": True,
+            "_trabajo_abortar_pendiente": False,  # el motor lo reclama
+            "_trabajo_completar_pendiente": False,  # el motor lo reclama
+        }
 
 
 # ---------------------------------------------------------------------------

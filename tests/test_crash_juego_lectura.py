@@ -109,23 +109,30 @@ def test_un_error_del_disco_es_ilegible_y_no_filtra_la_ruta(
     assert str(tmp_path) not in error.value.detalle
 
 
+@pytest.mark.parametrize("relleno", [b"x", b" ", b"\0"], ids=["texto", "espacios", "nulos"])
 def test_un_log_mas_grande_que_el_tope_no_se_lee_a_medias(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, relleno: bytes
 ) -> None:
+    """Tampoco pasa por vacío si empieza en blanco: lo que hay después del tope no se leyó."""
     monkeypatch.setattr(lectura, "TOPE_DE_BYTES", 64)
 
-    assert _motivo(_escribir(tmp_path, _NOMBRE, b"x" * 65)) is MotivoInconcluso.DEMASIADO_GRANDE
-    assert leer_texto_de_log(_escribir(tmp_path, "justo.log", b"x" * 64)).lineas == ("x" * 64,)
+    assert _motivo(_escribir(tmp_path, _NOMBRE, relleno * 65 + _CRASH)) is MotivoInconcluso.DEMASIADO_GRANDE
+    assert leer_texto_de_log(_escribir(tmp_path, "justo.log", relleno * 63 + b"x")).lineas == (
+        relleno.decode() * 63 + "x",
+    )
 
 
+@pytest.mark.parametrize("separador", [b"\n", b"\0", b"\0" * 9], ids=["salto", "nulo", "tramo_de_nulos"])
 def test_un_log_con_demasiadas_lineas_no_se_lee_a_medias(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, separador: bytes
 ) -> None:
-    """El tope de bytes solo no alcanza: 16 MB de saltos de línea son 16 millones de textos en memoria."""
+    """El tope de bytes solo no alcanza: 16 MB de saltos de línea son 16 millones de textos. Los nulos separan igual."""
     monkeypatch.setattr(lectura, "TOPE_DE_LINEAS", 3)
 
-    assert _motivo(_escribir(tmp_path, _NOMBRE, b"a\nb\nc\nd")) is MotivoInconcluso.DEMASIADO_GRANDE
-    assert len(leer_texto_de_log(_escribir(tmp_path, "justo.log", b"a\nb\nc")).lineas) == 3
+    assert _motivo(_escribir(tmp_path, _NOMBRE, separador.join([b"a", b"b", b"c", b"d"]))) is (
+        MotivoInconcluso.DEMASIADO_GRANDE
+    )
+    assert leer_texto_de_log(_escribir(tmp_path, "justo.log", separador.join([b"a", b"b", b"c"])))
 
 
 def test_una_linea_gigante_se_recorta(tmp_path: pathlib.Path) -> None:
@@ -136,6 +143,61 @@ def test_una_linea_gigante_se_recorta(tmp_path: pathlib.Path) -> None:
     assert [len(linea) for linea in texto.lineas] == [5, lectura.TOPE_DE_LARGO_DE_LINEA, 4]
     assert texto.recortado
     assert not leer_texto_de_log(_escribir(tmp_path, "justo.log", b"y" * lectura.TOPE_DE_LARGO_DE_LINEA)).recortado
+
+
+def test_los_nulos_de_un_corte_de_luz_dicen_que_falta_texto(tmp_path: pathlib.Path) -> None:
+    """Windows los deja donde no llegó a escribir. Lo que se lee está bien, pero no es todo lo que había."""
+    skse = (_FIXTURES / "skse64_1_6_1170.txt").read_bytes()
+    hasta_la_mitad = skse[: skse.index(b'loading plugin "Ejemplo HUD')]
+
+    avisan = []
+    for nulos in (b"", b"\0" * 512):
+        crash = leer_crash_log(_escribir(tmp_path, _NOMBRE, _CRASH + nulos)).crash
+        sesion = leer_skse_log(_escribir(tmp_path, "skse64.log", hasta_la_mitad + nulos))
+        assert crash is not None
+        avisan.append((crash.recortado, sesion.recortado))
+
+    assert avisan == [(False, False), (True, True)]
+
+
+_ANTERIOR = (_FIXTURES / "skse64_1_5_97.txt").read_bytes()
+_ULTIMA = (_FIXTURES / "skse64_1_6_1170.txt").read_bytes()
+
+
+_RESTOS = {"nada": b"", "corto": b"x" * 50, "larguisimo": b"x" * 5_000}
+_SEPARADORES = {"salto": b"\n", "nulo": b"\0", "miles_de_nulos": b"\0" * 5_000}
+
+
+@pytest.mark.parametrize("separador", _SEPARADORES.values(), ids=_SEPARADORES)
+@pytest.mark.parametrize("resto", _RESTOS.values(), ids=_RESTOS)
+def test_lo_que_se_rompio_en_otra_corrida_no_ensucia_la_ultima(
+    tmp_path: pathlib.Path, resto: bytes, separador: bytes
+) -> None:
+    """La última está entera: avisar que le falta algo haría dudar de una lista de DLL completa."""
+    sesion = leer_skse_log(_escribir(tmp_path, "skse64.log", _ANTERIOR + resto + separador + _ULTIMA))
+
+    assert (sesion.version_del_juego, len(sesion.plugins), sesion.recortado) == ("1.6.1170", 5, False)
+
+
+@pytest.mark.parametrize("resto", [_RESTOS["corto"], _RESTOS["larguisimo"]], ids=["corto", "larguisimo"])
+def test_una_corrida_pegada_a_los_restos_de_otra_no_pasa_por_la_anterior(tmp_path: pathlib.Path, resto: bytes) -> None:
+    """Sin nada que las separe la cabecera no es creíble. Contestar con la anterior le sumaría las DLL de la última."""
+    with pytest.raises(LogNoLeidoError) as fallo:
+        leer_skse_log(_escribir(tmp_path, "skse64.log", _ANTERIOR + resto + _ULTIMA))
+
+    assert fallo.value.motivo is MotivoInconcluso.FORMATO_DESCONOCIDO
+
+
+@pytest.mark.parametrize(
+    "dano", [b"\0" * 30, b"\0" * 5_000, b"x" * 5_000], ids=["nulos", "miles_de_nulos", "larguisimo"]
+)
+def test_lo_que_se_rompio_en_la_ultima_corrida_se_avisa(tmp_path: pathlib.Path, dano: bytes) -> None:
+    """También en el renglón de la cabecera, que se entiende igual: lo que seguía no está."""
+    cabecera, resto = _ULTIMA.split(b"\n", 1)
+
+    for contenido in (_ULTIMA + dano, _ULTIMA + dano + b"\n", cabecera + dano + b"\n" + resto):
+        sesion = leer_skse_log(_escribir(tmp_path, "skse64.log", _ANTERIOR + contenido))
+        assert (sesion.version_del_juego, sesion.recortado) == ("1.6.1170", True)
 
 
 def test_si_se_recorto_una_linea_el_crash_lo_dice(tmp_path: pathlib.Path) -> None:
@@ -243,6 +305,8 @@ def test_una_linea_gigante_no_cuelga_el_parser(tmp_path: pathlib.Path) -> None:
         b"meshes/" * 580 + b"x.nif",
         b"\t" * 4_000 + b"Name:",
         b".dll" * 1_000,
+        b".dll v1." * 500,
+        b"a.nif.nif\\" * 400,
     ]
     cabeceras = {
         b"Skyrim SSE v1.6.1170\nCrashLoggerSSE v1-15-0-0\nUnhandled exception at 0x1 a.dll+1\n": (
@@ -441,18 +505,19 @@ def test_leer_skse_log_dice_por_que_no_pudo(tmp_path: pathlib.Path) -> None:
 @pytest.mark.parametrize(
     ("renglon", "dlls", "recortado"),
     [
-        ("plugin A.dll (00000001 A 01000000) loaded correctly (handle 1)", 1, False),
-        (f"plugin A.dll (00000001 {'x' * 5_000} 01000000) loaded correctly (handle 1)", 0, True),
-        (f"plugin A.dll (00000001 A 01000000) {'x' * 5_000}", 1, True),
-        ("plugin A.dll (00000001 A 0100", 0, True),
+        ("plugin A.dll (00000001 A 01000000) loaded correctly (handle 1)\n", 1, False),
+        (f"plugin A.dll (00000001 {'x' * 5_000} 01000000) loaded correctly (handle 1)\n", 0, True),
+        (f"plugin A.dll (00000001 A 01000000) {'x' * 5_000}\n", 0, True),
+        ("plugin A.dll (00000001 A 0100\n", 0, True),
+        ("plugin A.dll (00000001 A 01000000) loaded correctly (handle 1", 0, True),
     ],
-    ids=["entero", "nombre_larguisimo", "estado_larguisimo", "ya_venia_cortado"],
+    ids=["entero", "nombre_larguisimo", "estado_larguisimo", "ya_venia_cortado", "sin_terminar"],
 )
 def test_leer_skse_log_avisa_si_recorto_una_linea(
     tmp_path: pathlib.Path, renglon: str, dlls: int, recortado: bool
 ) -> None:
     """El renglón recortado pierde su final, y con él la DLL: que no figure no prueba que SKSE no la cargó."""
-    contenido = f"SKSE64 runtime: initialize (version = 2.2.6 01064920 01DC7B1627B5E000, os = 6.2 (9200))\n{renglon}\n"
+    contenido = f"SKSE64 runtime: initialize (version = 2.2.6 01064920 01DC7B1627B5E000, os = 6.2 (9200))\n{renglon}"
 
     sesion = leer_skse_log(_escribir(tmp_path, "skse64.log", contenido.encode()))
 

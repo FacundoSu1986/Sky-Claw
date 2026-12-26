@@ -273,7 +273,7 @@ async def test_el_preview_no_toma_snapshots_mientras_loot_es_titular(
     snapshot_manager: FileSnapshotManager,
     tmp_path: pathlib.Path,
 ) -> None:
-    """La reserva del servicio LOOT bloquea el preview antes de su posible rollback."""
+    """La reserva del servicio LOOT bloquea el preview antes de que lea un orden a medio escribir."""
     resolver, plugins = _preparar_load_order(tmp_path)
     eventos = AsyncMock()
     preview = ChainPreviewService(

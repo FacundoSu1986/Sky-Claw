@@ -40,6 +40,7 @@ from sky_claw.app.security.links import (
     same_file_identity,
 )
 from sky_claw.local.tools._dir_rollback import DirectoryRollback, mutar_hasta_terminal
+from sky_claw.local.tools.cierre_historial import commitear_o_avisar
 from sky_claw.local.tools.output_targets import pandora_output_target
 from sky_claw.local.tools.pandora_runner import (
     VETO_DE_RESTAURAR_SETTINGS,
@@ -90,6 +91,14 @@ def _lista_no_copiable(origen: pathlib.Path, causa: str) -> str:
         "Sin ella Pandora activaría los mods que apagaste, así que no se corre; la generación anterior "
         "quedó como estaba. Revisá ese archivo y volvé a intentar."
     )
+
+
+#: Se suma al aviso de ``Settings.json`` cuando la TX queda PENDING a propósito (#1215): el historial tampoco la
+#: registró y el operador tiene que saberlo (H-3).
+_SIN_REGISTRAR = (
+    "Por eso esta corrida no quedó anotada en el historial: más adelante puede figurar como deshecha "
+    "aunque siga aplicada."
+)
 
 
 def _aviso_de_settings(runner: object) -> str | None:
@@ -705,6 +714,7 @@ class PandoraPipelineService:
         # una cancelación mientras se compone/persiste el informe (post-commit)
         # corrompería el audit trail de una TX ya exitosa (review Codex #249/#318).
         journal_committed = False
+        aviso_historial: str | None = None
         # U-04: se rastrean para leer el resultado REAL del rollback
         # (dr.rollback_completed) en vez de asumir que hubo excepción ⇒ se revirtió.
         # El AsyncExitStack corre los __aexit__ (restore) ANTES que los except
@@ -798,19 +808,16 @@ class PandoraPipelineService:
                     aviso_tras_exito,
                     extra={"pipeline_stage": ETAPA_DE_PANDORA, "tx_id": journal_tx_id},
                 )
+                aviso_historial = aviso_tras_exito
+                if journal_tx_id is not None:
+                    aviso_historial = f"{aviso_tras_exito} {_SIN_REGISTRAR}"
             elif journal_tx_id is not None and self._journal is not None:
                 # El run ya terminó y el lock se liberó; un fallo de commit es de
-                # estado (el manifiesto ya quedó persistido), best-effort (no rompe
-                # el contrato "siempre devolver dict"). Espejo de loot_service.
-                try:
-                    await self._journal.commit_transaction(journal_tx_id)
-                    journal_committed = True
-                except Exception:  # noqa: BLE001 — boundary best-effort del journal
-                    logger.error(
-                        "Fallo al commitear la TX del journal %d tras Pandora exitoso",
-                        journal_tx_id,
-                        exc_info=True,
-                    )
+                # estado (el manifiesto ya quedó persistido) y no rompe el contrato
+                # "siempre devolver dict": se reintenta y, si no entra, el resultado
+                # lo avisa (H-3). Espejo de loot_service.
+                aviso_historial = await commitear_o_avisar(self._journal, journal_tx_id, herramienta="Pandora")
+                journal_committed = aviso_historial is None
                 # T-28: cerrar la caja negra con el informe post-vuelo (best-effort).
                 await self._emit_flight_report(journal_tx_id)
         except LockAcquisitionError as exc:
@@ -898,4 +905,7 @@ class PandoraPipelineService:
                 {"status": "error", "success": False, "message": detalle, "logs": detalle}, preflight_report
             )
 
-        return _attach_preflight(self._dict_de_resultado(result), preflight_report)
+        exito = self._dict_de_resultado(result)
+        if aviso_historial is not None:
+            exito["aviso_historial"] = aviso_historial
+        return _attach_preflight(exito, preflight_report)

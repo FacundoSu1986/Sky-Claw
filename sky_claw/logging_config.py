@@ -142,7 +142,9 @@ def _resolve_current_user() -> str:
 _CURRENT_USER = _resolve_current_user()
 
 _REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\b[0-9]{6,12}:[a-zA-Z0-9_\-]{30,90}\b"), "[REDACTED]"),
+    # Token de bot de Telegram. Sin \b: la API lo lleva pegado a ``bot`` (``/bot123:AA…/getUpdates``) y ahí no hay
+    # límite de palabra, así que la URL entera salía cruda al registro.
+    (re.compile(r"(?<![0-9])[0-9]{6,12}(?::|%3[aA])[a-zA-Z0-9_\-]{30,}"), "[REDACTED]"),
     (re.compile(r"\bsk-(?:proj|ant|live|test)?-?[a-zA-Z0-9_\-]{20,}\b"), "[REDACTED]"),
     (re.compile(r"(?i)\b(Bearer\s+)[^\s\"',;}{]{8,}"), r"\1[REDACTED]"),
     # GitHub tokens (classic ghp_/gho_/ghu_/ghs_/ghr_ are 36 chars; cap at 255 for future-compat)

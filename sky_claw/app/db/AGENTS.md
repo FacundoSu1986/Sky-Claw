@@ -12,7 +12,8 @@ Aplican [`../AGENTS.md`](../AGENTS.md) y las reglas raíz.
 - SQLite/WAL se cierra mediante el lifecycle manager; no borrar `-wal`/`-shm`.
 - Journal, lock y snapshot son mecanismos distintos.
 - Pérdida de lease impide confirmar la operación.
-- Un rollback fallido conserva evidencia y no se reporta como éxito.
+- Un rollback fallido conserva evidencia y no se reporta como éxito, tampoco al
+  reintentarlo (`RollbackManager`: `tests/test_deshacer_honesto.py`).
 
 ## Verificación segura
 

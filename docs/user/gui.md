@@ -9,6 +9,8 @@
 > `sky_claw/app/gui/controllers/ritual_runner.py`.
 >
 > **Última verificación:** 2026-08-09 sobre `origin/main` `67eaeec5` más este cambio.
+> «El Panel de un vistazo» y «Estados de una tarjeta»: 2026-12-24 sobre `origin/main`
+> `7c97a186` más este cambio.
 
 ## Arranque
 
@@ -37,10 +39,90 @@ los 15 segundos.
 | Mods | Inventario y selección |
 | Conflictos | Conflictos detectados y resoluciones |
 | Descargas | Pedir un mod de Nexus por número o enlace, aprobaciones pendientes e historial |
-| Ajustes | Configuración visible de la aplicación |
+| Ajustes | Configuración visible de la aplicación y «Acerca de Sky-Claw»: versión, licencia y componentes de terceros |
 
 La disponibilidad de un ritual deriva del escaneo real; no se debe interpretar
 una tarjeta visible como prueba de que el ejecutable o el perfil sean válidos.
+
+## El Panel de un vistazo
+
+**Estado de la Forja** resume cómo está tu lista. El fuego acompaña al texto, no lo
+reemplaza:
+
+| Lo que dice | Cuándo | Lo que se ve |
+|---|---|---|
+| `ESTABLE` | Sin conflictos | Brasas quietas |
+| `VIGILANTE` | Entre 1 y 4 conflictos | Fuego bajo |
+| `EN DISPUTA` | 5 conflictos o más | Fuego rojo, más alto |
+| `En la fragua: LOOT` | Mientras corre un ritual o una instalación | Fuego entero, con el nombre de la herramienta |
+
+Si en tu sistema pediste menos movimiento, el fuego queda quieto.
+
+**Antes de arrancar DynDOLOD** aparece debajo de los rituales cuando DynDOLOD está
+instalado. Tocá «Revisar» y te dice qué está listo, qué falta y cómo arreglarlo. Si algo
+falta, el botón de la tarjeta queda frenado hasta que lo resuelvas. Durante la corrida, el
+paso actual se lee arriba de los rituales.
+
+## Si Skyrim se cierra solo
+
+En **Panel → ¿Por qué se cerró Skyrim?**, tocá **Averiguar**. Sky-Claw lee el registro del
+último crash y tus mods, y te dice qué pasó, qué tan seguro es y qué podés probar. Solo mira:
+no desactiva ni borra nada. También se lo podés preguntar al asistente: «¿por qué se cerró
+Skyrim?».
+
+Hace falta un mod que guarde ese registro: Crash Logger, Trainwreck o .NET Script Framework.
+Sin ninguno, la tarjeta te lo avisa.
+
+| Lo que dice | Cómo tomarlo |
+|---|---|
+| «Es lo más probable» | El registro dice dónde falló. Empezá por ahí |
+| «Es solo una pista» | Ese mod pudo estar de paso. Probá, pero no lo des por culpable |
+| No señala a ninguno | No alcanza para saberlo. Te dice por qué y qué hacer para la próxima |
+
+**Ver detalle técnico** tiene lo que te van a pedir si buscás ayuda en un foro. Si hubo otros
+crashes, podés abrirlos por su fecha.
+
+## Guardar Skyrim en el cofre
+
+En **Panel → Guardar en el cofre**, elegí una copia de Skyrim que ya tenga el
+SKSE de esa versión. Indicá dos carpetas vacías distintas, una para guardar el
+cofre y otra para el Skyrim desde el que arrancará MO2. Completá las ubicaciones
+de Skyrim en Steam y de tu instancia global de MO2 activa. La instancia debe
+arrancar desde una carpeta existente y separada de Steam, distinta de la copia
+que querés guardar. Esa ruta debe coincidir con la configuración de Sky-Claw.
+Elegí **Usar estas carpetas** para guardarlas. Conviene tener 38 GB libres en el
+disco del cofre y 17 GB en el de la carpeta de arranque; si es el mismo disco, 55 GB.
+
+Si tu MO2 todavía arranca Skyrim desde la carpeta de Steam, el cofre no lo
+admite por ahora: primero tiene que usar una carpeta aparte. Tampoco admite un
+MO2 portable ni una instancia que no sea la activa; la tarjeta lo comprueba antes
+de guardar las ubicaciones.
+
+1. Elegí **Preparar el cofre** y aprobá el paso en tu chat privado de Telegram.
+   Usá **Actualizar estado** al terminar. La tarjeta muestra el próximo paso
+   hasta que la copia esté lista.
+2. Cerrá Skyrim y MO2. Elegí **Sellar**, revisá la solicitud en Telegram y
+   aprobala una vez. Si ya tenías una copia preparada, empezá en este paso.
+3. Actualizá el estado. La tarjeta muestra la versión en el cofre, la ruta de
+   arranque de MO2 y la versión observada en Steam. Con **Volver a abrir**
+   podés inspeccionar los detalles de la copia guardada.
+
+La tarjeta comprueba los registros, el ejecutable y el SKSE de la copia cada vez
+que abrís el Panel, sin releer el resto del juego. **Verificar el cofre** relee
+completa la versión guardada y comprueba que la copia para jugar conserve su
+ejecutable y su SKSE. Puede tardar varios minutos, no cambia ningún archivo y no
+necesita Telegram. Si encuentra diferencias, la tarjeta lo muestra hasta que
+otra revisión salga bien o cierres Sky-Claw. **Sellar** siempre hace su propia
+comprobación completa antes de pedirte la aprobación.
+
+No cierres Sky-Claw mientras copia Skyrim. Si la copia se corta, la tarjeta dice
+qué carpeta quedó a medias. Fijate que no haya nada tuyo ahí, borrala y elegí
+**Actualizar estado** para retomar desde ese paso. Si lo que quedó a medias es un
+registro, muestra qué archivo tenés que mover a otra carpeta para repetir el paso.
+
+Si se interrumpe el sellado, la tarjeta muestra el estado guardado y las
+acciones de recuperación disponibles. Las operaciones que requieren comprobar
+superficies se gestionan con el [procedimiento P7](../operations/p7_golden_master_runbook.md#126-transición-pendiente-recuperar-abortar-o-continuar).
 
 ## Pedir una descarga de Nexus
 
@@ -60,9 +142,9 @@ Nexus. El número de archivo es opcional: sin él se baja el archivo principal.
 1. Seleccionar una acción.
 2. Revisar el preflight y la tool detectada.
 3. Examinar el preview cuando exista.
-4. Si la ruta incluye un gate HITL, aprobar o denegar la solicitud. Los cinco
-   rituales cableados al dispatcher —LOOT, xEdit, Wrye Bash, Pandora y
-   DynDOLOD— pasan por ese gate; si el gate no está disponible, fallan
+4. Si la ruta incluye un gate HITL, aprobar o denegar la solicitud. Los
+   rituales cableados al dispatcher —LOOT, xEdit, Wrye Bash, Pandora, DynDOLOD y
+   [BodySlide](bodyslide.md)— pasan por ese gate; si el gate no está disponible, fallan
    cerrados. El Panel expone además tarjetas que sólo instalan y no ejecutan.
 5. Esperar el resultado normalizado y revisar la evidencia.
 
@@ -75,6 +157,8 @@ handlers que inyectan `HITLGuard` solicitan aprobación propia: ciertas descarga
 e instalaciones, y LOOT, Pandora y BodySlide cuando los pide el agente. Si se los
 pedís al agente desde el chat de esta ventana con «Modo local» prendido, corren sin
 preguntar; si los pedís por Telegram, o con «Modo local» apagado, aparece el modal.
+Desinstalar un mod pregunta siempre, también con «Modo local», y se puede deshacer: ver
+[desinstalar un mod y deshacer](safe_workflows.md#desinstalar-un-mod-y-deshacer).
 
 ## Estados de una tarjeta
 
@@ -91,6 +175,9 @@ cableado real: nunca promete una acción que no tenga a dónde ir.
 
 `Instalado` es el caso de un componente que carga el juego, no Sky-Claw: no hay nada que
 ejecutar. No debe leerse como un fallo.
+
+Mientras algo corre, su tarjeta se pone al rojo y dice `EJECUTANDO…` o `INSTALANDO…`; las
+demás no se pueden lanzar hasta que termine. Las herramientas sin instalar se ven en gris.
 
 ## Instalación desde una tarjeta
 

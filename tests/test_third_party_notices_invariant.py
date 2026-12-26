@@ -1621,14 +1621,32 @@ _INICIO_DE_LOS_DIBUJOS_PROPIOS = "The remaining inline SVGs are Sky-Claw's own d
 _SITIOS_SVG_POR_ARCHIVO: dict[str, int] = {
     # Las cinco constantes _ICON_* de Lucide / Feather y las cuatro propias de la pantalla de arranque.
     "sky_claw/app/gui/icons.py": 9,
-    # Medallón rúnico de las tarjetas de ritual (propio).
+    # Renderer de EMBLEMAS: once dibujos propios y cuatro generados por el propietario (§7 del aviso).
     "sky_claw/app/gui/ornaments.py": 1,
-    # Grano de ruido (feTurbulence) y los rombos del divisor en mask y -webkit-mask (propios).
-    "sky_claw/app/gui/styles.css": 3,
-    # Renderer de _NAV, lupa del buscador, engranaje y botón de enviar (Feather / Lucide); insignia del
-    # asistente y ornamento de esquina (propios).
-    "sky_claw/app/gui/views/forge_dashboard.py": 6,
+    # Los rombos del divisor en mask y -webkit-mask y las once texturas de :root (propios).
+    "sky_claw/app/gui/styles.css": 13,
+    # Renderer de _NAV, lupa del buscador, engranaje y botón de enviar (Feather / Lucide).
+    "sky_claw/app/gui/views/forge_dashboard.py": 4,
 }
+
+#: Emblemas de ``ornaments.EMBLEMAS`` según su origen (igualdad literal). El renderer es un solo ``<svg``, así que
+#: el conteo por archivo no ve un dibujo nuevo. Los que generó el propietario con IA se nombran en la §7 del aviso.
+_EMBLEMAS_GENERADOS_POR_EL_PROPIETARIO = frozenset({"cofre", "cuervo", "pandora", "wrye_bash"})
+_EMBLEMAS_PROPIOS = frozenset(
+    {
+        "bodyslide",
+        "community_shaders",
+        "conflicts",
+        "dyndolod",
+        "loot",
+        "martillo",
+        "mods",
+        "pending",
+        "skse",
+        "space",
+        "xedit",
+    }
+)
 
 #: Archivos con geometría copiada de Lucide o Feather (igualdad con los que nombran esos sets).
 _ARCHIVOS_CON_GEOMETRIA_DE_TERCEROS = frozenset(
@@ -1713,6 +1731,20 @@ def test_sitios_svg_de_lo_que_se_distribuye_enumerados_por_archivo() -> None:
     encontrados = {rel: len(_SITIO_SVG.findall(datos)) for rel, datos in contenidos.items()}
 
     assert {rel: n for rel, n in encontrados.items() if n} == _SITIOS_SVG_POR_ARCHIVO
+
+
+def test_emblemas_del_panel_enumerados_por_origen() -> None:
+    """Cada dibujo de ``EMBLEMAS`` tiene su origen decidido y la §7 nombra exactamente los generados con IA."""
+    from sky_claw.app.gui.ornaments import EMBLEMAS
+
+    (declaracion,) = [
+        linea
+        for linea in NOTICES_PATH.read_text(encoding="utf-8").splitlines()
+        if "`sky_claw/app/gui/ornaments.py`" in linea and "OWNER_DECLARED_AI_ORIGIN" in linea
+    ]
+
+    assert set(EMBLEMAS) == _EMBLEMAS_GENERADOS_POR_EL_PROPIETARIO | _EMBLEMAS_PROPIOS
+    assert {clave for clave in EMBLEMAS if f"`{clave}`" in declaracion} == _EMBLEMAS_GENERADOS_POR_EL_PROPIETARIO
 
 
 def test_archivos_con_geometria_de_lucide_o_feather_nombrados_en_notices() -> None:

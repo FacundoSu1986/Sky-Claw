@@ -116,6 +116,11 @@ def _leer_current_instance_de_registro_windows() -> Mo2RegistryObservation:
     )
 
 
+def leer_instancia_seleccionada() -> Mo2RegistryObservation:
+    """Qué instancia declara activa MO2. Solo lectura, para quien elige entre varias (``path_resolver``)."""
+    return _leer_current_instance_de_registro_windows()
+
+
 def _inspeccionar_marcadores_instancia(
     inst_dir: pathlib.Path,
 ) -> tuple[str, bool, bool, bool, str]:

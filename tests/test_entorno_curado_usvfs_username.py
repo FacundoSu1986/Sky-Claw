@@ -38,6 +38,7 @@ MARCADOR_LISTA_OS = "SYSTEMROOT"
 
 #: Censo congelado: (módulo, nombre) de cada lista blanca de entorno OS del paquete.
 LISTAS_BLANCAS_ESPERADAS = {
+    ("sky_claw/local/mo2/wb315_sesion.py", "_VARS_SISTEMA"),
     ("sky_claw/local/tools/synthesis_runner.py", "_SYNTHESIS_ALLOWED_OS_ENV"),
     ("sky_claw/local/tools/xedit_bridge_client.py", "VARIABLES_ENTORNO_PERMITIDAS"),
 }

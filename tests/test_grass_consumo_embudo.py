@@ -45,6 +45,7 @@ from sky_claw.local.mo2 import grass_consumo
 from sky_claw.local.mo2.grass_consumo import GrassCacheHelperSinCacheError, contiene_grass_cache_helper
 from sky_claw.local.mo2.vfs import MO2Controller
 from sky_claw.local.tools_installer import ModInstallResult
+from tests._candado_libre import GestorQueConcede
 
 _RAIZ = pathlib.Path(__file__).resolve().parents[1]
 PERFIL = "Sesion"
@@ -282,11 +283,22 @@ async def test_toggle_mod_del_agente_no_habilita_gch(tmp_path: pathlib.Path) -> 
     _mod_con_gch(mo2)
     antes = modlist.read_bytes()
 
-    crudo = await system_tools.toggle_mod(mo2, NOMBRE_GCH, True, profile=PERFIL)
+    def _nadie_pregunta(_motivo: str, _detalle: str) -> Any:
+        raise AssertionError("no se le pide al operador aprobar algo que se va a rechazar igual")
+
+    crudo = await system_tools.toggle_mod(
+        mo2,
+        NOMBRE_GCH,
+        True,
+        profile=PERFIL,
+        lock_manager=GestorQueConcede(),
+        crear_aprobador_de=_nadie_pregunta,
+    )
 
     salida = json.loads(crudo)
-    assert "pasto" in salida["error"]
-    assert salida.get("status") != "enabled"
+    assert salida["success"] is False
+    assert "pasto" in salida["message"]
+    assert "status" not in salida
     assert modlist.read_bytes() == antes
 
 
@@ -308,7 +320,7 @@ async def test_install_mod_from_archive_de_gch_queda_instalado_e_inactivo(tmp_pa
     hitl.request_approval = AsyncMock(return_value=Decision.APPROVED)
 
     crudo = await system_tools.install_mod_from_archive(
-        mo2, _FomodQueInstalaGch(mo2), hitl, str(tmp_path / "gch.7z"), profile=PERFIL
+        mo2, _FomodQueInstalaGch(mo2), hitl, str(tmp_path / "gch.7z"), profile=PERFIL, lock_manager=GestorQueConcede()
     )
 
     salida = json.loads(crudo)
@@ -333,7 +345,7 @@ async def test_install_de_gch_sobre_un_nombre_ya_habilitado_no_reporta_exito(tmp
     hitl.request_approval = AsyncMock(return_value=Decision.APPROVED)
 
     crudo = await system_tools.install_mod_from_archive(
-        mo2, _FomodQueInstalaGch(mo2), hitl, str(tmp_path / "gch.7z"), profile=PERFIL
+        mo2, _FomodQueInstalaGch(mo2), hitl, str(tmp_path / "gch.7z"), profile=PERFIL, lock_manager=GestorQueConcede()
     )
 
     salida = json.loads(crudo)
@@ -367,7 +379,7 @@ async def test_una_carpeta_ajena_ilegible_no_impide_deshabilitar_el_gch_que_puso
     monkeypatch.setattr(os, "scandir", _scandir)
 
     crudo = await system_tools.install_mod_from_archive(
-        mo2, _FomodQueInstalaGch(mo2), hitl, str(tmp_path / "gch.7z"), profile=PERFIL
+        mo2, _FomodQueInstalaGch(mo2), hitl, str(tmp_path / "gch.7z"), profile=PERFIL, lock_manager=GestorQueConcede()
     )
 
     salida = json.loads(crudo)
@@ -386,7 +398,7 @@ async def test_si_no_puede_deshabilitar_el_aviso_de_gch_activo_sobrevive_a_un_er
     monkeypatch.setattr(mo2, "toggle_mod_in_modlist", AsyncMock(side_effect=OSError("x" * 2000)))
 
     crudo = await system_tools.install_mod_from_archive(
-        mo2, _FomodQueInstalaGch(mo2), hitl, str(tmp_path / "gch.7z"), profile=PERFIL
+        mo2, _FomodQueInstalaGch(mo2), hitl, str(tmp_path / "gch.7z"), profile=PERFIL, lock_manager=GestorQueConcede()
     )
 
     salida = json.loads(crudo)
@@ -412,7 +424,7 @@ async def test_install_que_no_copio_la_dll_no_apaga_un_gch_que_ya_estaba_activo(
     hitl.request_approval = AsyncMock(return_value=Decision.APPROVED)
 
     crudo = await system_tools.install_mod_from_archive(
-        mo2, _FomodQueNoTocaLaDll(), hitl, str(tmp_path / "x.7z"), profile=PERFIL
+        mo2, _FomodQueNoTocaLaDll(), hitl, str(tmp_path / "x.7z"), profile=PERFIL, lock_manager=GestorQueConcede()
     )
 
     salida = json.loads(crudo)
@@ -443,7 +455,7 @@ async def test_actualizar_un_gch_que_ya_estaba_activo_no_lo_apaga_solo_avisa(tmp
     hitl.request_approval = AsyncMock(return_value=Decision.APPROVED)
 
     crudo = await system_tools.install_mod_from_archive(
-        mo2, _FomodQueSobrescribeLaDll(), hitl, str(tmp_path / "x.7z"), profile=PERFIL
+        mo2, _FomodQueSobrescribeLaDll(), hitl, str(tmp_path / "x.7z"), profile=PERFIL, lock_manager=GestorQueConcede()
     )
 
     salida = json.loads(crudo)
@@ -480,7 +492,12 @@ async def test_install_sobre_entrada_habilitada_con_carpeta_ilegible_no_la_desha
     monkeypatch.setattr(grass_consumo.os, "scandir", _scandir)
 
     crudo = await system_tools.install_mod_from_archive(
-        mo2, _FomodQueInstalaIlegible(mo2), hitl, str(tmp_path / "x.7z"), profile=PERFIL
+        mo2,
+        _FomodQueInstalaIlegible(mo2),
+        hitl,
+        str(tmp_path / "x.7z"),
+        profile=PERFIL,
+        lock_manager=GestorQueConcede(),
     )
 
     salida = json.loads(crudo)
@@ -530,6 +547,7 @@ async def _setup_tools_ngio(
             mods_dir=mo2.mods_dir,
             mo2=mo2,
             profile=PERFIL,
+            lock_manager=GestorQueConcede(),
         )
     entrada: dict[str, Any] = json.loads(crudo)["ngio"]
     return entrada
@@ -721,6 +739,11 @@ def test_los_metodos_que_escriben_el_modlist_estan_congelados() -> None:
     metodos = _metodos_de_mo2controller()
     escriben = {nombre for nombre, f in metodos.items() if nombre != _EMBUDO and _llama(f, _EMBUDO)}
     assert escriben == {
+        # Papelera: quitar la entrada de cada perfil y reponerla (deshabilitada si la política rechaza GCH).
+        "_desinstalar",
+        "_reponer_en_perfil",
+        # Papelera: apaga GCH donde sigue nombrado con `+`, antes de devolver su carpeta. Solo deshabilita.
+        "_apagar_antes_de_devolver",
         "add_mod_to_modlist",
         # PR-L: la activación de Grass Cache; la única que pasa un `PermisoDeActivacionGrass` al embudo.
         "aplicar_transicion_grass",
@@ -755,12 +778,16 @@ def test_los_metodos_que_registran_un_mod_inspeccionan_el_registro_antes_de_deci
     metodos = _metodos_de_mo2controller()
     # Se busca la REFERENCIA (``asyncio.to_thread(exigir_registro_permitido, ...)`` la pasa como
     # argumento, no la llama directamente).
-    registran = {
+    consultan = {
         nombre
         for nombre, f in metodos.items()
         if any(isinstance(n, ast.Name | ast.Attribute) and _ident(n) == _REGISTRO for n in ast.walk(f))
     }
-    assert registran == {"add_mod_to_modlist", "toggle_mod_in_modlist"}
+    registran = {"add_mod_to_modlist", "toggle_mod_in_modlist"}
+    # El que pregunta antes de activar consulta lo mismo, pero no registra nada: no puede escribir.
+    solo_consulta = "inspeccionar_cambio_de_estado"
+    assert consultan == registran | {solo_consulta}
+    assert not any(isinstance(n, ast.Call) and _nombre_llamado(n) == _EMBUDO for n in ast.walk(metodos[solo_consulta]))
     for nombre in registran:
         funcion = metodos[nombre]
         linea_registro = min(

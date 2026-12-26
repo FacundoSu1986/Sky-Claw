@@ -28,7 +28,7 @@ Origen de la lista (2026-12-20), medido con ``--platform win32`` y la config del
 bloque de exención. Ojo al medir: si el mismo módulo queda con dos valores de
 ``ignore_errors``, mypy rechaza el ``pyproject.toml`` entero y corre con la config por
 defecto, así que da números falsos. Con mypy 2.5.0 (la versión fijada; ancla:
-``tests/test_mypy_version_fijada.py``) quedan 425 errores en 77 módulos, igual en py3.11 y
+``tests/test_gates_version_fijada.py``) quedan 425 errores en 77 módulos, igual en py3.11 y
 py3.12. La lista nació con 78 porque CI y ``uv.lock`` usaban versiones distintas y
 ``sky_claw.app.security.sanitize`` solo fallaba con 1.20.2; salió al fijar 2.5.0. Los otros
 142 módulos que tapaban los comodines ya pasaban.

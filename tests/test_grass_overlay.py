@@ -1077,3 +1077,34 @@ def test_lo_que_ngio_no_borra_sigue_sin_volver_proveedor(tmp_path: pathlib.Path,
     _cgid(mods / "Paisaje" / "Grass", nombre)
     (mods / "Paisaje" / "Landscape.esp").write_bytes(b"x")
     assert _clasificar_i2(modlist_txt, mods, overwrite) == ()
+
+
+# ---------------------------------------------------------------------------
+# PR-E (#1228 ítem 2): ganador_del_overlay consume modlist_bytes autenticado
+# ---------------------------------------------------------------------------
+
+
+def test_ganador_del_overlay_usa_modlist_bytes_sin_releer_disco(tmp_path: pathlib.Path) -> None:
+    """Si el disco mutó después de la captura autenticada, prevalecen los bytes en memoria."""
+    modlist_txt, mods, overwrite = _instancia(tmp_path, "+ModB\n+ModA\n")
+    ini_a = mods / "ModA" / "SKSE" / "Plugins" / "GrassCacheHelperNG.ini"
+    ini_a.parent.mkdir(parents=True)
+    ini_a.write_text("[Settings]\nSetGrassLoadCreate = 1\n", encoding="utf-8")
+    ini_b = mods / "ModB" / "SKSE" / "Plugins" / "GrassCacheHelperNG.ini"
+    ini_b.parent.mkdir(parents=True)
+    ini_b.write_text("[Settings]\nSetGrassLoadCreate = 0\n", encoding="utf-8")
+
+    # Captura autenticada solo habilita ModA (ModB deshabilitado).
+    bytes_autenticados = b"-ModB\n+ModA\n"
+    # En disco el modlist fue alterado para habilitar ModB por encima.
+    modlist_txt.write_bytes(b"+ModB\n+ModA\n")
+
+    ganador = grass_overlay.ganador_del_overlay(
+        pathlib.PurePosixPath("SKSE/Plugins/GrassCacheHelperNG.ini"),
+        modlist_txt=modlist_txt,
+        mods_dir=mods,
+        overwrite_dir=overwrite,
+        game_path=None,
+        modlist_bytes=bytes_autenticados,
+    )
+    assert ganador == ini_a

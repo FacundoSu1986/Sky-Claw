@@ -200,7 +200,7 @@ from sky_claw.local.frozen_runtime.transition_abandonment import (
     cargar_registro_abandono,
     registro_de_abandono,
 )
-from sky_claw.local.runtime_vault.inventory import inventory_tree
+from sky_claw.local.runtime_vault.inventory import MemoriaDeLecturas, inventory_tree, lecturas_compartidas
 from sky_claw.local.runtime_vault.verification import tree_digest_from_files
 
 logger = logging.getLogger(__name__)
@@ -599,6 +599,7 @@ def _procedencia(*, payload: Mapping[str, object], resumen: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+@lecturas_compartidas()
 def derivar_evidencia_transicion(
     *,
     storage_root: pathlib.Path,
@@ -747,8 +748,8 @@ def derivar_evidencia_transicion(
     # lista no lo invalida (hallazgo F-03 de la auditoría de este PR). El
     # propietario aprueba un contenido, no una lista de tres archivos, así que la
     # evidencia liga el ``TreeDigest`` observado y lo exige igual al registrado.
-    # Costo declarado: una pasada completa de hash sobre el Clone por derivación
-    # (tres en el camino completo: preparar, emitir, ejecutar).
+    # Costo declarado: una lectura completa del Clone para proponer y otra después
+    # de la aprobación. El resto reusa esas lecturas (``lecturas_compartidas``).
     try:
         observado_arbol = tree_digest_from_files(inventory_tree(clone_root))
     except FrozenRuntimeError as exc:
@@ -1353,6 +1354,7 @@ class SesionTransicionGoldenMaster:
         probes: RuntimeProbes | None = None,
         registro: RegistroConsentimientos | None = None,
         clock_ns: Callable[[], int] = time.time_ns,
+        lecturas: MemoriaDeLecturas | None = None,
     ) -> None:
         if not isinstance(transition_policy, BinderTransitionPolicy):
             raise EvidenciaTransicionError(
@@ -1377,6 +1379,8 @@ class SesionTransicionGoldenMaster:
         self._solicitud: SolicitudTransicion | None = None
         self._consentimiento: ConsentimientoAprobacion | None = None
         self._transicion_id: str | None = None
+        #: Lo leído para PROPONER. Al aprobar se descarta: lo que autoriza y muta sale de una relectura completa.
+        self._lecturas = lecturas or MemoriaDeLecturas()
 
     # -- lectura -----------------------------------------------------------
 
@@ -1392,20 +1396,21 @@ class SesionTransicionGoldenMaster:
         return diagnosticar_estado_durable(self._storage_root)
 
     def derivar_evidencia(self) -> EvidenciaTransicion:
-        return derivar_evidencia_transicion(
-            storage_root=self._storage_root,
-            mo2_instance_dir=self._mo2_instance_dir,
-            clone_id=self._clone_id,
-            transition_policy=self._transition_policy,
-            managed_source_root=self._managed_source_root,
-            outgoing_manual_runtime_root=self._outgoing_manual_runtime_root,
-            stock_source_root=self._stock_source_root,
-            approved_stock_reference_digest=self._approved_stock_reference_digest,
-            approved_stock_reference_digest_file=self._approved_stock_reference_digest_file,
-            config_path=self._config_path,
-            environ=self._environ,
-            probes=self._probes,
-        )
+        with lecturas_compartidas(self._lecturas):
+            return derivar_evidencia_transicion(
+                storage_root=self._storage_root,
+                mo2_instance_dir=self._mo2_instance_dir,
+                clone_id=self._clone_id,
+                transition_policy=self._transition_policy,
+                managed_source_root=self._managed_source_root,
+                outgoing_manual_runtime_root=self._outgoing_manual_runtime_root,
+                stock_source_root=self._stock_source_root,
+                approved_stock_reference_digest=self._approved_stock_reference_digest,
+                approved_stock_reference_digest_file=self._approved_stock_reference_digest_file,
+                config_path=self._config_path,
+                environ=self._environ,
+                probes=self._probes,
+            )
 
     # -- FASE A/B: propuesta + presentación --------------------------------
 
@@ -1520,6 +1525,8 @@ class SesionTransicionGoldenMaster:
             self._fase = _FaseSesion.RESUELTA_SIN_EMISION
             return None
 
+        # Con el sí del dueño se relee todo una vez: esta lectura respalda la emisión y, si no cambia nada, la mutación.
+        self._lecturas = MemoriaDeLecturas()
         actual = self.derivar_evidencia()
         self._exigir_evidencia_vigente(solicitud, actual)
         emitir_aprobacion_autorizada(self._storage_root, solicitud.propuesta, consentimiento)
@@ -1586,23 +1593,24 @@ class SesionTransicionGoldenMaster:
         actual = self.derivar_evidencia()
         self._exigir_evidencia_vigente(self._solicitud, actual)
 
-        resultado = ejecutar_transicion_binder(
-            storage_root=self._storage_root,
-            mo2_instance_dir=self._mo2_instance_dir,
-            target_clone_id=self._clone_id,
-            propuesta=self._solicitud.propuesta,
-            consentimiento=consentimiento,
-            managed_source_root=self._managed_source_root,
-            config_path=self._config_path,
-            environ=self._environ,
-            probes=self._probes,
-            transition_id=self._solicitud.transicion_id,
-            transition_policy=self._transition_policy,
-            outgoing_manual_runtime_root=self._outgoing_manual_runtime_root,
-            stock_source_root=self._stock_source_root,
-            approved_stock_reference_digest=self._approved_stock_reference_digest,
-            approved_stock_reference_digest_file=self._approved_stock_reference_digest_file,
-        )
+        with lecturas_compartidas(self._lecturas):
+            resultado = ejecutar_transicion_binder(
+                storage_root=self._storage_root,
+                mo2_instance_dir=self._mo2_instance_dir,
+                target_clone_id=self._clone_id,
+                propuesta=self._solicitud.propuesta,
+                consentimiento=consentimiento,
+                managed_source_root=self._managed_source_root,
+                config_path=self._config_path,
+                environ=self._environ,
+                probes=self._probes,
+                transition_id=self._solicitud.transicion_id,
+                transition_policy=self._transition_policy,
+                outgoing_manual_runtime_root=self._outgoing_manual_runtime_root,
+                stock_source_root=self._stock_source_root,
+                approved_stock_reference_digest=self._approved_stock_reference_digest,
+                approved_stock_reference_digest_file=self._approved_stock_reference_digest_file,
+            )
         self._transicion_id = self._solicitud.transicion_id
         self._fase = _FaseSesion.EJECUTADA
         return self._resultado_verificado(
@@ -1720,23 +1728,25 @@ class SesionTransicionGoldenMaster:
         # Re-derivar y comparar contra lo APROBADO, igual que hace ``ejecutar``: una
         # interrupción no puede degradar el vínculo con la instancia de MO2 ni con el
         # estado del mundo que el propietario aprobó (F-08).
+        self._lecturas = MemoriaDeLecturas()
         self._exigir_evidencia_aprobada(witness=witness, actual=self.derivar_evidencia())
-        resultado = ejecutar_transicion_binder(
-            storage_root=self._storage_root,
-            mo2_instance_dir=self._mo2_instance_dir,
-            target_clone_id=self._clone_id,
-            aprobacion_consumida=aprobacion,
-            managed_source_root=self._managed_source_root,
-            config_path=self._config_path,
-            environ=self._environ,
-            probes=self._probes,
-            transition_id=transition_id,
-            transition_policy=self._transition_policy,
-            outgoing_manual_runtime_root=self._outgoing_manual_runtime_root,
-            stock_source_root=self._stock_source_root,
-            approved_stock_reference_digest=self._approved_stock_reference_digest,
-            approved_stock_reference_digest_file=self._approved_stock_reference_digest_file,
-        )
+        with lecturas_compartidas(self._lecturas):
+            resultado = ejecutar_transicion_binder(
+                storage_root=self._storage_root,
+                mo2_instance_dir=self._mo2_instance_dir,
+                target_clone_id=self._clone_id,
+                aprobacion_consumida=aprobacion,
+                managed_source_root=self._managed_source_root,
+                config_path=self._config_path,
+                environ=self._environ,
+                probes=self._probes,
+                transition_id=transition_id,
+                transition_policy=self._transition_policy,
+                outgoing_manual_runtime_root=self._outgoing_manual_runtime_root,
+                stock_source_root=self._stock_source_root,
+                approved_stock_reference_digest=self._approved_stock_reference_digest,
+                approved_stock_reference_digest_file=self._approved_stock_reference_digest_file,
+            )
         return self._resultado_verificado(
             escenario=EscenarioTransicion.REANUDADA,
             transicion_id=transition_id,

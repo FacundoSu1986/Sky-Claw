@@ -102,6 +102,8 @@ def _modulos(nombres: set[str]) -> set[str]:
 #: mide uso y no definición.
 MECANISMO_DE_BORRADO: dict[str, str] = {
     "sky_claw/app/db/snapshot_manager.py": "link-aware",
+    # Si una extracción falla a mitad, quita uno por uno los archivos que alcanzó a escribir (nunca un árbol).
+    "sky_claw/local/espacio_extraccion.py": "link-aware",
     "sky_claw/local/fomod/installer.py": "link-aware",
     "sky_claw/local/mo2/bridge_installer.py": "link-aware",
     "sky_claw/local/mo2/grass_profile.py": "vía-wrapper",
@@ -321,6 +323,10 @@ MECANISMO_DE_MEDICION: dict[str, str] = {
     # junction a un árbol ajeno, daría por ganadora una textura que el overlay no entrega. No
     # tiene contraparte que borre: solo lee.
     "sky_claw/local/mo2/ganadores.py": "link-aware",
+    # Desinstalar un mod: tamaño y fecha de cada plugin, para notar que lo reescribieron mientras el
+    # operador decidía. No suma ni descuenta nada, pero el módulo también borra árboles
+    # (``_rmtree_force``), así que lee con la misma política: un plugin que es un enlace no aporta huella.
+    "sky_claw/local/mo2/vfs.py": "link-aware",
     # D-01 (inventario del estado legado): cuenta archivos y bytes de
     # ``.skyclaw_backups/snapshots`` para que el operador vea qué material de
     # rollback queda antes del cutover. Mide link-aware (``tamano_de_arbol_propio``):
@@ -485,6 +491,8 @@ def test_quien_dice_medir_link_aware_no_conserva_ningun_recorrido_crudo() -> Non
 #: fuente.
 POLITICA_DE_LIMPIAR_READONLY: dict[str, str] = {
     "sky_claw/app/db/snapshot_manager.py": "requiere",
+    # Contenido extraído de un archive: `7z` repone el read-only al terminar cada archivo.
+    "sky_claw/local/espacio_extraccion.py": "requiere",
     "sky_claw/local/fomod/installer.py": "requiere",
     "sky_claw/local/mo2/bridge_installer.py": "no-requiere",
     "sky_claw/local/mo2/vfs.py": "requiere",

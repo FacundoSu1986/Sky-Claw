@@ -115,7 +115,7 @@ class PostRunValidator:
         checked = False
         if self._plugin_sources is not None:
             sources = self._plugin_sources()
-            if sources.plugin_dirs and sources.effective_enabled_plugins:
+            if sources.dirs_para_flags and sources.effective_enabled_plugins:
                 # Lee headers de plugins en disco: fuera del event loop.
                 issues = await asyncio.to_thread(self._check_headers, sources)
                 checked = True
@@ -131,9 +131,9 @@ class PostRunValidator:
 
     @staticmethod
     def _check_headers(sources: PluginSources) -> tuple[HeaderVersionIssue, ...]:
-        """formVersion de cada plugin habilitado (best-effort, first-match)."""
+        """formVersion de la copia en uso de cada plugin habilitado (best-effort, first-match)."""
         available: dict[str, Any] = {}
-        for directory in sources.plugin_dirs:
+        for directory in sources.dirs_para_flags:
             try:
                 if not directory.is_dir():
                     continue

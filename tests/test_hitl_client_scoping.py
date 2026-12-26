@@ -288,6 +288,7 @@ async def test_un_dispatch_concurrente_no_hereda_el_cliente() -> None:
 #: ``run_eleccion_bodyslide`` y ``run_construir_bodyslide`` (BodySlide PR 4b2b) leen y guardan la elección de la vista por el
 #: dispatcher; la corrida sale por ``run_ritual``. Sus tools de lectura y guardado van sin gate, pero se las trata igual.
 #: ``run_guardar_ganador_bodyslide`` (BodySlide D-N7) guarda el ganador de un choque por el dispatcher; mismo trato.
+#: ``run_diagnostico_crash`` pregunta por qué se cerró Skyrim: solo lee, y se la trata igual.
 #: ``run_descarga_por_id`` (PR-10, P6b) pide una descarga de Nexus: egress de red con aprobación OBLIGATORIA, la más
 #: sensible de la familia junto con ``run_ritual_install``.
 LANZADORES_QUE_PARKEAN_APROBACION = frozenset(
@@ -295,6 +296,7 @@ LANZADORES_QUE_PARKEAN_APROBACION = frozenset(
         "run_ritual",
         "run_ritual_install",
         "run_ritual_resume",
+        "run_diagnostico_crash",
         "run_diagnostico_parallax",
         "run_eleccion_bodyslide",
         "run_construir_bodyslide",
@@ -371,6 +373,17 @@ async def _invocar_run_diagnostico_parallax(store: ReactiveStore, tab_id: str | 
             return {"success": True, "message": "", "alcance": "x"}
 
     await run_diagnostico_parallax("Texturas", supervisor=_Supervisor(), store=store, tab_id=tab_id)
+
+
+async def _invocar_run_diagnostico_crash(store: ReactiveStore, tab_id: str | None, espia: Callable[[], Any]) -> None:
+    from sky_claw.app.gui.controllers.ritual_runner import run_diagnostico_crash
+
+    class _Supervisor:
+        async def dispatch_tool(self, _name: str, _args: dict) -> dict:
+            await _ejecutar_espia(espia)
+            return {"success": True, "message": ""}
+
+    await run_diagnostico_crash(supervisor=_Supervisor(), store=store, tab_id=tab_id)
 
 
 async def _invocar_run_ritual_install(store: ReactiveStore, tab_id: str | None, espia: Callable[[], Any]) -> None:
@@ -464,6 +477,7 @@ RECETAS_DE_INVOCACION = {
     "run_ritual": _invocar_run_ritual,
     "run_ritual_install": _invocar_run_ritual_install,
     "run_ritual_resume": _invocar_run_ritual_resume,
+    "run_diagnostico_crash": _invocar_run_diagnostico_crash,
     "run_diagnostico_parallax": _invocar_run_diagnostico_parallax,
     "run_eleccion_bodyslide": _invocar_run_eleccion_bodyslide,
     "run_construir_bodyslide": _invocar_run_construir_bodyslide,

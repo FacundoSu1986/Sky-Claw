@@ -34,8 +34,8 @@ _PAQUETE = pathlib.Path(__file__).resolve().parent.parent / "sky_claw"
 _NO_SON_MUTADORES: dict[str, str] = {
     "sky_claw/app/db/locks.py": "define la clase; no la usa sobre un output.",
     "sky_claw/app/orchestrator/preview/chain_preview_service.py": (
-        "es el dry-run: usa force_rollback=True, que YA revierte siempre — el "
-        "caso que este archivo cubre es el contrario (salida limpia sin revertir)."
+        "es el dry-run: toma la reserva pero no escribe ni restaura nada — el "
+        "caso que este archivo cubre es el de un ritual que sí produce salida."
     ),
     "sky_claw/app/db/load_order_coordination.py": (
         "provee la autoridad durable de load-order (B4): compone el lock para "

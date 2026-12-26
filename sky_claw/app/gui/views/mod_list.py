@@ -67,7 +67,8 @@ def build_mod_list(
     search_input = (
         ui.input(placeholder="Buscar mod…", value=initial_query)
         .classes("sky-modlist-search w-full")
-        .props("dense outlined dark")
+        # debounce: cada búsqueda redibuja la lista, y una por tecla dejaba la app varios segundos atrás con 900 mods.
+        .props("dense outlined dark debounce=300")
     )
     # Ícono de Quasar en el slot prepend en vez del emoji 🔍 del placeholder: el
     # emoji se pinta con la pila de color del SO y rompe el tema (misma regla
@@ -81,6 +82,9 @@ def build_mod_list(
     def _render_mods(mod_list: list[dict[str, Any]]) -> None:
         mod_container.clear()
         with mod_container:
+            if not mod_list and mods:
+                ui.label("Ningún mod coincide con la búsqueda.").classes("sky-modlist-empty")
+                return
             if not mod_list:
                 # P18 (rig MVP 2026-12-10): no se ofrece arrastrar archivos — ningún elemento los
                 # recibe. Ancla: tests/test_mod_list_sin_promesa_de_arrastre.py.
@@ -100,7 +104,7 @@ def build_mod_list(
     def _on_search_change(e: Any) -> None:
         _render_mods(_filter_mods(mods, e.value or ""))
 
-    search_input.on("update:model-value", _on_search_change)
+    search_input.on_value_change(_on_search_change)
 
 
 def _build_mod_row(
@@ -118,9 +122,8 @@ def _build_mod_row(
         # Toggle
         switch = ui.switch(value=is_enabled).classes("sky-mod-toggle")
         if on_toggle:
-            switch.on(
-                "update:model-value",
-                lambda e, name=mod_name: create_tracked_task(on_toggle(name, e.value), name=f"gui-toggle-{name}"),
+            switch.on_value_change(
+                lambda e, name=mod_name: create_tracked_task(on_toggle(name, e.value), name=f"gui-toggle-{name}")
             )
         else:
             # Sin handler el switch sería un control engañoso (NiceGUI lo

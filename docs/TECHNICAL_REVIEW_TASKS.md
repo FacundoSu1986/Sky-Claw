@@ -303,13 +303,17 @@ GA de T-25**: la matriz de smoke real debe ejercitar el flujo must-have completo
 ## Oleada 8 — Producto: que lo certificado se pueda usar sin runbook
 
 ### T-32 · Botón «Guardar en el cofre»: proteger la versión de Skyrim desde la GUI (L)
+- **Estado:** implementado y cubierto con dobles y pruebas de integración. Pendiente el recorrido
+  completo en un rig real, admitir un MO2 que todavía arranca desde Steam y aprobar desde la misma
+  tarjeta (hoy se aprueba por Telegram). Ver [uso en la GUI](user/gui.md#guardar-skyrim-en-el-cofre) e
+  [inventario OODA](pending_ooda_status.md#estado-consolidado).
 - **Origen:** pedido del propietario (2026-12-19). El *Frozen Runtime* / Golden Master está
   certificado (`GOLDEN_MASTER_CERTIFIED`, 2026-11-28,
   [certificado P7](validation/golden_master_final_certification.md)), pero para usarlo hoy hay que
   seguir el [runbook P7](operations/p7_golden_master_runbook.md) y aprobar la transición por
   Telegram. Para el usuario final no existe.
 - **Cambio:** una tarjeta en la GUI con lenguaje del juego —*«Guardar en el cofre»*: «Steam puede
-  actualizar Skyrim; MO2 sigue usando la versión del cofre»— que encadena las operaciones que ya existen
+  actualizar Skyrim. Con el cofre sellado, MO2 sigue usando la versión guardada»— que encadena las operaciones que ya existen
   en `sky_claw/local/frozen_runtime/` (adoptar Stock → publicar Generation → crear Runtime Clone →
   transición del binding de MO2) y muestra el estado con el mismo vocabulario: qué versión está en
   el cofre, desde qué ruta arranca MO2 y si Steam ya actualizó la suya. Nombres de las acciones en

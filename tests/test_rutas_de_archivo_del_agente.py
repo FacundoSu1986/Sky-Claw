@@ -30,6 +30,7 @@ from sky_claw.app.agent.tools.system_tools import (
 from sky_claw.app.security.hitl import Decision
 from sky_claw.app.security.path_validator import PathValidator
 from sky_claw.local.fomod.installer import FomodInstaller
+from tests._candado_libre import GestorQueConcede
 
 
 def _modelos_con_archive_path() -> dict[str, type[pydantic.BaseModel]]:
@@ -92,6 +93,7 @@ async def test_no_se_pide_aprobar_una_instalacion_que_el_instalador_rechaza(tmp_
             hitl,
             str(tmp_path / "otra" / "mod.zip"),
             profile="Default",
+            lock_manager=GestorQueConcede(),
         )
     )
     assert salida["success"] is False
@@ -130,6 +132,7 @@ async def test_se_aprueba_e_instala_la_ruta_canonica(tmp_path: pathlib.Path) -> 
         _Hitl(),
         str(alias),
         profile="Default",
+        lock_manager=GestorQueConcede(),
     )
     assert "real.zip" in str(vistos["reason"])
     assert pathlib.Path(str(vistos["install"])).name == "real.zip"
@@ -149,7 +152,12 @@ async def _llamar(herramienta: str, instalador: FomodInstaller, archivo: pathlib
         salida = await preview_mod_installer(instalador, str(archivo))
     elif herramienta == "install_mod_from_archive":
         salida = await install_mod_from_archive(
-            SimpleNamespace(mods_dir=mods), instalador, _HitlAprueba(), str(archivo), profile="Default"
+            SimpleNamespace(mods_dir=mods),
+            instalador,
+            _HitlAprueba(),
+            str(archivo),
+            profile="Default",
+            lock_manager=GestorQueConcede(),
         )
     else:
         salida = await resolve_fomod(instalador, str(archivo))

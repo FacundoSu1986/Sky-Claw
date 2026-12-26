@@ -174,7 +174,7 @@ class MetadataInstanciaMO2:
     ``raiz_datos`` es ``base_directory`` (o el directorio del INI en portable).
     ``mods`` es ``mod_directory`` (con ``%BASE_DIR%`` expandido) o
     ``raiz_datos/mods``. ``origen`` describe la fuente: ``"portable"`` (INI
-    junto al ejecutable), ``"global"`` (única instancia bajo
+    junto al ejecutable), ``"global"`` (la única instancia, o la activa, bajo
     ``%LOCALAPPDATA%\\ModOrganizer``) o ``"mo2_path_datos"`` (deferencia ante
     un ``MO2_PATH`` explícito con semántica de datos).
     ``mod_directory_declarado`` indica si ``mod_directory`` estuvo explícitamente
@@ -268,7 +268,7 @@ class Mo2NoEncontradoError(RuntimeError):
 
 
 class VariasInstanciasMo2Error(RuntimeError):
-    """Hay varias instancias globales de MO2 y ningún criterio para elegir la activa (fail-closed)."""
+    """Hay varias instancias globales de MO2 y MO2 no declara activa a ninguna de ellas (fail-closed)."""
 
     def __init__(self, mensaje: str, *, raiz: pathlib.Path, nombres: tuple[str, ...]) -> None:
         super().__init__(mensaje)
@@ -302,6 +302,78 @@ def mo2_path_apunta_a_datos(install_dir: pathlib.Path | None) -> bool:
     return (install_dir / "mods").is_dir()
 
 
+#: Raíz de instancias globales → la que Sky-Claw ya usa. Se elige una vez y vale hasta cerrar la app: las rutas se
+#: consultan muchas veces, y releer la selección mezclaría dos instancias si alguien la cambia en MO2 mientras tanto.
+_INSTANCIA_EN_USO: dict[pathlib.Path, pathlib.Path] = {}
+
+
+def _instancia_activa_de_mo2(candidatas: list[pathlib.Path]) -> pathlib.Path | None:
+    """La instancia global que MO2 declara activa, si es exactamente una de *candidatas*; si no, ``None``.
+
+    MO2 guarda su selección en el Registro (``CurrentInstance``). Es la máquina real: bajo perfil aislado no se lee.
+    Vacía (modo portable), ausente, ilegible o sin carpeta que coincida no elige nada.
+    """
+    if perfil_aislado():
+        return None
+    # Diferido: el paquete importa módulos que dependen de este.
+    from sky_claw.local.frozen_runtime.effective_runtime import mo2_instance
+    from sky_claw.local.frozen_runtime.effective_runtime.models import Mo2RegistryState
+
+    seleccion = mo2_instance.leer_instancia_seleccionada()
+    if seleccion.state is not Mo2RegistryState.OBSERVED or not seleccion.current_instance:
+        logger.info("MO2 no declara una instancia global activa: %s", seleccion.detail or "modo portable")
+        return None
+    activas = [c for c in candidatas if c.name.casefold() == seleccion.current_instance.casefold()]
+    return activas[0] if len(activas) == 1 else None
+
+
+def _elegir_instancia_global(raiz: pathlib.Path) -> pathlib.Path | None:
+    """Carpeta de la instancia global a usar; ``None`` si no hay ninguna.
+
+    Raises:
+        VariasInstanciasMo2Error: hay varias y MO2 no declara activa a ninguna.
+        RuntimeError: no se pudo escanear, o la que ya estaba en uso desapareció.
+    """
+    en_uso = _INSTANCIA_EN_USO.get(raiz)
+    if en_uso is not None:
+        if (en_uso / "ModOrganizer.ini").is_file():
+            return en_uso
+        raise RuntimeError(
+            f"La instancia de MO2 que Sky-Claw estaba usando ({en_uso.name}) ya no está en {raiz}. "
+            f"Cerrá Sky-Claw y volvé a abrirlo."
+        )
+    candidatas: list[pathlib.Path] = []
+    try:
+        for hijo in raiz.iterdir():
+            try:
+                es_instancia = hijo.is_dir() and (hijo / "ModOrganizer.ini").is_file()
+            except OSError:
+                continue
+            if es_instancia:
+                candidatas.append(hijo)
+    except OSError as exc:
+        if raiz.is_dir():
+            raise RuntimeError(
+                f"No se pudo escanear la raíz de instancias globales de MO2 "
+                f"{raiz}: {exc}. Configure MO2_MODS_PATH o MO2_PATH con la "
+                f"ubicación correcta."
+            ) from exc
+        return None
+    if not candidatas:
+        return None
+    elegida = candidatas[0] if len(candidatas) == 1 else _instancia_activa_de_mo2(candidatas)
+    if elegida is None:
+        nombres = tuple(sorted(h.name for h in candidatas))
+        raise VariasInstanciasMo2Error(
+            f"Hay {len(candidatas)} instancias globales de MO2 bajo {raiz} "
+            f"({', '.join(nombres)}) y MO2 no declara activa a ninguna de ellas. Configure "
+            f"MO2_MODS_PATH o MO2_PATH apuntando a la instancia correcta.",
+            raiz=raiz,
+            nombres=nombres,
+        )
+    return _INSTANCIA_EN_USO.setdefault(raiz, elegida)
+
+
 def descubrir_metadata_instancia_mo2(
     install_dir: pathlib.Path | None,
 ) -> MetadataInstanciaMO2 | None:
@@ -310,8 +382,9 @@ def descubrir_metadata_instancia_mo2(
     **Trust boundary explícito**: esta función SOLO deriva la raíz de datos
     de la instancia desde (a) el INI portable junto al ejecutable
     configurado/detectado, (b) un ``MO2_PATH`` explícito con semántica de
-    datos, o (c) el único INI de instancia global bajo
-    ``%LOCALAPPDATA%\\ModOrganizer``. Las raíces devueltas están
+    datos, o (c) el INI de instancia global bajo
+    ``%LOCALAPPDATA%\\ModOrganizer``: el único o, si hay varios, el de la
+    instancia que MO2 declara activa, fija hasta cerrar la app. Las raíces devueltas están
     canonicalizadas (``resolve()``) y son absolutas — la confianza es de
     configuración del operador/máquina (la misma clase que ``MO2_PATH`` o
     ``mo2_root``). Los callers deben validarlas contra su sandbox antes de
@@ -372,35 +445,10 @@ def descubrir_metadata_instancia_mo2(
     raiz = _raiz_de_instancias_globales()
     if raiz is None:
         return None
-    candidatas: list[pathlib.Path] = []
-    try:
-        for hijo in raiz.iterdir():
-            try:
-                es_instancia = hijo.is_dir() and (hijo / "ModOrganizer.ini").is_file()
-            except OSError:
-                continue
-            if es_instancia:
-                candidatas.append(hijo)
-    except OSError as exc:
-        if raiz.is_dir():
-            raise RuntimeError(
-                f"No se pudo escanear la raíz de instancias globales de MO2 "
-                f"{raiz}: {exc}. Configure MO2_MODS_PATH o MO2_PATH con la "
-                f"ubicación correcta."
-            ) from exc
+    elegida = _elegir_instancia_global(raiz)
+    if elegida is None:
         return None
-    if not candidatas:
-        return None
-    if len(candidatas) > 1:
-        nombres = tuple(sorted(h.name for h in candidatas))
-        raise VariasInstanciasMo2Error(
-            f"Hay {len(candidatas)} instancias globales de MO2 bajo {raiz} "
-            f"({', '.join(nombres)}) y ninguna forma de elegir la activa. Configure "
-            f"MO2_MODS_PATH o MO2_PATH apuntando a la instancia correcta.",
-            raiz=raiz,
-            nombres=nombres,
-        )
-    ini_global = candidatas[0] / "ModOrganizer.ini"
+    ini_global = elegida / "ModOrganizer.ini"
     try:
         contenido = ini_global.read_text(encoding="utf-8-sig", errors="replace")
     except OSError as exc:
@@ -430,7 +478,7 @@ def ini_de_la_instancia_mo2(install_dir: pathlib.Path | None) -> pathlib.Path | 
     """``ModOrganizer.ini`` de la instancia que usa la instalación *install_dir*, o ``None``.
 
     Elige el mismo archivo que :func:`descubrir_metadata_instancia_mo2`: el INI portable junto al ejecutable y,
-    si no hay, la única instancia global. Se diferencia en dos cosas:
+    si no hay, la instancia global (la única o la que MO2 declara activa). Se diferencia en dos cosas:
 
     - **Nunca lanza.** Una instancia ambigua o ilegible se trata como «no sé» y devuelve ``None``. Los
       consumidores leen claves opcionales del INI (``[customExecutables]``), así que la incertidumbre es ausencia.
@@ -882,7 +930,7 @@ class PathResolutionService:
         Precedencia:
         1. **Metadata de la instancia** (misma función que
            :meth:`get_mo2_mods_path`): portable junto al exe, deferencia por
-           ``MO2_PATH`` explícito de datos, o única instancia global. El
+           ``MO2_PATH`` explícito de datos, o la instancia global. El
            ``modlist.txt`` se construye como
            ``raiz_datos/profiles/<profile>/modlist.txt`` y se valida contra
            el sandbox (CRIT-003: ``profile`` no puede escapar la raíz).

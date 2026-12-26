@@ -324,6 +324,7 @@ def test_vocabulario_de_razones_congelado() -> None:
         "outcome_no_completado",
         "sin_certificacion",
         "cancelado",
+        "integridad_proveedor_excluido_violada",
     }
 
 

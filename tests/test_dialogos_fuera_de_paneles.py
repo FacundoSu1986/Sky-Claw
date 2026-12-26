@@ -10,6 +10,11 @@ from __future__ import annotations
 
 import ast
 import pathlib
+from unittest.mock import MagicMock
+
+import pytest
+
+from sky_claw.app.gui.views import forge_dashboard as forja
 
 _RAIZ_GUI = pathlib.Path(__file__).resolve().parents[1] / "sky_claw" / "app" / "gui"
 
@@ -48,21 +53,40 @@ def test_el_constructor_crea_el_dialogo_en_el_layout_del_cliente() -> None:
     assert "delete" in texto, "al cerrarse se borra: no se acumulan modales en el layout"
 
 
-def test_los_modales_de_confirmacion_usan_el_constructor() -> None:
+def test_los_modales_usan_el_constructor_y_le_dan_su_titulo() -> None:
     fuente = (_RAIZ_GUI / "views" / "forge_dashboard.py").read_text(encoding="utf-8")
     arbol = ast.parse(fuente)
     modales = {
-        n.name
+        n.name: n
         for n in ast.walk(arbol)
         if isinstance(n, ast.FunctionDef) and n.name.startswith("_open_") and n.name.endswith("_dialog")
     }
-    assert modales == {
-        "_open_liberar_cuarentena_dialog",
-        "_open_habilitar_orden_dialog",
-        "_open_recuperar_orden_dialog",
-        "_open_cerrar_dialog",
-        "_open_resolve_dialog",
+    titulos = {
+        nombre: [
+            [ast.unparse(arg) for arg in nodo.args]
+            for nodo in ast.walk(funcion)
+            if isinstance(nodo, ast.Call) and ast.unparse(nodo.func) == "_dialogo_fuera_de_paneles"
+        ]
+        for nombre, funcion in modales.items()
     }
-    for nombre in modales:
-        funcion = next(n for n in ast.walk(arbol) if isinstance(n, ast.FunctionDef) and n.name == nombre)
-        assert "_dialogo_fuera_de_paneles()" in ast.unparse(funcion), nombre
+    assert titulos == {
+        "_open_liberar_cuarentena_dialog": [["'Liberar cuarentena'"]],
+        "_open_habilitar_orden_dialog": [["'Habilitar orden de carga'"]],
+        "_open_recuperar_orden_dialog": [["'Recuperar orden de carga'"]],
+        "_open_cerrar_dialog": [["'Cerrar Sky-Claw'"]],
+        "_open_documento_legal_dialog": [["DOCUMENTOS_VISIBLES[documento]"]],
+        "_open_resolve_dialog": [["'Resolver disputa'"]],
+    }
+
+
+def test_el_constructor_le_pone_nombre_accesible_al_modal(monkeypatch) -> None:
+    """Sin nombre, un lector de pantalla anuncia «diálogo» y nada más. El título es obligatorio: no hay default."""
+    ui = MagicMock()
+    ui.dialog.return_value.props = {}
+    monkeypatch.setattr(forja, "ui", ui)
+
+    dialogo = forja._dialogo_fuera_de_paneles("Cerrar «Sky-Claw»")
+
+    assert dialogo.props == {"aria-label": "Cerrar «Sky-Claw»"}
+    with pytest.raises(TypeError):
+        forja._dialogo_fuera_de_paneles()

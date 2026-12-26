@@ -24,6 +24,7 @@ from sky_claw.app.agent.tools import (
     InstallModParams,
     PreviewInstallerParams,
     ResolveFomodParams,
+    RestoreModParams,
     # Schemas
     SearchModParams,
     SetupToolsParams,
@@ -44,6 +45,7 @@ from sky_claw.app.agent.tools import (
     launch_game,
     preview_mod_installer,
     resolve_fomod,
+    restore_mod,
     run_bodyslide_batch,
     run_loot_sort,
     run_pandora,
@@ -66,6 +68,7 @@ __all__ = [
     "InstallModParams",
     "PreviewInstallerParams",
     "ResolveFomodParams",
+    "RestoreModParams",
     # Schemas (re-exports)
     "SearchModParams",
     "SetupToolsParams",
@@ -86,6 +89,7 @@ __all__ = [
     "launch_game",
     "preview_mod_installer",
     "resolve_fomod",
+    "restore_mod",
     "run_bodyslide_batch",
     "run_loot_sort",
     "run_pandora",

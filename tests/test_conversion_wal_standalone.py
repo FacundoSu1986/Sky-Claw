@@ -140,6 +140,7 @@ def _nombre_cualificado(nodo: ast.AST, padres: dict[ast.AST, ast.AST]) -> str:
 
 
 def _funcion_que_contiene(arbol: ast.Module) -> dict[ast.AST, str]:
+    """Caro (recorre cada función entera): se llama solo con un hallazgo, no por cada módulo del repo."""
     duenio: dict[ast.AST, str] = {}
     padres = _padres(arbol)
     for funcion in ast.walk(arbol):
@@ -236,7 +237,6 @@ def _inventario_de_codigo(codigo: str, relativo: str) -> Counter[tuple[str, str]
     un módulo ya inventariado (M11): el hermano no se derrumba en el mismo par.
     """
     arbol = ast.parse(codigo)
-    duenio = _funcion_que_contiene(arbol)
     constantes = _constantes_de_modulo(arbol)
     inventario: Counter[tuple[str, str]] = Counter()
     for nodo in ast.walk(arbol):
@@ -251,7 +251,7 @@ def _inventario_de_codigo(codigo: str, relativo: str) -> Counter[tuple[str, str]
         for valor in valores:
             texto = _texto_de_expresion(valor, constantes)
             if texto is not None and _es_conversion_wal(texto, constantes):
-                inventario[(relativo, duenio.get(nodo, "<módulo>"))] += 1
+                inventario[(relativo, _funcion_que_contiene(arbol).get(nodo, "<módulo>"))] += 1
                 break
     return inventario
 
@@ -276,14 +276,13 @@ def _ejecuciones_del_pragma_wal() -> Counter[tuple[str, str]]:
 def _inventario_llamadores_de_codigo(codigo: str, relativo: str) -> Counter[tuple[str, str]]:
     """Cuenta (módulo, función cualificada) por cada call site del helper."""
     arbol = ast.parse(codigo)
-    duenio = _funcion_que_contiene(arbol)
     inventario: Counter[tuple[str, str]] = Counter()
     for nodo in ast.walk(arbol):
         if not isinstance(nodo, ast.Call):
             continue
         nombre = nodo.func.attr if isinstance(nodo.func, ast.Attribute) else getattr(nodo.func, "id", None)
         if nombre == "convertir_a_wal":
-            inventario[(relativo, duenio.get(nodo, "<módulo>"))] += 1
+            inventario[(relativo, _funcion_que_contiene(arbol).get(nodo, "<módulo>"))] += 1
     return inventario
 
 

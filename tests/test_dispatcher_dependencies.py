@@ -42,6 +42,7 @@ _CAMPOS_DEPENDENCIAS = [
     "bodyslide_cableado",
     "lock_manager",
     "snapshot_manager",
+    "rutas_de_la_sesion",
 ]
 
 _TOOLS = [
@@ -71,6 +72,7 @@ _TOOLS = [
     # PR 4c-2 (D-N7): guardar el outfit ganador de una clave en conflicto, sin gate (el clic confirma).
     "guardar_ganador_bodyslide",
     "run_bodyslide",
+    "diagnosticar_crash",
 ]
 
 

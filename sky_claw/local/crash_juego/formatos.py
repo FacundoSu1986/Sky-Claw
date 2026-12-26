@@ -114,6 +114,9 @@ _FORMATOS: Final = (
     ),
 )
 
+#: Con la primera de cualquiera de los tres termina la cabecera.
+_NOMBRES_DE_SECCION: Final = frozenset(nombre for formato in _FORMATOS for nombre in formato.secciones)
+
 _EXCEPCION: Final = re.compile(
     r'^Unhandled (?:native )?exception (?:"([^"\n]{1,80})" )?(?:occurred )?at (?:0x)?([0-9A-Fa-f]{1,16})\b(.*)',
     re.MULTILINE,
@@ -164,7 +167,7 @@ _PLUGINS_DESORDENADOS: Final = (
 
 def parece_crash_log(lineas: Sequence[str]) -> bool:
     """¿Es un crash de Skyrim SE/AE escrito por un logger conocido? Alcanza con las primeras líneas."""
-    cabeza = "\n".join(lineas[:_LINEAS_DE_CABECERA])
+    cabeza = _leer_cabecera(lineas)
     return _reconocer(cabeza) is not None and _EXCEPCION.search(cabeza) is not None
 
 
@@ -176,11 +179,11 @@ def fecha_del_nombre(nombre: str) -> datetime | None:
 
 def interpretar_crash(texto: TextoDeLog) -> LecturaDeCrash:
     """Todo lo que se puede afirmar del crash. Con ``motivo``, ``crash`` puede venir igual como evidencia parcial."""
-    cabeza = "\n".join(texto.lineas[:_LINEAS_DE_CABECERA])
+    cabeza = _leer_cabecera(texto.lineas)
     reconocido = _reconocer(cabeza)
     if reconocido is None:
         return LecturaDeCrash(None, MotivoInconcluso.FORMATO_DESCONOCIDO, _NO_LO_RECONOZCO)
-    if _hay_mas_de_uno(texto.lineas):
+    if _hay_mas_de_uno(texto.lineas, cabeza):
         return LecturaDeCrash(None, MotivoInconcluso.FORMATO_DESCONOCIDO, _MAS_DE_UN_CRASH)
     excepcion = _leer_excepcion(cabeza)
     if excepcion is None:
@@ -215,6 +218,16 @@ def interpretar_crash(texto: TextoDeLog) -> LecturaDeCrash:
 # --- Cabecera --------------------------------------------------------------------------------------------------------
 
 
+def _leer_cabecera(lineas: Sequence[str]) -> str:
+    """Lo que está antes de la primera sección: qué logger, qué juego y qué falló.
+
+    En las secciones hay textos de la memoria, que pueden decir cualquier cosa: también que son otro crash o de otro logger.
+    """
+    primeras = lineas[:_LINEAS_DE_CABECERA]
+    fin = next((n for n, linea in enumerate(primeras) if _nombre_de_seccion(linea) in _NOMBRES_DE_SECCION), None)
+    return "\n".join(primeras[:fin])
+
+
 def _reconocer(cabeza: str) -> tuple[_Formato, str, str] | None:
     for formato in _FORMATOS:
         del_logger = formato.version_del_logger.search(cabeza)
@@ -230,13 +243,13 @@ def _version(cruda: str) -> str:
     return ".".join(partes[:3] if len(partes) == 4 and int(partes[3]) == 0 else partes)
 
 
-def _hay_mas_de_uno(lineas: Sequence[str]) -> bool:
+def _hay_mas_de_uno(lineas: Sequence[str], cabeza: str) -> bool:
     """¿Quedaron restos de otro crash? Se notan porque se repite algo de lo que un log dice una sola vez.
 
     Se mira cómo empieza cada renglón, porque un texto de la memoria puede decir cualquier cosa. Esos textos van con sangría: en los
     renglones de la cabecera que no la tienen, cuenta también lo que quedó pegado a uno cortado.
     """
-    cabecera = "\n".join(linea for linea in lineas[:_LINEAS_DE_CABECERA] if not linea[:1].isspace())
+    cabecera = "\n".join(linea for linea in cabeza.split("\n") if not linea[:1].isspace())
     return any(
         sum(linea.startswith(formas) for linea in lineas) > 1 or sum(map(cabecera.count, formas)) > 1
         for formas in _UNA_SOLA_VEZ
@@ -302,6 +315,12 @@ _ENCABEZADO: Final = re.compile(r"([A-Za-z][A-Za-z ]{2,40}?) {0,4}(?:[:(]|$)")
 _ENCABEZADO_NUEVO: Final = re.compile(r"[A-Z][A-Z0-9 #&()/_+.,'-]{2,80}:$")
 
 
+def _nombre_de_seccion(linea: str) -> str:
+    """El de la sección que abre, o vacío si no abre ninguna. Con sangría no es un encabezado."""
+    encabezado = _ENCABEZADO.match(linea.rstrip())
+    return "" if encabezado is None else encabezado[1]
+
+
 def _partir_en_secciones(lineas: Sequence[str], conocidas: Mapping[str, _Parte]) -> _Secciones:
     """Reparte las líneas entre las secciones conocidas y descarta el resto.
 
@@ -318,8 +337,7 @@ def _partir_en_secciones(lineas: Sequence[str], conocidas: Mapping[str, _Parte])
             continue
         sangria = len(cruda) - len(cruda.lstrip())
         if sangria == 0:
-            encabezado = _ENCABEZADO.match(texto)
-            parte = None if encabezado is None else conocidas.get(encabezado[1])
+            parte = conocidas.get(_nombre_de_seccion(cruda))
             if parte is not None:
                 actual = secciones.setdefault(parte, _Seccion(texto))
                 continue
@@ -337,7 +355,8 @@ def _lineas(secciones: _Secciones, parte: _Parte) -> Sequence[_Linea]:
 # --- Pila de llamadas, DLL y sistema ---------------------------------------------------------------------------------
 
 _MARCO: Final = re.compile(r"\[ {0,8}\d{1,5}\]\s{0,8}(?:\[[A-Z]{1,4}\]\s{0,8})?0x[0-9A-Fa-f]{1,16}\b(.*)")
-_DLL: Final = re.compile(r"(.{1,250}\.dll)(?:\s{1,80}v([0-9][\w.-]{0,40}))?(?:\s|$)", re.IGNORECASE)
+#: El nombre, la versión y lo que haya después. ``v`` y ``v1.`` no son versiones: están cortadas.
+_DLL: Final = re.compile(r"(.{1,250}\.dll)(?:\s{1,80}v([0-9](?:[\w.-]{0,40}\w)?))?(\s.*)?", re.IGNORECASE)
 _RAM: Final = re.compile(
     r"PHYSICAL MEMORY:\s{0,8}(\d{1,6}(?:\.\d{1,4})?)\s?(?:GB)?\s?/\s?(\d{1,6}(?:\.\d{1,4})?)\s?GB", re.ASCII
 )
@@ -356,11 +375,12 @@ def _leer_llamadas(lineas: Iterable[_Linea]) -> tuple[Marco, ...]:
 
 
 def _leer_dlls(seccion: _Seccion | None) -> tuple[tuple[DllDeSkse, ...] | None, bool]:
-    """Las DLL que lista el log (``None`` si no las lista), y si alguna quedó afuera por no entenderse el renglón."""
+    """Las DLL que lista el log (``None`` si no las lista), y si quedó algo sin entender: un renglón, o lo que sigue al nombre."""
     if seccion is None:
         return None, False
-    halladas = [_DLL.match(linea.texto) for linea in seccion.lineas]
-    return tuple(DllDeSkse(hallada[1], hallada[2]) for hallada in halladas if hallada), not all(halladas)
+    halladas = [_DLL.fullmatch(linea.texto) for linea in seccion.lineas]
+    dlls = tuple(DllDeSkse(hallada[1], hallada[2]) for hallada in halladas if hallada)
+    return dlls, any(hallada is None or (hallada[2] is None and hallada[3]) for hallada in halladas)
 
 
 def _leer_sistema(lineas: Iterable[_Linea]) -> Sistema:
@@ -622,7 +642,9 @@ def _objetos_de_nsf(linea: _Linea, origen: OrigenDeObjeto, descripcion: str) -> 
 # --- Rutas de archivos -----------------------------------------------------------------------------------------------
 
 _FUERA_DE_UNA_RUTA: Final = re.compile(r'["`<>|*?\t]')
-_EXTENSION_DE_ASSET: Final = re.compile(r"[^\\/.\s]\.(?:nif|dds|hkx|tri)(?!\w)", re.IGNORECASE)
+_EXTENSION: Final = r"\.(?:nif|dds|hkx|tri)(?!\w)"
+#: Donde termina el archivo. Si sigue una barra es una carpeta, y si sigue otra extensión, el nombre no terminó: ``casco.nif.nif``.
+_EXTENSION_DE_ASSET: Final = re.compile(rf"[^\\/.\s]{_EXTENSION}(?![\\/]|{_EXTENSION})", re.IGNORECASE)
 _SEPARADORES: Final = re.compile(r"[\\/]+")
 _RAICES: Final = frozenset({"meshes", "textures"})
 
@@ -684,8 +706,9 @@ def _leer_plugins(
     encabezado = _ENCABEZADO_DE_PLUGINS.fullmatch(seccion.encabezado)
     declarados = int(encabezado[1]) if encabezado and encabezado[1] else None
     plugins: list[PluginDelJuego] = []
-    normales = light = 0
-    en_orden, todas_enteras = True, encabezado is not None
+    comunes: list[str] = []
+    light: list[str] = []
+    todas_enteras = encabezado is not None
     for linea in seccion.lineas:
         if total := _TOTAL.fullmatch(linea.texto):
             declarados = int(total[1])
@@ -696,13 +719,12 @@ def _leer_plugins(
             todas_enteras = False
             continue
         es_light = hallado[1] is not None
-        posicion = light if es_light else normales
-        en_orden = en_orden and _es_la_posicion(hallado[1] or hallado[2], posicion)
-        plugins.append(PluginDelJuego(hallado[3], posicion, es_light))
-        light, normales = light + es_light, normales + (not es_light)
+        indices = light if es_light else comunes
+        plugins.append(PluginDelJuego(hallado[3], len(indices), es_light))
+        indices.append(hallado[1] or hallado[2])
 
     # Sin un total, tiene que estar por lo menos ``Skyrim.esm``.
-    completa = todas_enteras and (normales > 0 if declarados is None else declarados == len(plugins))
+    completa = todas_enteras and (bool(comunes) if declarados is None else declarados == len(plugins))
     if not completa:
         detalle = (
             _SIN_PLUGINS
@@ -710,11 +732,15 @@ def _leer_plugins(
             else f"El log declara {declarados} plugins y pude leer {len(plugins)}: así no sé de qué mod es cada objeto."
         )
         return tuple(plugins), MotivoInconcluso.TRUNCADO, detalle
-    if not en_orden:
+    if not (_es_correlativa(comunes) and _es_correlativa(light)):
         return tuple(plugins), MotivoInconcluso.FORMATO_DESCONOCIDO, _PLUGINS_DESORDENADOS
     return tuple(plugins), None, ""
 
 
-def _es_la_posicion(indice: str, posicion: int) -> bool:
-    """Los logs que se vieron numeran en hexadecimal, como un FormID; un decimal que coincide dice lo mismo."""
-    return int(indice, 16) == posicion or (indice.isdecimal() and int(indice) == posicion)
+def _es_correlativa(indices: Sequence[str]) -> bool:
+    """¿Van de a uno desde cero? En hexadecimal, como un FormID, o en decimal, pero todos igual.
+
+    Si cada renglón pudiera elegir, después de ``[F]`` valdría ``[16]``, y no se notaría que en el medio faltan seis.
+    """
+    sin_ceros = [indice.upper().lstrip("0") or "0" for indice in indices]
+    return any(sin_ceros == [format(n, base) for n in range(len(indices))] for base in ("X", "d"))

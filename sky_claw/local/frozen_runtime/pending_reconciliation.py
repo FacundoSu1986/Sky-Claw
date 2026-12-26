@@ -115,6 +115,7 @@ from sky_claw.local.frozen_runtime.state import (
 )
 from sky_claw.local.frozen_runtime.storage import active_state_path, recovery_state_dir
 from sky_claw.local.frozen_runtime.storage_models import GenerationVerificationState
+from sky_claw.local.runtime_vault.inventory import lecturas_compartidas
 
 logger = logging.getLogger(__name__)
 
@@ -573,6 +574,7 @@ def _normalizar_confirmaciones(
     return salida
 
 
+@lecturas_compartidas()
 def abortar_transicion_pendiente(
     storage_root: pathlib.Path,
     *,
@@ -1275,6 +1277,7 @@ def _retirar_recovery_best_effort(handle: object, storage_path: pathlib.Path, tr
         return False
 
 
+@lecturas_compartidas()
 def completar_transicion_pendiente(
     storage_root: pathlib.Path,
     *,

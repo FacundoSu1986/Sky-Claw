@@ -414,7 +414,7 @@ async def test_la_corrida_llama_a_ejecutar_con_el_payload_y_resuelve_fuera_del_l
     )
     servicio = MagicMock()
     servicio.ejecutar = AsyncMock(
-        return_value=ResultadoDelServicio(estado=EstadoBodySlide.SUCCESS, payload={"success": True, "message": ""})
+        return_value=ResultadoDelServicio(estado=EstadoBodySlide.PUBLISHED, payload={"success": True, "message": ""})
     )
     with patch("sky_claw.local.tools.bodyslide_service.BodySlidePipelineService", return_value=servicio) as clase:
         # Act
@@ -434,7 +434,7 @@ async def test_la_corrida_llama_a_ejecutar_con_el_payload_y_resuelve_fuera_del_l
     assert hilos["runner"] != hilo_del_loop
     assert hilos["destino"] != hilo_del_loop
     assert next(iter(respuesta)) == "estado_contrato"
-    assert respuesta["estado_contrato"] == EstadoBodySlide.SUCCESS.value
+    assert respuesta["estado_contrato"] == EstadoBodySlide.PUBLISHED.value
 
 
 # ---------------------------------------------------------------------------

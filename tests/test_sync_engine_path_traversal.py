@@ -22,25 +22,23 @@ import pathlib
 import pytest
 
 from sky_claw.app.orchestrator.sync_engine import _extract_nexus_id
-from sky_claw.config import SystemPaths
 
 
 class TestExtractNexusIdPathTraversal:
     """Verifies that assert_safe_component blocks out-of-bounds FS access in _extract_nexus_id."""
 
-    def test_traversal_blocked_even_when_crafted_file_exists(self, tmp_path: pathlib.Path, monkeypatch) -> None:
+    def test_traversal_blocked_even_when_crafted_file_exists(self, tmp_path: pathlib.Path) -> None:
         """Guard must return None before touching the FS, even when the target file exists.
 
-        Without assert_safe_component, _extract_nexus_id("../../evil")
-        constructs <modding_root>/MO2/mods/../../evil/meta.ini, which
-        resolves to <modding_root>/evil/meta.ini — an arbitrary read.
+        Without assert_safe_component, _extract_nexus_id("../../evil", mods_dir)
+        constructs <mods_dir>/../../evil/meta.ini — an arbitrary read.
 
         This test confirms the guard blocks the traversal; without it the
         function would return 9999 (read from the crafted meta.ini).
         """
-        # Set up a fake modding root so the traversal lands in tmp_path.
-        monkeypatch.setattr(SystemPaths, "modding_root", staticmethod(lambda: tmp_path))
-        (tmp_path / "MO2" / "mods").mkdir(parents=True)
+        # The traversal lands in tmp_path.
+        mods_dir = tmp_path / "MO2" / "mods"
+        mods_dir.mkdir(parents=True)
 
         # Create the "evil" meta.ini that the traversal would reach:
         # tmp_path / "MO2" / "mods" / "../../evil" / "meta.ini"
@@ -50,7 +48,7 @@ class TestExtractNexusIdPathTraversal:
         (evil_dir / "meta.ini").write_text("[General]\nmodid=9999\n", encoding="utf-8")
 
         # The guard must reject this before any FS access.
-        result = _extract_nexus_id("../../evil")
+        result = _extract_nexus_id("../../evil", mods_dir)
         assert result is None, (
             f"Path traversal not blocked — _extract_nexus_id('../../evil') "
             f"read an out-of-bounds meta.ini and returned {result!r} instead of None"
@@ -66,12 +64,12 @@ class TestExtractNexusIdPathTraversal:
             "mod\x01name",
         ],
     )
-    def test_traversal_inputs_return_none(self, malicious: str) -> None:
+    def test_traversal_inputs_return_none(self, tmp_path: pathlib.Path, malicious: str) -> None:
         """assert_safe_component must reject these before any FS access."""
-        result = _extract_nexus_id(malicious)
+        result = _extract_nexus_id(malicious, tmp_path)
         assert result is None, f"_extract_nexus_id({malicious!r}) should return None, got {result!r}"
 
-    def test_valid_name_with_numeric_id_still_works(self) -> None:
+    def test_valid_name_with_numeric_id_still_works(self, tmp_path: pathlib.Path) -> None:
         """Normal mod names with an embedded numeric ID are unaffected."""
-        result = _extract_nexus_id("SomePlugin-12345-1-0")
+        result = _extract_nexus_id("SomePlugin-12345-1-0", tmp_path)
         assert result == 12345

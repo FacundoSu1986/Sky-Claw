@@ -33,6 +33,7 @@ from sky_claw.app.core.db_lifecycle import (
 from sky_claw.app.db.async_registry import AsyncModRegistry
 from sky_claw.app.security.network_gateway import NetworkGateway
 from sky_claw.config import SystemPaths
+from sky_claw.local.tools import bodyslide_procesos
 from sky_claw.logging_config import correlation_id_var
 from tests._lifecycle_guard import close_registry_then_lifecycle, find_leaked_threads
 from tests._raiz_ntfs import crear_directorio_de_test, crear_raiz_ntfs_propia, limpiar_raiz_propia
@@ -426,3 +427,25 @@ def _espacio_de_disco_suficiente_en_la_etapa_9(monkeypatch: pytest.MonkeyPatch) 
         "sky_claw.local.validators.dyndolod_disk_budget._disk_usage_free",
         lambda _ruta: 1024**4,
     )
+
+
+#: La medición de producción, capturada antes de que el fixture de abajo la sustituya en ningún test.
+_PROCESOS_VIVOS_REALES = bodyslide_procesos._procesos_vivos
+
+
+@pytest.fixture(autouse=True)
+def _sin_bodyslide_abierto_en_la_maquina(monkeypatch: pytest.MonkeyPatch) -> None:
+    """El censo de BodySlide (D8) no depende de qué tenga abierto la máquina que corre la suite.
+
+    Más de 15 módulos corren ``BodySlideRunner.run_batch``: con un BodySlide abierto en la PC del
+    desarrollador, todos fallarían con ``PRECONDITION_FAILED``. Sólo se fija la MEDICIÓN; el censo, su
+    clasificación y sus dos llamadas siguen siendo los de producción
+    (``test_bodyslide_censo_de_procesos.py`` inyecta la suya, y A9 usa la real).
+    """
+    monkeypatch.setattr(bodyslide_procesos, "_procesos_vivos", lambda: ())
+
+
+@pytest.fixture()
+def procesos_vivos_reales(_sin_bodyslide_abierto_en_la_maquina: None) -> Callable[[], object]:
+    """La medición real de procesos, para el test que abre un proceso de verdad."""
+    return _PROCESOS_VIVOS_REALES

@@ -9,7 +9,9 @@ import re
 import stat
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Final
 
+from sky_claw.app.security.links import ContencionFisicaVioladaError, exigir_contencion_fisica
 from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
 from sky_claw.local.mo2.ganadores import (
     GanadoresError,
@@ -29,11 +31,14 @@ from sky_claw.local.mo2.vfs_contracts import JsonValue
 #: de la implementación. Dos contratos distintos no comparten dominio.
 _PROFILE_FINGERPRINT_DOMAIN = b"skyclaw-vfs-profile-v2"
 
+#: Nombre canónico de la sección del modlist en ``section_digests`` y en disco.
+MODLIST_SECTION_NAME: Final[str] = "modlist.txt"
+
 #: Archivos de estado del perfil que se hashean **byte a byte**: no hay evidencia
 #: de que MO2 los reserialice de forma semánticamente equivalente al lanzar una
 #: aplicación (#633), así que su contrato sigue siendo "cualquier byte distinto
 #: es un estado distinto".
-_RAW_PROFILE_STATE_FILES = ("modlist.txt", "loadorder.txt", "settings.ini", "settings.txt")
+_RAW_PROFILE_STATE_FILES = (MODLIST_SECTION_NAME, "loadorder.txt", "settings.ini", "settings.txt")
 
 #: `plugins.txt` se hashea por su **estado semántico**, no por sus bytes: MO2 lo
 #: reescribe al lanzar (`CreationGamePlugins::writePluginList`, MO2 2.5.2 →
@@ -677,10 +682,57 @@ def _read_profile_file(path: pathlib.Path) -> bytes | None:
         raise VfsAttestationError(f"no se pudo fingerprintar {path}: {exc}") from exc
 
 
+def _raw_bytes_payload(data: bytes | None) -> bytes:
+    """Payload canónico en crudo: distingue "falta" (``\\x00``) de "vacío" (``\\x01``)."""
+    return b"\x00" if data is None else b"\x01" + data
+
+
 def _raw_file_payload(path: pathlib.Path) -> bytes:
     """Payload de un archivo hasheado en crudo: distingue "falta" de "vacío"."""
-    data = _read_profile_file(path)
-    return b"\x00" if data is None else b"\x01" + data
+    return _raw_bytes_payload(_read_profile_file(path))
+
+
+def digest_seccion_modlist(datos: bytes | None) -> str:
+    """SHA-256 de la sección ``modlist.txt`` con el MISMO framing que el fingerprint v2."""
+    return hashlib.sha256(_state_section(f"file:{MODLIST_SECTION_NAME}", _raw_bytes_payload(datos))).hexdigest()
+
+
+def ruta_modlist_del_perfil(data_root: pathlib.Path, profile: str) -> pathlib.Path:
+    """Ruta canónica del ``modlist.txt`` del perfil."""
+    return data_root / "profiles" / _validated_profile(profile) / MODLIST_SECTION_NAME
+
+
+def capturar_modlist_bytes_seguro(modlist_path: pathlib.Path) -> bytes:
+    """Lee ``modlist.txt`` de forma link-safe y valida que el perfil sea afirmable.
+
+    Rechaza enlaces/reparse points en toda la cadena de ancestros y en el archivo,
+    archivos no regulares, errores de I/O y perfiles duplicados/inválidos (#852).
+    """
+    ancla = pathlib.Path(modlist_path.anchor)
+    if not modlist_path.is_absolute() or ancla == modlist_path:
+        raise VfsAttestationError(f"ruta de modlist debe ser absoluta y real: {modlist_path}")
+    try:
+        exigir_contencion_fisica(ancla, modlist_path.parent)
+    except (ContencionFisicaVioladaError, OSError) as exc:
+        raise VfsAttestationError(
+            f"la ruta del modlist atraviesa un enlace o no es real ({modlist_path}): {exc}"
+        ) from exc
+    _inspeccionar_fisico_seguro(modlist_path, ausente_ok=False)
+    try:
+        datos = modlist_path.read_bytes()
+    except OSError as exc:
+        raise VfsAttestationError(f"no se pudo leer el modlist del perfil: {exc}") from exc
+    parsear_modlist_bytes(datos)
+    return datos
+
+
+def exigir_challenge_con_modlist(challenge: VfsAttestationChallenge, digest_esperado: str) -> None:
+    """Exige que la sección ``modlist.txt`` del challenge coincida con el digest autenticado."""
+    actual = dict(challenge.section_digests).get(MODLIST_SECTION_NAME)
+    if actual != digest_esperado:
+        raise VfsAttestationError(
+            "la sección modlist.txt del challenge VFS no coincide con la captura autenticada de I-2"
+        )
 
 
 def _compute_profile_fingerprint(

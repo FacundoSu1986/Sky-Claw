@@ -23,6 +23,7 @@ import pytest
 from sky_claw.app.gui.controllers import ritual_runner as rr
 from sky_claw.app.gui.state.reactive_store import ReactiveStore
 from sky_claw.app.gui.views import forge_dashboard as fd
+from tests._candado_libre import GestorQueConcede
 
 _GUI = pathlib.Path(rr.__file__).resolve().parent.parent
 
@@ -267,7 +268,7 @@ def test_el_handshake_de_la_pestana_refresca_modal_y_grilla() -> None:
     """Tras un F5 el primer render no tiene ``tab_id``: todo lo que se resuelve por dueño se re-renderiza al conectar.
 
     Enumera los refreshables que leen estado con dueño de pestaña en el shell
-    (modal HITL y grilla de rituales): los dos tienen que estar en el hook.
+    (modal HITL, grilla de rituales, resumen de LOOT y por qué se cerró Skyrim): todos tienen que estar en el hook.
     """
     arbol = ast.parse((_GUI / "views" / "forge_dashboard.py").read_text(encoding="utf-8"))
     hook = next(n for n in arbol.body if isinstance(n, ast.FunctionDef) and n.name == "_refrescar_al_conectar")
@@ -279,7 +280,7 @@ def test_el_handshake_de_la_pestana_refresca_modal_y_grilla() -> None:
         and nodo.func.attr == "refresh"
         and isinstance(nodo.func.value, ast.Name)
     }
-    assert refrescados == {"_hitl_modal_panel", "_rituales", "_ritual_loot_result_panel"}
+    assert refrescados == {"_hitl_modal_panel", "_rituales", "_ritual_loot_result_panel", "_informe_de_crash"}
 
 
 # ── El single-flight dura hasta el FINAL de la operación (P1 de la auditoría de #923) ──
@@ -287,7 +288,12 @@ class _Mo2(SimpleNamespace):
     """``add_mod_to_modlist`` que se puede pausar a mitad de la activación."""
 
     def __init__(self, *, pausar: bool) -> None:
-        super().__init__(pausar=pausar, dentro=asyncio.Event(), soltar=asyncio.Event(), mods_dir=None)
+        super().__init__(
+            pausar=pausar,
+            dentro=asyncio.Event(),
+            soltar=asyncio.Event(),
+            mods_dir=pathlib.Path("D:/Modding/MO2/mods"),
+        )
 
     async def add_mod_to_modlist(self, nombre: str, *, profile: str) -> None:
         if self.pausar:
@@ -341,6 +347,7 @@ def _escenario_community_shaders(
         config_path=config_path,
         mo2=mo2,
         mo2_profile="Default",
+        lock_manager=GestorQueConcede(),
     )
     if donde == "persistencia":
         return contexto, store, dentro_persistencia, soltar_persistencia

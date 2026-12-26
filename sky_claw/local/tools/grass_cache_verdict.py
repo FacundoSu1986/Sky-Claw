@@ -95,6 +95,7 @@ CODIGOS_DE_RAZON: Final[tuple[str, ...]] = (
     "outcome_no_completado",
     "sin_certificacion",
     "cancelado",
+    "integridad_proveedor_excluido_violada",
 )
 
 _TERMINACIONES_PARCIALES: Final[frozenset[str]] = frozenset({"stalled", "timeout", "max_restarts", "disk_full"})

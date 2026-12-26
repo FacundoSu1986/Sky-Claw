@@ -123,11 +123,11 @@ def build_modlist_sensors(
 
     def _masters() -> list[MasterIssue]:
         sources = sources_resolver()
-        return MissingMastersChecker(plugin_dirs=sources.plugin_dirs).check(sources.effective_enabled_plugins)
+        return MissingMastersChecker(plugin_dirs=sources.dirs_para_flags).check(sources.effective_enabled_plugins)
 
     def _limits() -> LoadOrderLimits:
         sources = sources_resolver()
-        return PluginLimitsChecker(plugin_dirs=sources.plugin_dirs).check(sources.effective_enabled_plugins)
+        return PluginLimitsChecker(plugin_dirs=sources.dirs_para_flags).check(sources.effective_enabled_plugins)
 
     return _masters, _limits
 
@@ -158,7 +158,7 @@ def build_master_order_sensor(
 
     def _order() -> list[OrderIssue]:
         sources = sources_resolver()
-        return MasterOrderChecker(plugin_dirs=sources.plugin_dirs).check(sources.effective_enabled_plugins)
+        return MasterOrderChecker(plugin_dirs=sources.dirs_para_flags).check(sources.effective_enabled_plugins)
 
     return _order
 

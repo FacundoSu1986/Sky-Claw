@@ -18,6 +18,7 @@ from sky_claw.app.core.event_bus import CoreEventBus
 from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 from sky_claw.local.tools import synthesis_service as synthesis_service_mod
+from sky_claw.local.tools.cierre_historial import AVISO_HISTORIAL
 from sky_claw.local.tools.synthesis_runner import SynthesisResult, SynthesisRunner
 from sky_claw.local.tools.synthesis_service import SynthesisPipelineService
 
@@ -278,7 +279,11 @@ async def test_fallo_fuera_del_lock_no_declara_rollback(
     tmp_path: pathlib.Path,
 ) -> None:
     """Si commit_transaction falla (lock ya liberado, mutación APLICADA), no
-    hubo restauración: rolled_back debe ser False."""
+    hubo restauración: rolled_back debe ser False.
+
+    H-3: tampoco es un fallo de Synthesis. La salida quedó puesta, así que el
+    resultado es un éxito que avisa que el historial no lo registró; antes decía
+    «db caída» y el operador repetía una corrida que ya había salido bien."""
     esp = tmp_path / "MO2" / "overwrite" / "Synthesis.esp"
     esp.touch()
     mock_journal.commit_transaction = AsyncMock(side_effect=OSError("db caída"))
@@ -299,7 +304,8 @@ async def test_fallo_fuera_del_lock_no_declara_rollback(
     ):
         out = await servicio.execute_pipeline(patcher_ids=["patcher_a"])
 
-    assert out["success"] is False
+    assert out["success"] is True
+    assert out["aviso_historial"] == AVISO_HISTORIAL
     assert _payload_completed(mock_event_bus)["rolled_back"] is False
     # La mutación quedó aplicada sin commit: TX pendiente para recuperación manual.
     mock_journal.mark_transaction_rolled_back.assert_not_awaited()

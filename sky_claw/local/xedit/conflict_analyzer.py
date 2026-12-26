@@ -258,9 +258,10 @@ class ConflictAnalyzer:
         T-18: con ``plugin_dirs`` el conteo usa los **flags reales** del header
         TES4 (vía :class:`~sky_claw.local.validators.plugin_limits.PluginLimitsChecker`):
         un ESPFE (``.esp`` con flag ESL) consume slot *light*, exactamente el
-        caso que la heurística por extensión contaba mal. Sin ``plugin_dirs``
-        se degrada a la heurística con un warning explícito (no mentir
-        precisión).
+        caso que la heurística por extensión contaba mal. Un plugin que no
+        aparece en ``plugin_dirs`` se cuenta por extensión, solo él. Sin
+        ``plugin_dirs`` se degrada TODA la lista a la heurística con un warning
+        explícito (no mentir precisión).
 
         Args:
             plugins: List of plugin filenames (basename or full path accepted).
@@ -280,40 +281,26 @@ class ConflictAnalyzer:
             # el caller pasó paths completos (el contrato acepta ambos —
             # review Copilot #267).
             names = [pathlib.PurePath(p).name for p in plugins]
-            limits = PluginLimitsChecker(plugin_dirs=plugin_dirs).check(names)
-            # Cobertura: el checker SKIPEA los plugins que no encuentra en los
-            # dirs. Si los dirs no cubren todos los plugins activos (p. ej. MO2
-            # no resuelto → solo Data), delegar subcontaría y podría dejar
-            # pasar un overflow real — peor que la heurística. En ese caso se
-            # cae a la heurística por extensión, que cuenta todo (review Codex
-            # #267).
-            # located = plugins ÚNICOS ubicados en disco. unreadable es un
-            # subconjunto de full/light (se cuenta por extensión igual), así que
-            # NO se suma aparte o sobre-contaría.
-            located = limits.full_count + limits.light_count
-            unique = len({n.casefold() for n in names})
-            if located >= unique:
-                criticals = [i for i in limits.issues if i.severity == "critical"]
-                for issue in limits.issues:
-                    if issue.severity == "critical":
-                        logger.critical("CRITICAL ALERT [%s]: %s", issue.kind, issue.detail)
-                    else:
-                        logger.warning("[%s] %s", issue.kind, issue.detail)
-                if criticals:
-                    raise RuntimeError("; ".join(i.detail for i in criticals))
-                return
-            logger.warning(
-                "Cobertura de headers incompleta (%d/%d plugins ubicados en disco): se cae al conteo "
-                "por extensión para no subcontar los plugins ausentes de los dirs resueltos.",
-                located,
-                unique,
-            )
+            # Cobertura incompleta (p. ej. MO2 no resuelto → solo Data, o una entrada
+            # vieja en plugins.txt): los plugins que no aparecen en los dirs se cuentan
+            # por extensión para no perder un overflow real (review Codex #267), pero
+            # SOLO ellos. Tirar los headers de toda la lista por un ausente volvía a
+            # contar cada ESPFE como full y bloqueaba listas grandes válidas.
+            limits = PluginLimitsChecker(plugin_dirs=plugin_dirs).check(names, contar_ausentes=True)
+            for issue in limits.issues:
+                if issue.severity == "critical":
+                    logger.critical("CRITICAL ALERT [%s]: %s", issue.kind, issue.detail)
+                else:
+                    logger.warning("[%s] %s", issue.kind, issue.detail)
+            criticals = [i for i in limits.issues if i.severity == "critical"]
+            if criticals:
+                raise RuntimeError("; ".join(i.detail for i in criticals))
+            return
 
-        else:
-            logger.warning(
-                "Límites full/light contados por extensión (aproximado): un ESPFE contaría "
-                "contra el pool equivocado — pasá plugin_dirs para usar los flags reales del header."
-            )
+        logger.warning(
+            "Límites full/light contados por extensión (aproximado): un ESPFE contaría "
+            "contra el pool equivocado — pasá plugin_dirs para usar los flags reales del header."
+        )
         full_plugins = [p for p in plugins if p.lower().endswith((".esp", ".esm"))]
         light_plugins = [p for p in plugins if p.lower().endswith(".esl")]
 

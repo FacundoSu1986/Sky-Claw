@@ -277,7 +277,7 @@ async def test_registry_batch_partial_rollback(tmp_path: Path, lifecycle: Databa
 
     filas: list[tuple[int | None, str, str, str, str, str, bool, bool]] = [
         (1, "ModA", "1.0", "", "", "", False, False),
-        (None, "Rota", "1.0", "", "", "", False, False),  # nexus_id NOT NULL
+        (2, None, "1.0", "", "", "", False, False),  # type: ignore[list-item]  # name NOT NULL
         (3, "ModC", "1.0", "", "", "", False, False),
     ]
     with pytest.raises(DatabaseError):

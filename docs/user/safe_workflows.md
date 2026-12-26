@@ -32,6 +32,26 @@ No cambiar de perfil ni cerrar MO2 durante una ejecución brokerizada. Al
 finalizar, revisar resultado, journal, artefactos y procesos. Un `success=true`
 sin artefacto esperado no basta para una validación real.
 
+## Desinstalar un mod y deshacer
+
+Pedíselo al agente por el chat o por Telegram: «desinstalá SkyUI». Antes de tocar nada te muestra en qué
+perfiles está activo y qué plugins trae, y espera tu aprobación.
+
+- **No se borra nada.** El mod se mueve a la papelera de Sky-Claw y sale de todos los perfiles.
+- **Para deshacer:** cerrá Mod Organizer y pedile «restaurá SkyUI». Vuelve con el mismo estado (activo o no)
+  y la misma prioridad. Si ya instalaste otro mod con ese nombre, no lo pisa: te avisa.
+- **Cerrá Skyrim antes.** Con el juego abierto no se desinstala ni se restaura.
+- **Si LOOT está ordenando,** Sky-Claw te avisa y no toca nada: pedilo de nuevo cuando termine.
+- **Si el mod cambia mientras esperás para aprobar** (lo reinstalaste, editaste un plugin o lo activaste en otro perfil), no lo toca y
+  te pide que lo intentes de nuevo.
+- **Si al restaurar un perfil no se deja escribir,** el mod vuelve igual y Sky-Claw recuerda cómo estaba ahí: volvé a
+  pedir que lo restaure antes de abrir Mod Organizer.
+- **Partidas guardadas:** si el mod trae plugins, una partida creada con ellos puede fallar sin el mod.
+- **Espacio en disco:** la papelera no se vacía sola. Está al lado de tu carpeta `mods`, en
+  `.skyclaw\papelera\mods` (el último nombre es el de tu carpeta de mods). Cada mod es una subcarpeta con
+  fecha, y su `ficha.json` dice cuál es. Cuando estés seguro de no necesitarlos, borrá esas subcarpetas desde
+  el Explorador.
+
 ## Orden del pipeline
 
 El DAG canónico vive en `sky_claw/local/AGENTS.md`. xEdit/QAC pertenece a la

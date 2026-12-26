@@ -46,6 +46,9 @@ from sky_claw.app.security.links import (
 from sky_claw.app.security.path_validator import assert_safe_component
 from sky_claw.local.mo2.grass_consumo import contiene_grass_cache_helper, mods_habilitados_con_gch
 from sky_claw.local.mo2.grass_overlay import (
+    _SIN_MODLIST as _SIN_MODLIST_OVERLAY,
+)
+from sky_claw.local.mo2.grass_overlay import (
     ProveedorClasificado,
     VeredictoI2,
     clasificar_proveedores_de_grass,
@@ -57,7 +60,12 @@ from sky_claw.local.mo2.profile_sandbox import (
     SandboxSymlinkError,
 )
 from sky_claw.local.mo2.vfs import MO2Controller, _rmtree_force
-from sky_claw.local.mo2.vfs_attestation import VfsAttestationError
+from sky_claw.local.mo2.vfs_attestation import (
+    VfsAttestationError,
+    capturar_modlist_bytes_seguro,
+    digest_seccion_modlist,
+    parsear_modlist_bytes,
+)
 from sky_claw.local.tools.gch_ini import GCH_INI_REL, GchIniError, leer_gch_ini
 from sky_claw.local.tools.grass_ini import (
     GRASSCONTROL_REL,
@@ -132,6 +140,8 @@ class EvidenciaI2:
         proveedores: Proveedores de ``grass/`` que quedaron en el clon (a lo sumo el ``overwrite``).
         gch_habilitado: Grass Cache Helper NG participa de la generación (mismo estado que en P).
         set_grass_load_create: ``SetGrassLoadCreate`` efectivo de GCH en el clon; ``None`` sin GCH.
+        modlist_bytes: Captura link-safe del ``modlist.txt`` del clon sobre la que se verificó I-2.
+        modlist_digest: SHA-256 de la sección ``modlist.txt`` con el framing canónico del fingerprint v2.
     """
 
     perfil_origen: str
@@ -140,6 +150,8 @@ class EvidenciaI2:
     proveedores: tuple[ProveedorClasificado, ...]
     gch_habilitado: bool
     set_grass_load_create: int | None
+    modlist_bytes: bytes | None = None
+    modlist_digest: str = ""
 
     def __post_init__(self) -> None:
         no_permitidos = [p for p in self.proveedores if p.veredicto is not VeredictoI2.PERMITIDO]
@@ -148,6 +160,45 @@ class EvidenciaI2:
                 "EvidenciaI2 inválida: el clon conserva proveedores de grass/ fuera del overwrite (I-2): "
                 + ", ".join(f"{p.origen}:{p.mod or p.ruta}" for p in no_permitidos)
             )
+        if self.modlist_bytes is not None:
+            esperado = digest_seccion_modlist(self.modlist_bytes)
+            if self.modlist_digest != esperado:
+                raise ValueError("EvidenciaI2 inválida: modlist_digest no coincide con modlist_bytes.")
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenciaI2Autenticada:
+    """Evidencia I-2 post-``preparar_modlist_brokered`` vinculada al digest canónico de ``modlist.txt``.
+
+    Es el único testimonio que permite levantar ``ack_usvfs_no_verificado`` en ``NEW`` y ``REBUILD``
+    (y siempre junto con ``broker_activo=True`` y re-verificación en el runner antes de cada spawn).
+    """
+
+    perfil_origen: str
+    perfil_clon: str
+    mods_excluidos: tuple[str, ...]
+    proveedores: tuple[ProveedorClasificado, ...]
+    gch_habilitado: bool
+    set_grass_load_create: int | None
+    modlist_bytes: bytes
+    modlist_digest: str
+    broker_activo: bool = False
+
+    def __post_init__(self) -> None:
+        if not self.perfil_origen or not self.perfil_clon:
+            raise ValueError("EvidenciaI2Autenticada inválida: perfil_origen y perfil_clon son obligatorios.")
+        no_permitidos = [p for p in self.proveedores if p.veredicto is not VeredictoI2.PERMITIDO]
+        if no_permitidos:
+            raise ValueError(
+                "EvidenciaI2Autenticada inválida: el clon conserva proveedores de grass/ fuera del overwrite (I-2): "
+                + ", ".join(f"{p.origen}:{p.mod or p.ruta}" for p in no_permitidos)
+            )
+        if not isinstance(self.modlist_bytes, bytes):
+            raise ValueError("EvidenciaI2Autenticada inválida: modlist_bytes debe ser bytes.")
+        esperado = digest_seccion_modlist(self.modlist_bytes)
+        if self.modlist_digest != esperado:
+            raise ValueError("EvidenciaI2Autenticada inválida: modlist_digest no coincide con modlist_bytes.")
+        parsear_modlist_bytes(self.modlist_bytes)
 
 
 class GrassProfileManager:
@@ -363,7 +414,13 @@ class GrassProfileManager:
                 f"El perfil clon '{self._clone_profile}' no existe: llamá create_clone_profile() primero."
             )
         modlist_clon = clon / "modlist.txt"
-        proveedores = await asyncio.to_thread(self._clasificar_clon, modlist_clon, game_path)
+        try:
+            bytes_pre = await asyncio.to_thread(capturar_modlist_bytes_seguro, modlist_clon)
+        except (VfsAttestationError, OSError) as exc:
+            raise GrassProfileError(
+                f"No se puede generar la caché de pasto: no pude autenticar '{modlist_clon}' ({exc})."
+            ) from exc
+        proveedores = await asyncio.to_thread(self._clasificar_clon, modlist_clon, game_path, bytes_pre)
         bloqueantes = [p for p in proveedores if p.veredicto is VeredictoI2.BLOQUEANTE]
         if bloqueantes:
             raise GrassProfileError(
@@ -374,7 +431,13 @@ class GrassProfileManager:
             await self.disable_conflicting_mods(excluidos)
             logger.info("Clon '%s': proveedores de grass/ apagados solo en el clon: %s", self._clone_profile, excluidos)
 
-        restantes = await asyncio.to_thread(self._clasificar_clon, modlist_clon, game_path)
+        try:
+            bytes_post = await asyncio.to_thread(capturar_modlist_bytes_seguro, modlist_clon)
+        except (VfsAttestationError, OSError) as exc:
+            raise GrassProfileError(
+                f"No se pudo re-capturar '{modlist_clon}' después de excluir proveedores ({exc})."
+            ) from exc
+        restantes = await asyncio.to_thread(self._clasificar_clon, modlist_clon, game_path, bytes_post)
         sobrantes = [p for p in restantes if p.veredicto is not VeredictoI2.PERMITIDO]
         if sobrantes:
             raise GrassProfileError(
@@ -383,7 +446,9 @@ class GrassProfileManager:
                 + ". No se genera: NGIO podría borrar esa caché."
             )
 
-        gch_habilitado, set_grass_load_create = await asyncio.to_thread(self._gch_del_clon, modlist_clon, game_path)
+        gch_habilitado, set_grass_load_create = await asyncio.to_thread(
+            self._gch_del_clon, modlist_clon, game_path, modlist_bytes=bytes_post
+        )
         return EvidenciaI2(
             perfil_origen=self._source_profile,
             perfil_clon=self._clone_profile,
@@ -391,10 +456,60 @@ class GrassProfileManager:
             proveedores=restantes,
             gch_habilitado=gch_habilitado,
             set_grass_load_create=set_grass_load_create,
+            modlist_bytes=bytes_post,
+            modlist_digest=digest_seccion_modlist(bytes_post),
+        )
+
+    async def autenticar_evidencia_i2(
+        self,
+        *,
+        evidencia: EvidenciaI2,
+        game_path: pathlib.Path | None,
+        broker_activo: bool,
+    ) -> EvidenciaI2Autenticada:
+        """Re-captura link-safe el ``modlist.txt`` final (post-brokered) y re-verifica I-2 sobre esos bytes."""
+        if evidencia.perfil_origen != self._source_profile or evidencia.perfil_clon != self._clone_profile:
+            raise GrassProfileError(
+                f"La evidencia I-2 pertenece a '{evidencia.perfil_origen}'/'{evidencia.perfil_clon}', "
+                f"no a '{self._source_profile}'/'{self._clone_profile}'."
+            )
+        clon = self._data_root / "profiles" / self._clone_profile
+        if not clon.is_dir():
+            raise GrassProfileError(
+                f"El perfil clon '{self._clone_profile}' no existe: llamá create_clone_profile() primero."
+            )
+        modlist_clon = clon / "modlist.txt"
+        try:
+            bytes_final = await asyncio.to_thread(capturar_modlist_bytes_seguro, modlist_clon)
+        except (VfsAttestationError, OSError) as exc:
+            raise GrassProfileError(
+                f"No pude autenticar '{modlist_clon}' después de preparar el modlist brokered ({exc})."
+            ) from exc
+        restantes = await asyncio.to_thread(self._clasificar_clon, modlist_clon, game_path, bytes_final)
+        sobrantes = [p for p in restantes if p.veredicto is not VeredictoI2.PERMITIDO]
+        if sobrantes:
+            raise GrassProfileError(
+                "Tras preparar el modlist brokered el clon conserva proveedores de grass/ fuera del overwrite: "
+                + "; ".join(f"{p.mod or p.ruta} ({p.clase.value})" for p in sobrantes)
+                + ". No se genera: NGIO podría borrar esa caché."
+            )
+        return EvidenciaI2Autenticada(
+            perfil_origen=evidencia.perfil_origen,
+            perfil_clon=evidencia.perfil_clon,
+            mods_excluidos=evidencia.mods_excluidos,
+            proveedores=restantes,
+            gch_habilitado=evidencia.gch_habilitado,
+            set_grass_load_create=evidencia.set_grass_load_create,
+            modlist_bytes=bytes_final,
+            modlist_digest=digest_seccion_modlist(bytes_final),
+            broker_activo=broker_activo,
         )
 
     def _clasificar_clon(
-        self, modlist_clon: pathlib.Path, game_path: pathlib.Path | None
+        self,
+        modlist_clon: pathlib.Path,
+        game_path: pathlib.Path | None,
+        modlist_bytes: bytes | None | object = _SIN_MODLIST_OVERLAY,
     ) -> tuple[ProveedorClasificado, ...]:
         return clasificar_proveedores_de_grass(
             perfil=self._source_profile,
@@ -402,14 +517,23 @@ class GrassProfileManager:
             mods_dir=self._mods_dir,
             overwrite_dir=self._data_root / "overwrite",
             game_path=game_path,
+            modlist_bytes=modlist_bytes,
         )
 
-    def _gch_del_clon(self, modlist_clon: pathlib.Path, game_path: pathlib.Path | None) -> tuple[bool, int | None]:
+    def _gch_del_clon(
+        self,
+        modlist_clon: pathlib.Path,
+        game_path: pathlib.Path | None,
+        *,
+        modlist_bytes: bytes | None = None,
+    ) -> tuple[bool, int | None]:
         """``(GCH participa, SetGrassLoadCreate efectivo)`` del clon; falla cerrado si no genera."""
         try:
-            lineas = modlist_clon.read_text(encoding="utf-8-sig").splitlines()
+            captura = modlist_bytes if modlist_bytes is not None else capturar_modlist_bytes_seguro(modlist_clon)
+            activos_clon = parsear_modlist_bytes(captura)
+            lineas_activas = [f"+{nombre}" for nombre in activos_clon]
             # MO2 también monta el overwrite: un GrassCacheHelperNG.dll suelto ahí participa igual.
-            if not mods_habilitados_con_gch(lineas, self._mods_dir) and not contiene_grass_cache_helper(
+            if not mods_habilitados_con_gch(lineas_activas, self._mods_dir) and not contiene_grass_cache_helper(
                 self._data_root / "overwrite"
             ):
                 return False, None
@@ -419,6 +543,7 @@ class GrassProfileManager:
                 mods_dir=self._mods_dir,
                 overwrite_dir=self._data_root / "overwrite",
                 game_path=game_path,
+                modlist_bytes=captura,
             )
             # Sin INI, GCH usa sus defaults EN CÓDIGO (``SetGrassLoadCreate=0``), no el ``1`` del zip.
             valor = leer_gch_ini(ini).set_grass_load_create if ini is not None else 0
@@ -704,4 +829,4 @@ def _reject_symlinks(root: pathlib.Path) -> None:
             )
 
 
-__all__ = ["EvidenciaI2", "GrassProfileError", "GrassProfileManager"]
+__all__ = ["EvidenciaI2", "EvidenciaI2Autenticada", "GrassProfileError", "GrassProfileManager"]

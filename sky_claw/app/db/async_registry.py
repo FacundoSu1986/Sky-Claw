@@ -33,7 +33,7 @@ from sky_claw.app.core.db_lifecycle import (
 from sky_claw.config import DB_PATH
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterable, Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -46,10 +46,12 @@ class DatabaseError(Exception):
     """Raised when a database operation fails and has been rolled back."""
 
 
-_SCHEMA_SQL = """\
-CREATE TABLE IF NOT EXISTS mods (
+#: Cada mod es una carpeta de MO2 (``name``, única). El ID de Nexus es un dato más: falta en los mods que no vienen de
+#: ahí y se repite cuando dos carpetas son del mismo mod, como un parche.
+_COLUMNAS_DE_MODS = """\
+(
     mod_id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    nexus_id        INTEGER UNIQUE NOT NULL,
+    nexus_id        INTEGER,
     name            TEXT    NOT NULL,
     version         TEXT    NOT NULL DEFAULT '',
     author          TEXT    NOT NULL DEFAULT '',
@@ -60,9 +62,12 @@ CREATE TABLE IF NOT EXISTS mods (
     install_path    TEXT    NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
-);
+)"""
 
-CREATE INDEX IF NOT EXISTS idx_mods_name ON mods (name);
+_SCHEMA_SQL = f"""\
+CREATE TABLE IF NOT EXISTS mods {_COLUMNAS_DE_MODS};
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mods_name ON mods (name);
 
 CREATE TABLE IF NOT EXISTS dependencies (
     dep_id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -83,12 +88,32 @@ CREATE TABLE IF NOT EXISTS task_log (
 );
 """
 
+# SQLite no permite quitar una restricción: hay que rehacer la tabla. Con las claves foráneas encendidas, el ``DROP``
+# borraría las dependencias y soltaría el historial de cada mod. El nombre era el título de Nexus, que puede repetirse.
+_MIGRAR_IDENTIDAD_SQL = f"""\
+PRAGMA foreign_keys=OFF;
+BEGIN IMMEDIATE;
+CREATE TABLE mods_nueva {_COLUMNAS_DE_MODS};
+INSERT INTO mods_nueva (mod_id, nexus_id, name, version, author, category, download_url, installed, enabled_in_vfs,
+                        install_path, created_at, updated_at)
+SELECT mod_id, nexus_id,
+       CASE WHEN EXISTS (SELECT 1 FROM mods AS otro WHERE otro.name = mods.name AND otro.mod_id < mods.mod_id)
+            THEN name || ' (Nexus ' || nexus_id || ')' ELSE name END,
+       version, author, category, download_url, installed, enabled_in_vfs, install_path, created_at, updated_at
+  FROM mods;
+DROP TABLE mods;
+ALTER TABLE mods_nueva RENAME TO mods;
+CREATE UNIQUE INDEX idx_mods_name ON mods (name);
+COMMIT;
+PRAGMA foreign_keys=ON;
+"""  # nosec B608 — sólo interpola una constante de este módulo
+
 # DB-002: Unified upsert — single and batch now update the same columns
 _UPSERT_MOD_SQL = """\
 INSERT INTO mods (nexus_id, name, version, author, category, download_url, installed, enabled_in_vfs)
 VALUES (?, ?, ?, ?, ?, ?, 0, 0)
-ON CONFLICT(nexus_id) DO UPDATE SET
-    name           = excluded.name,
+ON CONFLICT(name) DO UPDATE SET
+    nexus_id       = excluded.nexus_id,
     version        = excluded.version,
     author         = excluded.author,
     category       = excluded.category,
@@ -97,18 +122,41 @@ ON CONFLICT(nexus_id) DO UPDATE SET
 RETURNING mod_id
 """
 
+# El lote es de la importación: completa la versión si falta, pero no pisa la que el agente registró mientras tanto.
 _UPSERT_MOD_SQL_BATCH = """\
 INSERT INTO mods (nexus_id, name, version, author, category, download_url, installed, enabled_in_vfs)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(nexus_id) DO UPDATE SET
-    name         = excluded.name,
-    version      = excluded.version,
+ON CONFLICT(name) DO UPDATE SET
+    nexus_id     = excluded.nexus_id,
+    version      = CASE WHEN mods.version = '' OR mods.nexus_id <> excluded.nexus_id
+                        THEN excluded.version ELSE mods.version END,
     author       = excluded.author,
     category     = excluded.category,
     download_url = excluded.download_url,
     installed    = excluded.installed,
     enabled_in_vfs = excluded.enabled_in_vfs,
     updated_at   = datetime('now')
+"""
+
+_ALTA_DESDE_MO2_SQL = "INSERT INTO mods (nexus_id, name, installed, enabled_in_vfs) VALUES (?, ?, 1, ?)"
+
+# Si la carpeta pasó a ser de otro mod, los datos del anterior no valen. Sin ID (no se pudo leer) se conserva el que había.
+_CAMBIO_DESDE_MO2_SQL = """\
+UPDATE mods SET
+    version        = CASE WHEN nexus_id <> :nexus_id THEN '' ELSE version END,
+    author         = CASE WHEN nexus_id <> :nexus_id THEN '' ELSE author END,
+    category       = CASE WHEN nexus_id <> :nexus_id THEN '' ELSE category END,
+    download_url   = CASE WHEN nexus_id <> :nexus_id THEN '' ELSE download_url END,
+    nexus_id       = COALESCE(:nexus_id, nexus_id),
+    name           = :name,
+    installed      = 1,
+    enabled_in_vfs = :activo,
+    updated_at     = datetime('now')
+WHERE mod_id = :mod_id
+"""
+
+_YA_NO_ESTA_EN_MO2_SQL = """\
+UPDATE mods SET installed = 0, enabled_in_vfs = 0, updated_at = datetime('now') WHERE mod_id = ?
 """
 
 _INSERT_DEP_SQL = """\
@@ -128,6 +176,70 @@ class _DatabaseCorruptionError(RuntimeError):
     Prevents unrelated ``RuntimeError`` instances from triggering the
     corrupt-database recovery path (rename + recreate).
     """
+
+
+async def migrar_identidad_por_carpeta(conn: aiosqlite.Connection) -> None:
+    """Convierte una base en la que el ID de Nexus era la identidad del mod. Si falla, queda como estaba.
+
+    Va antes que ``_SCHEMA_SQL`` y dentro de la exclusión de bootstrap de quien abre.
+    """
+    async with conn.execute(
+        "SELECT 1 FROM pragma_table_info('mods') WHERE name = 'nexus_id' AND \"notnull\" = 1"
+    ) as cur:
+        if await cur.fetchone() is None:
+            return
+    logger.info("Convirtiendo la base de mods: cada mod pasa a identificarse por su carpeta")
+    try:
+        await conn.executescript(_MIGRAR_IDENTIDAD_SQL)
+    except BaseException:
+        # Corre en el hilo de la conexión después del script, también si lo que se canceló fue la espera.
+        await conn.rollback()
+        await conn.execute("PRAGMA foreign_keys=ON")
+        raise
+
+
+async def _igualar_a_mo2(conn: aiosqlite.Connection, mods: Iterable[tuple[str, int | None, bool]]) -> None:
+    lista: dict[str, tuple[int | None, bool]] = {}
+    for nombre, nexus_id, activo in mods:
+        lista.setdefault(nombre, (nexus_id, activo))
+
+    por_nombre: dict[str, tuple[int, int | None, bool, bool]] = {}
+    # Las que MO2 no lista con ese nombre, por ID: una puede ser la misma carpeta con otro nombre. Si hay varias, gana la
+    # que estaba instalada.
+    sin_carpeta: dict[int | None, tuple[int, int | None, bool, bool]] = {}
+    async with conn.execute(
+        "SELECT name, mod_id, nexus_id, installed, enabled_in_vfs FROM mods ORDER BY installed, mod_id"
+    ) as cur:
+        async for nombre, mod_id, nexus_id, instalado, activo in cur:
+            fila = (mod_id, nexus_id, bool(instalado), bool(activo))
+            por_nombre[nombre] = fila
+            if nombre not in lista and nexus_id is not None:
+                sin_carpeta[nexus_id] = fila
+
+    altas: list[tuple[int | None, str, bool]] = []
+    cambios: list[dict[str, object]] = []
+    en_mo2: set[int] = set()
+    for nombre, (nexus_id, activo) in lista.items():
+        fila = por_nombre.get(nombre) or sin_carpeta.pop(nexus_id, None)
+        if fila is None:
+            altas.append((nexus_id, nombre, activo))
+            continue
+        mod_id, id_anterior, *estado = fila
+        en_mo2.add(mod_id)
+        if nombre not in por_nombre or estado != [True, activo] or nexus_id not in (None, id_anterior):
+            cambios.append({"mod_id": mod_id, "nexus_id": nexus_id, "name": nombre, "activo": activo})
+    quitados = [(fila[0],) for fila in por_nombre.values() if fila[0] not in en_mo2 and fila[2]]
+
+    await conn.executemany(_CAMBIO_DESDE_MO2_SQL, cambios)
+    await conn.executemany(_ALTA_DESDE_MO2_SQL, altas)
+    await conn.executemany(_YA_NO_ESTA_EN_MO2_SQL, quitados)
+    logger.info(
+        "Lista de mods al día con MO2: %d mods, %d nuevos, %d con cambios, %d que ya no están",
+        len(lista),
+        len(altas),
+        len(cambios),
+        len(quitados),
+    )
 
 
 class AsyncModRegistry:
@@ -389,6 +501,7 @@ class AsyncModRegistry:
                     # colgaría el ``threading.Lock`` intraproceso del mecanismo,
                     # que no es reentrante.
                     assert conn is not None
+                    await migrar_identidad_por_carpeta(conn)
                     await conn.executescript(_SCHEMA_SQL)
 
             # El schema es DDL: executescript emite un COMMIT implícito de cualquier
@@ -402,6 +515,7 @@ class AsyncModRegistry:
                 # perdedor en SQLITE_READONLY. ``bootstrap_operation`` las compone
                 # con el orden ya declarado (path → bootstrap), sin anidar.
                 async with self._lifecycle.bootstrap_operation(self._db_path) as schema_conn:
+                    await migrar_identidad_por_carpeta(schema_conn)
                     await schema_conn.executescript(_SCHEMA_SQL)
                     conn = schema_conn
 
@@ -480,32 +594,18 @@ class AsyncModRegistry:
             await self._conn.commit()
 
     async def get_mod(self, nexus_id: int) -> aiosqlite.Row | None:
-        """Return the mod row for *nexus_id*, or ``None``."""
+        """Return the mod row for *nexus_id*, or ``None``. If several folders share it, an installed one."""
         if self._conn is None:
             raise RuntimeError("Database is not open")
+        sql = "SELECT * FROM mods WHERE nexus_id = ? ORDER BY installed DESC, mod_id LIMIT 1"
         if self._lifecycle is not None:
             async with (
                 self._lifecycle.operation(self._db_path) as conn,
-                conn.execute("SELECT * FROM mods WHERE nexus_id = ?", (nexus_id,)) as cur,
+                conn.execute(sql, (nexus_id,)) as cur,
             ):
                 return await cur.fetchone()
-        async with self._conn.execute("SELECT * FROM mods WHERE nexus_id = ?", (nexus_id,)) as cur:
+        async with self._conn.execute(sql, (nexus_id,)) as cur:
             return await cur.fetchone()
-
-    async def is_empty(self) -> bool:
-        """Return True if the mods table is empty."""
-        if self._conn is None:
-            raise RuntimeError("Database is not open")
-        if self._lifecycle is not None:
-            async with (
-                self._lifecycle.operation(self._db_path) as conn,
-                conn.execute("SELECT COUNT(*) FROM mods") as cur,
-            ):
-                row = await cur.fetchone()
-                return int(row[0]) == 0 if row else True
-        async with self._conn.execute("SELECT COUNT(*) FROM mods") as cur:
-            row = await cur.fetchone()
-            return int(row[0]) == 0 if row else True
 
     # ------------------------------------------------------------------
     # Public query helpers
@@ -555,10 +655,10 @@ class AsyncModRegistry:
         if self._lifecycle is not None:
             async with (
                 self._lifecycle.operation(self._db_path) as conn,
-                conn.execute("SELECT nexus_id FROM mods") as cur,
+                conn.execute("SELECT nexus_id FROM mods WHERE nexus_id IS NOT NULL") as cur,
             ):
                 return {int(row[0]) for row in await cur.fetchall()}
-        async with self._conn.execute("SELECT nexus_id FROM mods") as cur:
+        async with self._conn.execute("SELECT nexus_id FROM mods WHERE nexus_id IS NOT NULL") as cur:
             return {int(row[0]) for row in await cur.fetchall()}
 
     async def get_dependencies(self, mod_id: int) -> list[tuple[int, str]]:
@@ -579,7 +679,7 @@ class AsyncModRegistry:
         self,
         mod_names: list[str],
     ) -> list[dict]:
-        """Find dependencies whose nexus_id is not in the mods table.
+        """Find dependencies whose nexus_id is not among the installed mods.
 
         Uses a single LEFT JOIN query instead of loading all IDs in memory.
 
@@ -598,7 +698,7 @@ class AsyncModRegistry:
             "SELECT src.name, d.depends_on_nexus_id, d.dep_name "
             "FROM dependencies d "
             "JOIN mods src ON d.mod_id = src.mod_id "
-            "LEFT JOIN mods m ON d.depends_on_nexus_id = m.nexus_id "
+            "LEFT JOIN mods m ON d.depends_on_nexus_id = m.nexus_id AND m.installed = 1 "
             "WHERE m.nexus_id IS NULL AND src.name IN (" + placeholders + ")"  # nosec
         )
         if self._lifecycle is not None:
@@ -656,6 +756,25 @@ class AsyncModRegistry:
                     logger.error("Batch upsert failed, rolled back: %s", exc)
                     raise DatabaseError(f"upsert_mods_batch failed: {exc}") from exc
         logger.debug("Batch-upserted %d mod rows", len(rows))
+
+    async def sincronizar_con_mo2(self, mods: Iterable[tuple[str, int | None, bool]]) -> None:
+        """Iguala la base a la lista de MO2: ``(carpeta, ID de Nexus si tiene, activo)``.
+
+        Los que ya no están quedan como no instalados: si vuelven, conservan sus datos y su historial.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database is not open")
+        if self._lifecycle is not None:
+            async with self._lifecycle.transaction(self._db_path) as conn:
+                await _igualar_a_mo2(conn, mods)
+            return
+        async with self._write_lock:
+            try:
+                await _igualar_a_mo2(self._conn, mods)
+                await self._conn.commit()
+            except BaseException:
+                await self._conn.rollback()
+                raise
 
     async def insert_deps_batch(
         self,

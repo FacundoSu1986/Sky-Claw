@@ -76,6 +76,8 @@ def test_las_dos_superficies_piden_las_raices_a_la_misma_funcion() -> None:
     assert _llamadores_de("raices_de_instancia_mo2") == {
         "sky_claw/app_context.py",
         "sky_claw/app/orchestrator/orchestration_composition.py",
+        # El diagnóstico de crashes: las dos superficies llaman a esta misma función.
+        "sky_claw/local/crash_juego/sesion.py",
     }
 
 

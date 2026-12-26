@@ -164,6 +164,7 @@ def test_uuid_o_perfil_fuera_del_binding_no_se_admiten(prepared):
         "lock-stuck",
         "release-error",
         "verify-error",
+        "commit-error",
     ],
 )
 @pytest.mark.usefixtures("autoridad_etapa6")
@@ -209,7 +210,8 @@ async def test_backend_usa_run_seleccionado_y_finaliza_solo_con_recibo(prepared,
         begin_transaction=AsyncMock(return_value=7),
         persist_action_manifest=AsyncMock(),
         persist_flight_report=AsyncMock(),
-        commit_transaction=AsyncMock(),
+        # H-3: un commit fallido sale como error y retiene la reserva; no es un éxito callado.
+        commit_transaction=AsyncMock(side_effect=OSError("commit falló") if outcome == "commit-error" else None),
         mark_transaction_rolled_back=AsyncMock(),
     )
     called = []
@@ -301,6 +303,7 @@ async def test_backend_usa_run_seleccionado_y_finaliza_solo_con_recibo(prepared,
             "index-write-error",
             "release-error",
             "verify-error",
+            "commit-error",
         }:
             with pytest.raises((ValueError, OSError), match="falló"):
                 await backend(profile="WB315RC", fase="preparar")
@@ -328,7 +331,7 @@ async def test_backend_usa_run_seleccionado_y_finaliza_solo_con_recibo(prepared,
             journal.mark_transaction_rolled_back.assert_awaited_once_with(7)
         else:
             journal.mark_transaction_rolled_back.assert_not_awaited()
-        if outcome == "build":
+        if outcome in {"build", "commit-error"}:
             journal.commit_transaction.assert_awaited_once_with(7)
         else:
             journal.commit_transaction.assert_not_awaited()

@@ -206,7 +206,7 @@ def _desired_ausente(desired: DesiredRuntime | None) -> bool:
     return desired is None or desired.clone_root is None
 
 
-def desired_runtime_from_storage(root: pathlib.Path) -> DesiredRuntime:
+def desired_runtime_from_storage(root: pathlib.Path, *, verificar_contenido: bool = True) -> DesiredRuntime:
     """Desired leído de la autoridad durable: active.json y RuntimeCloneRecord.
 
     ``active.json`` v1 persiste sólo ``desired_active_generation`` (sin Clone
@@ -214,6 +214,11 @@ def desired_runtime_from_storage(root: pathlib.Path) -> DesiredRuntime:
     ``active.json`` v2 persiste el par ``desired_generation_id`` y ``desired_clone_id``;
     si el clone_id existe, está PROVISIONED, su linaje coincide y su ruta es
     admisible, resuelve auténticamente el Desired Runtime.
+
+    ``verificar_contenido=False`` omite la relectura completa de la Generation y
+    comprueba solo los registros. Es para mostrar un estado en pantalla: nunca
+    alcanza para decidir una mutación. ``tests/test_cofre_revision.py`` congela
+    quién puede pedirla.
     """
     carga = load_frozen_runtime_state(active_state_path(pathlib.Path(root)))
     if not carga.found or carga.state is None:
@@ -255,9 +260,10 @@ def desired_runtime_from_storage(root: pathlib.Path) -> DesiredRuntime:
         return DesiredRuntime(clone_id=clone_id, generation_id=gen_id)
 
     # Validar físicamente el clone contra la Generation registrada
-    verif = verificar_runtime_clone(pathlib.Path(root), clone_id)
-    if verif.state is not GenerationVerificationState.VALID:
-        return DesiredRuntime(clone_id=clone_id, generation_id=gen_id)
+    if verificar_contenido:
+        verif = verificar_runtime_clone(pathlib.Path(root), clone_id)
+        if verif.state is not GenerationVerificationState.VALID:
+            return DesiredRuntime(clone_id=clone_id, generation_id=gen_id)
 
     # Re-lectura consistente: garantizar que el record no fue invalidado o alterado concurrentemente
     try:

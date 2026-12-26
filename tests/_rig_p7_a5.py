@@ -14,6 +14,8 @@ import hashlib
 import os
 import pathlib
 import shutil
+import subprocess
+import sys
 from collections.abc import Sequence
 
 from sky_claw.local.frozen_runtime.binder_preflight import BinderTransitionPolicy
@@ -428,3 +430,21 @@ def crear_generation_steam(storage: pathlib.Path, managed_source: pathlib.Path) 
         managed_source_root=managed_source,
     )
     return "clone-steam-01", clone_dir
+
+
+_MORIR_CON_EL_LOCK = """
+import os, sys
+from pathlib import Path
+from sky_claw.local.frozen_runtime.root_lock import participant_lock
+raiz = Path(sys.argv[1])
+(raiz / "state").mkdir(parents=True, exist_ok=True)
+participant_lock(raiz).assert_owned()
+os._exit(9)
+"""
+
+
+def morir_con_el_lock(raiz: pathlib.Path) -> None:
+    """Un proceso real toma el lock del cofre y muere sin soltarlo."""
+    repo = pathlib.Path(__file__).resolve().parents[1]
+    hijo = subprocess.run([sys.executable, "-c", _MORIR_CON_EL_LOCK, str(raiz)], cwd=repo, timeout=60, check=False)
+    assert hijo.returncode == 9

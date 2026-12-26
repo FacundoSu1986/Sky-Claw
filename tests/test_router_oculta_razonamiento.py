@@ -120,6 +120,19 @@ class TestElRouterOcultaElRazonamiento:
 
         assert respuesta == _RESPUESTA_VISIBLE
 
+    @pytest.mark.parametrize("xml", [False, True], ids=["nativa", "xml"])
+    async def test_una_respuesta_sin_texto_muestra_un_aviso(
+        self, herramientas: AsyncToolRegistry, tmp_path: pathlib.Path, xml: bool
+    ) -> None:
+        """Un modelo puede negarse o quedarse sin tokens y responder 200 sin texto: Telegram rechaza el vacío."""
+        router = await _router(herramientas, tmp_path, xml=xml, respuestas=("",))
+        try:
+            respuesta = await router.chat("hola", MagicMock(spec=aiohttp.ClientSession), chat_id="razon-vacio")
+        finally:
+            await router.close()
+
+        assert respuesta == MENSAJE_SIN_RESPUESTA
+
     async def test_el_guardrail_de_salida_sigue_viendo_el_texto_crudo(
         self, herramientas: AsyncToolRegistry, tmp_path: pathlib.Path
     ) -> None:

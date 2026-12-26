@@ -538,6 +538,7 @@ async def test_undo_en_conflicto_conserva_el_orden_y_la_entrada_para_reintento(t
             snapshot_path=str(original),
             target_path=str(target),
             operation_type=OperationType.FILE_MODIFY,
+            metadata=None,
         )
         for index, target in enumerate((plugins, esp), 1)
     }
@@ -644,3 +645,26 @@ async def test_reinicio_respeta_fence_p1_aunque_el_pid_no_coincida(tmp_path: Pat
             ):
                 pytest.fail("El estado del PID reemplazó la prueba de cierre")
     assert {ruta: ruta.read_bytes() for ruta in reserva.rutas} == antes
+
+
+@pytest.mark.parametrize("interrupcion", [RuntimeError("cierre roto"), asyncio.CancelledError()])
+async def test_close_suelta_la_conexion_aunque_se_interrumpa_el_gestor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, interrupcion: BaseException
+) -> None:
+    """Hermano de H-2: una conexión viva es un hilo no-daemon y el proceso no termina."""
+    coordinacion = LoadOrderCoordination(tmp_path)
+    coordinacion.db_path.parent.mkdir(parents=True)
+    await coordinacion._crear_autoridad()
+    lifecycle = coordinacion._lifecycle
+    assert lifecycle._connections
+
+    async def _interrumpido() -> None:
+        raise interrupcion
+
+    monkeypatch.setattr(coordinacion._manager, "close", _interrumpido)
+    try:
+        with pytest.raises(type(interrupcion)):
+            await coordinacion.close()
+        assert not lifecycle._connections
+    finally:
+        await lifecycle.shutdown_all()

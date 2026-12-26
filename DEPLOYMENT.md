@@ -202,7 +202,7 @@ Cargá cada uno con el wizard (`first_run.py`) o `keyring.set_password("sky_claw
 `ollama`**. El modelo es **provider-scoped**: cada provider tiene su campo
 `{provider}_model` en `config.toml` (`anthropic_model`, `deepseek_model`,
 `openai_model`, `ollama_model`), seteado por el wizard CLi; vacío → el
-`DEFAULT_MODEL` del provider (p.ej. `gpt-5` para OpenAI). Así cambiar de
+`DEFAULT_MODEL` del provider (p.ej. `gpt-6-sol` para OpenAI). Así cambiar de
 provider nunca arrastra un modelo incompatible. **`ollama` hoy no funciona**: el gateway
 de red bloquea `localhost` (pendiente P6 en [`docs/pending_ooda_status.md`](docs/pending_ooda_status.md)). El `llm_model` global es legacy
 (se migra al `{provider}_model` activo al cargar). No existe flag `--model` en
@@ -328,7 +328,7 @@ grep '<correlation_id>' ~/.sky_claw/logs/sky_claw.log
 
 | Mecanismo | Comportamiento |
 |---|---|
-| **Rollback automático** | Si una operación falla bajo transacción, `sync_engine` invoca `rollback_manager.undo_last_operation()` y restaura los archivos desde snapshot. No requiere acción manual. |
+| **Rollback de una operación de `sync_engine`** | **No está conectado en producción:** `AppContext` arma `SyncEngine` sin `rollback_manager`, así que por esta vía nada se deshace solo. Con uno conectado, la operación que falla se deshace con `rollback_manager.undo_operation()`; si no se puede, queda `failed` con el motivo en el log y hay que restaurar el archivo a mano. |
 | **Snapshots de archivos** | `SnapshotTransactionLock` crea snapshots **antes** de mutar el VFS; el rollback restaura en orden inverso. Recuperación manual: `snapshot_manager.restore_snapshot()` (API async, no CLI). |
 | **Journal de transacciones** | Filas PENDING huérfanas de una sesión previa se barren al arrancar (`journal.sweep_stale_pending()`); `rollback_transaction()` marca ROLLED_BACK. |
 | **Locks distribuidos** | TTL con heartbeat (renovación a TTL/3). Si se pierde el lease mid-operación, `LockLeaseLostError` aborta en salida limpia en vez de competir con otro escritor. |
@@ -369,7 +369,7 @@ Honestidad operativa — esto sigue abierto y conviene saberlo antes de producci
   Authenticode. El workflow incluye `Cosign sign-blob`, pero no un paso de
   Authenticode ni `signtool`; esta tarea no inspeccionó la firma PE histórica.
   Los cambios actuales siguen en `[Unreleased]`.
-- **Frontera de tipos parcial** — el override de mypy con `ignore_errors=true` es una lista explícita de 77 módulos que todavía tienen errores (GUI, agente, db, runners de `local/tools/`, entre otros); el resto del árbol, y todo módulo nuevo, pasa por mypy con los flags estrictos. mypy está fijado en una versión exacta (2.5.0), igual en CI, `uv.lock` y pre-commit. Anclas: `tests/test_mypy_exencion_explicita.py` y `tests/test_mypy_version_fijada.py`.
+- **Frontera de tipos parcial** — el override de mypy con `ignore_errors=true` es una lista explícita de 77 módulos que todavía tienen errores (GUI, agente, db, runners de `local/tools/`, entre otros); el resto del árbol, y todo módulo nuevo, pasa por mypy con los flags estrictos. mypy (2.5.0) y ruff (0.15.11) están fijados en una versión exacta, igual en CI, `uv.lock` y pre-commit. Anclas: `tests/test_mypy_exencion_explicita.py` y `tests/test_gates_version_fijada.py`.
 - **Estado vivo** — consultar `docs/pending_ooda_status.md` y reverificar cada
   ítem contra el árbol actual; un roadmap o auditoría fechada no sustituye esa
   comprobación.

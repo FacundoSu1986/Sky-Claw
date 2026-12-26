@@ -23,6 +23,7 @@ import pytest
 
 from sky_claw.app.db.locks import DistributedLockManager, LockLeaseLostError
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
+from sky_claw.app.gui.controllers.ritual_runner import summarize_ritual_result
 from sky_claw.local.tools.pandora_runner import PandoraConfig, PandoraExecutionError, PandoraResult
 from sky_claw.local.tools.pandora_service import (
     BEHAVIOR_GRAPHS_RESOURCE_ID,
@@ -2053,11 +2054,19 @@ async def test_generate_animations_exito_con_settings_sin_restaurar_no_commitea_
     runner.run_pandora = AsyncMock(side_effect=_run)
     svc = _svc_with_journal(lock_manager, snapshot_manager, runner, mock_journal, game)
 
-    await svc.generate_animations()
+    resultado = await svc.generate_animations()
 
     mock_journal.commit_transaction.assert_not_called()
     mock_journal.mark_transaction_rolled_back.assert_not_called()
     assert _leer_output(game.resolve() / "Pandora_Output") == "generado"
+    # H-3: la corrida salió bien, pero el historial no la registró y el operador tiene que enterarse.
+    assert resultado["success"] is True
+    assert resultado["message"] == ""
+    assert aviso in resultado["aviso_historial"]
+    assert "historial" in resultado["aviso_historial"]
+    texto, tipo = summarize_ritual_result("pandora", resultado)
+    assert tipo == "warning"
+    assert aviso in texto
 
 
 @pytest.mark.asyncio

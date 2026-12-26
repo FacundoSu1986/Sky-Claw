@@ -31,7 +31,6 @@ from __future__ import annotations
 import json
 import pathlib
 import sys
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -283,33 +282,41 @@ def snapshot_manager(tmp_path: pathlib.Path):
     return FileSnapshotManager(snapshot_dir=d)
 
 
-async def test_tool_del_agente_rechaza_grupo_equivalente_antes_del_move_aside(
+async def _por_la_tool(
+    tmp_path: pathlib.Path, lock_manager, snapshot_manager, grupo: str
+) -> tuple[dict[str, object], MagicMock]:
+    """Corre la tool del agente sobre un mod de salida que ya tiene publicado el grupo ``CBBE``."""
+    from sky_claw.app.agent.tools.system_tools import run_bodyslide_batch
+    from tests.test_bodyslide_servicio_publicacion import Instancia, _runner, cableado_de_prueba
+
+    instancia = Instancia(tmp_path)
+    instancia.sembrar_grupo("CBBE", {"meshes/previo.nif": b"\x00"})
+    antes = instancia.foto_del_mod()
+    runner = _runner(tmp_path)
+    out = json.loads(
+        await run_bodyslide_batch(
+            runner,
+            group=grupo,
+            lock_manager=lock_manager,
+            snapshot_manager=snapshot_manager,
+            **cableado_de_prueba(instancia, grupo),
+        )
+    )
+    assert instancia.foto_del_mod() == antes, "el mod de salida cambió"
+    assert instancia.corridas_en_staging() == []
+    return out, runner
+
+
+async def test_tool_del_agente_rechaza_grupo_equivalente_antes_de_tocar_nada(
     tmp_path: pathlib.Path, lock_manager, snapshot_manager
 ) -> None:
-    """Camino de producción: el chequeo debe correr ANTES de ``DirectoryRollback``.
-
-    Si corriera después, en NTFS el move-aside de ``.../cbbe`` ya habría
-    renombrado la carpeta ``CBBE`` a ``cbbe.rollback-N`` y la grafía original
-    —la única evidencia de la colisión— ya no estaría.
-    """
-    from sky_claw.app.agent.tools.system_tools import run_bodyslide_batch
-
-    existente = _raiz(tmp_path) / "CBBE"
-    existente.mkdir(parents=True)
-    (existente / "previo.nif").write_bytes(b"\x00")
-    runner = MagicMock()
-    runner.config = SimpleNamespace(game_path=tmp_path / "game")
-    runner.run_batch = AsyncMock()
-
-    out = json.loads(
-        await run_bodyslide_batch(runner, group="cbbe", lock_manager=lock_manager, snapshot_manager=snapshot_manager)
-    )
+    """Camino de producción: ``cbbe`` y ``CBBE`` son la misma identidad en NTFS; se rechaza sin lanzar."""
+    out, runner = await _por_la_tool(tmp_path, lock_manager, snapshot_manager, "cbbe")
 
     assert out["success"] is False
-    assert "mayúsculas" in out["message"]
+    assert out["estado_contrato"] == "ARGS_INVALID"
+    assert "mayúsculas" in str(out["message"])
     runner.run_batch.assert_not_awaited()
-    assert sorted(p.name for p in _raiz(tmp_path).iterdir()) == ["CBBE"], "no hubo move-aside"
-    assert (existente / "previo.nif").read_bytes() == b"\x00"
 
 
 # --------------------------------------------------------------------------- #
@@ -515,31 +522,15 @@ async def test_restauracion_con_escritura_parcial_no_trunca_la_config(
 
 
 @pytest.mark.parametrize("grupo", ["CBBE.", "CBBE ", "CON", "nul.body"])
-async def test_tool_rechaza_grupo_win32_invalido_antes_del_move_aside(
+async def test_tool_rechaza_grupo_win32_invalido_antes_de_tocar_nada(
     tmp_path: pathlib.Path, lock_manager, snapshot_manager, grupo: str
 ) -> None:
-    """``CBBE.`` es ``CBBE`` en Win32: el move-aside de ``.../CBBE.`` apartaría la carpeta ``CBBE``.
-
-    Las reglas Win32 del grupo (P1-D) deben correr en la tool ANTES de
-    ``DirectoryRollback``, no sólo en el runner (que llega después del rename).
-    """
-    from sky_claw.app.agent.tools.system_tools import run_bodyslide_batch
-
-    existente = _raiz(tmp_path) / "CBBE"
-    existente.mkdir(parents=True)
-    (existente / "previo.nif").write_bytes(b"\x00")
-    runner = MagicMock()
-    runner.config = SimpleNamespace(game_path=tmp_path / "game")
-    runner.run_batch = AsyncMock()
-
-    out = json.loads(
-        await run_bodyslide_batch(runner, group=grupo, lock_manager=lock_manager, snapshot_manager=snapshot_manager)
-    )
+    """``CBBE.`` es ``CBBE`` en Win32: las reglas del grupo (P1-D) corren en el servicio, no sólo en el runner."""
+    out, runner = await _por_la_tool(tmp_path, lock_manager, snapshot_manager, grupo)
 
     assert out["success"] is False
+    assert out["estado_contrato"] == "ARGS_INVALID"
     runner.run_batch.assert_not_awaited()
-    assert sorted(p.name for p in _raiz(tmp_path).iterdir()) == ["CBBE"], "no hubo move-aside"
-    assert (existente / "previo.nif").read_bytes() == b"\x00"
 
 
 def _sembrar(tmp_path: pathlib.Path, contenido: str, **opciones):

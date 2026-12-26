@@ -54,8 +54,18 @@ import psutil  # import de módulo completo: los tests reemplazan el objeto ente
 from sky_claw.app.db.locks import LockLeaseLostError
 from sky_claw.app.security.links import path_present
 from sky_claw.app.security.path_validator import assert_safe_component
+from sky_claw.local.mo2.grass_overlay import VeredictoI2, clasificar_proveedores_de_grass
+from sky_claw.local.mo2.grass_profile import EvidenciaI2Autenticada
 from sky_claw.local.mo2.vfs import GameLaunchTimeoutError, MO2Controller, spawn_no_creado
-from sky_claw.local.mo2.vfs_attestation import build_attestation_challenge_for_source, read_enabled_plugins
+from sky_claw.local.mo2.vfs_attestation import (
+    VfsAttestationError,
+    build_attestation_challenge_for_source,
+    capturar_modlist_bytes_seguro,
+    digest_seccion_modlist,
+    exigir_challenge_con_modlist,
+    read_enabled_plugins,
+    ruta_modlist_del_perfil,
+)
 from sky_claw.local.mo2.vfs_contracts import NGIO_BROKERED_UNAVAILABLE, VfsJob
 from sky_claw.local.tools.grass_cache_fence import (
     Adquisicion,
@@ -151,6 +161,9 @@ _RAZONES_LEGIBLES: Final[dict[str, str]] = {
     "outcome_no_completado": "el ritual no llegó a completarse",
     "sin_certificacion": "sin evidencia suficiente para certificar",
     "cancelado": "cancelado por el operador",
+    "integridad_proveedor_excluido_violada": (
+        "se detectó una alteración o borrado en un proveedor de grass excluido durante la corrida"
+    ),
 }
 
 #: Cómo terminó el ritual. La definición vive en ``grass_cache_verdict`` (la política pura que
@@ -267,6 +280,8 @@ class GrassCacheConfig:
     fence_run_id: str | None = None
     vfs_config_mod: str | None = None
     reserva_operacional: LoadOrderTransaction | None = dataclasses.field(default=None, compare=False, repr=False)
+    #: Evidencia I-2 autenticada post-preparar_modlist_brokered (PR-E).
+    evidencia_usvfs: EvidenciaI2Autenticada | None = dataclasses.field(default=None, compare=False, repr=False)
 
     @property
     def perfil_de_progreso(self) -> str:
@@ -774,6 +789,8 @@ class GrassCacheRunner:
                     raiz_estado=self._config.backup_root,
                     ack_usvfs_no_verificado=self._config.ack_usvfs_no_verificado,
                     perfil=self._config.perfil_de_progreso,
+                    perfil_clon=self._config.profile,
+                    evidencia_usvfs=self._evidencia_usvfs_efectiva(),
                 ),
                 descripcion="preparar_arranque",
             )
@@ -1203,6 +1220,10 @@ class GrassCacheRunner:
         elif self._config.backup_root is not None and (self._fence is not None or self._config.fence_run_id):
             await asyncio.to_thread(exigir_fence_propio, self._config.backup_root, self._scope, self._run_id)
 
+    def _evidencia_usvfs_efectiva(self) -> EvidenciaI2Autenticada | None:
+        """Solo el camino con VFS Broker puede consumir EvidenciaI2Autenticada (fail-closed sin broker)."""
+        return self._config.evidencia_usvfs if self._vfs_broker is not None else None
+
     async def _lanzar(self, intento: int) -> int:
         if self._vfs_broker is not None:
             return await self._lanzar_ngio_brokered()
@@ -1233,7 +1254,35 @@ class GrassCacheRunner:
             )
         virtual_data = self._config.game_path / "Data"
 
+        evidencia_usvfs = self._evidencia_usvfs_efectiva()
+
+        def verificar_proveedores_i2(ruta_ml: pathlib.Path, actual_bytes: bytes) -> None:
+            if evidencia_usvfs is None:
+                return
+            proveedores = clasificar_proveedores_de_grass(
+                perfil=evidencia_usvfs.perfil_origen,
+                modlist_txt=ruta_ml,
+                mods_dir=self._mo2.mods_dir,
+                overwrite_dir=self._config.overwrite_grass_dir.parent,
+                game_path=self._config.game_path,
+                modlist_bytes=actual_bytes,
+            )
+            sobrantes = [p for p in proveedores if p.veredicto is not VeredictoI2.PERMITIDO]
+            if sobrantes:
+                raise VfsAttestationError(
+                    "aparecieron proveedores de grass/ no permitidos (Data físico, enlace o mod) antes de lanzar: "
+                    + "; ".join(f"{p.mod or p.ruta} ({p.clase.value})" for p in sobrantes)
+                )
+
         def challenge_config() -> VfsAttestationChallenge:
+            if evidencia_usvfs is not None:
+                ruta_ml = ruta_modlist_del_perfil(self._mo2.data_root, self._config.profile)
+                actual_bytes = capturar_modlist_bytes_seguro(ruta_ml)
+                if digest_seccion_modlist(actual_bytes) != evidencia_usvfs.modlist_digest:
+                    raise VfsAttestationError(
+                        "el perfil clonado cambió después de autenticar I-2 (digest divergente antes de lanzar)"
+                    )
+                verificar_proveedores_i2(ruta_ml, actual_bytes)
             resultado = build_attestation_challenge_for_source(
                 source_mod=config_mod,
                 data_root=self._mo2.data_root,
@@ -1244,9 +1293,15 @@ class GrassCacheRunner:
             )
             if resultado.relative_path != pathlib.PurePosixPath("SKSE/Plugins/GrassControl.ini"):
                 raise RuntimeError("el canary NGIO debe atestar el GrassControl.ini efectivo")
+            if evidencia_usvfs is not None:
+                exigir_challenge_con_modlist(resultado, evidencia_usvfs.modlist_digest)
             return resultado
 
-        autorizado = await asyncio.to_thread(challenge_config)
+        try:
+            autorizado = await asyncio.to_thread(challenge_config)
+        except (VfsAttestationError, OSError) as exc:
+            self._apertura_ngio_cerrada = True
+            raise OSError(str(exc)) from exc
         restante = self._config.max_runtime_s - (time.monotonic() - self._start_mono)
         if restante <= 0:
             self._apertura_ngio_cerrada = True
@@ -1257,7 +1312,11 @@ class GrassCacheRunner:
             # Sólo se esperó el bridge. Aún no se remitió ningún job.
             self._apertura_ngio_cerrada = True
             raise OSError(str(exc)) from exc
-        challenge = await asyncio.to_thread(challenge_config)
+        try:
+            challenge = await asyncio.to_thread(challenge_config)
+        except (VfsAttestationError, OSError) as exc:
+            self._apertura_ngio_cerrada = True
+            raise OSError(str(exc)) from exc
         if challenge != autorizado:
             self._apertura_ngio_cerrada = True
             raise OSError("MO2 modificó el perfil autorizado de NGIO durante el arranque del bridge")
@@ -1295,7 +1354,12 @@ class GrassCacheRunner:
                 raise
             self._apertura_ngio_cerrada = True
             raise OSError(str(exc)) from exc
-        if not estado.success or await asyncio.to_thread(challenge_config) != challenge:
+        try:
+            challenge_post = await asyncio.to_thread(challenge_config)
+        except (VfsAttestationError, OSError) as exc:
+            self._apertura_ngio_cerrada = True
+            raise OSError(str(exc)) from exc
+        if not estado.success or challenge_post != challenge:
             self._apertura_ngio_cerrada = True
             raise OSError(estado.message or "MO2 modificó el perfil NGIO durante el probe de sincronización")
         await self._comprobar_reserva()
@@ -1339,6 +1403,16 @@ class GrassCacheRunner:
         if restante <= 0:
             self._apertura_ngio_cerrada = True
             raise TimeoutError("deadline del ritual antes del lanzamiento NGIO")
+        if evidencia_usvfs is not None:
+            # #7: última re-verificación de Data/Grass, enlaces y modlist justo antes de open_session.
+            try:
+                challenge_final = await asyncio.to_thread(challenge_config)
+            except (VfsAttestationError, OSError) as exc:
+                self._apertura_ngio_cerrada = True
+                raise OSError(str(exc)) from exc
+            if challenge_final != challenge:
+                self._apertura_ngio_cerrada = True
+                raise OSError("MO2 modificó el perfil NGIO antes de abrir la sesión NGIO")
         # El job y la espera del arranque usan el presupuesto VIGENTE al admitir,
         # no el calculado antes de la preparación: la apertura nunca excede el
         # deadline global (el teardown confirmado se espera igual).
@@ -1839,7 +1913,45 @@ class GrassCacheRunner:
                         "NGIO empezaría de cero y borraría el caché. No se lanza el juego.",
                     )
             else:
-                exigir_cobertura_usvfs(self._config.ack_usvfs_no_verificado)
+                evidencia_usvfs = self._evidencia_usvfs_efectiva()
+                exigir_cobertura_usvfs(
+                    self._config.ack_usvfs_no_verificado,
+                    evidencia_usvfs=evidencia_usvfs,
+                    perfil=self._config.perfil_de_progreso,
+                    perfil_clon=self._config.profile,
+                )
+                if evidencia_usvfs is not None:
+                    try:
+                        ruta_ml = ruta_modlist_del_perfil(self._mo2.data_root, self._config.profile)
+                        actual_bytes = capturar_modlist_bytes_seguro(ruta_ml)
+                    except (VfsAttestationError, OSError) as exc:
+                        return _CorteDeLanzamiento(
+                            "cache_cambio_despues_del_plan",
+                            f"No se pudo re-verificar el perfil clonado antes de lanzar ({exc}).",
+                        )
+                    if (
+                        digest_seccion_modlist(actual_bytes) != evidencia_usvfs.modlist_digest
+                        or actual_bytes != evidencia_usvfs.modlist_bytes
+                    ):
+                        return _CorteDeLanzamiento(
+                            "cache_cambio_despues_del_plan",
+                            "El perfil clonado cambió entre la autenticación I-2 y el primer lanzamiento.",
+                        )
+                    proveedores = clasificar_proveedores_de_grass(
+                        perfil=evidencia_usvfs.perfil_origen,
+                        modlist_txt=ruta_ml,
+                        mods_dir=self._mo2.mods_dir,
+                        overwrite_dir=self._config.overwrite_grass_dir.parent,
+                        game_path=self._config.game_path,
+                        modlist_bytes=actual_bytes,
+                    )
+                    sobrantes = [p for p in proveedores if p.veredicto is not VeredictoI2.PERMITIDO]
+                    if sobrantes:
+                        return _CorteDeLanzamiento(
+                            "cache_cambio_despues_del_plan",
+                            "Aparecieron proveedores de grass/ no permitidos (Data físico, enlace o mod) "
+                            "después del plan: " + "; ".join(f"{p.mod or p.ruta} ({p.clase.value})" for p in sobrantes),
+                        )
                 if plan.modo == "new":
                     if inventario.tiene_cache:
                         return _CorteDeLanzamiento(

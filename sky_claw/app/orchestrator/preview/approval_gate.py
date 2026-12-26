@@ -1,7 +1,7 @@
 """ChainPreviewApprovalGate — HITL gate between the dry-run and the real chain.
 
 Flow:
-    1. Run the dry-run preview (safe, reverts everything → no approval needed).
+    1. Run the dry-run preview (safe, writes nothing → no approval needed).
     2. Mostrar el :class:`PreviewManifest` serializado al operador y solicitar
        aprobación mediante :class:`HITLGuard` (fail-secure: timeout → TIMEOUT).
     3. ONLY on ``Decision.APPROVED`` run the real chain (``execute_fn``).

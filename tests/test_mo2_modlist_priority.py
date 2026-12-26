@@ -343,6 +343,8 @@ def test_h1_f_false_red_adversarial(tmp_path: pathlib.Path) -> None:
 KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
     # Family A: Priority Readers (lector canónico o parser canónico de captura)
     "FAMILY_A_PRIORITY_READERS": {
+        # G54 lee el orden canónico y compara los ganadores con la API de MO2 original.
+        "sky_claw/local/mo2/wb315_vista.py",
         "sky_claw/local/mo2/vfs_attestation.py",
         "sky_claw/local/assets/asset_scanner.py",
         "sky_claw/local/mo2/brokered_dyndolod.py",
@@ -377,9 +379,19 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # habilitado de mayor prioridad puede proveer `grass/` ni los INIs de consumo. Lo resuelve con el parser
         # canónico `parsear_modlist_bytes` sobre las líneas que recibe (no lee el archivo por su cuenta).
         "sky_claw/local/mo2/grass_consumo.py",
+        # Límite de plugins (#1243): `_capas_del_perfil` lee el perfil con `read_enabled_mods` y ordena las capas de
+        # MAYOR a menor prioridad para saber de qué copia de cada plugin vale el flag light. Interpreta la
+        # prioridad ⇒ Family A; es solo lectura.
+        "sky_claw/local/mo2/plugin_sources.py",
+        # Diagnóstico de crashes (ADR 0021 §2.10): `VistaDelPerfil` lee el perfil con `read_enabled_mods` y recorre
+        # las capas de MAYOR a menor prioridad para decir qué mod entrega lo que nombra un crash log. Solo lectura.
+        "sky_claw/local/crash_juego/correlacion.py",
     },
     # Family B: Writers (mutadores autorizados de modlist.txt)
     "FAMILY_B_WRITERS": {
+        # El asistente duplica modlist.txt byte a byte en un perfil nuevo. La lectura de
+        # prioridad queda en wb315_vista.habilitados, registrada en la familia A.
+        "sky_claw/local/mo2/wb315_preparacion.py",
         # Opt-in VM-only: crea un perfil sintético nuevo; no interpreta prioridad.
         "sky_claw/local/mo2/wb315_candidate_lab.py",
         "sky_claw/local/mo2/vfs.py",
@@ -401,6 +413,9 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         "sky_claw/local/mo2/vfs_attestation.py",
         "sky_claw/local/mo2/profile_sandbox.py",
         "sky_claw/app/orchestrator/watcher_daemon.py",
+        # Límite de plugins (#1243): el preview nombra el `modlist.txt` del perfil y se lo pasa a `plugin_sources`,
+        # que es quien interpreta la prioridad; acá no se lee.
+        "sky_claw/app/orchestrator/preview/chain_preview_service.py",
         "sky_claw/local/discovery/scanner.py",
         "sky_claw/app/core/path_resolver.py",
         # #661: guard de etapas previas. Nombra el `modlist.txt` del perfil y se lo pasa a
@@ -432,6 +447,14 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # se lee ni se escribe (mismo caso que `etapas_previas_lods`). No escribe el modlist: la activación de PR-L
         # (`grass_activacion`, Family B) es la única que lo hace (anclado en tests/test_grass_publicacion.py).
         "sky_claw/local/tools/grass_publicacion.py",
+        # PR-E grass cache: `es_cobertura_usvfs_verificada` recibe `EvidenciaI2Autenticada` (`modlist_bytes`/
+        # `modlist_digest`) como bytes opacos y re-verifica el digest delegando en `vfs_attestation.digest_seccion_modlist`,
+        # sin leer ni escribir `modlist.txt` ni interpretar prioridad (análogo a `wrye_bash_asistida.py` y
+        # `grass_publicacion.py`). `FAMILY_D` subestimaría esa interacción real en código productivo.
+        "sky_claw/local/tools/grass_cache_safety.py",
+        # G58: `asentar_mo2_post_loot` calcula el digest SHA-256 de `modlist.txt` antes y después de la sesión
+        # limpia de MO2 original para confirmar que no mutó; no interpreta prioridad ni escribe el archivo.
+        "sky_claw/local/mo2/wb315_stock.py",
     },
     # Family D: Documentación, payloads o referencias estáticas de nombre
     "FAMILY_D_DOC_OR_REFERENCE": {
@@ -446,6 +469,7 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         "sky_claw/local/tools_installer.py",
         "sky_claw/local/local_config.py",
         "sky_claw/local/mo2/mod_effectivity.py",
+        "sky_claw/local/mo2/papelera.py",  # papelera de mods: guarda la entrada que le pasa `vfs`; solo nombra el modlist
         "sky_claw/local/mo2/ganadores.py",  # recibe `enabled` ya normalizado por read_enabled_mods; solo lo nombra en el docstring
         "sky_claw/local/native_parallax/cli.py",  # NP-A0g: solo nombra el modlist en docstrings y ayuda; lo lee diagnostico_perfil
         "sky_claw/local/validators/preflight.py",
@@ -472,15 +496,18 @@ MODLIST_MUTADORES = frozenset(
         "add_mod_to_modlist",
         "add_mod_to_modlist_highest_priority",
         "aplicar_transicion_grass",
+        # Mueven la carpeta a la papelera (o la devuelven) y editan la entrada en todos los perfiles.
+        "desinstalar_mod",
         "preparar_modlist_brokered",
         "remove_mod_from_modlist",
+        "restaurar_mod",
         "toggle_mod_in_modlist",
     }
 )
 MO2_API_PUBLICA_CLASIFICADA = {
     "mutadores_del_modlist": MODLIST_MUTADORES,
-    "lectores_del_modlist": frozenset({"read_modlist"}),
-    "sin_modlist": frozenset({"delete_mod_files", "launch_game", "close_game"}),
+    "lectores_del_modlist": frozenset({"inspeccionar_cambio_de_estado", "inspeccionar_desinstalacion", "read_modlist"}),
+    "sin_modlist": frozenset({"launch_game", "close_game"}),
 }
 
 

@@ -1,25 +1,26 @@
 """ChainPreviewService — dry-run of the full LOOT->xEdit->DynDOLOD chain.
 
 This is the differentiator feature: it produces a typed :class:`PreviewManifest`
-of everything the chain *would* change, **without permanently mutating a single
-file**.  The whole chain runs inside ONE
-``SnapshotTransactionLock(force_rollback=True)`` so that, no matter which stages
-touched disk, every target file is reverted on the way out.
+of everything the chain *would* change, **without mutating a single file**.  The
+whole chain runs under the durable load-order reservation, so LOOT, Grass or a
+rollback cannot rewrite the order half way through.
 
 Hybrid technique (per the tool x dry-run matrix):
   * **LOOT** is NOT simulated (A3): el preview usa el orden actual. Correrlo
     "de verdad" desde acá era un LOOT a ciegas —sin broker USVFS, sin data root
     aislado ni testigo— contra el Data físico, desde una tool sin aprobación
-    HITL y con un snapshot de un solo archivo (``loadorder.txt`` quedaba sin
-    red). El sort real es ``execute_loot_sorting`` (``LootSortingService``), con
+    HITL. El sort real es ``execute_loot_sorting`` (``LootSortingService``), con
     aprobación, brokered y con veredicto verificado.
   * **xEdit** runs a read-only conflict scan; the mutating patch is plan-only.
   * **DynDOLOD** is plan-only — the most expensive stage is never launched.
 
-The force-rollback lock is the universal safety net for any stage that does
-touch disk, which is what the no-mutation invariant test pins down. Ancla de
-que el preview no puede lanzar LOOT: ``tests/test_chain_preview_service.py``
-(``test_el_preview_no_tiene_runner_de_loot``).
+El preview NO restaura ``plugins.txt`` al salir. Esa red cubría al LOOT que ya no
+corre, y MO2 no participa de la reserva: si el usuario guardaba un orden nuevo
+durante el escaneo de xEdit (minutos), la restauración lo pisaba con el viejo sin
+avisar. Ahora ese cambio se conserva y el manifiesto avisa que quedó
+desactualizado. Anclas en ``tests/test_chain_preview_service.py``:
+``test_ancla_el_preview_no_puede_escribir_el_orden_de_carga`` y
+``test_el_preview_no_tiene_runner_de_loot``.
 """
 
 from __future__ import annotations
@@ -51,6 +52,7 @@ if TYPE_CHECKING:
     from sky_claw.app.core.path_resolver import PathResolutionService
     from sky_claw.app.db.journal import OperationJournal
     from sky_claw.app.security.path_validator import PathValidator
+    from sky_claw.local.mo2.plugin_sources import PluginSources
     from sky_claw.local.xedit.conflict_analyzer import ConflictAnalyzer
     from sky_claw.local.xedit.patch_advisor import PatchRecommendation
     from sky_claw.local.xedit.runner import XEditRunner
@@ -59,6 +61,12 @@ logger = logging.getLogger("SkyClaw.ChainPreviewService")
 
 #: Topic the Operations Hub WebSocket fan-out forwards to the browser.
 PREVIEW_TOPIC = "ops.hitl.preview"
+
+#: MO2 no toma la reserva de load-order: el usuario puede guardar mientras se escanea.
+_AVISO_ORDEN_CAMBIADO = (
+    "El orden de carga cambió mientras se armaba este preview (por ejemplo, porque lo guardaste en MO2). "
+    "Tu cambio se conservó, pero el preview puede no reflejarlo: volvé a pedirlo antes de decidir."
+)
 
 
 def _summarize_approaches(recs: Sequence[PatchRecommendation]) -> str:
@@ -157,12 +165,12 @@ class ChainPreviewService:
         dyndolod_preset: str = "Medium",
         run_texgen: bool = True,
     ) -> PreviewManifest:
-        """Run the chain in a force-rollback transaction and return the manifest.
+        """Run the chain under the load-order reservation and return the manifest.
 
         Args:
             workflow_id: Correlation id for this preview.
-            load_order_file: The load-order file LOOT writes (e.g. ``plugins.txt``).
-                Snapshotted on entry and reverted on exit.
+            load_order_file: The load-order file to preview (e.g. ``plugins.txt``).
+                Read only: it is never written, not even to restore it.
             plugins_for_scan: Plugin names to scan for conflicts; defaults to the
                 LOOT-sorted order so xEdit reads exactly what LOOT produced.
             target_plugin: The would-be patch target (preview only; never written).
@@ -170,19 +178,13 @@ class ChainPreviewService:
             run_texgen: Whether the (estimated) DynDOLOD run would include TexGen.
 
         Returns:
-            A :class:`PreviewManifest`.  ``load_order_file`` is byte-identical to
-            its pre-call state when this returns (or raises).
+            A :class:`PreviewManifest`.  If ``load_order_file`` changed meanwhile
+            (MO2 saved it), that change is kept and ``warnings`` says so.
         """
         # Zero-trust: every path must resolve inside the sandbox before use.
         safe_load_order = self._path_validator.validate(load_order_file)
-        # Fail fast if the load-order file does not pre-exist: the transaction can
-        # only snapshot existing files, so if LOOT created it during the preview we
-        # could not revert it and the no-mutation guarantee would break.
         if not safe_load_order.is_file():
-            raise FileNotFoundError(
-                f"Load-order file does not exist: {safe_load_order}. "
-                "Preview requires it to pre-exist so it can be snapshotted and reverted."
-            )
+            raise FileNotFoundError(f"Load-order file does not exist: {safe_load_order}. There is nothing to preview.")
         target = target_plugin or pathlib.Path("SkyClaw_Patch.esp")
 
         manifest_warnings: list[str] = []
@@ -190,24 +192,25 @@ class ChainPreviewService:
         xedit_stage: StageChangeSet | None = None
         dyndolod_stage: StageChangeSet | None = None
 
-        # One transaction over the whole chain.  force_rollback=True reverts the
-        # load-order file on a CLEAN exit too — that is the dry-run guarantee.
+        # Reserva sobre toda la cadena, sin archivos que restaurar: ninguna etapa
+        # escribe, así que restaurar sólo podría pisar un cambio ajeno.
         async with (
             LoadOrderCoordination() as coordinacion,
             coordinacion.transaccion(
                 snapshot_manager=self._snapshot_manager,
                 agent_id=self.AGENT_ID,
-                target_files=[safe_load_order],
-                force_rollback=True,
                 metadata={"workflow_id": workflow_id, "preview": True},
             ) as tx,
         ):
             tx.acreditar_cierre()
+            al_empezar = await asyncio.to_thread(self._contenido, safe_load_order)
             loot_stage = await self._preview_loot(safe_load_order)
             sorted_order = loot_stage.load_order_diff.after if loot_stage.load_order_diff else []
 
             # Read-only 255-plugin guard against the LOOT-sorted order.
-            manifest_warnings.extend(await self._plugin_limit_warnings(sorted_order))
+            manifest_warnings.extend(
+                await self._plugin_limit_warnings(sorted_order, modlist_file=safe_load_order.parent / "modlist.txt")
+            )
 
             # xEdit reads the freshly LOOT-sorted order (the chain dependency).
             scan_plugins = plugins_for_scan if plugins_for_scan is not None else sorted_order
@@ -215,7 +218,10 @@ class ChainPreviewService:
 
             dyndolod_stage = await self._preview_dyndolod(preset=dyndolod_preset, run_texgen=run_texgen)
 
-        # Lock exited -> load order reverted.  Assemble + publish the manifest.
+            if await asyncio.to_thread(self._contenido, safe_load_order) != al_empezar:
+                manifest_warnings.append(_AVISO_ORDEN_CAMBIADO)
+
+        # Reservation released.  Assemble + publish the manifest.
         manifest = PreviewManifest(
             workflow_id=workflow_id,
             stages=[loot_stage, xedit_stage, dyndolod_stage],
@@ -293,7 +299,7 @@ class ChainPreviewService:
     # Helpers
     # ------------------------------------------------------------------
 
-    async def _plugin_limit_warnings(self, plugins: list[str]) -> list[str]:
+    async def _plugin_limit_warnings(self, plugins: list[str], *, modlist_file: pathlib.Path | None) -> list[str]:
         """Read-only 254/4096 plugin-pool check; returns warnings, never raises.
 
         T-18: con dirs resolubles el conteo usa los flags reales del header (un
@@ -302,68 +308,32 @@ class ChainPreviewService:
         va a un thread para no bloquear el event loop del preview (review Codex
         #267).
         """
-        dirs = await asyncio.to_thread(self._plugin_dirs)
+        fuentes = await asyncio.to_thread(self._fuentes_de_plugins, modlist_file)
         try:
             await asyncio.to_thread(
                 self._conflict_analyzer.validate_load_order_limit,
-                plugins,
-                plugin_dirs=dirs or None,
+                fuentes.con_oficiales_implicitos(plugins),
+                plugin_dirs=fuentes.dirs_para_flags or None,
             )
         except RuntimeError as exc:
             return [str(exc)]
         return []
 
-    def _plugin_dirs(self) -> tuple[pathlib.Path, ...]:
-        """Dirs donde viven los plugins (Data + mods/overwrite de MO2), para
-        contar límites con flags reales (T-18). Best-effort: entorno sin rutas
-        resolubles → tupla vacía (isinstance defiende de resolvers mockeados)."""
-        from sky_claw.local.mo2.plugin_sources import resolve_plugin_sources
+    def _fuentes_de_plugins(self, modlist_file: pathlib.Path | None = None) -> PluginSources:
+        """Carpetas de plugins y oficiales presentes, por la misma vía que el gate M-04."""
+        from sky_claw.local.mo2.plugin_sources import fuentes_de_plugins_del_entorno
 
-        game_data_dir: pathlib.Path | None = None
-        skyrim = self._path_resolver.get_skyrim_path()
-        if isinstance(skyrim, pathlib.Path):
-            game_data_dir = skyrim / "Data"
-        # Raíz de DATOS (no instalación): mods/overwrite del preview cuelgan
-        # de la instancia.
-        mo2 = self._path_resolver.get_mo2_instance_data_root()
-        if not isinstance(mo2, pathlib.Path):
-            # Auto-detección de MO2 (mismo fallback que el preflight de LOOT):
-            # sin MO2_PATH pero instancia detectable, seguimos leyendo headers
-            # reales en vez de degradar a la heurística (review Codex #267).
-            # Solo sin selección explícita: con un hint presente pero inválido,
-            # detectar otro árbol violaría el fail-closed.
-            if self._path_resolver.has_explicit_mo2_install_selection():
-                mo2 = None
-            else:
-                detected = self._path_resolver.detect_mo2_path()
-                mo2 = detected if isinstance(detected, pathlib.Path) else None
-        mo2_ok = isinstance(mo2, pathlib.Path)
-        # El MODS_DIR declarado manda sobre <datos>/mods (mod_directory custom;
-        # isinstance defiende de resolvers mockeados → default histórico).
-        from sky_claw.app.core.path_resolver import MODS_DIR_UNAVAILABLE
-
-        mods_declarado = self._path_resolver.get_mo2_mods_path_best_effort()
-        if mods_declarado is MODS_DIR_UNAVAILABLE:
-            mo2_mods_dir = None
-        elif mo2_ok and isinstance(mods_declarado, pathlib.Path):
-            mo2_mods_dir = mods_declarado
-        else:
-            mo2_mods_dir = mo2 / "mods" if mo2_ok else None
-        sources = resolve_plugin_sources(
-            game_data_dir=game_data_dir,
-            mo2_mods_dir=mo2_mods_dir,
-            mo2_overwrite_dir=mo2 / "overwrite" if mo2_ok else None,
+        return fuentes_de_plugins_del_entorno(
+            self._path_resolver, validar=self._path_validator.validate, modlist_file=modlist_file
         )
-        # Zero-trust (review Copilot #267): validar cada dir contra el sandbox
-        # antes de leer headers ahí. Best-effort — una ruta fuera del sandbox
-        # (o un symlink que escapa) se descarta con log, no rompe el preview.
-        validated: list[pathlib.Path] = []
-        for directory in sources.plugin_dirs:
-            try:
-                validated.append(self._path_validator.validate(directory))
-            except Exception as exc:  # noqa: BLE001 — boundary: descartar ruta insegura, no propagar
-                logger.debug("Dir de plugins descartado (fuera del sandbox): %s — %s", directory, exc)
-        return tuple(validated)
+
+    @staticmethod
+    def _contenido(path: pathlib.Path) -> bytes | None:
+        """Los bytes del archivo; ``None`` si no se puede leer (que cuenta como cambio)."""
+        try:
+            return path.read_bytes()
+        except OSError:
+            return None
 
     @staticmethod
     async def _read_plugin_order(path: pathlib.Path) -> list[str]:

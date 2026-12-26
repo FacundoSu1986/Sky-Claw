@@ -42,6 +42,7 @@ from sky_claw.app.gui.controllers import (
 )
 from sky_claw.app.gui.controllers.arranque_controller import STORE_KEY_ARRANQUE
 from sky_claw.app.gui.controllers.cierre_controller import pedir_cierre
+from sky_claw.app.gui.controllers.copia_wb import Preparacion, copia_wb_disponible
 from sky_claw.app.gui.controllers.cuarentena_controller import liberar_cuarentena
 from sky_claw.app.gui.controllers.cutover_controller import (
     habilitar_orden_de_carga,
@@ -55,6 +56,7 @@ from sky_claw.app.gui.controllers.etapa9_estado import (
 )
 from sky_claw.app.gui.controllers.ritual_runner import (
     STORE_KEY_BODYSLIDE_ELECCION,
+    STORE_KEY_DIAGNOSTICO_CRASH,
     STORE_KEY_DIAGNOSTICO_PARALLAX,
     STORE_KEY_PENDING_HITL,
     STORE_KEY_RITUAL_EN_CURSO,
@@ -67,6 +69,7 @@ from sky_claw.app.gui.controllers.ritual_runner import (
     resolve_visible_pending_hitl,
     run_construir_bodyslide,
     run_descarga_por_id,
+    run_diagnostico_crash,
     run_diagnostico_parallax,
     run_eleccion_bodyslide,
     run_guardar_ganador_bodyslide,
@@ -94,7 +97,9 @@ from sky_claw.app.gui.views.forge_dashboard import (
     STORE_KEY_MODO_LOCAL_DEFECTO,
     _asistente_panel,
     _bodyslide_eleccion_panel,
+    _fragua_panel,
     _hitl_modal_panel,
+    _informe_de_crash,
     _parallax_diagnostico_panel,
     _ritual_feedback_panel,
     _ritual_loot_result_panel,
@@ -832,17 +837,30 @@ def _revisar_checklist_de_la_etapa9() -> None:
     )
 
 
-def _cerrar_sky_claw() -> None:
+def _loot_local_only_en_config(config_path: Path) -> bool:
+    """Lee ``loot_local_only`` del TOML de esta sesión (fail-closed: ``False``)."""
+    try:
+        return Config(config_path)._data.get("loot_local_only") is True
+    except Exception:
+        logger.warning("No se pudo leer loot_local_only desde %s", config_path)
+        return False
+
+
+def _operacion_externa_en_curso() -> str | None:
+    consulta = getattr(get_store().get(_APP_CONTEXT_KEY), "operacion_externa_en_curso", None)
+    return consulta() if callable(consulta) else None
+
+
+def _cerrar_sky_claw() -> bool:
     """P21 (rig MVP 11/12): «Cerrar Sky-Claw», en el sidebar y en la pantalla de arranque que falló.
 
     Pide el MISMO apagado que el ExitWatchdog, pero nunca a mitad de un ritual ni de una corrida del agente
     (``pedir_cierre`` se niega y dice por qué).
     """
-    consulta = getattr(get_store().get(_APP_CONTEXT_KEY), "operacion_externa_en_curso", None)
-    pedir_cierre(
+    return pedir_cierre(
         store=get_store(),
         apagar=app.shutdown,
-        operacion_en_curso=consulta if callable(consulta) else (lambda: None),
+        operacion_en_curso=_operacion_externa_en_curso,
     )
 
 
@@ -888,6 +906,12 @@ def main_page() -> None:
     )
 
     callbacks: dict[str, Any] = {}
+
+    cofre = getattr(runtime.app_context, "cofre", None)
+    if cofre is not None:
+        callbacks["on_cofre_estado"] = cofre.estado
+        callbacks["on_cofre_accion"] = cofre.solicitar
+        callbacks["on_cofre_configurar"] = cofre.configurar
 
     def _leer_chat() -> tuple[list[dict[str, Any]], bool]:
         # P20: el panel del chat lee los mensajes frescos en cada refresco propio.
@@ -941,7 +965,9 @@ def main_page() -> None:
             payload=payload_de_generar(
                 tool_key,
                 modo_de_interaccion_del_cliente(),
-                solo_masterlist_local=os.environ.get("SKY_CLAW_GUI_LOOT_LOCAL") == "1",
+                solo_masterlist_local=(
+                    os.environ.get("SKY_CLAW_GUI_LOOT_LOCAL") == "1" or _loot_local_only_en_config(runtime.config_path)
+                ),
             ),
         ),
         name="gui-ritual-run",
@@ -1024,6 +1050,16 @@ def main_page() -> None:
         name="gui-parallax-elegibilidad",
     )
 
+    callbacks["on_crash_diagnosticar"] = lambda crash_id: create_tracked_task(
+        run_diagnostico_crash(
+            crash_id,
+            supervisor=runtime.supervisor,
+            store=get_store(),
+            tab_id=current_tab_id(),
+        ),
+        name="gui-crash-diagnostico",
+    )
+
     # BodySlide PR 4b2b: la tarjeta abre la elección (grupos), el select lee la elección del grupo y «Guardar» /
     # «Guardar y forjar» confirman el preset. Todo por ``ritual_runner`` (único llamador de ``dispatch_tool`` de la
     # GUI); la corrida es ``run_ritual`` con grupo y preset explícitos, así que lleva el Modo local de ESTE cliente.
@@ -1086,6 +1122,14 @@ def main_page() -> None:
         recuperar_orden_de_carga(evidencia, token, store=get_store(), tab_id=current_tab_id()),
         name="gui-reserva-recuperar",
     )
+
+    if copia_wb_disponible():
+        callbacks["on_copia_wb"] = lambda: Preparacion(
+            current_tab_id(),
+            get_store(),
+            cerrar=_cerrar_sky_claw,
+            puede_cerrar=_operacion_externa_en_curso,
+        )
 
     callbacks["on_cerrar"] = _cerrar_sky_claw
 
@@ -1440,7 +1484,10 @@ def setup_app() -> None:
     # tarjeta. Las tres claves la despiertan; ninguna refresca la página.
     for clave_ritual in (STORE_KEY_RITUAL_IN_FLIGHT, STORE_KEY_RITUAL_EN_CURSO, STORE_KEY_RITUAL_LAST_RESULT):
         store.subscribe(clave_ritual, _rituales.refresh)
-    # #997: la guía de la tarjeta de DynDOLOD se repinta con cada checklist nuevo, y el checklist se vuelve a
+    # El cartel «ESTADO DE LA FORJA» arde mientras algo corre: las dos claves de «en curso», igual que la grilla.
+    for clave_en_curso in (STORE_KEY_RITUAL_IN_FLIGHT, STORE_KEY_RITUAL_EN_CURSO):
+        store.subscribe(clave_en_curso, _fragua_panel.refresh)
+    # #997: la guía de DynDOLOD y su botón se repintan con cada checklist nuevo, y el checklist se vuelve a
     # revisar cuando el runtime queda publicado y cuando termina un ritual (lo que el operador arregló o lo que la
     # corrida cambió). La revisión escribe SOLO su clave, que no está suscripta a revisar: no hay bucle.
     store.subscribe(STORE_KEY_CHECKLIST_ETAPA9, _rituales.refresh)
@@ -1453,6 +1500,7 @@ def setup_app() -> None:
     store.subscribe(STORE_KEY_RITUAL_LAST_RESULT, _ritual_loot_result_panel.refresh)
     # NP-A0i: el diagnóstico de parallax también va por su propio @ui.refreshable (no resetea el chat).
     store.subscribe(STORE_KEY_DIAGNOSTICO_PARALLAX, _parallax_diagnostico_panel.refresh)
+    store.subscribe(STORE_KEY_DIAGNOSTICO_CRASH, _informe_de_crash.refresh)
     # BodySlide PR 4b2b: la elección de grupo y preset va por su propio @ui.refreshable (no resetea el chat).
     store.subscribe(STORE_KEY_BODYSLIDE_ELECCION, _bodyslide_eleccion_panel.refresh)
 

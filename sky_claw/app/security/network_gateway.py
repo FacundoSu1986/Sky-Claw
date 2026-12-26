@@ -34,6 +34,20 @@ from sky_claw.config import (
 
 logger = logging.getLogger("SkyClaw.Security")
 
+_TOKEN_DE_BOT_RE = re.compile(r"bot[0-9]+(?::|%3[aA])[^/?#\s]+")
+_CREDENCIAL_DE_AUTORIDAD_RE = re.compile(r"//[^/?#]*@")
+_QUERY_O_FRAGMENTO_RE = re.compile(r"[?#].*", re.DOTALL)
+
+
+def url_sin_secretos(url: str) -> str:
+    """*url* apta para un mensaje: sin token de bot, usuario/clave ni query (los CDN firman ahí la descarga).
+
+    Trabaja con el texto y no con ``urlparse``: también recibe las URLs que se rechazan por malformadas.
+    """
+    limpia = _QUERY_O_FRAGMENTO_RE.sub("?[REDACTED]", url)
+    limpia = _CREDENCIAL_DE_AUTORIDAD_RE.sub("//[REDACTED]@", limpia)
+    return _TOKEN_DE_BOT_RE.sub("bot[REDACTED]", limpia)
+
 
 class EgressViolationError(Exception):
     """Raised when a request violates egress policy."""
@@ -294,22 +308,28 @@ class NetworkGateway:
 
         # Block any embedded control characters, spaces, or non-ASCII (CRLF smuggling vector).
         if any(ord(c) <= 32 or ord(c) >= 127 for c in stripped):
-            raise EgressViolationError(f"URL rejected: Contains control characters or whitespace: {url!r}")
+            raise EgressViolationError(
+                f"URL rejected: Contains control characters or whitespace: {url_sin_secretos(url)!r}"
+            )
 
         # Block triple slashes (e.g. https:///evil.com) and ensure it starts with an alphanumeric host.
         if not self._STRICT_PREFIX_RE.match(stripped):
-            raise EgressViolationError(f"URL rejected: Must start with http(s):// followed by alphanumeric: {url!r}")
+            raise EgressViolationError(
+                f"URL rejected: Must start with http(s):// followed by alphanumeric: {url_sin_secretos(url)!r}"
+            )
 
         try:
             parsed = urlparse(stripped)
         except ValueError as exc:
             # urlparse raises ValueError for malformed IPv6 literals (e.g. http://[bad).
             # Re-raise as EgressViolationError so callers see a consistent gateway error.
-            raise EgressViolationError(f"URL rejected: Malformed authority (invalid IPv6 literal?): {url!r}") from exc
+            raise EgressViolationError(
+                f"URL rejected: Malformed authority (invalid IPv6 literal?): {url_sin_secretos(url)!r}"
+            ) from exc
         hostname = (parsed.hostname or "").lower()
 
         if not hostname:
-            raise EgressViolationError(f"URL has no hostname: {url}")
+            raise EgressViolationError(f"URL has no hostname: {url_sin_secretos(url)}")
 
         # Check raw literal IPs just in case
         try:
@@ -401,8 +421,10 @@ class NetworkGateway:
             try:
                 response = await session.request(method, current_url, **hop_kwargs)
             except TimeoutError as _exc:
-                logger.error("Timeout al contactar %s", current_url)
-                raise NetworkGatewayTimeoutError(f"La petición a {current_url} excedió el tiempo límite.") from _exc
+                logger.error("Timeout al contactar %s", url_sin_secretos(current_url))
+                raise NetworkGatewayTimeoutError(
+                    f"La petición a {url_sin_secretos(current_url)} excedió el tiempo límite."
+                ) from _exc
 
             if response.status in (301, 302, 303, 307, 308):
                 redirect_url = response.headers.get("Location")
@@ -413,14 +435,16 @@ class NetworkGateway:
                     base = urlparse(current_url)
                     redirect_url = f"{base.scheme}://{base.netloc}{redirect_url}"
                 current_url = redirect_url
-                logger.debug("Following redirect hop %d: %s", hop + 1, current_url)
+                logger.debug("Following redirect hop %d: %s", hop + 1, url_sin_secretos(current_url))
                 # Release the redirect response body before issuing the next request.
                 response.release()
                 continue
 
             return response
 
-        raise EgressViolationError(f"Maximum redirect limit ({max_redirects}) exceeded for URL: {url}")
+        raise EgressViolationError(
+            f"Maximum redirect limit ({max_redirects}) exceeded for URL: {url_sin_secretos(url)}"
+        )
 
     async def validate_redirection_chain(self, url: str, history: list[str]) -> None:
         """Explicit validation for a chain of URLs (SSRF Protection)."""
@@ -428,7 +452,7 @@ class NetworkGateway:
             await self.authorize("GET", hop_url)
             parsed = urlparse(hop_url)
             if parsed.scheme != "https":
-                raise EgressViolationError(f"Non-HTTPS hop detected: {hop_url}")
+                raise EgressViolationError(f"Non-HTTPS hop detected: {url_sin_secretos(hop_url)}")
 
     # ------------------------------------------------------------------
     # Internals
@@ -452,7 +476,7 @@ class NetworkGateway:
             return
         if parsed.scheme == "http" and self._is_loopback_host(parsed.hostname or ""):
             return
-        raise EgressViolationError(f"Insecure scheme '{parsed.scheme}' blocked: {parsed.geturl()}")
+        raise EgressViolationError(f"Insecure scheme '{parsed.scheme}' blocked: {url_sin_secretos(parsed.geturl())}")
 
     def _matching_pattern(self, hostname: str) -> str | None:
         """Return the first allow-list pattern that matches *hostname*, or None.
@@ -505,5 +529,5 @@ class NetworkGateway:
         """Ensure Telegram requests go through /bot<token>/…."""
         if hostname == "api.telegram.org" and not path.startswith(self._policy.telegram_path_prefix):
             raise EgressViolationError(
-                f"Telegram path '{path}' does not start with '{self._policy.telegram_path_prefix}'"
+                f"Telegram path '{url_sin_secretos(path)}' does not start with '{self._policy.telegram_path_prefix}'"
             )
