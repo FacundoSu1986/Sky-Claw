@@ -24,8 +24,14 @@ def es_runtime_windows(ruta: str) -> bool:
 
 def sin_runtime_windows(entradas: Iterable[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
     """Filtra antes de serializar el TOC. Conserva el orden y comprueba destino y origen."""
-    return [
-        (destino, origen, tipo)
-        for destino, origen, tipo in entradas
-        if not es_runtime_windows(destino) and not es_runtime_windows(origen)
-    ]
+    filtradas: list[tuple[str, str, str]] = []
+    for destino, origen, tipo in entradas:
+        externos = [ruta for ruta in (destino, origen) if es_runtime_windows(ruta)]
+        if not externos:
+            filtradas.append((destino, origen, tipo))
+        elif any(re.search(r"-[0-9a-f]{32}\.dll$", ruta, re.IGNORECASE) for ruta in externos):
+            raise RuntimeError(
+                "Una extensión pide un runtime renombrado que el instalador de Microsoft no provee. "
+                "Use el build controlado con scripts/compilar_numpy_windows.py para native-parallax."
+            )
+    return filtradas

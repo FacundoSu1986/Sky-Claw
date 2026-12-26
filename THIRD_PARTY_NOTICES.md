@@ -188,6 +188,14 @@ Original verbatim license/NOTICE texts for every package are indexed by SHA-256 
 | `numpy` | `2.4.6` | `BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 AND Apache-2.0` | Full aggregated verbatim LICENSE preserved in `licenses/third_party/texts/` |
 | `pillow` | `13.0.0` | `MIT-CMU` | Full aggregated verbatim LICENSE preserved in `licenses/third_party/texts/` |
 
+Both executable profiles exclude Microsoft runtime DLLs. The native-parallax
+build compiles unmodified NumPy 2.4.6 sources for Windows x64, using NumPy's
+internal linear algebra routines and standard C floating-point checks. The
+additional OpenBLAS notices from the PyPI wheel are retained for provenance.
+That wheel's library and renamed Microsoft runtime are absent from this build.
+See [NumPy's source distribution](https://pypi.org/project/numpy/2.4.6/#files),
+the matching `uv.lock` entry and `scripts/compilar_numpy_windows.py` in the source bundle.
+
 ---
 
 ## 6. Vendored Frontend Libraries & Fonts (via `nicegui==4.2.0`, 17 entries)

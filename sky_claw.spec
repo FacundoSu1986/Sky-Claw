@@ -228,6 +228,12 @@ hiddenimports = [
     "sky_claw.local.tools.dyndolod_uia_driver_windows",
 ]
 
+# Un entorno de desarrollo instala los extras incluso para el ensayo del ejecutable base.
+_perfil_exe = os.environ.get("SKYCLAW_BUILD_PROFILE","base")
+if _perfil_exe not in ("base", "native-parallax"):
+    raise ValueError("Perfil de construcción desconocido")
+_excluir_extra = ["numpy","PIL"] if _perfil_exe == "base" else []
+
 a = Analysis(
     ["sky_claw/__main__.py"],
     pathex=[],
@@ -238,6 +244,7 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
+        *_excluir_extra,
         "tests",
         "pytest",
         "_pytest",

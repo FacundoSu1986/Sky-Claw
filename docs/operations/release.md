@@ -2,24 +2,22 @@
 
 > **Audiencia:** maintainers y responsables de entrega.
 >
-> **Estado:** Releases publicadas hasta `v0.2.4`. El árbol actual está cortado
-> como `[0.3.0]` en el CHANGELOG y se publica al empujar el tag `v0.3.0`; los
-> cambios posteriores van a `[Unreleased]`.
+> La referencia con ambos perfiles y sus paquetes de fuentes es
+> [v0.3.0](https://github.com/FacundoSu1986/Sky-Claw/releases/tag/v0.3.0).
+> Consultar [Releases](https://github.com/FacundoSu1986/Sky-Claw/releases) para la versión vigente.
 >
 > **Fuentes canónicas:** `.github/workflows/ci.yml`,
 > `.github/workflows/release.yml`, `sky_claw.spec`, `build.bat`,
 > `CHANGELOG.md` y `DEPLOYMENT.md`.
 >
-> **Última verificación:** 2026-12-06 sobre `main` (tras `PR-LIC-07`).
+> Seguir la [lista de distribución y licencias](../compliance/RELEASE_CHECKLIST.md) antes de crear un tag.
 
 ## Qué existe
 
 - Cinco gates en CI: Lint, Mypy, Tests, Security y Build. Ruff, mypy, Bandit y
   coverage incluyen `scripts/` además de sus rutas anteriores.
-- Build PyInstaller y artifact de CI. Antes de subirlo, el job `Build` ejecuta
-  `python scripts/smoke_frozen_executable.py dist/SkyClawApp.exe` con perfil,
-  config, logs y temporales aislados; un timeout o código distinto de cero
-  bloquea el artifact.
+- El job `Build` verifica ambos ejecutables en un perfil temporal. La subida de binarios
+  desde `ci.yml` está suspendida. Los adjuntos descargables se preparan en `release.yml`.
 - Lockfiles `requirements.lock` y `uv.lock`.
 - Runbook de deployment y checklist de rig real.
 - La release `v0.2.4`, cuyo workflow terminó correctamente, publicó
@@ -49,17 +47,13 @@ artefacto histórico. Authenticode, identidad de publisher y comportamiento de
 SmartScreen permanecen sin verificación independiente aquí. La existencia del
 workflow, sus assets y una ejecución exitosa no sustituye esos smokes.
 
-## Smoke automatizado del ejecutable (actualización parcial 2026-10-14)
+## Pruebas automáticas del ejecutable
 
-El job `Build` de CI ejecuta el `SkyClawApp.exe` recién generado con `--help`
-antes de subirlo como artifact. El smoke usa un perfil temporal; descarta la
-configuración Sky-Claw, las rutas Python, `DOCKER_AUTH_CONFIG`, `SSH_AUTH_SOCK`
-y las variables de entorno con nombres comunes de secretos. Impone un timeout
-de 60 segundos, termina el árbol del proceso (`taskkill /T /F` en Windows y un
-grupo de procesos en POSIX) y recoge el proceso padre con plazos acotados. La
-salida va a archivos —no a pipes heredables— y sólo se leen colas acotadas de
-stdout, stderr y `crash.log`, evitando que un descendiente deje colgado el
-vaciado de handles. Si el proceso falla, esa evidencia se adjunta al error.
+El job `Build` de CI ejecuta la ayuda del binario en un perfil temporal aislado.
+Para `native-parallax` comprueba también las dependencias cargadas bajo demanda
+mediante una operación de imagen, cálculo y verificación de valores finitos.
+En Windows, cada prueba usa un Job propio con plazo acotado. Se comprueba
+el cierre y se acota la lectura de los diagnósticos.
 
 El workflow `release.yml` (reactivado en `PR-LIC-07`, cerrando
 `RELEASE_PUBLICATION_HOLD`) ejecuta `scripts/build_controlado.py` para los
@@ -70,7 +64,10 @@ y reconciliación SBOM contra `licenses/third_party/manifest.json`), exige
 el zip acompañante de fuentes copyleft (`scripts/empaquetar_fuentes_copyleft.py`
 `fetch-sources` + `pack`), firma con `Cosign sign-blob` (keyless OIDC) tanto el
 ejecutable como el zip de fuentes, y publica el GitHub Release únicamente en
-tags `v*` (en `workflow_dispatch` corre como dry-run sin publicar release).
+tags `v*`. El ensayo manual `workflow_dispatch` comprueba los cinco archivos por perfil
+sin subirlos como artefactos. El tag reúne los diez archivos y crea un borrador nuevo.
+Se cotejan los nombres, tamaños y SHA-256 de GitHub antes de publicar. Si falla el
+cotejo, revisar y conservar la evidencia. No completar ni reemplazar adjuntos a mano.
 `.github/workflows/ci.yml` mantiene suspendida la subida de `SkyClawApp.exe`.
 
 El alcance es deliberadamente acotado: no arranca la GUI, no verifica el cold
@@ -82,7 +79,7 @@ los sustituye.
 
 1. El SHA candidato es único y la rama está sincronizada.
 2. CI terminó verde sobre ese SHA.
-3. El artifact descargado corresponde al SHA.
+3. Los archivos de ensayo corresponden al SHA y el ensayo manual pasó en ese commit.
 4. Se realiza cold boot en Windows limpio.
 5. Se ejecuta el smoke de MO2/USVFS cuando la release lo promete.
 6. README, CHANGELOG, DEPLOYMENT y SECURITY describen el mismo estado.

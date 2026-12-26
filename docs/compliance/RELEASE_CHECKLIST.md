@@ -72,6 +72,9 @@ Marcar cada ítem **antes** de publicar un tag `v*` o subir ejecutables:
 
 ## 2. Recomendaciones técnicas (no exigidas por las licencias)
 
+- [ ] **Prueba del perfil opcional.** Usar la [receta de NumPy](REBUILD_WITH_MODIFIED_LGPL.md)
+  para Windows. Confirmar que el EXE de `native-parallax` pasa la prueba de cálculo y que el
+  instalador de Visual C++ se obtiene por separado. La salida de `--help` solo prueba el arranque.
 - [ ] **Firma Cosign keyless vía OIDC** (ya integrada en `.github/workflows/release.yml`).
 - [ ] **Comprobación previa.** Ejecutar `workflow_dispatch` sobre el mismo commit. Se comprueban
   cinco archivos por perfil sin subirlos a Actions. Solo un tag `v*` inicia la publicación.

@@ -858,6 +858,13 @@ def _preparar_venv_controlado(
         env=env_ctrl,
         etiqueta="pip_install_runtime_lock",
     )
+    if perfil == "native-parallax" and os.name == "nt":
+        _ejecutar_cmd(
+            [str(py_build), "-I", str(repo_root / "scripts" / "compilar_numpy_windows.py")],
+            cwd=repo_root,
+            env=env_ctrl,
+            etiqueta="numpy_windows_desde_fuente",
+        )
     # Nota: se usa `-e .` con `--no-deps --no-build-isolation` porque hatchling 1.33 rechaza
     # duplicados en `force-include` de pyproject.toml al armar wheel estándar (fuera del write-set).
     _ejecutar_cmd(
@@ -1008,6 +1015,7 @@ def ejecutar_build_controlado(
         # 6. Ejecutar PyInstaller en staging aislado exportando Analysis TOC real (B04/B11/B13)
         toc_crudo_path = build_root / "analysis_toc_raw.json"
         env_pyi = dict(env_ctrl)
+        env_pyi["SKYCLAW_BUILD_PROFILE"] = perfil
         env_pyi["SKYCLAW_EXPORT_ANALYSIS_TOC"] = str(toc_crudo_path)
         _ejecutar_cmd(
             [
@@ -1059,7 +1067,7 @@ def ejecutar_build_controlado(
 
         # 8. Smoke test aislado del ejecutable
         smoke_proc = subprocess.run(
-            [str(py_build), "scripts/smoke_frozen_executable.py", str(exe_staging)],
+            [str(py_build), "scripts/smoke_frozen_executable.py", str(exe_staging), "--profile", perfil],
             cwd=str(repo_root),
             env=env_ctrl,
             capture_output=True,

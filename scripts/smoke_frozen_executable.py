@@ -502,6 +502,11 @@ def smoke_frozen_executable(
     ``--help`` fuerza el bootstrap del bundle y del parser sin iniciar la GUI,
     abrir servicios de red o realizar operaciones sobre MO2/Skyrim.
     """
+    _probar_ejecutable(executable, "--help", timeout_s)
+
+
+def _probar_ejecutable(executable: pathlib.Path, argumento: str, timeout_s: float) -> None:
+    """Cada invocación recibe su propio perfil, Job, plazo y diagnóstico."""
     if not math.isfinite(timeout_s) or timeout_s <= 0:
         raise FrozenExecutableSmokeError("El timeout debe ser finito y mayor que cero.")
 
@@ -519,7 +524,7 @@ def smoke_frozen_executable(
         temporal = raiz_temporal / "temp"
         entorno = _construir_entorno_aislado(perfil, temporal)
         crash_log = perfil / ".sky_claw" / "logs" / "crash.log"
-        comando = [str(ruta_ejecutable), "--help"]
+        comando = [str(ruta_ejecutable), argumento]
         _run_smoke_command(
             comando,
             cwd=raiz_temporal,
@@ -535,6 +540,9 @@ def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Smoke de arranque de Sky-Claw empaquetado.")
     parser.add_argument("executable", type=pathlib.Path, help="Ruta al ejecutable generado por PyInstaller.")
     parser.add_argument(
+        "--profile", choices=("base", "native-parallax"), default=os.environ.get("SKYCLAW_SMOKE_PROFILE", "base")
+    )
+    parser.add_argument(
         "--timeout",
         type=float,
         default=DEFAULT_TIMEOUT_SECONDS,
@@ -546,7 +554,11 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
+        if args.profile not in ("base", "native-parallax"):
+            raise FrozenExecutableSmokeError("Perfil de prueba desconocido.")
         smoke_frozen_executable(args.executable, timeout_s=args.timeout)
+        if args.profile == "native-parallax":
+            _probar_ejecutable(args.executable, "--smoke-native-parallax", args.timeout)
     except FrozenExecutableSmokeError as exc:
         print(f"Smoke del ejecutable congelado falló: {exc}", file=sys.stderr)
         return 1
