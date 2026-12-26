@@ -179,7 +179,18 @@ async def _return_sha(sha: str) -> str:
 
 def test_allowlist_incluye_xedit_grass_sin_permisos_ajenos() -> None:
     esperados = frozenset(
-        {"health", "loot_sort", "texgen", "dyndolod", "synthesis", "bodyslide", "ngio", "wrye_bash", "xedit_grass"}
+        {
+            "health",
+            "loot_sort",
+            "texgen",
+            "dyndolod",
+            "synthesis",
+            "bodyslide",
+            "pandora",
+            "ngio",
+            "wrye_bash",
+            "xedit_grass",
+        }
     )
     assert esperados == ALLOWED_VFS_TOOL_IDS
     assert _default_handlers()["xedit_grass"] is _xedit_grass_handler

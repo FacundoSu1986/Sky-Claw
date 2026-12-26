@@ -56,7 +56,7 @@ class SettingsPrevios:
     contenido: bytes | None
 
 
-def _ruta_de_settings(exe: pathlib.Path) -> pathlib.Path:
+def ruta_de_settings(exe: pathlib.Path) -> pathlib.Path:
     return exe.parent / NOMBRE_DE_SETTINGS
 
 
@@ -118,7 +118,7 @@ def fijar_rutas_de_pandora(exe: pathlib.Path, *, datos: pathlib.Path, salida: pa
     """
     if not exe.parent.is_dir():
         raise PandoraSettingsError(f"La carpeta del ejecutable de Pandora no existe: '{exe.parent}'.")
-    ruta = _ruta_de_settings(exe)
+    ruta = ruta_de_settings(exe)
     crudo = _leer_si_es_archivo_real(ruta)
     documento: dict[str, Any] = {} if crudo is None else _parsear(ruta, crudo)
     juegos = documento.setdefault("games", {})
@@ -135,7 +135,7 @@ def fijar_rutas_de_pandora(exe: pathlib.Path, *, datos: pathlib.Path, salida: pa
 
 def salida_que_usara_pandora(exe: pathlib.Path) -> pathlib.Path | None:
     """``outputPath`` del juego tal como está ahora, o ``None`` si no se puede afirmar."""
-    ruta = _ruta_de_settings(exe)
+    ruta = ruta_de_settings(exe)
     try:
         crudo = _leer_si_es_archivo_real(ruta)
         if crudo is None:

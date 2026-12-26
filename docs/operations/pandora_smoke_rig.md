@@ -50,7 +50,7 @@ binario:
 | H5 | ¿Respeta `--output` en éxito, error, timeout y cancelación? |
 | H6 | ¿Se restaura de verdad la salida administrada cuando la corrida falla? |
 
-**No** valida el aislamiento USVFS de Pandora (T-27 sigue abierto: Pandora corre fuera del sandbox) ni la
+**No** valida el aislamiento USVFS de Pandora (T-27, que tiene su propio preregistro abajo: M0–M5) ni la
 matriz E2E de T-25. Tampoco certifica el resultado en el juego (animaciones sin T-pose): eso es una
 prueba humana aparte.
 
@@ -146,6 +146,22 @@ de la columna correspondiente; cualquier otra observación es un hallazgo y se r
 | P5 | Timeout: el `timeout_seconds` de 300 s no es configurable desde la GUI ni el agente. Sólo se ejecuta con un perfil que lleve a Pandora más de 300 s (si H1 se refuta, el smoke ya se detuvo y P5 no se corre) | Error de timeout de Pandora; corrida revertida | Igual que P4 (H5 y H6). Si no se pudo provocar, la fila queda «no ejecutada» |
 | P6a | Cierre **normal** de Sky-Claw (cerrar la ventana) durante una corrida en curso | Lo que deriva del código, sin verificar en real: la cancelación llega al servicio y `DirectoryRollback` restaura en el momento (`__aexit__`); el proceso de Pandora termina con su Job Object (U-02) | `Pandora_Output` idéntico al respaldo, `Data/meshes` sin cambios, transacción de la corrida `ROLLED_BACK`, ningún proceso de Pandora vivo. Si al reabrir aparece un backup `Pandora_Output.rollback-*`, la cancelación no llegó a tiempo: es un hallazgo |
 | P6b | Terminación **forzada** de Sky-Claw (Administrador de tareas) durante una corrida en curso | No se pierde nada. Al reabrir, el reconciliador de arranque (U-08) decide por el destino: si `Pandora_Output` **no** existe, restaura el backup; si existe (salida parcial), **preserva los dos** (`Pandora_Output` y `Pandora_Output.rollback-*`), avisa y deja la resolución manual | Tras reabrir: o bien `Pandora_Output` idéntico al respaldo, o bien las dos copias presentes, con el backup idéntico al respaldo y el aviso en el log; `Data/meshes` sin cambios; ningún proceso de Pandora vivo. Resolver con [`recovery.md`](recovery.md) y anotar el estado de la transacción de la corrida |
+
+## Pandora dentro de MO2 (T-27, M0–M5)
+
+Preregistro de la corrida que habilita `pandora_backend = "brokered"`. **No ejecutada.** Usa un perfil de
+prueba de MO2 con al menos un mod de animación que sólo exista en `mods` (no en el `Data` físico) y una copia
+de Pandora aparte. La barrera `_CONTENCION_PANDORA_VERIFICADA` se cambia a `True` sólo en la copia de trabajo
+del rig; en el repo sigue en `False` hasta que estos casos estén aprobados.
+
+| Caso | Qué se hace | Qué tiene que pasar |
+|---|---|---|
+| M0 | Con el código del repo sin tocar, `pandora_backend = "brokered"` y correr Pandora desde la GUI y desde el agente | No se lanza nada y el mensaje dice cómo volver a `standalone`. `Pandora_Output` y `Settings.json` sin cambios |
+| M1 | Barrera levantada en la copia del rig; correr Pandora | `Engine.log` nombra el mod que sólo está en `mods`, y no sólo «Pandora Base». La salida queda en `<juego>/Pandora_Output`; `Data`, `mods` y `overwrite` sin archivos nuevos |
+| M2 | Archivo de animación inválido en un mod del perfil | `success = false` por `Engine.log`; `Pandora_Output` idéntica a la anterior y `Settings.json` como estaba |
+| M3 | Poner otra copia de `Settings.json` en `overwrite`, tapando la de Pandora (sólo si Pandora está dentro de `Data`) | No se lanza y el mensaje nombra el archivo. Si Pandora está fuera de `Data`, anotar «no aplica» |
+| M4 | Cerrar Sky-Claw con Pandora corriendo | No queda ningún proceso de Pandora. Salida y `Settings.json` como antes; si no se pudo confirmar el final, la transacción queda pendiente y hay una copia `Settings.json.antes-de-sky-claw` |
+| M5 | Cerrar MO2 con Pandora corriendo | Igual que M4. Nunca `success = true` |
 
 ## Cierre
 

@@ -429,6 +429,7 @@ module = [
     "sky_claw.local.xedit._script_lifecycle",  # PR-I PR 2: monitor de SSEEdit -script:, nace estricto
     "sky_claw.local.mo2.vfs_session",  # PR-586A: módulo nuevo, nace estricto
     "sky_claw.local.mo2.brokered_bodyslide",  # BodySlide PR 2c-2b: lanzador brokered dormido, nace estricto
+    "sky_claw.local.mo2.brokered_pandora",  # T-27: lanzador brokered de Pandora, nace estricto
     "sky_claw.local.mo2.vfs_job_identity",  # P2 onefile: identidad del Job, módulo nuevo, nace estricto
     "sky_claw.local.mo2.vfs_arranque",  # H-02: arranque liviano del worker (verifica el Job antes de importar), nace estricto
     "sky_claw.local.mo2.vfs_quarantine",  # H-4: cuarentena operable del broker, módulo nuevo, nace estricto

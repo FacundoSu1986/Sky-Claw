@@ -368,7 +368,7 @@ confirmarlo contra código y tests.
 | T-24 | Parcial | #522 para foco visible de teclado; #630 para el de los inputs Quasar (en #522 era una regla muerta) | Inventario exhaustivo de labels y formularios accesibles | `test_gui_theme_contracts.py` y humano |
 | T-25 | Parcial | — | Cerrar T-27 y después ejecutar la matriz E2E con Skyrim, MO2 y herramientas reales | `TECHNICAL_REVIEW_TASKS.md:247-249`; humano |
 | T-26 | Cerrado | #309, #318 y cierres posteriores | — | productores de `persist_action_manifest` |
-| T-27 | Parcial | ADR 0005 para Synthesis y salida administrada de Pandora | Migrar Pandora, DynDOLOD y Wrye Bash al flujo aislado USVFS con diff/promoción | código, ADR 0005 y `test_pandora_service.py` |
+| T-27 | Parcial | Synthesis (ADR 0005/0019), LOOT y BodySlide bajo MO2/USVFS. **Pandora (cableado, 2026-12-26):** `pandora_backend = "brokered"` la corre dentro de MO2 con la misma salida, lock, journal y rollback; default `standalone` y barrera `_CONTENCION_PANDORA_VERIFICADA = False`: pedirlo hoy falla cerrado. **DynDOLOD:** backend cableado y barrera levantada (fila F8 USVFS). **Wrye Bash:** asistido, por ADR 0016 | Sólo corridas reales en Windows + MO2/USVFS: Pandora (casos M0–M5 de [`operations/pandora_smoke_rig.md`](operations/pandora_smoke_rig.md)) y después el PR que levanta su barrera; la corrida productiva de DynDOLOD y la de Wrye Bash asistido | código, `test_brokered_pandora.py`, `test_pandora_service.py` y ADR 0005/0016/0019 |
 | T-28 | Cerrado | #309, #318 y cierres posteriores | — | productores de `persist_flight_report` |
 | T-29 | Cerrado | Oleada 7 | — | historial Git y tests |
 | T-30 | Cerrado | Oleada 7 | — | historial Git y tests |
@@ -1040,7 +1040,8 @@ no confundirlas con el defecto ya cerrado:
     timeout (explica el señuelo que se colgó el 15/12).
   - *Sigue abierto:* la corrida bajo MO2 (USVFS). Sin MO2, Pandora 5 no reconoce
     los mods Nemesis del Data real del rig (sin `info.ini`) y sólo aplica
-    "Pandora Base". Tampoco se observó una reversión de nodo logueada como
+    "Pandora Base". El backend ya está cableado y apagado (fila T-27); falta el
+    rig M0–M5. Tampoco se observó una reversión de nodo logueada como
     `WARN`: el caso probado fue un XML que no carga.
 
 Las seis incógnitas de esta lista (vector CLI del binario fijado, `--auto_run` sin caché, ubicación de
@@ -1062,8 +1063,9 @@ agotado. Lo pendiente se divide en cuatro clases:
    herramientas. Pandora U-04 quedó cerrado con Pandora 5.0.0-beta (H1 adaptada,
    contrato #1215; evidencia en `docs/validation/2026-12-17_pandora_smoke_rig/`);
    la ejecución de Pandora bajo MO2/USVFS pertenece a T-27, que sigue abierto;
-2. **aislamiento pendiente:** T-27 sigue abierto hasta que Pandora, DynDOLOD y
-   Wrye Bash lean y ejecuten dentro del sandbox USVFS con diff/promoción;
+2. **aislamiento pendiente:** T-27 ya no tiene código por escribir para Pandora,
+   DynDOLOD ni Wrye Bash; sigue abierto hasta que cada una corra de verdad dentro
+   de MO2/USVFS en Windows y, para Pandora, hasta el PR que levanta su barrera;
 3. **deuda incremental no bloqueante:** T-10/T-11/T-12 y los residuales de
    bajo valor;
 4. **decisión de diseño pendiente, bloqueante solo para su propio alcance:**
