@@ -36,6 +36,15 @@ uv sync --locked --extra dev
 `build.bat` también crea y usa `.venv`, instala dependencias, ejecuta pytest y
 construye `dist\SkyClawApp.exe`. No es un instalador de release firmado.
 
+El `.exe` lleva su propio SQLite, sin la falla «WAL-reset» (SQLite 3.51.2 o anterior; muy rara, puede
+dañar una base). Desde fuente se usa el de su Python: el 3.11.9 de python.org la tiene, y el de `uv`
+también hasta mayo de 2026. Para evitarla, con Sky-Claw cerrado:
+
+```powershell
+uv python install --reinstall 3.11.15
+uv sync --locked --extra dev --python 3.11.15
+```
+
 ## Configuración inicial
 
 El asistente comprobado está en:
