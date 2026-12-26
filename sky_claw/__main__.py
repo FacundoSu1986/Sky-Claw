@@ -623,8 +623,9 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=list(ACCIONES_DEL_OPERADOR),
         default="status",
         help=(
-            "bodyslide-recovery: show the BodySlide journals and quarantine, release the quarantine, or confirm "
-            "that a launched run is over; the last two need --bodyslide-evidence (default: %(default)s)"
+            "bodyslide-recovery: show the BodySlide journals and quarantine, release the quarantine, confirm that a "
+            "launched run is over, or go back to the BodySlide config from before the run (keeps a copy of the "
+            "current one); the last three need --bodyslide-evidence (default: %(default)s)"
         ),
     )
     parser.add_argument(
@@ -1009,6 +1010,7 @@ def _run_bodyslide_recovery(args: argparse.Namespace) -> InformeDelOperador:
         almacen=AlmacenDeJournal(),
         exe_dir=None if exe is None else pathlib.Path(exe).parent,
         evidencia=args.bodyslide_evidence,
+        exe=exe,
     )
     if informe.detalle:
         logger.info("%s", informe.detalle)
@@ -1023,6 +1025,8 @@ def _run_bodyslide_recovery(args: argparse.Namespace) -> InformeDelOperador:
             visto.run_id or "?",
             " (esta instalación)" if visto.de_esta_instalacion else "",
         )
+        if visto.que_hacer:
+            logger.warning("Para volver a construir: %s", visto.que_hacer)
     return informe
 
 
@@ -1078,7 +1082,10 @@ async def _main(argv_or_args: list[str] | argparse.Namespace | None = None) -> N
             sys.exit(1)
         return
     if args.mode == "bodyslide-recovery":
-        from sky_claw.local.tools.bodyslide_operador import AccionDelOperadorRechazadaError
+        from sky_claw.local.tools.bodyslide_operador import (
+            AccionDelOperadorRechazadaError,
+            AccionDelOperadorSinConfirmarError,
+        )
 
         try:
             await asyncio.to_thread(_run_bodyslide_recovery, args)
@@ -1086,6 +1093,9 @@ async def _main(argv_or_args: list[str] | argparse.Namespace | None = None) -> N
             # Rechazo ESPERADO (sin evidencia, dueño vivo, otra máquina): el estado no cambió y el operador
             # necesita el motivo, no un traceback.
             logger.error("BodySlide: no se cambió nada: %s", exc)
+            sys.exit(1)
+        except AccionDelOperadorSinConfirmarError as exc:
+            logger.error("BodySlide: %s", exc)
             sys.exit(1)
         return
     if args.mode == "oneshot" and not args.command:
