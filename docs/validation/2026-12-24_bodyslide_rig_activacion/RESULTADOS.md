@@ -2,10 +2,10 @@
 
 > **Estado (2026-12-26).** Hubo dos series. La **primera** dio **FAIL** en AC-1 y se frenó ahí. La **segunda**, con el problema
 > corregido y otro sello, dio **PASS en los seis casos**. AC-2 tuvo un paso que el preregistro no preveía:
-> [está declarado](#desvío-en-ac-2) y lo juzgan el auditor y el propietario.
+> [está declarado](#desvío-en-ac-2).
 >
-> **Falta** el informe de un auditor que no haya corrido el rig, y la firma del propietario. Hasta entonces el PR no se
-> mergea. **Barrera:** `False` en `main`, `True` en la rama del PR; con `False` la prueba no se puede correr.
+> **Auditoría:** APTO CON LIMITACIONES ([informe](AUDITORIA.md)). **Firma del propietario:** [dada](#firma-del-propietario).
+> La barrera pasa a `True` en `main` con el merge del PR C.
 
 ## Primera serie: FAIL en AC-1
 
@@ -132,7 +132,9 @@ no hubo ningún `BodySlide.exe`, y en el segundo apareció después de aprobar.
 5. La carpeta de una corrida cortada queda en `mo2\.skyclaw\bodyslide` (AC-5 y M5, 29 MB cada una): Sky-Claw no la borra.
 6. Se probó un grupo (`CBBE`, 14 mallas), un preset y un ganador, en una sola PC. El límite de 600 s no se midió con un grupo
    grande.
-7. `main` tenía un commit que el programa probado no incluye (`4050df8ea`, #1286; ver §2). Entra con el próximo merge.
+7. `main` tiene dos commits que el programa probado no incluye: `4050df8ea` (#1286; ver §2) y `5b8c6484a` (#1289), que cambia el
+   SQLite del `.exe` y entró después de la serie. Los dos llegan con el merge; el segundo se cubre con
+   [una construcción aparte](#construcción-con-el-exe-final).
 
 ### Evidencia y estado de la segunda serie
 
@@ -142,3 +144,28 @@ En `G:\Tests_Agentes\claude\bodyslide-rig-activacion\evidencia`, una carpeta por
 El rig quedó cerrado el 2026-12-26 como pide §7 (`cierre\estado_final.txt`): `ModOrganizer.ini`, el perfil `4C`, `bridge_config.json`,
 `BodySlide.exe` y los tres XML iguales a la copia; salida, Scratch y `overwrite` vacíos; cero journals, cuarentenas y procesos.
 La clave de IA se borró del `config.toml`.
+
+## Construcción con el `.exe` final
+
+La recomendó el [informe del auditor](AUDITORIA.md): los dos commits de `main` que faltaban cambian el programa, y nadie había corrido
+BodySlide con el SQLite nuevo. No es parte de la serie sellada.
+
+El 2026-12-26 se construyó `SkyClawApp.exe` en `ab95bcc2e`, la rama con `main` en `5b8c6484a` adentro: SHA-256
+`f72a126866019ed79956a9662fb0e08a2d169e5aebf431050a4249520d552249`, árbol limpio, sin bloqueos técnicos ni legales. Lo que se sumó
+después a la rama son documentos y un comentario de un test. Se corrió **una** construcción como la de AC-1 en el mismo rig, con las
+condiciones de §3 y un laboratorio aparte.
+
+- **Cumple los criterios de AC-1.** «Ritual «bodyslide» completado.», 8 s después de aprobar. Un solo `BodySlide.exe`, 14 `.nif`, las
+  tres formas en las dos mallas de `femalebody`, los tres XML byte a byte, cero journals y ninguna carpeta de corrida.
+- **La salida es idéntica a la de AC-1**, archivo por archivo.
+- **El programa usó el SQLite nuevo:** el `sqlite3.dll` del proceso abierto tiene la huella que fija `scripts/sqlite_fijado.py`
+  (3.53.4). El candado se tomó al aprobar y se soltó al terminar.
+
+El rig quedó otra vez como antes de la prueba. Evidencia en `G:\Tests_Agentes\claude\bodyslide-rig-final\evidencia`; el SHA-256 de su
+índice es `6d544908ed94600d0207e67bef794f40473321fefb9a043070005b45b6686d00`.
+
+## Firma del propietario
+
+El propietario firmó el 2026-12-26 en el chat de la sesión, después de recibir el informe del auditor: «Sí, firmo». Acepta las dos
+cosas que pedía el informe: el [desvío de AC-2](#desvío-en-ac-2) y que el `.exe` final lleve SQLite 3.53.4 en vez de 3.45.1. Autoriza
+a mergear el PR si la CI y la construcción con ese `.exe` salen bien.

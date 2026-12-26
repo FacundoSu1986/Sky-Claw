@@ -3,7 +3,7 @@
 > **Audiencia:** el propietario. No hace falta saber programar.
 >
 > **Estado:** la prueba está hecha (2026-12-25). La primera serie dio FAIL en AC-1 y la segunda, con el problema corregido,
-> PASS en los seis casos ([RESULTADOS.md](RESULTADOS.md)). Falta la auditoría en otra sesión (paso 4). A pedido del
+> PASS en los seis casos ([RESULTADOS.md](RESULTADOS.md)). Otra sesión la auditó ([informe](AUDITORIA.md)). A pedido del
 > propietario, los pasos 2 y 3 los hizo el agente; quedan escritos para quien quiera repetirlos a mano.
 >
 > **Criterios de la prueba:** [PREREGISTRO.md](PREREGISTRO.md). Si algo no coincide, manda el preregistro.

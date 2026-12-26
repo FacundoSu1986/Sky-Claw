@@ -1,7 +1,7 @@
 # BodySlide — plan de Activación
 
-Fecha: 2026-12-16. Base: `origin/main` `0964584d`. Estado: **PR A (#1217) y PR B (#1244)
-mergeados; PR C con el rig en PASS, a la espera de la auditoría y la firma** (§8).
+Fecha: 2026-12-16. Base: `origin/main` `0964584d`. Estado: **cerrado con el PR C (#1265),
+con el rig en PASS, la auditoría y la firma del propietario** (§8). Antes, PR A (#1217) y PR B (#1244).
 Antecedentes: [brief de PR 2](2026-11-23-bodyslide-pr2-concepts-brief.md) (D3, D7, D8, C5, §9),
 [brief de 4c](2026-12-09-bodyslide-pr4c-brief.md) y la fila de BodySlide en
 [`pending_ooda_status.md`](../../pending_ooda_status.md).
@@ -158,7 +158,9 @@ MO2 en cuarentena del broker. El mensaje nombraba solo la primera. Ahora nombra 
 **Rig:** [preregistro](../../validation/2026-12-24_bodyslide_rig_activacion/PREREGISTRO.md) sellado y
 [guía del operador](../../validation/2026-12-24_bodyslide_rig_activacion/GUIA_DEL_OPERADOR.md). La primera serie dio FAIL en AC-1
 ([resultados](../../validation/2026-12-24_bodyslide_rig_activacion/RESULTADOS.md)); la segunda, con las dos correcciones, dio PASS
-en los seis casos. La construcción dura entre 9 y 19 s en ese rig, así que el caso 5 cierra MO2 con un script.
+en los seis casos. La construcción dura entre 9 y 19 s en ese rig, así que el caso 5 cierra MO2 con un script. La
+[auditoría](../../validation/2026-12-24_bodyslide_rig_activacion/AUDITORIA.md) dio APTO CON LIMITACIONES y el propietario firmó el
+2026-12-26.
 
 **Límites (🟡):**
 

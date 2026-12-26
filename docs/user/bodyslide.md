@@ -4,15 +4,14 @@
 >
 > **Estado:** Implementado. La construcción desde la ventana y desde el agente se
 > probó en un rig real el 2026-12-25
-> ([resultados](../validation/2026-12-24_bodyslide_rig_activacion/RESULTADOS.md));
-> falta la auditoría de otra sesión.
+> ([resultados](../validation/2026-12-24_bodyslide_rig_activacion/RESULTADOS.md)).
 >
 > **Fuentes canónicas:** `sky_claw/local/tools/bodyslide_service.py`,
 > `sky_claw/local/tools/bodyslide_binarios.py`,
 > `sky_claw/local/tools/bodyslide_salida.py` y
 > `sky_claw/local/tools/bodyslide_cableado.py`.
 >
-> **Última verificación:** 2026-12-25 sobre `origin/main` `4625b4e1` más este cambio.
+> **Última verificación:** 2026-12-26 sobre `origin/main` `5b8c6484` más este cambio.
 
 ## Preparación, una sola vez
 
