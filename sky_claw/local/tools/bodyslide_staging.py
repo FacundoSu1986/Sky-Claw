@@ -21,8 +21,7 @@ Propiedad: *lo que se publica es exactamente lo que la corrida dejó en un stagi
   duro, sin flujos alternos (ADS, Windows) y con extensión ``.nif`` o ``.tri``. Cualquier
   enlace o reparse point es una alteración.
 
-Dormido: ningún módulo productivo lo importa hasta 2d-2, que es su único consumidor (ancla en
-``tests/test_bodyslide_staging.py``).
+Los importadores productivos están congelados en ``tests/test_bodyslide_staging.py``.
 """
 
 from __future__ import annotations

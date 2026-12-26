@@ -31,7 +31,6 @@ from sky_claw.local.mo2.brokered_bodyslide import (
     BODYSLIDE_BACKEND_BROKERED,
     BrokeredBodySlideLanzador,
     VfsRequiredBodySlideLanzador,
-    motivo_de_entorno_invalido,
     resolve_bodyslide_lanzador,
 )
 from sky_claw.local.tools.bodyslide_binarios import es_binario_atestiguado
@@ -434,29 +433,26 @@ class AsyncToolRegistry:
                 game_path=game_path,
                 # D7: no se declara; sale del registro cerrado de binarios. Lee el exe: bloqueante.
                 quiet_verified=es_binario_atestiguado(exe),
-                lanzador=self._resolve_bodyslide_lanzador(game_path),
+                lanzador=self._resolve_bodyslide_lanzador(game_path, exe),
             )
         )
 
-    def _resolve_bodyslide_lanzador(self, game_path: pathlib.Path | None) -> Any:
+    def _resolve_bodyslide_lanzador(self, game_path: pathlib.Path | None, exe: pathlib.Path) -> Any:
         """Lanzador productivo de BodySlide: bajo MO2 o guardia fail-closed, nunca standalone."""
-        mods_dir = getattr(self._mo2, "mods_dir", None)
         lanzador = resolve_bodyslide_lanzador(
             backend=BODYSLIDE_BACKEND_BROKERED,
             broker=self._vfs_broker,
             instance_id=self._vfs_instance_id,
             profile=self._mo2_profile,
             data_root=getattr(self._mo2, "data_root", None),
-            mods_dir=mods_dir,
+            mods_dir=getattr(self._mo2, "mods_dir", None),
             install_root=getattr(self._mo2, "install_root", None),
             virtual_data_dir=None if game_path is None else game_path / "Data",
             overwrite_mod=MOD_SCRATCH_DE_BODYSLIDE,
         )
-        if isinstance(lanzador, BrokeredBodySlideLanzador) and game_path is not None:
+        if isinstance(lanzador, BrokeredBodySlideLanzador):
             # Misma comprobación que repite el lanzador al lanzar; acá solo adelanta el motivo al operador.
-            motivo = motivo_de_entorno_invalido(
-                mods_dir=mods_dir, overwrite_mod=MOD_SCRATCH_DE_BODYSLIDE, virtual_data_dir=game_path / "Data"
-            )
+            motivo = lanzador.motivo_de_entorno_invalido(exe)
             if motivo is not None:
                 return VfsRequiredBodySlideLanzador(motivo)
         return lanzador
@@ -466,7 +462,7 @@ class AsyncToolRegistry:
 
         Lee el ``config_path`` del registry en cada llamada, no el ``local_cfg`` vivo: la GUI pudo
         guardar otro grupo después de que este objeto se construyó. Sin ruta no hay lector y el
-        servicio, con la barrera alta, falla cerrado.
+        servicio falla cerrado.
         """
         if self._config_path is None:
             return None
