@@ -8,6 +8,16 @@ lista que incluía pasar este ADR a Aceptada). Implementada en #912 (2026-11-12)
 **Base:** `origin/main` `5d7fe8e1`.
 **Rama:** `feat/xedit-bridge-native-audit`
 
+## Ampliación para xEdit Bridge 1.6.0
+
+Las secciones 1 a 5 documentan la integración original con 1.1.0. Para la versión 1.6.0, la [guía de uso](../user/xedit_bridge.md) enumera la superficie vigente. Se mantienen el aislamiento por proceso, la validación del arranque, el límite de salida y el veredicto nativo. Cambian tres decisiones.
+
+- El cliente espera la identidad y versión antes de enviar la operación. Mantiene stdin abierto mientras el servidor responda `running` y consulta el ID exacto en la misma sesión. El gestor de Sky-Claw mantiene el trabajo al vencer la espera de 35 segundos del chat. El cierre del agente y el drenaje del dispatcher cancelan su trabajo vivo.
+- El catálogo cerrado de 1.6 incorpora las 16 herramientas MCP y la captura con `run_admit.py --snapshot`. La auditoría original selecciona explícitamente el plugin admitido en 1.6, donde `admitted` puede resolver a una captura más reciente.
+- Las tres operaciones nuevas que publican o renuevan copias o parches usan el mismo gate por invocación en los dos caminos. La categoría `xedit_bridge_write` requiere decisión manual. El servicio serializa estas escrituras por instalación y revalida el plan, el destino, la captura o el perfil antes de ejecutar. El permiso local del bridge se administra desde la terminal. El bloqueo de Sky-Claw no coordina cambios hechos por otros clientes MCP o consolas externas.
+
+El alcance de las pruebas está en [test_xedit_bridge_16.py](../../tests/test_xedit_bridge_16.py). La prueba de aceptación de 2026 descrita debajo corresponde a la versión original.
+
 ## 1. Contexto
 
 Sky-Claw usa xEdit con scripts Pascal (conflictos, parches, limpieza), pero no tiene el chequeo

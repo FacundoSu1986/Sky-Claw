@@ -27,6 +27,7 @@ from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
 from sky_claw.local.tools.pandora_runner import PandoraConfig, PandoraRunner
+from sky_claw.local.tools.xedit_bridge_catalogo import CATALOGO as CATALOGO_XEDIT
 from tests._aprobacion_agente import GuardQueAprueba
 
 
@@ -152,8 +153,8 @@ def test_los_handlers_del_registry_aceptan_todos_los_campos_del_params_model(
 LAMBDAS_QUE_IGNORAN_UN_PARAMETRO: dict[str, set[str]] = {}
 
 #: TODAS las tools que el registro del agente cablea con ``fn=lambda``, congeladas
-#: por igualdad literal. Es el censo completo (hoy ninguna registra con una función
-#: con nombre), no una muestra: agregar una tool al registro rompe el ancla hasta
+#: por igualdad literal. Las de xEdit 1.6 usan partial y su reenvío se prueba
+#: con el proceso de tests/test_xedit_bridge_16.py. Una lambda nueva rompe el ancla hasta
 #: que alguien confirme que su lambda reenvía lo que declara.
 TOOLS_CON_LAMBDA_EN_EL_REGISTRY: set[str] = {
     # ADR 0018: xEdit Bridge (hermanas del dispatcher de la GUI; reenvían plugin y timeout).
@@ -277,7 +278,7 @@ def test_ningun_lambda_de_registro_acepta_un_parametro_que_no_reenvia() -> None:
 #: el hermano quede desincronizado — el patrón dominante del repo (AGENTS.md,
 #: "La regla que más se viola").
 SUPERFICIES_DE_REGISTRO: dict[str, set[str]] = {
-    "sky_claw/app/agent/tools/__init__.py": TOOLS_CON_LAMBDA_EN_EL_REGISTRY,
+    "sky_claw/app/agent/tools/__init__.py": TOOLS_CON_LAMBDA_EN_EL_REGISTRY | set(CATALOGO_XEDIT),
 }
 
 
@@ -301,6 +302,20 @@ def _censo_de_registros() -> dict[str, set[str]]:
             if not es_descriptor:
                 continue
             nombre = next((kw.value for kw in nodo.keywords if kw.arg == "name"), None)
+            if isinstance(nombre, ast.Name) and nombre.id == "nombre_xedit":
+                # Único registro dinámico. Exigir el bucle sobre el catálogo y el adaptador
+                # cuyo reenvío completo se comprueba sobre las dos superficies.
+                fn = next((kw.value for kw in nodo.keywords if kw.arg == "fn"), None)
+                assert isinstance(fn, ast.Call) and ast.unparse(fn.func) == "functools.partial"
+                assert [ast.unparse(a) for a in fn.args[:2]] == ["operar_xedit", "nombre_xedit"]
+                assert any(
+                    isinstance(bucle, ast.For)
+                    and ast.unparse(bucle.iter) == "CATALOGO_XEDIT.items()"
+                    and nodo in ast.walk(bucle)
+                    for bucle in ast.walk(arbol)
+                )
+                censo.setdefault(archivo.relative_to(_RAIZ_DEL_REPO).as_posix(), set()).update(CATALOGO_XEDIT)
+                continue
             if not (isinstance(nombre, ast.Constant) and isinstance(nombre.value, str)):
                 # Un registro cuyo ``name`` no es un literal no puede contrastarse
                 # contra el censo: se declara con el nombre del módulo para que el

@@ -29,6 +29,7 @@ from sky_claw.app.gui.views.forge_dashboard import (
     STORE_KEY_RAM,
 )
 from sky_claw.app.orchestrator.supervisor import SupervisorAgent
+from sky_claw.app.security.modo_local_del_pedido import origen_chat_gui
 from sky_claw.app_context import AppContext, _resolve_config_path_static, start_full
 from sky_claw.config import (
     GUI_EXIT_WATCHDOG_FIRST_CONNECT_SECONDS,
@@ -91,7 +92,9 @@ def _install_gui_hitl_bridge(ctx: AppContext, store: ReactiveStore) -> None:
     (T5-v2.1) es la confirmación MANUAL mid-run de que el operador terminó de
     configurar la GUI de TexGen/DynDOLOD: se estaciona en el modal igual que las
     demás categorías manuales y **nunca** se auto-aprueba por «Modo local»
-    (auto-aprobarla vaciaría la declaración que el gate final verifica). Every
+    (auto-aprobarla vaciaría la declaración que el gate final verifica).
+    Las escrituras de xEdit iniciadas en la GUI siempre esperan el modal.
+    Las remotas conservan el canal de aprobación original. Every
     other category still flows to the original (Telegram) closure, and the guard's
     timeout keeps the fail-closed auto-deny when nobody answers.
     """
@@ -259,10 +262,11 @@ async def _dispatch_chat_to_router(ctx: AppContext, text: str) -> None:
     seconds instead of freezing the logic loop.
     """
     try:
-        response = await asyncio.wait_for(
-            ctx.router.chat(text, ctx.session, chat_id="gui-session"),
-            timeout=_GUI_CHAT_TIMEOUT_SECONDS,
-        )
+        with origen_chat_gui():
+            response = await asyncio.wait_for(
+                ctx.router.chat(text, ctx.session, chat_id="gui-session"),
+                timeout=_GUI_CHAT_TIMEOUT_SECONDS,
+            )
         gui_event_bus.publish(
             SkyClawEvent(
                 type=EventType.LLM_RESPONSE,
