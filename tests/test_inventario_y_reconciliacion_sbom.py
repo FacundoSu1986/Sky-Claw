@@ -183,6 +183,7 @@ def _exe_completo_limpio(
     *,
     incluir_pendientes_sbom07: bool = False,
     incluir_mo2_bridge: bool = True,
+    runtime: str | None = None,
     incluir_pe_version_cpython: bool = True,
     omitir_prefijo_spec: str | None = None,
 ) -> Path:
@@ -218,7 +219,6 @@ def _exe_completo_limpio(
         ("PYZ-00.pyz", pyz_bytes, "z", False),
         ("base_library.zip", base_lib_bytes, "x", False),
         ("python311.dll", python_dll_bytes, "b", True),
-        ("VCRUNTIME140.dll", b"ms-vcrt-bytes", "b", True),
         ("orjson/orjson.cp311-win_amd64.pyd", b"orjson-pyd", "b", True),
         ("sky_claw/app/gui/styles.css", b"body{}", "x", True),
         ("sky_claw/app/security/security_policy.yaml", b"domains: []", "x", True),
@@ -230,6 +230,8 @@ def _exe_completo_limpio(
         ("sky_claw/legal/THIRD_PARTY_NOTICES.md", b"# Notices", "x", True),
         ("sky_claw/legal/licenses/third_party/manifest.json", b"{}", "x", True),
     ]
+    if runtime is not None:
+        entradas.append((runtime, b"ms-vcrt-bytes", "b", True))
     if incluir_mo2_bridge:
         entradas.append(("sky_claw/local/mo2/plugin_bundle/skyclaw_bridge/protocol.py", b"x=1", "x", True))
     if incluir_pendientes_sbom07:
@@ -341,7 +343,6 @@ def test_lic05_inventario_con_dragon_hero_auto_parallax_y_mo2_bridge_pasa_gate_s
             ("PYZ-00.pyz", pyz_bytes, "z", False),
             ("base_library.zip", base_lib, "x", False),
             ("python311.dll", _construir_dll_python_con_pe_version(3, 11, 9), "b", True),
-            ("VCRUNTIME140.dll", b"ms-vcrt-bytes", "b", True),
             ("orjson/orjson.cp311-win_amd64.pyd", b"orjson-pyd", "b", True),
             ("sky_claw/app/gui/styles.css", b"body{}", "x", True),
             ("sky_claw/app/gui/assets/dragon_hero_bg.jpg", b"\xff\xd8\xff-dragon", "x", False),
