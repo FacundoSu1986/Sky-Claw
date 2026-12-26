@@ -471,22 +471,35 @@ async def test_el_corte_sin_servicio_queda_registrado(superficie, caplog):
 
 
 async def test_el_backend_no_listo_corta_sin_preguntar_y_deja_un_registro(monkeypatch, caplog):
+    """H-6/B-3: no se pregunta por una corrida que el backend no puede servir, y el corte deja su registro.
+
+    Desde SEC-01 el preflight corre en la compuerta del lanzamiento, así que el corte llega ANTES de crear
+    el trabajo: no hay pregunta del operador (ni la de la corrida ni la del override) ni, por supuesto,
+    ``spawn``. El trabajo tampoco existe, así que ``lods_status`` no inventa una corrida que nunca empezó.
+    """
     servicio = ServicioFalso(faltantes=_FALTANTES)
     monkeypatch.setattr(
         servicio, "verificar_backend_listo", AsyncMock(return_value=PreflightDeBackend.bloqueado("bridge caído"))
     )
     aprobador = AsyncMock(return_value=ResultadoConfirmacion.APROBADA)
+    aprobador_de_la_corrida = AsyncMock()
     gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: servicio, aprobar_sin_etapas_previas=aprobador)
 
-    await gestor.iniciar(
-        preset="Medium", run_texgen=True, create_snapshot=False, interaction_mode="asistido", aprobar=_aprobado
+    respuesta = await gestor.iniciar(
+        preset="Medium",
+        run_texgen=True,
+        create_snapshot=False,
+        interaction_mode="asistido",
+        aprobar=aprobador_de_la_corrida,
     )
-    await _esperar(gestor)
 
-    assert gestor.actual.estado == "fallido"
-    assert "bridge caído" in gestor.actual.resultado["message"]
-    assert gestor.actual.resultado["message"] in _registro_remoto_antes_de_la_tx(caplog).getMessage()
+    assert gestor.actual is None
+    assert respuesta["success"] is False
+    assert "bridge caído" in respuesta["message"]
+    assert respuesta["backend_no_listo"] == "bridge caído"
+    assert respuesta["message"] in _registro_remoto_antes_de_la_tx(caplog).getMessage()
     aprobador.assert_not_called()
+    aprobador_de_la_corrida.assert_not_called()
     assert servicio.llamadas == []
 
 

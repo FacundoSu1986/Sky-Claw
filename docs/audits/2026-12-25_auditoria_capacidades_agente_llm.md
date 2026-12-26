@@ -12,7 +12,7 @@
 >
 > **Remediación:** SEC-01 corregido el 2026-12-25 en esta misma rama
 > (`sky_claw/app/agent/tools/lod_tools.py`, cableado en `__init__.py`, ancla
-> `tests/test_etapa9_pide_aprobacion.py`, 16 casos). SEC-02, SEC-03 y SEC-04 siguen
+> `tests/test_etapa9_pide_aprobacion.py`, 22 casos). SEC-02, SEC-03 y SEC-04 siguen
 > abiertos: no hay código que los cierre todavía.
 > **Fuera:** §2 prompt injection adversarial, §4 rutas/archives, §5 secretos, §6
 > suministro, §7 servicios locales (siguen abiertos en el brief).
@@ -157,11 +157,36 @@ gestor existe. La compuerta se puso entonces donde está el recurso:
   "generate_lods", …)` con `PLAZO_APROBACION_EN_ROUND_S`, y `generate_lods` se sumó a
   `HERRAMIENTAS_CON_APROBACION_DE_CORRIDA` y a
   `HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND` (el router le reserva los 60 s).
-- Ancla nueva: `tests/test_etapa9_pide_aprobacion.py` (16 casos), incluido el que exige que
+- Ancla nueva: `tests/test_etapa9_pide_aprobacion.py` (22 casos), incluido el que exige que
   el valor devuelto por la compuerta sea el que se retorna, y el que verifica que en
   `desatendido` esta capa **no** pregunta.
 
-Verificación de esta remediación: `tests/test_etapa9_pide_aprobacion.py` (16),
+**Segunda vuelta, sobre la revisión del PR #1290.** Dos hallazgos del revisor, verificados
+contra el código y corregidos en el mismo PR:
+
+1. *La compuerta preguntaba antes del preflight.* El `_correr` del gestor sólo probaba el
+   backend cuando faltaban etapas previas, así que una corrida asistida sin faltantes le pedía
+   al operador autorizar algo que el backend podía no poder servir, y la ventana quedaba abierta
+   hasta el plazo. Es la regla H-6/B-3 del repo (`sky_claw/local/mo2/AGENTS.md:104-112`, la misma
+   que cumple `GenerateLodsStrategy.prepare_for_approval`). Ahora
+   `_rechazo_antes_de_lanzar` prueba `servicio.verificar_backend_listo()` **antes** de preguntar:
+   sin veredicto (o con la verificación rota) no se pregunta ni se lanza, y el corte devuelve el
+   mismo payload `BACKEND_NOT_READY` que devolvía el trabajo al fallar. En `desatendido` no se
+   repite: ese preflight es el del pipeline que pregunta.
+2. *Un cierre a mitad de la espera dejaba lanzar.* `cerrar()` leía `_actual` (todavía `None`)
+   mientras `iniciar` esperaba la aprobación; si el operador aprobaba después, la tarea se creaba
+   igual, fuera de `_background_tasks` y sin que nadie la esperara ni la cancelara, mutando el
+   perfil contra recursos que el apagado estaba desarmando. Ahora el gestor tiene una bandera
+   `_cerrado` que `cerrar()` marca **antes** de leer el trabajo vivo y sin `await` en el medio; el
+   lanzamiento la mira al entrar a la compuerta y otra vez al volver de la aprobación. Se pagó con
+   un solo chequeo (no dos copias): entre ese último chequeo y `create_task` no hay `await`, así
+   que la ventana no existe.
+
+Correcciones menores del mismo review: el test de la corrida aprobada usa el MISMO preset en el
+pedido y en la ejecución (antes «High» se aprobaba y «Medium» corría), y el CHANGELOG nombra la
+excepción de «Modo local».
+
+Verificación de esta remediación: `tests/test_etapa9_pide_aprobacion.py` (22),
 `tests/test_aprobacion_corridas_agente.py` (130) y
 `tests/test_dyndolod_desatendido_remoto.py` (58) en verde en el entorno de auditoría; el CI
 de Windows es la verificación canónica.
@@ -175,6 +200,9 @@ producción). Cada mutante se aplicó, se corrió el ancla y se revirtió:
 | A. Compuerta eliminada del caller | se borró el bloque `rechazo = await self._rechazo_de_aprobacion(...)` de `GestorDeTrabajosDeLods.iniciar` | 10 de 16 fallan (fail-closed, DENIED/TIMEOUT, canal roto, snapshot, orden, contrato) |
 | B. Compuerta después de `create_task` | se movió el mismo bloque debajo de `trabajo.tarea = asyncio.create_task(...)` | falla el ancla de orden (`test_la_compuerta_corre_antes_de_lanzar_el_trabajo`); los casos de comportamiento **no** lo ven, porque la tarea queda huérfana de `gestor.actual` y la corrida se pierde: el orden se ancla por estructura a propósito |
 | C. Cableado sin aprobador | `aprobar=None` en la lambda de `generate_lods` (`tools/__init__.py`) | 10 fallan entre el ancla nueva y la parametrización de `test_aprobacion_corridas_agente.py` (`[generate_lods-*]`) |
+| D. Preflight eliminado de la compuerta | se borró el bloque de `verificar_backend_listo` de `_rechazo_antes_de_lanzar` | 3 fallan (sin backend, preflight roto, y el que cuenta un solo preflight) |
+| E. Cierre sin re-chequeo | se borró el `if self._cerrado` posterior a la aprobación | falla el caso del cierre a mitad de la espera |
+| F. Bandera marcada tarde | `trabajo = self._actual` antes de `self._cerrado = True` en `cerrar` | falla el ancla de orden del cierre |
 
 Sin cambio en el resto: la selección `-k "lod or dyndolod or aprobacion or hitl"` (3.4 k casos)
 da el mismo conjunto de fallos antes y después de la corrección (22, todas de entorno: GUI sin

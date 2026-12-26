@@ -32,6 +32,7 @@ import pytest
 from sky_claw.app.agent.plazo_de_aprobacion import PLAZO_APROBACION_EN_ROUND_S
 from sky_claw.app.agent.tools.aprobacion_corridas import crear_aprobador
 from sky_claw.app.agent.tools.lod_tools import (
+    MOTIVO_APP_CERRANDOSE,
     MOTIVO_DE_APROBACION_DE_LA_CORRIDA,
     MOTIVO_SIN_APROBACION,
     GestorDeTrabajosDeLods,
@@ -39,6 +40,7 @@ from sky_claw.app.agent.tools.lod_tools import (
 )
 from sky_claw.app.security.hitl import Decision
 from sky_claw.app.security.modo_local_del_pedido import modo_local_del_pedido
+from sky_claw.local.tools.dyndolod_runner import PreflightDeBackend
 from sky_claw.local.validators.etapas_previas_lods import EvidenciaDeEtapasPrevias
 
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
@@ -57,14 +59,29 @@ class _Guard:
 
 
 class _Servicio:
-    """Servicio de etapa 9 mínimo: la verificación de etapas y ``execute``."""
+    """Servicio de etapa 9 mínimo: la verificación de etapas, el preflight del backend y ``execute``."""
 
-    def __init__(self, *, faltantes: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self,
+        *,
+        faltantes: tuple[str, ...] = (),
+        backend: PreflightDeBackend | None = None,
+        preflight_lanza: bool = False,
+    ) -> None:
         self.llamadas: list[dict[str, Any]] = []
+        self.preflights = 0
         self._faltantes = faltantes
+        self._backend = backend if backend is not None else PreflightDeBackend.ok()
+        self._preflight_lanza = preflight_lanza
 
     def verificar_etapas_previas(self) -> EvidenciaDeEtapasPrevias:
         return EvidenciaDeEtapasPrevias(faltantes=self._faltantes)
+
+    async def verificar_backend_listo(self) -> PreflightDeBackend:
+        self.preflights += 1
+        if self._preflight_lanza:
+            raise OSError("el backend no contesta")
+        return self._backend
 
     async def execute(self, **kwargs: Any) -> dict[str, Any]:
         self.llamadas.append(kwargs)
@@ -79,9 +96,12 @@ def _gestor(servicio: _Servicio) -> GestorDeTrabajosDeLods:
     return GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: servicio)
 
 
-async def _correr(gestor: GestorDeTrabajosDeLods, aprobar: Any, *, modo: str = "asistido") -> dict[str, Any]:
+async def _correr(
+    gestor: GestorDeTrabajosDeLods, aprobar: Any, *, modo: str = "asistido", preset: str = "Medium"
+) -> dict[str, Any]:
+    """Lanza la corrida con el MISMO preset que el pedido de aprobación: si difirieran, el test mentiría."""
     respuesta = await gestor.iniciar(
-        preset="Medium",
+        preset=preset,
         run_texgen=True,
         create_snapshot=True,
         interaction_mode=modo,
@@ -137,6 +157,7 @@ async def test_con_aprobacion_la_corrida_lanza_y_el_pedido_se_entiende() -> None
     servicio = _Servicio()
     gestor = _gestor(servicio)
     guard = _Guard(Decision.APPROVED)
+    # Preset NO default a propósito: el detalle que se aprueba y el que se ejecuta tienen que ser el mismo.
     aprobar = crear_aprobador(
         guard,
         herramienta="generate_lods",
@@ -145,11 +166,11 @@ async def test_con_aprobacion_la_corrida_lanza_y_el_pedido_se_entiende() -> None
         plazo=PLAZO_APROBACION_EN_ROUND_S,
     )
 
-    respuesta = await _correr(gestor, aprobar)
+    respuesta = await _correr(gestor, aprobar, preset="High")
 
     assert respuesta["success"] is True
     assert servicio.llamadas == [
-        {"preset": "Medium", "run_texgen": True, "create_snapshot": True, "interaction_mode": "asistido"}
+        {"preset": "High", "run_texgen": True, "create_snapshot": True, "interaction_mode": "asistido"}
     ]
     [pedido] = guard.pedidos
     assert pedido["category"] == "tool_execution"
@@ -277,6 +298,104 @@ async def test_sin_servicio_no_se_le_pregunta_al_operador() -> None:
     assert gestor.actual is None
 
 
+async def test_sin_backend_no_se_le_pregunta_al_operador() -> None:
+    """H-6/B-3: no se pide autorizar una corrida que el backend no puede servir (revisión del PR)."""
+    servicio = _Servicio(backend=PreflightDeBackend.bloqueado("bridge caído"))
+    gestor = _gestor(servicio)
+
+    respuesta = await _correr(gestor, _no_preguntar)
+
+    assert respuesta["success"] is False
+    assert respuesta["backend_no_listo"] == "bridge caído"
+    assert "BACKEND_NOT_READY" in respuesta["message"]
+    assert gestor.actual is None
+    assert servicio.llamadas == []
+    assert servicio.preflights == 1
+
+
+async def test_un_preflight_que_no_contesta_falla_cerrado() -> None:
+    """No poder verificar el backend es «no listo»: nunca autoriza ni deja preguntar."""
+    servicio = _Servicio(preflight_lanza=True)
+    gestor = _gestor(servicio)
+
+    respuesta = await _correr(gestor, _no_preguntar)
+
+    assert respuesta["success"] is False
+    assert respuesta["backend_no_listo"]
+    assert gestor.actual is None
+    assert servicio.llamadas == []
+
+
+async def test_el_preflight_corre_antes_de_preguntar_y_despues_no_se_repite() -> None:
+    """Un solo preflight por lanzamiento, y antes de la pregunta: la corrida no se aprueba dos veces."""
+    servicio = _Servicio()
+    gestor = _gestor(servicio)
+    guard = _Guard(Decision.APPROVED)
+    aprobar = crear_aprobador(
+        guard,
+        herramienta="generate_lods",
+        motivo=MOTIVO_DE_APROBACION_DE_LA_CORRIDA,
+        detalle=detalle_de_la_corrida(preset="Medium", run_texgen=True, create_snapshot=True),
+        plazo=PLAZO_APROBACION_EN_ROUND_S,
+    )
+
+    respuesta = await _correr(gestor, aprobar)
+
+    assert respuesta["success"] is True
+    assert servicio.preflights == 1
+    assert len(guard.pedidos) == 1
+
+
+async def test_cerrar_mientras_se_espera_la_aprobacion_no_lanza_la_corrida() -> None:
+    """El cierre manda sobre la aprobación: aprobar durante el apagado no arranca nada (revisión del PR).
+
+    ``iniciar`` espera la decisión humana con el lugar del trabajo todavía libre; si el apagado empieza
+    en esa espera, la corrida no puede lanzarse contra recursos que se están cerrando ni quedar fuera
+    del alcance de ``cerrar``.
+    """
+    servicio = _Servicio()
+    gestor = _gestor(servicio)
+    esperando = asyncio.Event()
+    aprobado = asyncio.Event()
+
+    async def _aprueba_tarde() -> None:
+        esperando.set()  # el lanzamiento ya está ADENTRO de la espera humana
+        await aprobado.wait()
+        return None
+
+    lanzamiento = asyncio.create_task(_correr(gestor, _aprueba_tarde))
+    await asyncio.wait_for(esperando.wait(), timeout=5)
+
+    await gestor.cerrar()
+    aprobado.set()
+    respuesta = await asyncio.wait_for(lanzamiento, timeout=5)
+
+    assert respuesta["success"] is False
+    assert respuesta["status"] == "app_cerrandose"
+    assert respuesta["message"] == MOTIVO_APP_CERRANDOSE
+    assert gestor.actual is None
+    assert servicio.llamadas == []
+
+
+async def test_despues_de_cerrar_no_se_lanza_ni_se_pregunta() -> None:
+    servicio = _Servicio()
+    gestor = _gestor(servicio)
+    await gestor.cerrar()
+
+    respuesta = await _correr(gestor, _no_preguntar)
+
+    assert respuesta["success"] is False
+    assert respuesta["message"] == MOTIVO_APP_CERRANDOSE
+    assert servicio.preflights == 0
+    assert servicio.llamadas == []
+
+
+async def test_el_cierre_se_marca_antes_de_leer_el_trabajo_vivo() -> None:
+    """El orden en ``cerrar`` es la propiedad: la bandera se escribe antes de leer ``_actual``."""
+    fuente = textwrap.dedent(inspect.getsource(GestorDeTrabajosDeLods.cerrar))
+    assert fuente.index("self._cerrado = True") < fuente.index("self._actual")
+
+
 # =============================================================================
 # Anclas estructurales: el orden y el cableado son la propiedad
 # =============================================================================
@@ -285,21 +404,21 @@ async def test_sin_servicio_no_se_le_pregunta_al_operador() -> None:
 def test_la_compuerta_corre_antes_de_lanzar_el_trabajo() -> None:
     """Por orden de aparición en el fuente de ``iniciar``: la compuerta va antes de ``create_task``."""
     fuente = textwrap.dedent(inspect.getsource(GestorDeTrabajosDeLods.iniciar))
-    assert fuente.index("_rechazo_de_aprobacion") < fuente.index("create_task")
+    assert fuente.index("_rechazo_antes_de_lanzar") < fuente.index("create_task")
 
 
 def test_la_compuerta_es_la_ultima_palabra_antes_de_mutar() -> None:
     """El rechazo se devuelve tal cual y no se sigue: no hay camino que lo ignore.
 
     La propiedad no es «existe una llamada», es «el valor que devuelve la llamada es el que se
-    retorna». Un ``await self._rechazo_de_aprobacion(...)`` cuyo resultado se descarte compilaría
+    retorna». Un ``await self._rechazo_antes_de_lanzar(...)`` cuyo resultado se descarte compilaría
     y pasaría un test ingenuo; este no.
     """
     arbol = ast.parse(textwrap.dedent(inspect.getsource(GestorDeTrabajosDeLods.iniciar)))
     asignaciones = [
         nodo
         for nodo in ast.walk(arbol)
-        if isinstance(nodo, ast.Assign) and "_rechazo_de_aprobacion" in ast.unparse(nodo.value)
+        if isinstance(nodo, ast.Assign) and "_rechazo_antes_de_lanzar" in ast.unparse(nodo.value)
     ]
     assert len(asignaciones) == 1
     variable = ast.unparse(asignaciones[0].targets[0])

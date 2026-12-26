@@ -64,11 +64,14 @@ La tool llamaba `servicio.execute` directo y saltaba el `HitlGateMiddleware` que
 atraviesa, así que en modo `asistido` no había autorización humana entre el pedido del modelo
 —que puede venir de un texto que leyó— y una corrida que snapshotea el perfil, aparta los mods de
 salida y publica. La compuerta vive en el gestor del trabajo
-(`sky_claw/app/agent/tools/lod_tools.py`, `_rechazo_de_aprobacion`) —dueño del recurso, no el
+(`sky_claw/app/agent/tools/lod_tools.py`, `_rechazo_antes_de_lanzar`) —dueño del recurso, no el
 cableado—, corre después del checklist y de la evidencia de etapas previas y antes de
-`create_task`, y su detalle dice qué pasa con el perfil, incluida la reversibilidad. En
-`desatendido` no pregunta: ahí la configuración exacta la pide el pipeline con la categoría
-`dyndolod_desatendido`. Ancla: `tests/test_etapa9_pide_aprobacion.py`.
+`create_task`, y su detalle dice qué pasa con el perfil, incluida la reversibilidad. Antes de
+preguntar prueba el backend (H-6/B-3: no se aprueba una corrida que no puede arrancar) y después de
+la respuesta vuelve a mirar el apagado: el «sí» del operador no alcanza si la app se está cerrando.
+En `desatendido` no pregunta: ahí la configuración exacta la pide el pipeline con la categoría
+`dyndolod_desatendido`, después de su propio preflight.
+Ancla: `tests/test_etapa9_pide_aprobacion.py`.
 
 ## xEdit del agente LLM: read-only con pre-staging canónico (#548)
 

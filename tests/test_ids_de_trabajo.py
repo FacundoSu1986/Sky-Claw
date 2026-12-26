@@ -19,6 +19,7 @@ from sky_claw.app.agent.tools.job_ids import nuevo_id_de_trabajo
 from sky_claw.app.agent.tools.lod_tools import GestorDeTrabajosDeLods
 from sky_claw.app.agent.tools.xedit_bridge_tools import GestorDeAdmisionesNativas
 from sky_claw.app.security.hitl import Decision
+from sky_claw.local.tools.dyndolod_runner import PreflightDeBackend
 from sky_claw.local.tools.xedit_bridge_service import ContextoAdmision
 from sky_claw.local.validators.etapas_previas_lods import EvidenciaDeEtapasPrevias
 
@@ -65,11 +66,18 @@ async def _corrida_aprobada() -> None:
     return None
 
 
+class _ServicioConBackend:
+    """Lo único que la compuerta del gestor le pide al servicio antes de lanzar: el preflight (H-6/B-3)."""
+
+    async def verificar_backend_listo(self) -> PreflightDeBackend:
+        return PreflightDeBackend.ok()
+
+
 async def test_dos_gestores_de_lods_distintos_no_generan_el_mismo_id() -> None:
     """Hermano de la admisión (#920): ``lods-N`` salía del mismo contador por proceso."""
     ids = []
     for _ in range(2):
-        gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: object())
+        gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=_ServicioConBackend)
         # Se aísla el mecanismo del id: ni verificación de etapas ni corrida real.
         gestor._evidencia_de_etapas_previas = AsyncMock(  # type: ignore[method-assign]  # noqa: SLF001
             return_value=EvidenciaDeEtapasPrevias(faltantes=())

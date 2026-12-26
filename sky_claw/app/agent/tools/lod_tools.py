@@ -38,11 +38,17 @@ ellas. La corrida muta el perfil (snapshot, move-aside de los mods de salida,
 publicación) y un modelo puede pedirla por un texto que leyó, no por el operador;
 la GUI ya la preguntaba por su ``HitlGateMiddleware`` y esta capa no.
 
-La excepción es el modo ``desatendido``: ahí la aprobación la pide el propio
-pipeline, con la configuración EXACTA y una categoría no auto-aprobable
+Dos cosas van antes de esa pregunta, en la misma compuerta
+(:meth:`GestorDeTrabajosDeLods._rechazo_antes_de_lanzar`): el **preflight del
+backend** —no se pregunta por una corrida que no puede arrancar (H-6/B-3,
+``sky_claw/local/mo2/AGENTS.md``)— y el **estado del apagado**, que manda sobre
+la respuesta del operador.
+
+La excepción a la pregunta es el modo ``desatendido``: ahí la aprobación la pide
+el propio pipeline, con la configuración EXACTA y una categoría no auto-aprobable
 (``dyndolod_desatendido``), y preguntar dos veces lo mismo sería ruido. La
-condición vive en el gestor (:meth:`GestorDeTrabajosDeLods._rechazo_de_aprobacion`)
-y no en el cableado, para que un segundo caller de ``iniciar`` no la saltee.
+condición vive en el gestor y no en el cableado, para que un segundo caller de
+``iniciar`` no la saltee.
 
 El resto de la política de esta capa sigue siendo lock-only, sin middleware
 general (#217): lo que se mudó a la compuerta es la autorización de la corrida.
@@ -66,6 +72,7 @@ from sky_claw.local.tools.dyndolod_guia import (
     rechazo_temprano_por_corrida_en_curso,
 )
 from sky_claw.local.tools.dyndolod_progreso import progreso_en_hechos
+from sky_claw.local.tools.dyndolod_runner import PreflightDeBackend
 from sky_claw.local.tools.dyndolod_uia_contrato import (
     CodigoDesatendido,
     ModoDeInteraccion,
@@ -153,6 +160,17 @@ MOTIVO_SIN_APROBACION = (
 #: El pedido de aprobación de ESTA corrida (SEC-01). Contiene «lods» a propósito: el ancla de
 #: ``tests/test_aprobacion_corridas_agente.py`` exige que el motivo nombre la herramienta.
 MOTIVO_DE_APROBACION_DE_LA_CORRIDA = "Generar los LODs de distancia (etapa 9: TexGen + DynDOLOD)"
+
+#: Lo que el operador lee si el servicio no puede decir si el backend está listo. Fail-closed: sin veredicto no
+#: se pregunta ni se lanza (H-6/B-3).
+MOTIVO_SIN_PREFLIGHT = "el servicio de la etapa 9 no puede decir si el backend está listo"
+
+#: Lo que el modelo lee si aprueba y la app se está cerrando en ese mismo momento (SEC-01, revisión).
+#: Falla cerrado: la corrida muta el perfil contra recursos que el apagado está desarmando.
+MOTIVO_APP_CERRANDOSE = (
+    "La etapa 9 (TexGen/DynDOLOD) no se lanzó: la app se está cerrando y la corrida escribiría en el perfil "
+    "mientras se cierran los recursos. Volvé a pedirla con la app abierta."
+)
 
 #: Lo que el operador lee cuando la etapa 9 no tiene servicio en esta sesión.
 MOTIVO_SIN_SERVICIO = (
@@ -258,11 +276,20 @@ def resumen_para_el_operador(trabajo: TrabajoDeLods) -> str:
     return f"❌ Etapa 9 ({modo}) falló tras {duracion} min: {criollo}{prefijo}{detalle[:900]}{accion}"
 
 
+def _rechazo_por_cierre() -> dict[str, Any]:
+    """El corte de un lanzamiento que llega cuando el apagado ya empezó (SEC-01, revisión).
+
+    No es un rechazo del operador: su aprobación puede haber llegado bien. Se distingue con ``status`` propio
+    para que el modelo no le cuente al operador que le dijo que no.
+    """
+    return {"success": False, "status": "app_cerrandose", "message": MOTIVO_APP_CERRANDOSE}
+
+
 def _resultado_por_backend_no_listo(motivo: str, trabajo: TrabajoDeLods) -> dict[str, Any]:
     """Resultado del trabajo cuando el backend no puede servir la corrida y por eso NO se le preguntó al operador."""
     mensaje = (
-        f"{CodigoDesatendido.BACKEND_NOT_READY.value}: la etapa 9 no se lanzó y no se te pidió confirmar las "
-        f"etapas previas faltantes porque el backend no está listo: {motivo}"
+        f"{CodigoDesatendido.BACKEND_NOT_READY.value}: la etapa 9 no se lanzó y no se te preguntó nada al "
+        f"operador porque el backend no está listo: {motivo}"
     )
     return {
         "success": False,
@@ -303,6 +330,9 @@ class GestorDeTrabajosDeLods:
         # lanzamientos concurrentes pasarían los dos el "ya hay uno en curso"
         # antes de que cualquiera ocupe el lugar.
         self._lanzamiento = asyncio.Lock()
+        # SEC-01 (revisión): bandera del apagado. La pone ``cerrar`` ANTES de leer ``_actual`` y sin ``await``
+        # en el medio, para que un lanzamiento que está esperando la aprobación no cree la tarea después.
+        self._cerrado = False
 
     @property
     def actual(self) -> TrabajoDeLods | None:
@@ -321,6 +351,9 @@ class GestorDeTrabajosDeLods:
         aprobar: AprobadorDeLaCorrida | None = None,
     ) -> dict[str, Any]:
         """Lanza el trabajo y responde YA. Nunca espera una decisión humana en el round del router."""
+        if self._cerrado:
+            logger.warning("la etapa 9 remota no se lanza: %s", MOTIVO_APP_CERRANDOSE, extra=_EXTRA_DE_LA_ETAPA)
+            return _rechazo_por_cierre()
         try:
             interaction_mode = modo_de_interaccion_desde(interaction_mode).value
         except ValueError as exc:
@@ -369,15 +402,8 @@ class GestorDeTrabajosDeLods:
                         evidencia, run_texgen=run_texgen, interaction_mode="remoto"
                     ),
                 }
-            # SEC-01: la autorización de ESTA corrida, después de las precondiciones (no se le pide al
-            # operador aprobar algo que va a cortar igual) y ANTES de ocupar el lugar del trabajo y de
-            # que el servicio abra su transacción. Sin canal, no corre (fail-closed).
-            rechazo = await self._rechazo_de_aprobacion(interaction_mode=interaction_mode, aprobar=aprobar)
-            if rechazo is not None:
-                logger.warning(
-                    "la etapa 9 remota no se lanza: %s", rechazo.get("message", ""), extra=_EXTRA_DE_LA_ETAPA
-                )
-                return rechazo
+            # El trabajo se arma ANTES de la compuerta —pero no ocupa el lugar ni lanza nada— porque el corte
+            # por backend no listo tiene que devolver el MISMO payload que devolvía el trabajo al fallar.
             parametros = {
                 "preset": preset,
                 "run_texgen": run_texgen,
@@ -392,6 +418,19 @@ class GestorDeTrabajosDeLods:
                 etapas_faltantes=faltantes,
                 evidencia_etapas_previas=evidencia,
             )
+            # SEC-01: el preflight del backend y la autorización de ESTA corrida, después de las
+            # precondiciones (no se le pide al operador aprobar algo que va a cortar igual) y ANTES de
+            # ocupar el lugar del trabajo y de que el servicio abra su transacción.
+            rechazo = await self._rechazo_antes_de_lanzar(
+                interaction_mode=interaction_mode, aprobar=aprobar, servicio=servicio, trabajo=trabajo
+            )
+            if rechazo is not None:
+                logger.warning(
+                    "la etapa 9 remota no se lanza: %s", rechazo.get("message", ""), extra=_EXTRA_DE_LA_ETAPA
+                )
+                return rechazo
+            # El apagado ya está resuelto una sola vez, al final de la compuerta: volver a mirarlo acá sería una
+            # segunda copia que un mutante no puede distinguir. Entre ese chequeo y ``create_task`` no hay ``await``.
             trabajo.tarea = asyncio.create_task(self._correr(trabajo, servicio), name=f"etapa9-{trabajo.id}")
             self._actual = trabajo
         instruccion = (
@@ -418,10 +457,23 @@ class GestorDeTrabajosDeLods:
             respuesta["avisos"] = [f"{aviso.titulo} {aviso.arreglo}" for aviso in checklist.avisos()]
         return respuesta
 
-    async def _rechazo_de_aprobacion(
-        self, *, interaction_mode: str, aprobar: AprobadorDeLaCorrida | None
+    async def _rechazo_antes_de_lanzar(
+        self,
+        *,
+        interaction_mode: str,
+        aprobar: AprobadorDeLaCorrida | None,
+        servicio: Any,
+        trabajo: TrabajoDeLods,
     ) -> dict[str, Any] | None:
-        """Pide autorización para ESTA corrida; devuelve el JSON de rechazo o ``None`` si va.
+        """Todo lo que tiene que pasar ANTES de lanzar: el backend, la autorización y el apagado.
+
+        Devuelve el JSON del corte o ``None`` si la corrida va.
+
+        **El backend primero (H-6/B-3).** Preguntar es anterior al ``spawn``: no se le pide al operador
+        autorizar una corrida que el backend no puede servir, porque aprobar nada y esperar el plazo
+        entero es peor que no preguntar (``sky_claw/local/mo2/AGENTS.md``, y el mismo orden que el
+        ``prepare_for_approval`` de la GUI). Corre antes de la pregunta de ESTA capa, que es la del
+        modo ``asistido``; en ``desatendido`` el preflight es el del pipeline que pregunta.
 
         **Desatendido no pregunta acá.** Ese modo ya pide la configuración EXACTA en el pipeline
         (``dyndolod_desatendido``, categoría no auto-aprobable): preguntar dos veces lo mismo entrena
@@ -431,15 +483,33 @@ class GestorDeTrabajosDeLods:
         **Asistido sí, y falla cerrado.** Es el modo en el que nadie aprueba nada aguas abajo: la
         corrida mueve los mods de salida, snapshotea el perfil y publica. Sin canal humano no arranca.
 
+        **El cierre manda sobre la aprobación.** Si la app empieza a cerrarse mientras el operador
+        decide, su «sí» no alcanza: la corrida escribiría en el perfil contra recursos que el apagado
+        está desarmando y nadie la esperaría.
+
         Si además faltan etapas previas, esta pregunta va primero y la del override llega después,
         dentro del trabajo: por eso esa segunda puede esperar el plazo largo del guard y esta no.
         """
+        if self._cerrado:
+            return _rechazo_por_cierre()
         if interaction_mode == ModoDeInteraccion.DESATENDIDO.value:
+            # En desatendido el que pregunta es el pipeline, y lo hace después de su propio preflight
+            # (``preparar_interaccion_desatendida``): repetirlo acá sólo adelantaría un corte que ya existe.
             return None
+        try:
+            backend = await servicio.verificar_backend_listo()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 -- no poder verificar es «no listo»: nunca autoriza
+            backend = PreflightDeBackend.bloqueado(f"{MOTIVO_SIN_PREFLIGHT} ({exc})")
+        if not backend.listo:
+            return _resultado_por_backend_no_listo(backend.motivo, trabajo)
         if aprobar is None:
             logger.warning("la etapa 9 remota no se lanza: %s", MOTIVO_SIN_APROBACION, extra=_EXTRA_DE_LA_ETAPA)
             return {"success": False, "status": "denied", "message": MOTIVO_SIN_APROBACION}
         crudo = await aprobar()
+        if self._cerrado:
+            return _rechazo_por_cierre()
         if crudo is None:
             return None
         return _dict_de_rechazo(crudo)
@@ -612,7 +682,15 @@ class GestorDeTrabajosDeLods:
             return None
 
     async def cerrar(self) -> None:
-        """Shutdown: cancela el trabajo vivo y espera a que el pipeline limpie."""
+        """Shutdown: cancela el trabajo vivo y espera a que el pipeline limpie.
+
+        La bandera se marca ANTES de leer ``_actual`` y sin ``await`` en el medio (SEC-01, revisión):
+        un ``iniciar`` que está esperando la aprobación no puede crear la tarea después de esta línea
+        —la ve al volver de la espera, antes de ``create_task``— y una tarea ya creada ya está en
+        ``_actual`` cuando se lee. Sin eso, aprobar durante el apagado lanzaba una corrida contra los
+        recursos que se estaban cerrando, y ni ``_background_tasks`` ni este método la veían.
+        """
+        self._cerrado = True
         trabajo = self._actual
         if trabajo is None or trabajo.tarea is None or trabajo.tarea.done():
             return

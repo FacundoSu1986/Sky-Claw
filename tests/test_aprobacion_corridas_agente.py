@@ -46,6 +46,7 @@ from sky_claw.app.security.modo_local_del_pedido import modo_local_del_pedido
 from sky_claw.local.mo2.papelera import PapeleraError
 from sky_claw.local.mo2.vfs import CambioDeEstado, ModADesinstalar, ModDesinstalado
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
+from sky_claw.local.tools.dyndolod_runner import PreflightDeBackend
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
 from sky_claw.local.validators.etapas_previas_lods import EvidenciaDeEtapasPrevias
 
@@ -290,6 +291,11 @@ class _ServicioDeEtapa9:
 
     def verificar_etapas_previas(self) -> EvidenciaDeEtapasPrevias:
         return EvidenciaDeEtapasPrevias(faltantes=())
+
+    async def verificar_backend_listo(self) -> PreflightDeBackend:
+        # H-6/B-3: la compuerta del gestor prueba el backend antes de preguntar. Acá está listo: los cortes
+        # por backend viven en ``tests/test_etapa9_pide_aprobacion.py`` y en ``test_dyndolod_preflight_del_backend``.
+        return PreflightDeBackend.ok()
 
     async def execute(self, **kwargs: Any) -> dict[str, Any]:
         self.llamadas.append(kwargs)
