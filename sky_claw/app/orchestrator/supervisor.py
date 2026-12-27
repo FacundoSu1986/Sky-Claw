@@ -154,6 +154,8 @@ class SupervisorAgent:
         # PR 4b2a (D-L): el cableado de BodySlide que publica el registry del agente LLM. El supervisor solo
         # lo pasa al composition root, igual que ``synthesis_cableado``. ``None`` = sin BodySlide en la GUI.
         bodyslide_cableado=None,  # CableadoDeBodySlide | None
+        # T-27: quién lanza a Pandora; el supervisor solo lo pasa. ``None`` = suelta.
+        pandora_lanzador=None,  # LanzadorDePandora | None
         # Servicio ÚNICO de LOOT que `AppContext` construye y comparte con el agente
         # LLM: el Ritual de la GUI usa ESA instancia (mismo lock, journal, snapshots,
         # preflight y guardia VFS). El supervisor sólo lo enhebra al composition root.
@@ -304,6 +306,7 @@ class SupervisorAgent:
             gateway=self.gateway,
             wrye_bash_service=stage6_service,
             bodyslide_cableado=bodyslide_cableado,
+            pandora_lanzador=pandora_lanzador,
             loot_service=loot_service,
         )
         self._synthesis_service = composition.synthesis_service

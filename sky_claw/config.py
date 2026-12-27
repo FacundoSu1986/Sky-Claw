@@ -525,6 +525,10 @@ class Config:
             # con evidencia de rig) y exige la Fase 1: `dotnet.exe` x64 absoluto y `git` absoluto. Sin
             # ellos el servicio falla cerrado; nunca cae a standalone. Se lee en el arranque.
             "synthesis_backend": "standalone",
+            # T-27: backend de Pandora, misma regla que los dos de arriba. "brokered" la corre dentro
+            # de MO2 (ve los mods del perfil); mientras `_CONTENCION_PANDORA_VERIFICADA` esté baja,
+            # pedirlo falla cerrado y lo dice.
+            "pandora_backend": "standalone",
             "synthesis_dotnet_path": "",
             "synthesis_git_path": "",
             # Ruta del Synthesis CLI que deja `setup_tools` (PR-4b2). El servicio lo lee de SYNTHESIS_EXE.

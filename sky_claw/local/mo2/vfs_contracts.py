@@ -22,7 +22,18 @@ VFS_MANIFEST_PROTOCOL_VERSION = 2
 # específico, una familia de ejecutable y pruebas adversariales: el broker no
 # es una puerta para ejecutar procesos arbitrarios.
 ALLOWED_VFS_TOOL_IDS = frozenset(
-    {"health", "loot_sort", "texgen", "dyndolod", "synthesis", "bodyslide", "ngio", "wrye_bash", "xedit_grass"}
+    {
+        "health",
+        "loot_sort",
+        "texgen",
+        "dyndolod",
+        "synthesis",
+        "bodyslide",
+        "pandora",
+        "ngio",
+        "wrye_bash",
+        "xedit_grass",
+    }
 )
 ALLOWED_VFS_SESSION_TOOL_IDS = frozenset({"texgen", "dyndolod", "ngio", "wrye_bash"})
 #: Herramientas que sólo se admiten con contención por CREACIÓN dentro del Job (``job_list_v1``): Wrye Bash headless
@@ -42,6 +53,11 @@ SYNTHESIS_CLI_EXECUTABLE_NAMES: frozenset[str] = frozenset({"synthesis.bethesda.
 #: de BodySlide and Outfit Studio trae ``BodySlide x64.exe`` y builds viejos ``BodySlide.exe``.
 #: Outfit Studio no: su build headless no es el contrato.
 BODYSLIDE_EXECUTABLE_NAMES: frozenset[str] = frozenset({"bodyslide x64.exe", "bodyslide.exe"})
+#: Ejecutables admitidos para ``tool_id="pandora"`` (T-27), en minúscula: los mismos que Sky-Claw sabe encontrar
+#: (``PANDORA_EXE_NAMES``; la igualdad la ancla ``tests/test_brokered_pandora.py``).
+PANDORA_EXECUTABLE_NAMES: frozenset[str] = frozenset(
+    {"pandora behaviour engine+.exe", "pandora engine.exe", "pandora.exe"}
+)
 #: Ejecutables admitidos para ``tool_id="xedit_grass"`` (PR-I Fase A solo lectura bajo USVFS).
 XEDIT_GRASS_EXECUTABLE_NAMES: frozenset[str] = frozenset({"sseedit.exe", "sseedit64.exe", "xedit.exe", "xedit64.exe"})
 #: Scripts Pascal solo lectura permitidos para ``tool_id="xedit_grass"`` (PR-I).
