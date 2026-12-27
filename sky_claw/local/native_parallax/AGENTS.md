@@ -33,6 +33,11 @@ La política clean-room, `docs/design/research/native-parallax/` y
   `research/normal_from_height.py`; `tests/test_native_parallax_bench_sintetico.py` las compara con research
   como oráculo y congela la especificación del corpus. Cambiar una fórmula en un lado sin el otro rompe ese
   test a propósito: decidí cuál manda.
+- `bench/matsynth.py` admite originales de MatSynth solo con evidencia CC0 por fila y la revisión fijada.
+  `experiments/calibracion.py` usa `medicion.medir_textura` y reserva la prueba antes de evaluar el candidato.
+  Las anclas son `test_native_parallax_matsynth.py`, `test_native_parallax_calibracion_real.py` y
+  `test_native_parallax_ensayo_real.py` en `tests/`. El [informe](../../../docs/design/research/native-parallax/np-d0b-matsynth-2026-12-27.md)
+  conserva las mediciones y huellas. Las imágenes se mantienen fuera del repositorio.
 
 - `integrate.py` (NP-I0) reimplementa el solver de research; `tests/test_native_parallax_integrate.py` lo compara
   con research como oráculo. La convención de frecuencias vive SOLO en `espectral.py` y numpy se importa de forma

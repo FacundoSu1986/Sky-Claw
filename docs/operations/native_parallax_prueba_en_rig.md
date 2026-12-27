@@ -10,8 +10,8 @@
 > [ADR 0014](../adr/0014-native-parallax-producto-brief-y-dependencias.md) («Actualización de NP-A0a») y
 > `sky_claw/local/native_parallax/AGENTS.md`.
 >
-> **Verificación:** la tubería se probó con tests y un exportador de prueba en Linux. **No se ejecutó con el `texconv` real ni
-> sobre NTFS desde el desarrollo**: esa es la primera corrida real, y la hacés vos.
+> **Verificación.** Hay pruebas de [generación y verificación con `texconv` en Windows](../audits/2026-12-27_parallax_produccion.md)
+> y un [ensayo con tres mapas](../design/research/native-parallax/np-d0b-matsynth-2026-12-27.md). Cada perfil requiere comprobar los archivos que efectivamente cargan MO2 y el juego.
 
 ## Qué toca y qué no
 

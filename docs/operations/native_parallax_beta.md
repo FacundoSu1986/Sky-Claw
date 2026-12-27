@@ -4,13 +4,13 @@
 >
 > **Estado:** **BETA.** Usable en modo asistido; sin garantías de calidad automática. Ver abajo qué significa y qué no está validado.
 >
-> **Procedencia:** todo lo medido en el juego lo ejecutaron agentes en la PC del operador y está **reportado**: quien redactó este documento no lo reprodujo. El juicio visual es del operador.
+> **Procedencia.** Las valoraciones visuales históricas corresponden al operador. La nueva prueba controlada mide diferencias de imagen y conserva por separado los resultados de calibración.
 >
 > **Fuentes canónicas:** [guía de prueba en un rig real](native_parallax_prueba_en_rig.md),
 > [resultados del rig](../design/research/native-parallax/np-prueba-rig-v32-resultados.md),
 > [ADR 0014](../adr/0014-native-parallax-producto-brief-y-dependencias.md) y el issue #834.
 >
-> La última prueba visual documentada es del 2026-11-08. La [revisión del pipeline y sus licencias](../audits/2026-12-27_parallax_produccion.md) cubre la generación y la verificación en Windows.
+> El último juicio visual del operador documentado es del 2026-11-08. El 2026-12-27 se revisaron [la generación y las licencias](../audits/2026-12-27_parallax_produccion.md) y se realizó [un ensayo de calibración y uso en Skyrim](../design/research/native-parallax/np-d0b-matsynth-2026-12-27.md).
 
 ## Qué significa «beta» acá
 
@@ -29,6 +29,7 @@ Gran parte de los «no se nota» no es un problema de amplitud. Comprobá, en es
 1. `.venv\Scripts\python -m sky_claw.local.native_parallax.cli elegibilidad --mod "<mod>" --mods <carpeta mods> --data-root <carpeta MO2> --perfil "<perfil con el que se juega>"` da `SI` para esa textura. Sin `--perfil` usa `Default`, que puede no ser el perfil del juego. Si da `NO_VERIFICADO` (por ejemplo, porque la malla está dentro de un `.bsa`, que la herramienta no lee), **no concluyas que no se usa**: seguí con la comprobación manual de la guía de prueba (paso 4, punto 5: consola, xEdit y NifSkope).
 2. El `AutoParallax.ini` que gana en el perfil tiene `bAutoEnableParallax = true`. Apagado, ninguna salida se usa.
 3. El objeto que muestra la textura es **Static, Movable Static o Container** (probado con la DLL 1.0.6.0 en una máquina). En puertas y activadores no hay relieve aunque la elegibilidad diga `SI`; las mallas con relieve de fábrica también las apaga el plugin.
+   Comprobá también si el registro ganador le aplica un material de nieve. En el [ensayo de Ventalia](../design/research/native-parallax/np-d0b-matsynth-2026-12-27.md) una forma estática resultó elegible al leer su malla y solo respondió en la copia sin el material de nieve. Un cambio de intensidad no resuelve un mapa que el juego no usa. Conservá los registros y materiales del perfil original.
 4. En la pestaña «Datos» de MO2, la columna «Mod» del `*_p.dds` dice «Sky-Claw - Native Parallax Output». Si dice otro mod, lo que se ve es el suyo. El comando `perfil` (guía de prueba, paso 3) lo lista para todo un mod, en los dos sentidos: quién tapa la salida y a quién le tapa el parallax ella.
 
 ## Para el agente: qué ajustar si el operador quiere más (o menos) profundidad

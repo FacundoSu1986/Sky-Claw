@@ -1,7 +1,6 @@
 """Benchmark del generador nativo de parallax (NP-D0, ADR 0014 §2.5).
 
-Hoy contiene solo el corpus sintético (``sintetico.py``). El fixture MatSynth —descarga externa,
-hash-pinned y nunca commiteada— NO está acá: es un entregable aparte de NP-D0. La licencia de MatSynth es
-POR MATERIAL (no todo el conjunto es CC0): solo se admiten los materiales cuya licencia sea CC0 (ADR 0014,
-«Actualización de NP-D0b»).
+Incluye el corpus sintético (``sintetico.py``) y la preparación de pares reales (``matsynth.py``).
+Las imágenes de MatSynth se obtienen por fuera del paquete y nunca se versionan. Se exige CC0
+por material y se fijan tanto las fuentes como los campos reducidos (ADR 0014, NP-D0b).
 """
