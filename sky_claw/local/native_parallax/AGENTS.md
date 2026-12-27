@@ -135,6 +135,13 @@ La política clean-room, `docs/design/research/native-parallax/` y
   el error de medir se vuelve texto DENTRO del hilo que lo sufrió: si cruza al bucle de eventos, su traceback puede retener los arrays cuando ya empezó la textura siguiente. La carpeta de
   entrada la enumera `provider.py` (`cli.descubrir_normales_de_carpeta` es un adaptador delgado); el exportador real se ata al `texconv` verificado con `crear_exportador_texconv` y
   `cli.py`/`lote.py` están en el censo de `tests/test_texconv_invariant.py` (nombran `texconv` como dato o como argumento; no lanzan procesos).
+  Se reserva también el nombre del informe entre sus dos escrituras. Se coteja la normal con la huella de la enumeración y se
+  vuelve a comprobar la selección antes de abrir la sesión. Un fallo de cálculo cancela el retiro. El informe toma las huellas
+  de salida del manifiesto final. Las anclas en `test_native_parallax_cli_generar_perfil.py`, `test_native_parallax_lote.py` y
+  `test_parallax_unattended_corrida.py` cubren cambios de prioridad, caché y sustitución de archivos.
+  DXT5/BC3 exige canales explícitos. Solo las normales de ese formato incorporan la opción a su clave de caché
+  (`test_dxt5_explicito_cambia_solo_la_procedencia_y_la_cache_de_las_normales_bc3`).
+  El ejecutable reenvía `--parallax` a la misma CLI y reserva `verificar` para la entrada de solo lectura.
   Guía para probarlo en un rig real: `docs/operations/native_parallax_prueba_en_rig.md`. Ver ADR 0014, "Actualización de NP-A0a".
   `cli.py perfil` (NP-A0e) es un diagnóstico de SOLO lectura sobre el `modlist.txt` de un perfil MO2 (usa `mo2/ganadores.py`): dice si
   otro mod, `overwrite` o un mod de control tapa la entrada que se mediría o la salida que se publicaría (#792 H12), y si la salida tapa el

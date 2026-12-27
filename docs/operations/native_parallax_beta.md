@@ -10,12 +10,12 @@
 > [resultados del rig](../design/research/native-parallax/np-prueba-rig-v32-resultados.md),
 > [ADR 0014](../adr/0014-native-parallax-producto-brief-y-dependencias.md) y el issue #834.
 >
-> **Última verificación:** 2026-11-08 sobre `origin/main`.
+> La última prueba visual documentada es del 2026-11-08. La [revisión del pipeline y sus licencias](../audits/2026-12-27_parallax_produccion.md) cubre la generación y la verificación en Windows.
 
 ## Qué significa «beta» acá
 
 - **Modo asistido.** El operador genera con la línea de comandos y decide a ojo. Todo lo que se genera queda en revisión (`REVIEW`): el gate de calidad no tiene umbrales validados, así que la herramienta escribe solo si se le pide `--incluir-revision`.
-- **Solo línea de comandos.** No hay generación en la interfaz gráfica ni en el agente de Telegram: este documento es para quien tenga acceso a la consola.
+- Generá con `SkyClawApp-native-parallax.exe --parallax generar` o con `python -m sky_claw --parallax generar`. La GUI y el agente ofrecen diagnósticos de solo lectura.
 - **Lo probado** (una persona, una máquina, un mod de texturas, sin pares a ciegas):
   - Celda de prueba con luz fija: el relieve se notó en **12 de 12** estaciones.
   - A/B del interruptor `--centrado media` (2026-11-06): el operador prefirió el centrado en 2 de 3 pares que miró.
@@ -50,7 +50,7 @@ La desviación sola **no predice lo que se ve** (ADR 0014, NP-V0d): no prometas 
 1. **Respaldá** el mod de salida («Sky-Claw - Native Parallax Output») con huellas SHA-256 antes de regenerar. Para deshacer: restaurar el respaldo o desactivar el mod.
 2. **Un cambio de parámetro reemplaza la salida de esa textura** (cambia su clave de caché) **solo si la textura se vuelve a escribir**. Lo que no cambió no se reescribe, y una textura que sale `SIN_CONTENIDO` (la altura queda bajo el piso de contenido y no se escribe, aunque pidas `--incluir-revision`) o que no está en la carpeta de entrada **conserva su salida anterior**. Antes de comparar, mirá en el informe que el `estado` sea `ESCRITA` y revisá el `efecto`: `REEMPLAZADA` o `PUBLICADA` es lo esperado; `OMITIDA` significa que la salida estaba vigente y no se reescribió, y `EN_REVISION` que no se escribió nada. Para **dejar de usar** una salida que no querés (por ejemplo, una textura «grumosa» ya generada): restaurá el respaldo, desactivá el mod de salida, o usá `--retirar-no-incluidas` con una carpeta de entrada que **no** la incluya (esa opción borra las salidas nuestras de **todas** las texturas que no estén en esa carpeta).
 3. **Para aplicar valores distintos a texturas distintas**, usá carpetas de entrada separadas (cada una con su estructura `textures\...`), el mismo `--mods`, y **nunca** `--retirar-no-incluidas` salvo que quieras borrar el resto. Así se hizo en la prueba del juego real (dos corridas sobre el mismo mod de salida).
-4. Generá con `--incluir-revision` y leé el informe (`informe_parallax.json`): primero que `corrida.estado` sea `TERMINADA` (`EN_CURSO` es una corrida que no terminó: no describe ningún resultado), después `perfil` (si el juego va a usar la salida y si tapa el parallax de otro mod; `null` es que no se miró) y por último `estado`, `motivos` y `amplitud`. Un `SIN_CONTENIDO` indica una textura casi plana.
+4. Generá con `--incluir-revision`. Corré `--parallax verificar <informe.json> "<raíz del mod de salida>"` con el mismo programa. El verificador compara los DDS con las huellas del manifiesto registradas en el informe. El código 3 pide revisión. Si falla o el informe dice `EN_CURSO`, conservá la instalación anterior. Revisá `perfil`, `estado`, `motivos` y `amplitud` antes de habilitar el resultado.
 5. Confirmá en «Datos» y mirá en el juego, en el mismo lugar y con la misma luz, con y sin el mod. Si otro mod ya trae un `_p` para esa textura (lo dice el aviso `TAPA EL PARALLAX DE OTRO MOD`), «sin el mod» compara contra ese mapa, y dos mapas de relieve parecidos no se distinguen a ojo: usá un **mapa plano como control** (guía de prueba, paso 4, punto 3). **El operador decide.**
 
 ## Reglas para el agente
@@ -62,4 +62,4 @@ La desviación sola **no predice lo que se ve** (ADR 0014, NP-V0d): no prometas 
 
 ## Límites conocidos
 
-Ver la sección «Límites conocidos» de la [guía de prueba](native_parallax_prueba_en_rig.md): sin umbrales validados en el gate, normales DXT5 sin soporte, generación solo por línea de comandos y sin integración con MO2.
+El [procedimiento de prueba](native_parallax_prueba_en_rig.md) detalla los límites. Sin umbrales validados, el operador revisa las salidas. DXT5 requiere conocer los canales de la fuente y elegir `--dxt5 rgb` o `--dxt5 ag` de manera explícita. El diagnóstico de MO2 ve archivos sueltos. La confirmación visual y la activación quedan en manos del operador.

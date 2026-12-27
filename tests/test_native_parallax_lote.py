@@ -327,6 +327,12 @@ def test_todo_centrado_tiene_una_procedencia_definida(centrado: Centrado) -> Non
     assert json.loads(json.dumps(parametros.a_diccionario(), allow_nan=False))  # serializable
 
 
+@pytest.mark.parametrize("malo", ["rgb", "ag", "auto", None, 1, True])
+def test_los_canales_dxt5_deben_venir_del_vocabulario_cerrado(malo: object) -> None:
+    with pytest.raises(ParametrosDelLoteInvalidosError, match="dxt5"):
+        ParametrosDelLote(dxt5=malo)  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize("malo", ["media", None, 1, True])
 def test_el_centrado_debe_ser_un_miembro_de_centrado(malo: object) -> None:
     with pytest.raises(ParametrosDelLoteInvalidosError, match="centrado"):
@@ -362,6 +368,35 @@ def test_los_llamadores_de_produccion_del_centrado_estan_enumerados() -> None:
         ("sky_claw/local/native_parallax/cli.py", True),  # generar: lo que pide el operador
         ("sky_claw/local/native_parallax/lote.py", False),  # procesar_lote sin parámetros: los valores por defecto
     ]
+
+
+async def test_la_huella_del_informe_es_la_del_manifiesto_y_del_dds_en_todos_los_caminos(escenario: Escenario) -> None:
+    a, b = escenario.normal("muro01"), escenario.normal("muro02", fase=1.0)
+    primera = await escenario.lote([a, b])
+    segunda = await escenario.lote([a])
+    _escribir_normal(a.ruta_absoluta, fase=0.5)
+    tercera = await escenario.lote([a])
+    ultima = await escenario.lote([a], parametros=ParametrosDelLote(escribir_revision=True, retirar_no_incluidas=True))
+    efectos = set()
+    for informe in (primera, segunda, tercera, ultima):
+        datos = informe.a_diccionario()
+        for entrada in [*datos["archivos"], *datos["otras_rutas"]]:
+            efectos.add(entrada["efecto"])
+            if entrada["efecto"] == "RETIRADA":
+                assert entrada.get("sha256_salida") is None
+            else:
+                assert len(entrada["sha256_salida"]) == 64
+    assert efectos == {"PUBLICADA", "REEMPLAZADA", "OMITIDA", "RETIRADA"}
+    assert primera.archivos[0].sha256_salida == segunda.archivos[0].sha256_salida != tercera.archivos[0].sha256_salida
+    assert (
+        primera.archivos[1].sha256_salida
+        == segunda.otras_rutas[0].sha256_salida
+        == tercera.otras_rutas[0].sha256_salida
+    )
+    assert ultima.archivos[0].sha256_salida == escenario.manifiesto().entradas[0].sha256
+    assert (
+        ultima.archivos[0].sha256_salida == hashlib.sha256(escenario.disco(a.ruta_de_salida).read_bytes()).hexdigest()
+    )
 
 
 async def test_una_segunda_corrida_identica_es_cache_vigente_y_no_reescribe(escenario: Escenario) -> None:
@@ -981,6 +1016,54 @@ def test_los_parametros_invalidos_se_rechazan_al_construirlos(kwargs: dict[str, 
 # ---------------------------------------------------------------------------
 
 
+async def test_una_salida_previa_ausente_no_se_intenta_reconstruir_sin_fuente(escenario: Escenario) -> None:
+    previa = escenario.normal("vieja")
+    nueva = escenario.normal("nueva", fase=1.0)
+    await escenario.lote([previa])
+    escenario.disco(previa.ruta_de_salida).unlink()
+
+    informe = await escenario.lote([nueva])
+
+    assert informe.completo
+    assert [(r.ruta, r.efecto) for r in informe.otras_rutas] == [(previa.ruta_de_salida, EfectoDeSalida.SOLTADA)]
+    assert [e.ruta for e in escenario.manifiesto().entradas] == [nueva.ruta_de_salida]
+    assert escenario.disco(nueva.ruta_de_salida).is_file()
+    assert not escenario.disco(previa.ruta_de_salida).exists()
+
+
+@pytest.mark.parametrize("problema", ["sin_contenido", "ilegible", "revision"])
+async def test_la_salida_previa_de_una_entrada_retenida_no_duplica_la_ruta_en_el_informe(
+    escenario: Escenario, problema: str
+) -> None:
+    from sky_claw.local.parallax_unattended import VeredictoDelLote, dictar
+
+    previa = escenario.normal("muro")
+    await escenario.lote([previa])
+    anterior = escenario.disco(previa.ruta_de_salida).read_bytes()
+    if problema == "sin_contenido":
+        _escribir_normal_casi_plana(previa.ruta_absoluta)
+    elif problema == "ilegible":
+        previa.ruta_absoluta.write_bytes(b"normal rota")
+
+    informe = await escenario.lote(
+        [previa, escenario.normal("otra")],
+        parametros=ParametrosDelLote(escribir_revision=problema != "revision", retirar_no_incluidas=True),
+    )
+
+    assert escenario.disco(previa.ruta_de_salida).read_bytes() == anterior
+    assert not informe.otras_rutas
+    assert "anterior" in informe.archivos[0].detalle
+    decision = dictar(
+        {
+            **informe.a_diccionario(),
+            "corrida": {"id": "a" * 32, "inicio": "ayer", "fin": "hoy", "estado": "TERMINADA"},
+            "omitidas_al_enumerar": [],
+            "perfil": None,
+        }
+    )
+    assert decision.veredicto is (VeredictoDelLote.FAIL if problema == "ilegible" else VeredictoDelLote.REVIEW)
+
+
 async def test_las_salidas_de_corridas_anteriores_se_conservan_por_defecto(escenario: Escenario) -> None:
     a, b = escenario.normal("muro01"), escenario.normal("muro02", fase=1.0)
     await escenario.lote([a])
@@ -990,6 +1073,26 @@ async def test_las_salidas_de_corridas_anteriores_se_conservan_por_defecto(escen
     assert informe.conservadas == (a.ruta_de_salida,) and informe.retiradas == ()
     assert escenario.disco(a.ruta_de_salida).is_file() and escenario.disco(b.ruta_de_salida).is_file()
     assert {e.ruta for e in escenario.manifiesto().entradas} == {a.ruta_de_salida, b.ruta_de_salida}
+
+
+@pytest.mark.parametrize("parcial", [False, True])
+async def test_si_falla_el_calculo_no_se_retiran_salidas_previas(escenario: Escenario, parcial: bool) -> None:
+    previa = escenario.normal("vigente")
+    await escenario.lote([previa])
+    original = escenario.disco(previa.ruta_de_salida).read_bytes()
+    rota = escenario.normal("ilegible")
+    rota.ruta_absoluta.write_bytes(b"no es un mapa")
+    normales = [rota, escenario.normal("buena")] if parcial else [rota]
+
+    informe = await escenario.lote(
+        normales, parametros=ParametrosDelLote(escribir_revision=True, retirar_no_incluidas=True)
+    )
+
+    assert not informe.completo and not informe.retiradas
+    assert escenario.disco(previa.ruta_de_salida).read_bytes() == original
+    assert "retiro" in informe.archivos[0].detalle
+    if parcial:
+        assert informe.archivos[1].estado is EstadoDeArchivo.ESCRITA
 
 
 async def test_retirar_no_incluidas_borra_solo_lo_nuestro_que_ya_no_se_pide(escenario: Escenario) -> None:
@@ -1252,6 +1355,7 @@ def test_el_informe_en_json_esta_congelado_por_igualdad_literal() -> None:
             {
                 "ruta_de_origen": "textures/a/x_n.dds",
                 "ruta_de_salida": "textures/a/x_p.dds",
+                "sha256_salida": None,
                 "estado": "ESCRITA",
                 "efecto": "PUBLICADA",
                 "veredicto": "REVIEW",
@@ -1275,6 +1379,7 @@ def test_el_informe_en_json_esta_congelado_por_igualdad_literal() -> None:
             {
                 "ruta_de_origen": "textures/a/y_n.dds",
                 "ruta_de_salida": "textures/a/y_p.dds",
+                "sha256_salida": None,
                 "estado": "NO_PROCESADA",
                 "efecto": None,
                 "veredicto": None,
@@ -1285,8 +1390,8 @@ def test_el_informe_en_json_esta_congelado_por_igualdad_literal() -> None:
             },
         ],
         "otras_rutas": [
-            {"ruta": "textures/a/z_p.dds", "efecto": "OMITIDA", "detalle": ""},
-            {"ruta": "textures/a/w_p.dds", "efecto": "RETIRADA", "detalle": "se retiró"},
+            {"ruta": "textures/a/z_p.dds", "efecto": "OMITIDA", "detalle": "", "sha256_salida": None},
+            {"ruta": "textures/a/w_p.dds", "efecto": "RETIRADA", "detalle": "se retiró", "sha256_salida": None},
         ],
         "interrupcion": None,
     }

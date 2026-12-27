@@ -189,22 +189,15 @@ class TestAppContext:
 
     @pytest.mark.asyncio
     async def test_start_and_stop(self, args: MagicMock, tmp_path: pathlib.Path) -> None:
-        # Use a clean temp config to avoid reading real ~/.sky_claw/config.toml
+        # Una configuración de prueba evita consultar el perfil real.
         clean_config = tmp_path / "config.toml"
         clean_config.write_text("")
 
-        with (
-            patch.dict(
-                "os.environ",
-                {
-                    "ANTHROPIC_API_KEY": "test-key",
-                    "NEXUS_API_KEY": "",
-                    "TELEGRAM_BOT_TOKEN": "",
-                },
-                clear=False,
-            ),
-            patch.object(Config, "DEFAULT_CONFIG_FILE", clean_config),
-        ):
+        # Restaurar todo os.environ en Windows pierde las variables vacías heredadas por Git y rompe el control del paquete.
+        with pytest.MonkeyPatch.context() as entorno, patch.object(Config, "DEFAULT_CONFIG_FILE", clean_config):
+            entorno.setenv("ANTHROPIC_API_KEY", "test-key")
+            entorno.setenv("NEXUS_API_KEY", "")
+            entorno.setenv("TELEGRAM_BOT_TOKEN", "")
             ctx = AppContext(args)
             await ctx.start_minimal()
             await ctx.start_full()
@@ -314,10 +307,11 @@ class TestInstallVfsBridge:
         args = MagicMock(mo2_root=tmp_path)
         with (
             patch("sky_claw.__main__.sys.platform", "win32"),
-            patch.dict("sky_claw.__main__.os.environ", {"SKYCLAW_ALLOW_DEV_WORKER": ""}, clear=False),
+            pytest.MonkeyPatch.context() as entorno,
             patch("sky_claw.local.mo2.bridge_installer.MO2BridgeInstaller.install") as install,
             pytest.raises(VfsBrokerError, match="congelado"),
         ):
+            entorno.setenv("SKYCLAW_ALLOW_DEV_WORKER", "")
             await _install_vfs_bridge(args)
 
         install.assert_not_called()
@@ -328,12 +322,13 @@ class TestInstallVfsBridge:
         args = MagicMock(mo2_root=tmp_path)
         with (
             patch("sky_claw.__main__.sys.platform", "win32"),
-            patch.dict("sky_claw.__main__.os.environ", {"SKYCLAW_ALLOW_DEV_WORKER": "1"}, clear=False),
+            pytest.MonkeyPatch.context() as entorno,
             patch(
                 "sky_claw.local.mo2.bridge_installer.MO2BridgeInstaller.install",
                 return_value=tmp_path,
             ) as install,
         ):
+            entorno.setenv("SKYCLAW_ALLOW_DEV_WORKER", "1")
             result = await _install_vfs_bridge(args)
 
         install.assert_called_once()
@@ -861,6 +856,44 @@ def test_el_worker_que_falla_sale_con_codigo_1_sin_dialogo(flag: str, excepcion:
     assert str(excepcion).strip("'") in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("comando", "codigo"),
+    [("autoprueba", 0), ("generar", 1), ("perfil", 4), ("elegibilidad", 2), ("verificar", 3)],
+)
+def test_el_ejecutable_reutiliza_la_cli_de_parallax_sin_iniciar_la_gui(
+    monkeypatch: pytest.MonkeyPatch, comando: str, codigo: int
+) -> None:
+    from sky_claw import __main__ as app
+    from sky_claw.local.native_parallax import cli
+    from sky_claw.local.parallax_unattended import corrida
+
+    entrada = ["--parallax", comando, "dato con espacios"]
+    pasos = []
+
+    def generador(argv: list[str]) -> int:
+        pasos.append(("generador", argv))
+        return codigo
+
+    def verificador(argv: list[str]) -> int:
+        pasos.append(("verificador", argv))
+        return codigo
+
+    monkeypatch.setattr(app, "validate_stage6_entry", lambda argv: pasos.append(("stage6", argv)))
+    monkeypatch.setattr(app, "_parse_args", lambda argv: pytest.fail("no debe crear Config para la CLI de parallax"))
+    monkeypatch.setattr(cli, "main", generador)
+    monkeypatch.setattr(corrida, "main", verificador)
+    with pytest.raises(SystemExit) as fin:
+        app.main(entrada)
+    assert fin.value.code == codigo
+    esperado = ("verificador", entrada[2:]) if comando == "verificar" else ("generador", entrada[1:])
+    assert pasos == [("stage6", entrada), esperado]
+
+
+def test_la_ayuda_principal_dice_como_generar_y_verificar_parallax() -> None:
+    ayuda = " ".join(_build_parser().format_help().split())
+    assert "--parallax generar" in ayuda and "--parallax verificar" in ayuda
+
+
 def _despachos_del_ejecutable(arbol: ast.Module) -> list[tuple[str, str]]:
     """``(dónde, a quién)`` de cada ``_despachar_sin_dialogo(lambda: <punto de entrada>(...))`` del módulo.
 
@@ -905,6 +938,7 @@ def test_todo_punto_de_entrada_del_ejecutable_pasa_por_la_guarda_sin_dialogo() -
         ("<módulo>", "_main_helper_driver"),
         ("<módulo>", "_main_helper_uia"),
         ("<módulo>", "arrancar_worker"),
+        ("main", "_ejecutar_parallax"),
         ("main", "arrancar_worker"),
     ]
     salidas_con_una_llamada = [

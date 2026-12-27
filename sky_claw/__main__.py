@@ -518,7 +518,8 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Sky-Claw — Autonomous Skyrim mod management agent",
         epilog=(
             f"{AVISO_LEGAL_INGLES} Source code: {URL_CODIGO} . To save the full license and third-party notices to a "
-            f"new folder, run this program with: {_FLAG_EXPORTAR_LICENCIAS} <NEW_DIRECTORY>"
+            f"new folder, run this program with: {_FLAG_EXPORTAR_LICENCIAS} <NEW_DIRECTORY>. "
+            "For native parallax use --parallax generar --help or --parallax verificar <REPORT> <OUTPUT_MOD>."
         ),
     )
     parser.add_argument(
@@ -1183,6 +1184,18 @@ def _comprobar_parallax_nativo() -> int:
     return 0
 
 
+def _ejecutar_parallax(argv: list[str]) -> int:
+    """Entrega el control a las mismas dos entradas de consola, incluso en el ejecutable sin ventana."""
+    _ensure_std_streams()
+    if argv[:1] == ["verificar"]:
+        from sky_claw.local.parallax_unattended.corrida import main as verificar
+
+        return verificar(argv[1:])
+    from sky_claw.local.native_parallax.cli import main as parallax
+
+    return parallax(argv)
+
+
 def main(argv: list[str] | None = None) -> None:
     """Unified entry point controller."""
     effective_argv = list(sys.argv[1:] if argv is None else argv)
@@ -1198,6 +1211,8 @@ def main(argv: list[str] | None = None) -> None:
         validate_stage6_entry(effective_argv)
         if effective_argv == ["--smoke-native-parallax"]:
             _despachar_sin_dialogo(_comprobar_parallax_nativo)
+        if effective_argv[:1] == ["--parallax"]:
+            _despachar_sin_dialogo(lambda: _ejecutar_parallax(effective_argv[1:]))
         if effective_argv and effective_argv[0] == _FLAG_EXPORTAR_LICENCIAS:
             codigo_export = _despachar_export_licencias(effective_argv[1:])
             raise SystemExit(codigo_export)

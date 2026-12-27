@@ -21,9 +21,9 @@
   fuera del mod: el informe `informe_parallax.json` (en la carpeta actual o donde le indiques con `--informe`), una carpeta
   temporal propia que borra al terminar (si no puede, te avisa) y el estado del bloqueo que evita que dos instancias escriban a
   la vez, en la carpeta de datos de tu usuario.
-- **El informe** (`--informe`) se escribe fuera del mod: la herramienta se niega si lo apuntás adentro del mod de salida o adentro de la carpeta `textures` de tu entrada.
-  Cada corrida lo reemplaza **al empezar** (queda marcado `EN_CURSO`) y otra vez al terminar. Si corrés dos lotes a la vez, dales un `--informe` distinto.
-- **Para deshacer todo**: desactivá ese mod en MO2 o borrá su carpeta. No toca tus otros mods ni la carpeta `Data`.
+- Usá un `--informe` por lote, fuera de los mods, de las texturas y de los archivos de configuración. Cada corrida reserva su nombre, marca `EN_CURSO`
+  y publica el informe final al terminar. Si existe otro documento o el informe está en uso, elegí un nombre nuevo.
+- Para volver atrás, desactivá el mod de salida en MO2. Conservá los archivos hasta comprobar el resultado.
 - **No crea `meta.ini` ni lo habilita en MO2**: tenés que refrescar MO2 (F5) y activarlo a mano. No verifiqué cómo lo
   muestra MO2; si no aparece, avisá.
 
@@ -36,18 +36,35 @@
    **Comprobá de qué copia importa el código.** Si usás un entorno virtual que vive en otra carpeta (por ejemplo el de tu copia principal),
    puede importar `sky_claw` de **esa otra copia, más vieja**, y generarías con código viejo sin que nada lo avise (le pasó a la prueba del 30/10).
    Antes de generar: `.venv\Scripts\python -c "import sky_claw; print(sky_claw.__file__)"` tiene que imprimir una ruta **dentro de la carpeta de tu copia
-   al día**. Si apunta a otra, fijalo en la misma ventana de consola: `set PYTHONPATH=C:\ruta\a\tu\copia`.
-2. El entorno: `uv sync --extra dev` (instala numpy y Pillow). Solo hace falta si faltan: si `.venv\Scripts\python -c "import numpy, PIL"`
-   no da error, ya están.
+   al día**. Si apunta a otra, corregí la ruta antes de generar.
+2. Desde fuentes, instalá las dependencias fijadas con `uv sync --locked --extra dev --extra native-parallax`. Con la edición de Windows
+   `SkyClawApp-native-parallax.exe` podés omitir este paso y usar `--parallax`. La edición base permite diagnosticar y verificar.
 3. El `texconv.exe` oficial **fijado por el proyecto** (DirectXTex, versión `may2026`). Bajalo de
    `https://github.com/microsoft/DirectXTex/releases/download/may2026/texconv.exe` (es el origen que fija el proyecto: `TEXCONV_PIN_VIGENTE`
    en `export.py`; pesa 966 480 bytes). La herramienta verifica su huella SHA-256 y se niega a correr con cualquier otro. Para comprobarla vos:
-   `certutil -hashfile C:\ruta\a\texconv.exe SHA256` (con la ruta completa del archivo que vas a usar) tiene que dar
+   `certutil -hashfile G:\Herramientas\texconv.exe SHA256` (con la ruta completa del archivo que vas a usar) tiene que dar
    `dcfdec10244e02cf5037fba089c55fb7e1326b1c8181742d77d15fa5cb5eef06`.
 4. Decile dónde está (en la misma ventana de consola, antes de los comandos):
-   `set SKYCLAW_TEXCONV_EXE=C:\ruta\a\texconv.exe`
+   `set SKYCLAW_TEXCONV_EXE=G:\Herramientas\texconv.exe` en cmd o `$env:SKYCLAW_TEXCONV_EXE='G:\Herramientas\texconv.exe'` en PowerShell.
 
-En los comandos de abajo, `python` es `.venv\Scripts\python` (desde la carpeta del repo).
+### Windows y línea de comandos
+
+El programa instalado usa los mismos comandos que `.venv\Scripts\python -m sky_claw --parallax`. El ejemplo de PowerShell
+usa un proceso en primer plano para poder leer su código aunque el ejecutable se haya compilado sin consola. Cambiá las rutas
+antes de ejecutarlo. Elegí una carpeta de trabajo nueva y mantené el perfil habitual fuera de la prueba.
+
+```powershell
+$programa = '.\SkyClawApp-native-parallax.exe'
+$prueba = 'G:\Tests_Agentes\Operador\Parallax'
+$env:TEMP = $env:TMP = (New-Item -ItemType Directory -Path "$prueba\temporales" -Force).FullName
+$env:SKYCLAW_TEXCONV_EXE = 'G:\Herramientas\texconv.exe'
+$proceso = Start-Process -FilePath $programa -ArgumentList "--parallax autoprueba --informe `"$prueba\autoprueba.json`"" -WindowStyle Hidden -Wait -PassThru
+$proceso.ExitCode
+```
+
+Usá una ventana nueva y cerrala al terminar para que los cambios de entorno queden solo en esa sesión. Esta autoprueba usa
+un mod temporal que se descarta. El comando `verificar` de abajo es para las salidas persistentes de `generar`.
+Los ejemplos desde fuentes conservan la entrada directa al módulo.
 
 ## Paso 1 — Autoprueba (5 minutos, no usa tus texturas)
 
@@ -61,7 +78,7 @@ temporal y revisa que lo generado sea un BC4 válido. Tiene que terminar en `AUT
 
 ## Paso 2 — Elegí 5 a 10 texturas
 
-Copiá a una carpeta nueva (por ejemplo `C:\prueba_parallax\entrada`) **solo** los mapas normales (`*_n.dds`) que quieras
+Copiá a una carpeta nueva (por ejemplo `G:\Tests_Agentes\Operador\Parallax\entrada`) **solo** los mapas normales (`*_n.dds`) que quieras
 probar, **conservando su estructura** `textures\...` (por ejemplo `entrada\textures\architecture\whiterun\muro01_n.dds`).
 Conviene variar: piedra, madera, tierra, algo con relieve fuerte y algo suave. Pautas:
 
@@ -94,7 +111,7 @@ Es una vista del `modlist.txt` y de los archivos sueltos: **no ve el parallax qu
 **Después, generá:**
 
 ```
-.venv\Scripts\python -m sky_claw.local.native_parallax.cli generar --carpeta C:\prueba_parallax\entrada --mods D:\MO2\mods --incluir-revision
+.venv\Scripts\python -m sky_claw --parallax generar --carpeta "G:\Tests_Agentes\Operador\Parallax\entrada" --mods D:\MO2\mods --incluir-revision --informe "G:\Tests_Agentes\Operador\Parallax\informe_parallax.json"
 ```
 
 (`--mods` es la carpeta `mods` de tu MO2.) Muestra una línea por textura con sus métricas y el veredicto del gate, un
@@ -107,11 +124,18 @@ El diagnóstico de `perfil` está disponible como tool de solo lectura `diagnost
 resultado aparece en un panel que se cierra con la ×— y desde el agente de Telegram / `/api/chat` (solo se le pasa el nombre del mod; usa el perfil de la sesión): las dos
 contestan con la misma función y sobre las mismas carpetas de MO2.
 
-Volver a correr el mismo comando recalcula todo pero **no reescribe** lo que no cambió (el informe lo marca `OMITIDA`). Si cambiás un
-parámetro (abajo), esa salida se reemplaza sola.
+Al empezar y justo antes de publicar, Sky-Claw vuelve a comprobar las normales, las omisiones y, si se indicó perfil, las
+prioridades y los avisos de MO2. Si detecta cambios entre ambas lecturas sale con `1` y no inicia la escritura.
+Mantené estable el perfil durante la corrida. Las comprobaciones puntuales no bloquean cambios externos.
 
-Sin `--incluir-revision` **no se escribe ninguna textura en el mod de salida** (el informe `informe_parallax.json` sí se escribe): el gate no tiene umbrales validados, manda
-todas las texturas a revisión y solo las deja en la salida si se lo pedís. Es lo esperado, no un error.
+Repetir el comando recalcula las alturas y reutiliza las salidas vigentes (`OMITIDA`). Al cambiar parámetros solo se reemplazan
+las salidas propias afectadas. Sin `--incluir-revision` se escribe el informe. Los controles de calidad actuales retienen todas
+las texturas en revisión. El retiro es una operación independiente que exige la opción completa `--retirar-no-incluidas`.
+
+**Para DXT5 o BC3**, confirmá con la fuente cómo están guardadas las normales. Sin esa información, dejá la opción
+predeterminada `--dxt5 rechazar`. Si el autor lo confirma, agregá `--dxt5 rgb` para XYZ en los canales rojo, verde y azul,
+o `--dxt5 ag` para DXT5nm con X en alfa e Y en verde. En este último caso se reconstruye Z. La opción vale para todas las
+normales BC3 del lote. Separá las variantes en carpetas distintas y omití el retiro. La caché de los demás formatos se conserva.
 
 ### Cómo leer el informe
 
@@ -127,18 +151,40 @@ Después mirá `perfil`, que es si el juego va a usar lo que se generó. No camb
 - `avisos` vacío: al empezar la corrida, en las texturas de ese mod, nada tapaba la salida ni la salida tapaba el parallax de otro.
 - `avisos` con algo: qué textura, qué mod y qué pasa. La tabla del paso 3 dice qué hacer con cada uno.
 
-Por último, el informe describe cada textura con tres campos que se confunden fácil. Son cosas distintas:
+Por último, el informe describe cada textura con los siguientes campos.
 
 | Campo | Qué dice |
 |---|---|
 | `veredicto` | lo que decidió el gate con las métricas: `REVIEW` mientras no haya umbrales validados |
-| `estado` | qué pasó con el archivo: `ESCRITA` (quedó en la salida: publicada, reemplazada **o con la caché vigente**), `EN_REVISION` (el gate la mandó a revisión y no pediste escribirla), `NO_PROCESADA` (falló antes de tener algo que escribir), `NO_ESCRITA` (el escritor no dejó la salida: ruta preservada, en conflicto o fallida; `interrupcion` es `null`) o `SIN_CONFIRMAR` (la escritura se cortó —candado perdido, fallo del disco o falta de memoria— y **no se sabe** si quedó en el mod: solo acá aplica `interrupcion`) |
+| `estado` | `ESCRITA` incluye la caché vigente. `EN_REVISION` indica que se retuvo la textura. `NO_PROCESADA` indica un fallo de cálculo o exportación. `NO_ESCRITA` indica que no se publicó. `SIN_CONFIRMAR` indica que la escritura empezó y se desconoce cómo terminó. |
 | `efecto` | qué hizo el escritor con esa ruta: `PUBLICADA`, `REEMPLAZADA`, `OMITIDA` (la caché estaba vigente), `PRESERVADA`, `CONFLICTO`, `FALLIDA`… |
+| `sha256_salida` | Huella del manifiesto confirmado para cada DDS publicado, reemplazado o reutilizado, también en `otras_rutas`. |
 
 Por eso una textura puede tener `veredicto: REVIEW`, `estado: ESCRITA` y `efecto: OMITIDA` sin que nada se contradiga, y `conteos` se calcula de la misma lista de archivos.
 
 `amplitud` (p2, p98 y desviación estándar de la altura que se exporta, en la escala [0, 1]) dice qué tan plano quedó el mapa. **Describe, no decide**: no hay un valor «bueno»
 ni un umbral. Una desviación cercana a 0 es un mapa que casi no desplaza nada en el juego; fuera de ese caso, qué tan fuerte se ve lo decide el juego (y tus ojos), no este número.
+
+### Comprobar el resultado antes de habilitarlo
+
+```powershell
+.venv\Scripts\python -m sky_claw --parallax verificar "G:\Tests_Agentes\Operador\Parallax\informe_parallax.json" "D:\MO2\mods\Sky-Claw - Native Parallax Output"
+```
+
+La verificación es de solo lectura. Usá las dos rutas de la misma corrida. El límite del informe es 128 MiB.
+El código `0` de **generar** indica que terminó el trabajo solicitado. Para decidir si se puede continuar sin intervención,
+el único código de éxito es el `0` de **verificar**.
+
+| Código de verificar | Decisión | Acción |
+|---|---|---|
+| 0 | PASS | El informe y los archivos superaron los controles. Inalcanzable con los umbrales actuales. |
+| 1 | FAIL | Corregí el fallo. Una huella divergente puede señalar un reemplazo, otra carpeta o un informe viejo. |
+| 2 | INCONSISTENTE | Revisá el JSON y la versión. Repetí el lote si falta información. |
+| 3 | REVIEW | Revisá los avisos y cada resultado. También es el máximo posible para un informe anterior sin huellas. |
+| 64 | Uso incorrecto | Indicá el informe y la raíz del mod de salida. |
+
+La huella vincula el archivo con el informe. Conservá ambos en un lugar de confianza. Si alguien cambia las dos copias,
+esta verificación no prueba autoría. Revisá de nuevo los ganadores en MO2 antes de activar el mod.
 
 ## Paso 4 — Mirarlo en el juego
 
@@ -152,7 +198,7 @@ ni un umbral. Una desviación cercana a 0 es un mapa que casi no desplaza nada e
    **Antes de elegir qué mirar, preguntale a la herramienta** (solo lee, no genera nada y no necesita `texconv`):
    `.venv\Scripts\python -m sky_claw.local.native_parallax.cli elegibilidad --mod "Nombre del mod" --mods D:\MO2\mods --data-root D:\MO2 [--perfil Default]`.
    **Requisito:** `--mod` tiene que ser un mod **habilitado** de tu perfil de MO2 (una carpeta dentro de `--mods`): evalúa las texturas de ese mod, no las que copiaste a
-   `C:\prueba_parallax\entrada`. Si probás con una carpeta suelta que no es un mod habilitado, salteá este diagnóstico (con un mod que no está habilitado devuelve un error de uso).
+   `G:\Tests_Agentes\Operador\Parallax\entrada`. Si probás con una carpeta suelta que no es un mod habilitado, salteá este diagnóstico (con un mod que no está habilitado devuelve un error de uso).
    Por cada textura del mod dice `SI` (hay una malla suelta del perfil donde el plugin de relieve automático usaría la salida, y cuál), `NO` (ninguna forma usaría esa salida: o todas
    las mallas que la referencian quedan fuera —relieve de fábrica que el plugin apaga, transparencia, sin colores de vértice…, con el desglose—, o el plugin elegiría antes otra
    textura suelta; también si el generador no la publicaría porque otro mod tapa la normal de entrada, o si el juego no cargaría lo publicado porque otro mod de mayor prioridad gana
@@ -198,9 +244,9 @@ ni un umbral. Una desviación cercana a 0 es un mapa que casi no desplaza nada e
 | Relieve muy plano o con puntos extremos | `--normalizacion percentiles --percentil-bajo 2 --percentil-alto 98` | recorta los extremos antes de normalizar |
 | Prueba A/B de la altura (**experimental**) | `--centrado media` | lleva la **media** de la altura exportada a 0,5 (hoy queda donde caiga) sin recortar nada; la amplitud baja entre 0,5 y 1 veces. Apagado (por defecto) la salida no cambia ni un byte. Evidencia: en la celda de prueba el operador prefirió el centrado en 2 de 3 pares (2026-11-06) y en el juego real (2026-11-08) el relieve se notó en 2 de 6 lugares, uno con una textura centrada; es una persona y no es una regla (ver [native_parallax_beta.md](native_parallax_beta.md)). Compará contra la salida sin centrar, en el mismo lugar y con la misma luz |
 
-Cada cambio de parámetro cambia la clave de caché: la salida anterior de esa textura se reemplaza sola (solo si no la
-editaste a mano). Con `--retirar-no-incluidas` también se borran las salidas de texturas que ya no están en la carpeta de
-entrada; si no pudo leer alguna carpeta de la entrada se niega a correr (código 2), porque no sabría qué hay ahí.
+El retiro afecta a las salidas propias de entradas que faltan en la carpeta elegida. No lo uses sobre una muestra.
+Se rechaza con perfil o enumeración incompleta (código 2). Si falla el cálculo de cualquier textura, se cancela el retiro
+y las entradas válidas aún pueden publicarse (código 1).
 
 ## Límites conocidos
 
@@ -212,10 +258,8 @@ entrada; si no pudo leer alguna carpeta de la entrada se niega a correr (código
   Una prueba posterior en el **juego real** (2026-11-08: clima y hora normales sin fijar, distancia normal, ReShade encendido, una persona, 6 texturas de un mod) mostró el relieve en 2 de 6 lugares y sin rarezas (ver [native_parallax_beta.md](native_parallax_beta.md)). **No** está probado con ENB, a distancia de LOD, en otras máquinas, **ni contra otras herramientas**; se midió que **se nota**, no que sea **bueno**. A ojo, la sesión vio que
   una textura (`rottingwood01`) pasa de tablones a una superficie grumosa, y el operador lo confirmó («grumoso», 30/10, en la celda de prueba), aunque su acuerdo p95 (5,0°) es el más bajo de la tanda: **la métrica del generador no avisa de ese defecto**, así que
   mirá cada salida antes de dejarla activa. Las que salen con un acuerdo alto (más de ~20°) no se sabe todavía si se ven bien o mal.
-- **Formatos que acepta el decodificador de normales (`NormalDecoder`; la línea de comandos solo descubre `*_n.dds`, así que un `*_n.png` no se procesa):** PNG y DDS sin comprimir, estos dos solo en
-  layouts RGB/RGBA verificados de 8 bits por canal; y DXT1 (BC1), BC5 y BC7. **DXT5 (BC3) se rechaza a propósito**: las normales «DXT5nm» guardan X en el canal alfa, y leerlas como RGB
-  daría normales equivocadas sin ningún error. En la tanda del 30/10 dos texturas de un mod (normales DXT5) quedaron `NO_PROCESADA` con `FormatoNoSoportadoError: … DXT5 no verificado`. **Todavía no hay
-  un camino soportado** para esas texturas (reconvertirlas a mano sin respetar ese canal sería peor que no usarlas); soportarlas es trabajo de código aparte y, por decisión del operador (30/10), **no es prioridad por ahora**.
+- La CLI descubre `*_n.dds`. El decodificador admite PNG y DDS sin comprimir en RGB/RGBA de 8 bits por canal, DXT1 (BC1),
+  BC5 sin signo, BC7 y DXT5 (BC3) bajo la condición de canales del paso 3. La extensión por sí sola no permite decidir entre RGB y AG.
 - No hay un control de «altura» o «intensidad» en el generador: la salida siempre se normaliza a [0, 1] y qué tan fuerte se ve lo decide el juego. Un control así queda como idea
   pendiente (ver el issue de la auditoría), no como funcionalidad. `--centrado media` (experimental, #834 ítem 8) **no** es ese control: mueve la media de la altura y, como efecto secundario, reduce la amplitud (entre 0,5 y 1 veces; ver la tabla de arriba).
 - Un mapa casi plano era sobre todo un defecto de la integración (unos pocos píxeles bajo el horizonte lo arruinaban) y ya está corregido; si igual lo ves en el informe (`amplitud` con
@@ -225,7 +269,7 @@ entrada; si no pudo leer alguna carpeta de la entrada se niega a correr (código
   ruta de salida en la carpeta de entrada (en cualquier subcarpeta) se omite a propósito. Los `*_p.dds` de **otros mods** solo se miran con
   `perfil`, o al generar con `--data-root` y `--mod` (paso 3): se avisa, no se omite la textura. Los que están dentro de un `.bsa` no se ven.
 - Códigos de salida: `0` bien, `1` el lote no quedó completo (una textura falló o no se pudo escribir, una salida anterior no se pudo retirar, o la escritura se interrumpió) **o el informe final no se pudo escribir**, `2` mala configuración (falta el `texconv`, carpeta inválida, el informe no se puede escribir…: se dice al empezar, sin procesar nada),
-  `3` otra instancia está escribiendo esa misma salida, `4` (solo `perfil`) hay avisos para decidir, `130` interrumpido.
+  `3` otra instancia ocupa la salida o el informe, `4` (solo `perfil`) hay avisos para decidir, `130` interrumpido.
 - Si la escritura se corta a mitad (otro proceso toma el candado, falla el disco, no alcanza la memoria), el generador **intenta** escribir el informe con
   `interrupcion` (el motivo) y las texturas en duda como `SIN_CONFIRMAR`, y sale con `1`; no termina con un error sin informe. Si además falla la escritura del informe
   (el mismo disco), queda el que se marcó al empezar (`EN_CURSO`), no el de la corrida anterior: la consola lo avisa y el código sigue siendo `1`. Volvé a correr el mismo lote: al abrir la salida se recupera lo que haya quedado a medias.

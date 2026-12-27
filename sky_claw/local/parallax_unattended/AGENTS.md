@@ -74,6 +74,11 @@ veredicto y sale con `codigo_de_salida`. **No recompongas la secuencia a mano**:
 - `interrupcion` (texto no vacío o `null`): por qué se cortó la escritura del lote (candado perdido, disco, memoria). **Obligatorio**, como el censo anterior: sin la clave no se
   prueba que no hubo corte. Un texto es `FAIL` (`LOTE_INTERRUMPIDO`) aunque ninguna textura figure en duda; el estado `SIN_CONFIRMAR` (no se sabe si quedó en el mod) es `FAIL`
   y solo es legal dentro de una interrupción declarada y sin `efecto`. Tampoco se subió `VERSION_DEL_LOTE` por esto.
+- El censo `otras_rutas` es obligatorio incluso si está vacío. Un `AUTO_ACCEPT` exige `motivos: []`.
+- La huella `sha256_salida` procede del manifiesto de la corrida. Tanto las salidas nuevas como las reutilizadas se cotejan
+  con los mismos bytes leídos para medir el relieve. Si difieren, el resultado es `FAIL`. Si faltan huellas o la identidad
+  del codificador difiere de la fijada, el informe no puede superar `REVIEW`. El test de paridad del pin vive en
+  `tests/test_parallax_unattended_veredicto.py` y la sustitución de un DDS se prueba en `tests/test_parallax_unattended_corrida.py`.
 - `otras_rutas` con efecto `RETIRADA`: el auditor exige **ausencia** en disco
   (`RETIRADA_PRESENTE` es falla dura). Una `_p.dds` obsoleta que el juego sigue cargando con el
   log en verde es exactamente el falso verde de esta capa.
@@ -82,10 +87,9 @@ veredicto y sale con `codigo_de_salida`. **No recompongas la secuencia a mano**:
 
 - `PASS` es **inalcanzable** con el generador vigente: sin umbrales calibrados todo archivo sale
   `REVIEW`. No se "arregla" acá; se documenta.
-- **Sigue sin cablearse a la GUI ni al agente LLM.** Existe el punto de entrada (ver "Cómo se usa"), pero
-  ningún módulo fuera de la capa lo llama: `test_hoy_ningun_modulo_fuera_de_la_capa_la_consume_y_el_censo_esta_congelado`
-  congela ese censo en vacío. Cablearlo es una decisión aparte y, si se hace, va a las DOS superficies (GUI
-  `SupervisorAgent` → `tool_dispatcher` y agente `AsyncToolRegistry` → `LLMRouter`) y se enumera con un test.
+- La consola del ejecutable reenvía `--parallax verificar` a la misma entrada que el módulo. El censo AST
+  `test_solo_el_ejecutable_delega_en_la_entrada_completa_del_verificador` enumera ese consumidor. La GUI y el agente LLM
+  siguen separados de esta decisión. Integrarla en el futuro exige cubrir ambas superficies.
 - La desviación estándar del auditor es global: un relieve que ocupa una fracción chica de la
   textura puede quedar enmascarado.
 - `dictar` y `auditar` validan cada uno la matriz `(estado, efecto)`; el ancla

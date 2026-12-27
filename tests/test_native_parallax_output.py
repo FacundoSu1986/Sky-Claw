@@ -918,6 +918,30 @@ def test_la_tabla_cubre_exactamente_los_estados_posibles() -> None:
 
 
 @pytest.mark.parametrize("estado", _estados_posibles(), ids=str)
+def test_conservar_sin_fuente_no_reconstruye_ni_retira_en_ningun_estado(
+    estado: tuple[bool, bool, bool | None, TipoObservado, bool | None],
+) -> None:
+    _, previo, observado = _escenario(estado)
+    entrada = previo.entradas[0] if previo else None
+    clave = entrada.clave_de_cache if entrada and estado[2] is not False else H_D
+    deseada = SalidaDeseada(RUTA, clave, solo_conservar=True)
+    if entrada is None or clave != entrada.clave_de_cache:
+        with pytest.raises(PlanInvalidoError):
+            planificar([deseada], previo, observado)
+        return
+
+    plan = planificar([deseada], previo, observado)
+    (accion,) = plan.acciones
+    if estado[3] is T.AUSENTE:
+        assert accion.accion is A.SOLTAR
+    elif estado[4] is True:
+        assert accion.accion is A.OMITIR
+    else:
+        assert accion.accion is A.PRESERVAR
+    assert not accion.modifica_disco
+
+
+@pytest.mark.parametrize("estado", _estados_posibles(), ids=str)
 def test_el_planificador_cumple_la_tabla_para_cada_estado(
     estado: tuple[bool, bool, bool | None, TipoObservado, bool | None],
 ) -> None:
