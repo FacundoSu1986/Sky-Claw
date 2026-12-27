@@ -30,13 +30,13 @@ import locale
 import logging
 import os
 import re
-import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path as _Path
 from typing import TYPE_CHECKING
 
+from sky_claw.app.security import identidad_windows
 from sky_claw.sin_consola import creationflags_sin_consola
 
 if TYPE_CHECKING:
@@ -80,19 +80,6 @@ def _ruta_fs(path: Path) -> Path:
         return path
     normalizada = _ruta_icacls(path)
     return path if normalizada == os.fspath(path) else _Path(normalizada)
-
-
-def _ejecutable_powershell() -> str | None:
-    """Resuelve ``powershell.exe`` aun cuando ``PATH`` omite ``System32\\WindowsPowerShell\\v1.0``."""
-    if not _IS_WINDOWS:
-        return None
-    if shutil.which("powershell") is not None:
-        return None
-    sys_root = os.environ.get("SYSTEMROOT") or os.environ.get("WINDIR")
-    if not sys_root:
-        return None
-    candidato = _Path(sys_root) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-    return str(candidato) if candidato.is_file() else None
 
 
 class EtiquetaIntegridadInseguraError(PermissionError):
@@ -142,8 +129,8 @@ class EtiquetaIntegridadInseguraError(PermissionError):
         )
 
 
-# Decodificación de TODA salida de consola de este módulo (whoami, powershell,
-# icacls). ``text=True`` a secas usa la codificación "preferida", que con
+# Decodificación de TODA salida de consola de este módulo (whoami, icacls).
+# ``text=True`` a secas usa la codificación "preferida", que con
 # ``PYTHONUTF8=1`` pasa a ser UTF-8 estricto: en Windows en español (cp850) un
 # byte como ``0xE0`` mata el hilo lector de ``subprocess`` y deja ``stdout`` en
 # ``None``. ``locale.getencoding()`` es la página ANSI del sistema SIN importar el
@@ -156,7 +143,7 @@ class EtiquetaIntegridadInseguraError(PermissionError):
 # podrían colisionar. Por eso un identificador con U+FFFD nunca se compara:
 # :func:`_exigir_aces_legibles` lanza sin destruir. El mojibake sin U+FFFD también
 # colisiona al pasar a minúsculas (cp850 ``JÜ``/``Jè`` → ``jš``), así que el
-# verificador degradado, que compara consola contra consola, exige ASCII. Ancla:
+# verificador degradado, que exige una coincidencia exacta, pide ASCII. Ancla:
 # ``tests/test_file_permissions_decodificacion_consola.py``.
 _DECODIFICACION_CONSOLA: dict[str, str] = {"encoding": locale.getencoding(), "errors": "replace"}
 _CARACTER_REEMPLAZADO = "\ufffd"
@@ -287,30 +274,18 @@ def _restrict_posix_atomic(path: Path) -> None:
 
 
 def _get_current_user_sid() -> str | None:
-    """Return the current user's SID string via PowerShell, or None on failure.
+    """Return the current user's SID string, or None on failure.
 
     Using the SID directly with icacls ``*SID:(F)`` syntax avoids the
     username→SID lookup that fails with exit 1332 on domain-joined machines
     and service accounts.
+
+    Se le pregunta a la API de Windows, igual que el nombre: con un proceso de por
+    medio, un arranque lento dejaba sin SID a ``_restrict_windows``, que sin SID
+    destruye el archivo.
     """
     try:
-        result = subprocess.run(
-            [
-                "powershell",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value",
-            ],
-            executable=_ejecutable_powershell(),
-            capture_output=True,
-            **_DECODIFICACION_CONSOLA,
-            timeout=10,
-            check=True,
-            creationflags=creationflags_sin_consola(),
-        )
-        sid = result.stdout.strip()
-        return sid if sid else None
+        return identidad_windows.sid_de_la_cuenta() or None
     except Exception as exc:
         logger.warning("Could not resolve current user SID: %s", exc)
         return None
@@ -322,30 +297,13 @@ def _get_current_user_name() -> str | None:
     Unlike the bare ``getpass.getuser()`` name, this is domain-qualified, so the
     degrade-path verifier can require an *exact* owner match and reject a
     same-bare-name account from a different domain (e.g. ``OTHERDOMAIN\\alice``).
+
+    Viene en Unicode exacto, mientras que ``icacls`` se lee con la página del
+    sistema: un nombre no ASCII no se puede comparar contra esa salida (el único
+    consumidor, :func:`_verificar_concesion_por_sid`, lo descarta y usa el SID).
     """
     try:
-        result = subprocess.run(
-            [
-                "powershell",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "[System.Security.Principal.WindowsIdentity]::GetCurrent().Name",
-            ],
-            executable=_ejecutable_powershell(),
-            capture_output=True,
-            **_DECODIFICACION_CONSOLA,
-            timeout=10,
-            check=True,
-            creationflags=creationflags_sin_consola(),
-        )
-        name = result.stdout.strip()
-        if _CARACTER_REEMPLAZADO in name:
-            # Nombre ilegible: no sirve para un match EXACTO (podría colisionar con
-            # otra cuenta). El verificador degradado sigue con el SID solo.
-            logger.warning("Current user name is not decodable in the system code page; using SID only")
-            return None
-        return name or None
+        return identidad_windows.nombre_de_la_cuenta() or None
     except Exception as exc:
         logger.warning("Could not resolve current user name: %s", exc)
         return None
@@ -828,9 +786,9 @@ def _exigir_aces_legibles(path: Path, icacls_output: str, *, solo_ascii: bool = 
     mira principales (incluido el de la línea de la ruta COMPLETO): un resumen
     localizado o una ruta ilegibles no afectan el veredicto.
 
-    ``solo_ascii``: el verificador estricto compara un nombre leído de la consola
-    contra otro leído de la consola. Si la página real es OEM y se lee como ANSI,
-    dos cuentas distintas pueden quedar iguales SIN U+FFFD (cp850 ``JÜ``/``Jè`` →
+    ``solo_ascii``: el verificador estricto exige que un nombre leído de la consola
+    coincida con el de la cuenta. Si la página real es OEM y se lee como ANSI, dos
+    cuentas distintas pueden quedar iguales SIN U+FFFD (cp850 ``JÜ``/``Jè`` →
     ``Jš``/``JŠ`` → ``jš`` en minúsculas). Ahí un principal no ASCII no es
     comparable y también lanza sin destruir.
     """
@@ -1023,7 +981,7 @@ def _restrict_windows(path: Path) -> None:
     Strategy:
     1. Try username-based ``icacls /grant:r username:(F)`` — works on local accounts.
     2. On failure (e.g., exit 1332 on domain/service accounts), resolve the SID
-       via PowerShell and retry ``icacls /grant:r *SID:(F)`` — bypasses the
+       via the Windows API and retry ``icacls /grant:r *SID:(F)`` — bypasses the
        username→SID mapping that fails in those environments.
     3. After each successful icacls invocation, run ``icacls <path>`` and
        parse the effective DACL — if any ACE references a principal other
