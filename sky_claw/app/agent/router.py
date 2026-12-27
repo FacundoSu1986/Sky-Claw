@@ -13,6 +13,7 @@ import json
 import logging
 import time
 import uuid
+from collections import Counter
 from typing import TYPE_CHECKING, Any
 
 import aiosqlite
@@ -20,6 +21,12 @@ import pydantic
 
 from sky_claw.app.agent.context_manager import ContextManager
 from sky_claw.app.agent.historial_valido import emparejar_herramientas
+from sky_claw.app.agent.nueva_charla import (
+    AVISO_CHARLA_LLENA,
+    AVISO_NO_SE_PUDO_BORRAR,
+    RESPUESTA_NUEVA_CHARLA,
+    es_comando_nueva_charla,
+)
 from sky_claw.app.agent.plazo_de_aprobacion import (
     HERRAMIENTAS_CON_PREFLIGHT_DEL_BACKEND_EN_EL_ROUND,
     HERRAMIENTAS_QUE_CONSTRUYEN_EL_BASHED_PATCH_EN_EL_ROUND,
@@ -97,6 +104,14 @@ MAX_XML_TOOL_RETRIES = 3
 # Alias legado: el nombre anterior era importable desde este módulo.
 MAX_HERMES_RETRIES = MAX_XML_TOOL_RETRIES
 
+#: Cuánto se guarda lo hablado. Al modelo solo van los últimos ``MAX_CONTEXT_MESSAGES``; el resto no lo lee
+#: nadie, así que pasado este plazo se borra solo al abrir la base.
+DIAS_DE_HISTORIAL = 30
+
+#: ``turno`` de un mensaje que no se guardó porque el usuario ya empezó otra charla. Los ids arrancan en 1, así que
+#: con este no se guarda nada (ver ``_save_message``).
+_TURNO_SIN_GUARDAR = 0
+
 # FASE 1.5.3: Default tool round timeout
 DEFAULT_TOOL_ROUND_TIMEOUT = 120.0
 
@@ -140,8 +155,11 @@ def _check_tool_loop(
     guardrail: AgenticLoopGuardrail,
     tool_name: str,
     tool_args: dict[str, Any],
+    tools: AsyncToolRegistry | None,
 ) -> str | None:
     """Registra una acción LLM y devuelve feedback cuando abre el circuito."""
+    if tool_name == "xedit_job" and tools is not None and tools.sondeo_xedit_activo(tool_args):
+        return None
     try:
         guardrail.register_and_check(tool_name, tool_args)
     except CircuitBreakerTrippedError as exc:
@@ -359,6 +377,10 @@ class LLMRouter:
         # desaparecen silenciosamente — mismo patron del bug T1-01 en
         # ws_daemon que arreglamos.
         self._pending_telemetry: set[asyncio.Task[None]] = set()
+        #: Pedidos de charla nueva, numerados por charla, y el último que de verdad borró. Un mensaje es de la
+        #: charla anterior si se borró por un pedido posterior a él; un borrado que falló no cambia nada.
+        self._charlas_pedidas: Counter[str] = Counter()
+        self._charlas_borradas: Counter[str] = Counter()
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -465,6 +487,8 @@ class LLMRouter:
                 assert conn_standalone is not None
                 self._owns_conn = True
                 self._conn = conn_standalone
+
+        await self._borrar_historial_vencido()
 
     async def _descartar_conexion_propia(
         self,
@@ -650,6 +674,16 @@ class LLMRouter:
                 "The integration layer must explicitly initialize the session context."
             )
 
+        # Antes que nada: no necesita proveedor ni modelo, y tiene que andar justo cuando la charla no puede seguir.
+        if es_comando_nueva_charla(user_message):
+            try:
+                await self.nueva_charla(chat_id)
+            except aiosqlite.Error:
+                logger.exception("No se pudo borrar la charla anterior")
+                return AVISO_NO_SE_PUDO_BORRAR
+            return RESPUESTA_NUEVA_CHARLA
+        charla = self._charlas_pedidas[chat_id]
+
         # Sin proveedor (falta la API key) no hay nada que hacer: avisar claro y
         # NO guardar el mensaje, para que el historial no quede con turnos sin
         # respuesta. El hot-swap (set_provider) lo recupera sin reiniciar.
@@ -703,8 +737,13 @@ class LLMRouter:
         else:
             user_message = sanitize_for_prompt(user_message)
 
-        await self._save_message(chat_id, "user", user_message)
+        turno = await self._save_message(chat_id, "user", user_message, charla=charla)
         messages = await self._load_context(chat_id)
+        # El usuario empezó otra charla mientras este mensaje se preparaba, se guardaba o se leía el contexto: se le
+        # contesta solo por lo que preguntó y no se guarda nada en la nueva.
+        if self._charlas_borradas[chat_id] > charla:
+            turno = _TURNO_SIN_GUARDAR
+            messages = self._a_mensajes([("user", user_message)], chat_id)
 
         tool_schemas = self._tools.tool_schemas() if self._tools else []
         # F1a: el historial pertenece a ESTA ejecución de chat. Mantenerlo local
@@ -730,10 +769,7 @@ class LLMRouter:
                         budget_verdict.current_tokens,
                         budget_verdict.max_tokens,
                     )
-                    return (
-                        "\u26a0\ufe0f El contexto de la conversaci\u00f3n excede el presupuesto de tokens. "
-                        "Inicia una nueva conversaci\u00f3n."
-                    )
+                    return AVISO_CHARLA_LLENA
                 if budget_verdict.action == "truncate":
                     messages = self._token_budget.truncate_older_messages(messages)
                     logger.info("TokenBudget: truncated context to fit budget")
@@ -823,7 +859,7 @@ class LLMRouter:
                 self._token_budget.record_usage(pre_call_tokens + response_tokens)
                 self._circuit_breaker.record_response(pre_call_tokens + response_tokens)
 
-                await self._save_message(chat_id, "assistant", json.dumps(content_blocks))
+                await self._save_message(chat_id, "assistant", json.dumps(content_blocks), turno=turno)
                 messages.append({"role": "assistant", "content": content_blocks})
 
                 # ── Modo de tool calling XML: detectar etiquetas <tool_call> en texto ─
@@ -855,7 +891,7 @@ class LLMRouter:
                         for call in calls:
                             tool_name_h = call["name"]
                             tool_args_h = call["arguments"]
-                            loop_response = _check_tool_loop(tool_loop_guardrail, tool_name_h, tool_args_h)
+                            loop_response = _check_tool_loop(tool_loop_guardrail, tool_name_h, tool_args_h, self._tools)
                             if loop_response is not None:
                                 return loop_response
                             try:
@@ -874,7 +910,7 @@ class LLMRouter:
                                 error_content = sanitize_for_prompt(
                                     f"[Tool Error] {json.dumps(feedback, ensure_ascii=False, default=str)}"
                                 )
-                                await self._save_message(chat_id, "user", error_content)
+                                await self._save_message(chat_id, "user", error_content, turno=turno)
                                 messages.append({"role": "user", "content": error_content})
                                 continue
                             except (KeyError, ValueError, TypeError, RuntimeError, OSError) as exc:
@@ -884,13 +920,13 @@ class LLMRouter:
                                 error_content = sanitize_for_prompt(
                                     f"[Tool Error] Error executing {tool_name_h}: {exc}"
                                 )
-                                await self._save_message(chat_id, "user", error_content)
+                                await self._save_message(chat_id, "user", error_content, turno=turno)
                                 messages.append({"role": "user", "content": error_content})
                                 continue  # give every call its own error response; don't drop the rest
                             if len(result_str_h) > MAX_TOOL_RESULT_CHARS:
                                 result_str_h = result_str_h[:MAX_TOOL_RESULT_CHARS] + "\n\n[... truncated ...]"
                             tool_content = f"[Tool Result] {_prepare_tool_result_for_model(result_str_h)}"
-                            await self._save_message(chat_id, "user", tool_content)
+                            await self._save_message(chat_id, "user", tool_content, turno=turno)
                             messages.append({"role": "user", "content": tool_content})
                         messages = messages[-self._max_context :]
                         continue
@@ -958,7 +994,7 @@ class LLMRouter:
                         )
                         continue
 
-                    loop_response = _check_tool_loop(tool_loop_guardrail, tool_name, tool_input)
+                    loop_response = _check_tool_loop(tool_loop_guardrail, tool_name, tool_input, self._tools)
                     if loop_response is not None:
                         return loop_response
 
@@ -1029,7 +1065,7 @@ class LLMRouter:
                         }
                     )
 
-                await self._save_message(chat_id, "user", json.dumps(tool_results))
+                await self._save_message(chat_id, "user", json.dumps(tool_results), turno=turno)
                 messages.append({"role": "user", "content": tool_results})
                 messages = messages[-self._max_context :]
             except (asyncio.CancelledError, KeyboardInterrupt):
@@ -1058,8 +1094,14 @@ class LLMRouter:
         visible = ocultar_razonamiento(texto_crudo)
         return self._guardrail.limitar_salida(visible) if self._guardrail else visible
 
-    async def _save_message(self, chat_id: str, role: str, content: str) -> None:
-        """Persist a message to the history database immediately."""
+    async def _escribir_historial(
+        self, sql: str, parametros: tuple[Any, ...], *, charla: tuple[str, int] | None = None
+    ) -> int:
+        """Única puerta de escritura de ``chat_history``. Devuelve el id de la última fila insertada.
+
+        Con ``charla`` (el chat y el número que tenía al llegar el mensaje) no escribe si ya se borró por un pedido
+        posterior. Se mira con el lock tomado: antes, un borrado que lo espera todavía no se sabe si va a andar.
+        """
         # R-2: bajo el lock, para que un close() concurrente no nule self._conn
         # entre el execute() y el commit().
         #
@@ -1070,18 +1112,63 @@ class LLMRouter:
         async with self._conn_lock:
             if self._conn is None:
                 raise RuntimeError("Router database is not open")
+            if charla is not None and self._charlas_borradas[charla[0]] > charla[1]:
+                return _TURNO_SIN_GUARDAR
             if self._lifecycle is not None:
                 async with self._lifecycle.transaction(self._db_path) as conn:
-                    await conn.execute(
-                        "INSERT INTO chat_history (chat_id, role, content, timestamp) VALUES (?, ?, ?, ?)",
-                        (chat_id, role, content, time.time()),
-                    )
-                return
-            await self._conn.execute(
-                "INSERT INTO chat_history (chat_id, role, content, timestamp) VALUES (?, ?, ?, ?)",
-                (chat_id, role, content, time.time()),
-            )
+                    cursor = await conn.execute(sql, parametros)
+                    return int(cursor.lastrowid or 0)
+            cursor = await self._conn.execute(sql, parametros)
             await self._conn.commit()
+            return int(cursor.lastrowid or 0)
+
+    async def _save_message(
+        self, chat_id: str, role: str, content: str, *, turno: int | None = None, charla: int | None = None
+    ) -> int:
+        """Persist a message to the history database immediately.
+
+        ``turno`` es el id del mensaje del usuario que abrió el turno (lo que devuelve esta misma función al
+        guardarlo). Con él, la fila entra solo si ese mensaje sigue guardado: si el usuario empezó una charla
+        nueva a mitad de la respuesta, lo que falta de la anterior ya no se guarda. ``AUTOINCREMENT`` no
+        reutiliza ids, así que un turno borrado nunca coincide con uno nuevo.
+
+        ``charla`` es para el mensaje que abre el turno, que todavía no tiene id (ver ``_escribir_historial``).
+        """
+        fila = (chat_id, role, content, time.time())
+        if turno is None:
+            return await self._escribir_historial(
+                "INSERT INTO chat_history (chat_id, role, content, timestamp) VALUES (?, ?, ?, ?)",
+                fila,
+                charla=None if charla is None else (chat_id, charla),
+            )
+        return await self._escribir_historial(
+            "INSERT INTO chat_history (chat_id, role, content, timestamp) "
+            "SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM chat_history WHERE id = ?)",
+            (*fila, turno),
+        )
+
+    async def nueva_charla(self, chat_id: str) -> None:
+        """Borra lo guardado de ``chat_id``: el próximo mensaje empieza de cero.
+
+        No corta un turno en curso, porque puede estar corriendo una herramienta: ese turno termina y le
+        contesta al usuario, pero deja de guardarse (ver ``turno`` en ``_save_message``).
+        """
+        # El número se toma antes de esperar: lo que el usuario mande desde acá ya es de la charla nueva. Se anota
+        # como borrada recién si el DELETE anduvo, y sin ningún ``await`` después de soltar el lock, así que el
+        # próximo que lo tome ya lo ve.
+        self._charlas_pedidas[chat_id] += 1
+        pedido = self._charlas_pedidas[chat_id]
+        await self._escribir_historial("DELETE FROM chat_history WHERE chat_id = ?", (chat_id,))
+        self._charlas_borradas[chat_id] = pedido
+        logger.info("Charla nueva: se borró el historial guardado de la anterior")
+
+    async def _borrar_historial_vencido(self) -> None:
+        """Borra lo que pasó ``DIAS_DE_HISTORIAL``. Si falla se reintenta en el próximo arranque: no impide chatear."""
+        limite = time.time() - DIAS_DE_HISTORIAL * 24 * 3600
+        try:
+            await self._escribir_historial("DELETE FROM chat_history WHERE timestamp < ?", (limite,))
+        except Exception:
+            logger.warning("No se pudo borrar el historial de chat vencido", exc_info=True)
 
     async def _load_context(self, chat_id: str) -> list[dict[str, Any]]:
         # R-2: la lectura de filas va bajo el lock (la conexión no se cierra a
@@ -1108,9 +1195,13 @@ class LLMRouter:
                     (chat_id, self._max_context),
                 ) as cur:
                     rows = await cur.fetchall()
+        return self._a_mensajes([(row[0], row[1]) for row in reversed(list(rows))], chat_id)
 
+    @staticmethod
+    def _a_mensajes(filas: list[tuple[Any, Any]], chat_id: str) -> list[dict[str, Any]]:
+        """Filas ``(role, content)`` del historial, de la más vieja a la más nueva, listas para el modelo."""
         messages: list[dict[str, Any]] = []
-        for row in reversed(rows):
+        for row in filas:
             role = str(row[0])
             raw_content = str(row[1])
             try:

@@ -63,6 +63,19 @@ instalado. Tocá «Revisar» y te dice qué está listo, qué falta y cómo arre
 falta, el botón de la tarjeta queda frenado hasta que lo resuelvas. Durante la corrida, el
 paso actual se lee arriba de los rituales.
 
+## Empezar una charla nueva
+
+El asistente recuerda lo último que hablaron, aunque cierres y vuelvas a abrir Sky-Claw. Para
+empezar de cero, tocá **Nueva charla**, arriba a la derecha del chat, o escribí `/nueva`. Eso
+borra la charla anterior y no se puede deshacer. No toca tus mods, tus ajustes ni las
+aprobaciones pendientes.
+
+Mientras el asistente responde, el botón queda apagado: esperá a que termine. Si la charla se
+hizo demasiado larga para seguir, el chat te avisa y te dice cómo empezar otra.
+
+Lo que hablaste hace más de 30 días se borra solo al abrir Sky-Claw. La charla de Telegram es
+otra: se borra desde Telegram.
+
 ## Si Skyrim se cierra solo
 
 En **Panel → ¿Por qué se cerró Skyrim?**, tocá **Averiguar**. Sky-Claw lee el registro del
@@ -71,7 +84,15 @@ no desactiva ni borra nada. También se lo podés preguntar al asistente: «¿po
 Skyrim?».
 
 Hace falta un mod que guarde ese registro: Crash Logger, Trainwreck o .NET Script Framework.
-Sin ninguno, la tarjeta te lo avisa.
+Sin ninguno, la tarjeta te lo avisa. Si vas a instalar uno, elegí Crash Logger SSE AE VR.
+
+Con Trainwreck, Sky-Claw puede decirte si falló la DLL de un mod, pero no si fue un plugin
+(`.esp`, `.esm` o `.esl`): Trainwreck no anota cuáles tenías cargados. Cuando eso importa, la
+respuesta te lo dice.
+
+Si Skyrim se cerró al cargar un script, te nombra el mod que lo trae. Solo encuentra los scripts
+sueltos, los `.pex` de la carpeta `Scripts` del mod: si vienen empaquetados en un `.bsa` no
+los ve, y en ese caso no señala a nadie. El nombre del script puede estar en el detalle técnico.
 
 | Lo que dice | Cómo tomarlo |
 |---|---|
@@ -154,7 +175,7 @@ artefactos cuando la operación cambia archivos.
 
 La ruta LLM general es `lock-only` y no muestra este gate por herencia; sólo los
 handlers que inyectan `HITLGuard` solicitan aprobación propia: ciertas descargas
-e instalaciones, y LOOT, Pandora y BodySlide cuando los pide el agente. Si se los
+e instalaciones, y LOOT, Pandora, BodySlide y los LODs cuando los pide el agente. Si se los
 pedís al agente desde el chat de esta ventana con «Modo local» prendido, corren sin
 preguntar; si los pedís por Telegram, o con «Modo local» apagado, aparece el modal.
 Desinstalar un mod pregunta siempre, también con «Modo local», y se puede deshacer: ver

@@ -25,6 +25,7 @@ from sky_claw.local.native_parallax.cli import (
     construir_parser,
     main,
 )
+from sky_claw.local.native_parallax.diagnostico_perfil import TIPO_TAPA_PARALLAX_AJENO
 from sky_claw.local.native_parallax.output import NOMBRE_DEL_MOD_DE_SALIDA
 
 _CARPETA = "textures/architecture/whiterun"
@@ -119,6 +120,7 @@ def test_sin_nadie_que_tape_el_diagnostico_sale_en_cero_y_no_marca_nada(mundo: M
     assert "TAPADA" not in texto
     assert "1 textura" in texto
     assert "Sin texturas tapadas" in texto
+    assert "parallax" in texto and ".bsa" in texto  # también mira a quién tapa la salida, y dice hasta dónde ve
 
 
 def test_h12_un_mod_de_control_por_encima_de_la_salida_tapa_la_salida(mundo: Mundo) -> None:
@@ -139,7 +141,8 @@ def test_h12_un_mod_de_control_por_encima_de_la_salida_tapa_la_salida(mundo: Mun
     assert "Sin texturas tapadas" not in texto
 
 
-def test_si_la_salida_esta_por_encima_del_control_la_salida_gana_y_no_se_marca(mundo: Mundo) -> None:
+def test_si_la_salida_tapa_el_parallax_de_otro_mod_se_dice_cual_y_no_sale_en_cero(mundo: Mundo) -> None:
+    """Antes esto era «Sin texturas tapadas» con código 0: el mapa del otro autor se perdía sin que nadie lo dijera."""
     mundo.archivo(_MOD, _ENTRADA)
     mundo.archivo(_CONTROL, _SALIDA)
     mundo.archivo(NOMBRE_DEL_MOD_DE_SALIDA, _SALIDA)
@@ -147,8 +150,10 @@ def test_si_la_salida_esta_por_encima_del_control_la_salida_gana_y_no_se_marca(m
 
     codigo, texto = _perfil(mundo)
 
-    assert codigo == CODIGO_OK
-    assert "TAPADA" not in texto
+    assert codigo == CODIGO_CON_TAPADOS
+    linea = next(linea for linea in texto.splitlines() if TIPO_TAPA_PARALLAX_AJENO in linea)
+    assert _SALIDA in linea and _CONTROL in linea
+    assert "SALIDA TAPADA" not in texto and "Sin texturas tapadas" not in texto
 
 
 def test_overwrite_gana_a_todo_mod_y_tapa_la_salida(mundo: Mundo) -> None:
@@ -191,8 +196,8 @@ def test_una_textura_oculta_con_mohidden_no_esta_en_el_overlay_y_se_dice(mundo: 
     assert "FUERA DEL OVERLAY" in texto
 
 
-def test_una_version_previa_de_la_salida_en_una_capa_inferior_no_es_un_tapado(mundo: Mundo) -> None:
-    """Quien provee ``_p`` pero está por DEBAJO del mod de salida no la tapa: la salida lo reemplazaría al generarse."""
+def test_antes_de_generar_ya_se_dice_a_quien_taparia_la_salida(mundo: Mundo) -> None:
+    """Es cuando sirve: todavía no se publicó nada y alcanza con darle más prioridad al otro mod."""
     mundo.archivo(_MOD, _ENTRADA)
     mundo.archivo("Base", _SALIDA)
     mundo.mod_vacio(NOMBRE_DEL_MOD_DE_SALIDA)
@@ -200,8 +205,8 @@ def test_una_version_previa_de_la_salida_en_una_capa_inferior_no_es_un_tapado(mu
 
     codigo, texto = _perfil(mundo)
 
-    assert codigo == CODIGO_OK
-    assert "TAPADA" not in texto
+    assert codigo == CODIGO_CON_TAPADOS
+    assert TIPO_TAPA_PARALLAX_AJENO in texto and "'Base'" in texto
 
 
 def test_el_mod_de_salida_no_habilitado_se_marca_porque_su_salida_no_se_cargaria(mundo: Mundo) -> None:
@@ -222,9 +227,9 @@ def test_el_orden_de_prioridad_es_el_de_mo2_la_primera_linea_gana(mundo: Mundo) 
     mundo.archivo(NOMBRE_DEL_MOD_DE_SALIDA, _SALIDA)
     mundo.modlist(f"+{_MOD}", f"+{NOMBRE_DEL_MOD_DE_SALIDA}", f"+{_CONTROL}")
 
-    codigo, _texto = _perfil(mundo)
+    _codigo, texto = _perfil(mundo)
 
-    assert codigo == CODIGO_OK
+    assert "SALIDA TAPADA" not in texto and TIPO_TAPA_PARALLAX_AJENO in texto
 
 
 # ---------------------------------------------------------------------------

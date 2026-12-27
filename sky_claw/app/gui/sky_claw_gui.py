@@ -41,6 +41,12 @@ from sky_claw.app.gui.controllers import (
     NavigationController,
 )
 from sky_claw.app.gui.controllers.arranque_controller import STORE_KEY_ARRANQUE
+from sky_claw.app.gui.controllers.bodyslide_traba_controller import (
+    STORE_KEY_BODYSLIDE_TRABA,
+    descartar_avisos,
+    mirar_traba,
+    volver_a_la_config_anterior,
+)
 from sky_claw.app.gui.controllers.cierre_controller import pedir_cierre
 from sky_claw.app.gui.controllers.copia_wb import Preparacion, copia_wb_disponible
 from sky_claw.app.gui.controllers.cuarentena_controller import liberar_cuarentena
@@ -509,6 +515,8 @@ def _handle_daemon_message(data: dict[str, Any]) -> None:
                 source="daemon",
             )
         )
+    elif msg_type == "chat_reset":
+        event_bus.publish(SkyClawEvent(type=EventType.CHAT_RESET, data={}, source="daemon"))
     elif msg_type == "broadcast":
         event_bus.publish(
             SkyClawEvent(
@@ -952,6 +960,7 @@ def main_page() -> None:
         callbacks["on_send_message"] = lambda msg: create_tracked_task(
             _chat_controller.handle_send_message(msg, modo_local=modo_local_enabled()), name="gui-send-message"
         )
+        callbacks["on_new_chat"] = lambda: create_tracked_task(_chat_controller.handle_new_chat(), name="gui-new-chat")
     if _mod_controller is not None:
         callbacks["on_view_all_mods"] = _mod_controller.handle_view_all_mods
         callbacks["on_mod_click"] = _mod_controller.handle_mod_click
@@ -1086,9 +1095,21 @@ def main_page() -> None:
     # BodySlide PR 4b2b: la tarjeta abre la elección (grupos), el select lee la elección del grupo y «Guardar» /
     # «Guardar y forjar» confirman el preset. Todo por ``ritual_runner`` (único llamador de ``dispatch_tool`` de la
     # GUI); la corrida es ``run_ritual`` con grupo y preset explícitos, así que lleva el Modo local de ESTE cliente.
-    callbacks["on_bodyslide_abrir"] = lambda: create_tracked_task(
-        run_eleccion_bodyslide(supervisor=runtime.supervisor, store=get_store(), tab_id=current_tab_id()),
-        name="gui-bodyslide-abrir",
+    def _abrir_bodyslide() -> None:
+        # Con la elección se mira si BodySlide quedó trabado: el panel lo dice antes de que el usuario elija.
+        create_tracked_task(mirar_traba(store=get_store(), app_context=runtime.app_context), name="gui-bodyslide-traba")
+        create_tracked_task(
+            run_eleccion_bodyslide(supervisor=runtime.supervisor, store=get_store(), tab_id=current_tab_id()),
+            name="gui-bodyslide-abrir",
+        )
+
+    callbacks["on_bodyslide_abrir"] = _abrir_bodyslide
+    callbacks["on_bodyslide_restaurar"] = lambda: create_tracked_task(
+        volver_a_la_config_anterior(store=get_store(), app_context=runtime.app_context),
+        name="gui-bodyslide-restaurar",
+    )
+    callbacks["on_bodyslide_descartar_avisos"] = lambda: descartar_avisos(
+        store=get_store(), app_context=runtime.app_context
     )
     callbacks["on_bodyslide_grupo"] = lambda grupo: create_tracked_task(
         run_eleccion_bodyslide(supervisor=runtime.supervisor, store=get_store(), tab_id=current_tab_id(), group=grupo),
@@ -1516,6 +1537,7 @@ def setup_app() -> None:
     store.subscribe(STORE_KEY_DIAGNOSTICO_CRASH, _informe_de_crash.refresh)
     # BodySlide PR 4b2b: la elección de grupo y preset va por su propio @ui.refreshable (no resetea el chat).
     store.subscribe(STORE_KEY_BODYSLIDE_ELECCION, _bodyslide_eleccion_panel.refresh)
+    store.subscribe(STORE_KEY_BODYSLIDE_TRABA, _bodyslide_eleccion_panel.refresh)
 
     # Descargas: la carga del historial se dispara al navegar a la sección (no
     # en el render — review Copilot #224), y todos los refresh de esta pantalla

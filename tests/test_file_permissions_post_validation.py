@@ -20,6 +20,7 @@ import sys
 import textwrap
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -652,10 +653,6 @@ def _fake_run_para(salida_de_exito: str, salida_verify: str) -> Callable[..., Ma
     """``subprocess.run`` simulado que fuerza *salida_de_exito* y devuelve *salida_verify*."""
 
     def fake_run(cmd, **kwargs):
-        if "powershell" in cmd[0].lower():
-            m = MagicMock()
-            m.stdout = f"{_SID}\n" if "User.Value" in " ".join(cmd) else f"{_PRINCIPAL_DUENO}\n"
-            return m
         if cmd[0] == "whoami":
             m = MagicMock(returncode=0)
             m.stdout = ""
@@ -670,6 +667,11 @@ def _fake_run_para(salida_de_exito: str, salida_verify: str) -> Callable[..., Ma
         raise AssertionError(f"llamada inesperada: {cmd}")
 
     return fake_run
+
+
+def _identidad(nombre: str = _PRINCIPAL_DUENO) -> Any:
+    """La API de Windows contesta que la cuenta del proceso es ``_SID``/*nombre*."""
+    return patch.multiple(fp_mod.identidad_windows, sid_de_la_cuenta=lambda: _SID, nombre_de_la_cuenta=lambda: nombre)
 
 
 #: ``SYSTEM_MANDATORY_LABEL_NO_WRITE_UP``: la política que impide escribir a un proceso de
@@ -720,6 +722,7 @@ def test_etiqueta_evaluada_aparte_en_toda_salida_de_exito(tmp_path, force_window
 
     with (
         patch("getpass.getuser", return_value="testuser"),
+        _identidad(),
         patch("subprocess.run", side_effect=_fake_run_para(salida_de_exito, salida)),
         patch("sky_claw.local.frozen_runtime.clones.evaluar_etiqueta_mic_archivo", side_effect=evaluar),
         patch("sky_claw.local.frozen_runtime.clones.evaluar_herencia_mic_hijos_directos", side_effect=evaluar),
@@ -751,6 +754,7 @@ def test_sin_etiqueta_no_se_consulta_la_sacl(tmp_path, force_windows, salida_de_
     salida = _salida_icacls(str(objetivo), permisos_dueno=permisos_dueno)
     with (
         patch("getpass.getuser", return_value="testuser"),
+        _identidad(),
         patch("subprocess.run", side_effect=_fake_run_para(salida_de_exito, salida)),
         patch("sky_claw.local.frozen_runtime.clones.evaluar_etiqueta_mic_archivo") as lector,
     ):
@@ -1011,16 +1015,11 @@ _CUENTAS_CONFLICTIVAS = ("alice", "Juan Perez", "Ana (trabajo)", "Ana (trabajo) 
 
 def _restringir_simulado(archivo: Path, *, cuenta: str, ace: str, salida_de_exito: str) -> None:
     """Corre ``_restrict_windows`` real con la cuenta *cuenta* y un ``icacls <ruta>`` que muestra *ace*."""
-    base = _fake_run_para(salida_de_exito, f"{archivo} {ace}\n\nSe procesaron 1 archivos\n")
-
-    def fake_run(cmd, **kwargs):
-        resultado = base(cmd, **kwargs)
-        if "powershell" in cmd[0].lower() and "User.Value" not in " ".join(cmd):
-            resultado.stdout = f"PC\\{cuenta}\n"
-        return resultado
+    fake_run = _fake_run_para(salida_de_exito, f"{archivo} {ace}\n\nSe procesaron 1 archivos\n")
 
     with (
         patch.object(fp_mod.getpass, "getuser", return_value=cuenta),
+        _identidad(f"PC\\{cuenta}"),
         patch.object(fp_mod.subprocess, "run", side_effect=fake_run),
     ):
         fp_mod._restrict_windows(archivo)

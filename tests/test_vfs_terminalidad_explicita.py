@@ -103,6 +103,13 @@ def _job(tmp_path, tool_id):
             "quiet_verified": True,
             "expected_plugins": ["Skyrim.esm"],
         },
+        "pandora": {
+            "pandora_exe": str(tmp_path / "Pandora.exe"),
+            "exe_sha256": "c" * 64,
+            "settings_sha256": "d" * 64,
+            "output_path": str(tmp_path / "Pandora_Output"),
+            "expected_plugins": ["Skyrim.esm"],
+        },
     }
     assert set(payloads) == ALLOWED_VFS_TOOL_IDS
     return VfsJob.create(

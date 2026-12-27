@@ -26,6 +26,7 @@ from sky_claw.app.security.hitl import (
     CATEGORIA_DYNDOLOD_CONFIGURACION_LISTA,
     CATEGORIA_DYNDOLOD_ETAPAS_PREVIAS_ASISTIDO,
 )
+from sky_claw.app.security.modo_local_del_pedido import pedido_del_chat_gui
 from sky_claw.config import GUI_MAX_PENDING_HITL
 from sky_claw.local.discovery.registry import (
     build_ritual_install_env,
@@ -41,6 +42,7 @@ from sky_claw.local.tools.wrye_bash_asistida import (
     FASE_VERIFICAR,
     parsear_testigo_de_payload,
 )
+from sky_claw.local.tools.xedit_bridge_catalogo import CATEGORIA_ESCRITURA_XEDIT
 from sky_claw.local.tools_installer import InstallVerification
 
 if TYPE_CHECKING:
@@ -848,6 +850,11 @@ def make_gui_hitl_notify(
     cayera a ``delegate`` la pregunta se iría a Telegram, y si se auto-aprobara
     «Modo local» saltearía el guard por el operador.
 
+    Las escrituras de xEdit se confirman a mano en el canal de origen.
+    Los rituales traen la pestaña y los turnos del chat llevan una marca de
+    la entrada de la GUI independiente del «Modo local». Telegram y la API
+    conservan el canal del operador incluso cuando la ventana está abierta.
+
     Every other category falls through to ``delegate`` (the original Telegram
     closure), so scope approvals keep their existing behaviour.
 
@@ -880,7 +887,14 @@ def make_gui_hitl_notify(
                 )
                 _gui_pending_request_id.set(req.request_id)
             return
-        if category == "sandbox_promotion":
+        if category == CATEGORIA_ESCRITURA_XEDIT and tab_id is None and not pedido_del_chat_gui():
+            if delegate is None:
+                await respond(req.request_id, False)
+            else:
+                await delegate(req)
+            return
+        if category in ("sandbox_promotion", CATEGORIA_ESCRITURA_XEDIT):
+            # Una escritura del bridge puede reemplazar un parche o retirar copias anteriores.
             # Promoción post-run del sandbox (T-27b·2): siempre modal, nunca
             # auto-aprobada — el operador decide sobre el diff real.
             set_pending(
@@ -1738,7 +1752,10 @@ def lineas_del_diagnostico_parallax(resultado: Any) -> list[str]:
         hallazgos = resultado.get("hallazgos") or []
         lineas.append(f"Mod «{mod}» en el perfil «{perfil}»: {n_textura} textura(s) de entrada revisadas.")
         if n_total == 0:
-            lineas.append("Sin hallazgos: nada tapa lo que el generador mediría ni lo que publicaría.")
+            lineas.append(
+                "Sin hallazgos: nada tapa lo que el generador mediría ni lo que publicaría, y en estas texturas la salida no tapa el "
+                "parallax de otro mod."
+            )
         else:
             if resultado.get("impide_medir"):
                 lineas.append("Hay entradas tapadas o fuera del overlay: eso impide medir esas texturas.")

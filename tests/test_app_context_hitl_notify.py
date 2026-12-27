@@ -106,6 +106,56 @@ async def _build_productive_hitl(
     return ctx, hitl, sender, sent
 
 
+async def test_aprobacion_remota_de_xedit_con_gui_abierta(tmp_path: Path) -> None:
+    """El puente GUI conserva el aviso con botones y la respuesta del operador de Telegram."""
+    from sky_claw.app.gui._bootloader import _install_gui_hitl_bridge
+    from sky_claw.app.gui.controllers.ritual_runner import resolve_pending_hitl
+    from sky_claw.app.gui.state.reactive_store import ReactiveStore
+
+    ctx, guard, sender, sent = await _build_productive_hitl(tmp_path)
+    ctx.hitl = guard
+    store = ReactiveStore()
+    _install_gui_hitl_bridge(ctx, store)
+    pendiente = asyncio.create_task(
+        guard.request_approval(request_id="remoto", category="xedit_bridge_write", detail="Prueba.esp", timeout=3)
+    )
+    try:
+        await asyncio.wait_for(sent.wait(), timeout=2)
+        assert resolve_pending_hitl(store, "otra") is None
+        sender.send.assert_awaited_once()
+        mensaje = sender.send.await_args
+        assert mensaje.args[0] == 123 and "Prueba.esp" in mensaje.args[1]
+        botones = mensaje.kwargs["reply_markup"]["inline_keyboard"][0]
+        datos = botones[1]["callback_data"]
+        parsed = parse_hitl_callback_data(datos)
+        assert parsed is not None and parsed[0] == "deny"
+        assert await ctx.telegram_hitl_registry.resolve_token(parsed[1]) == "remoto"
+        webhook = TelegramWebhook(
+            router=MagicMock(),
+            sender=sender,
+            session=ctx.network.session,
+            hitl=guard,
+            authorized_user_id=123,
+            hitl_registry=ctx.telegram_hitl_registry,
+        )
+        await webhook.process_update(
+            {
+                "update_id": 1,
+                "callback_query": {
+                    "id": "xedit",
+                    "from": {"id": 123},
+                    "message": {"chat": {"id": 123}, "message_id": 77},
+                    "data": datos,
+                },
+            }
+        )
+        assert await pendiente is Decision.DENIED
+        assert await ctx.telegram_hitl_registry.resolve_token(parsed[1]) is None
+    finally:
+        pendiente.cancel()
+        await asyncio.gather(pendiente, return_exceptions=True)
+
+
 @pytest.mark.asyncio
 async def test_id_largo_no_rompe_sendmessage_y_resuelve_id_integro(tmp_path: Path) -> None:
     ctx, hitl, sender, sent = await _build_productive_hitl(tmp_path)

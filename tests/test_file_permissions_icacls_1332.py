@@ -102,14 +102,6 @@ class TestDegradeSafe:
         sid = "S-1-5-21-1-2-3-1001"
 
         def fake_run(cmd, **kwargs):
-            joined = " ".join(cmd)
-            if "powershell" in cmd[0].lower():
-                m = MagicMock()
-                # Two PowerShell lookups: the user SID and the qualified name.
-                # The strict degrade verifier matches the DACL's exact
-                # DESKTOP-ABC\User against the qualified name (no bare-name).
-                m.stdout = (sid + "\n") if "User.Value" in joined else "DESKTOP-ABC\\User\n"
-                return m
             if cmd[0] == "whoami":  # logon-session SID probe — none here
                 m = MagicMock(returncode=0)
                 m.stdout = ""
@@ -127,6 +119,10 @@ class TestDegradeSafe:
 
         with (
             patch("getpass.getuser", return_value="User"),
+            # The strict degrade verifier matches the DACL's exact DESKTOP-ABC\User
+            # against the qualified name (no bare-name).
+            patch.object(fp_mod.identidad_windows, "sid_de_la_cuenta", return_value=sid),
+            patch.object(fp_mod.identidad_windows, "nombre_de_la_cuenta", return_value="DESKTOP-ABC\\User"),
             patch("subprocess.run", side_effect=fake_run),
             patch("os.chmod") as mock_chmod,
             caplog.at_level(logging.WARNING),
@@ -143,10 +139,6 @@ class TestDegradeSafe:
         sid = "S-1-5-21-1-2-3-1001"
 
         def fake_run(cmd, **kwargs):
-            if "powershell" in cmd[0].lower():
-                m = MagicMock()
-                m.stdout = sid + "\n"
-                return m
             if "/grant:r" in cmd:
                 raise subprocess.CalledProcessError(1332, "icacls")
             if cmd[0] == "icacls":
@@ -158,6 +150,8 @@ class TestDegradeSafe:
 
         with (
             patch("getpass.getuser", return_value="User"),
+            patch.object(fp_mod.identidad_windows, "sid_de_la_cuenta", return_value=sid),
+            patch.object(fp_mod.identidad_windows, "nombre_de_la_cuenta", return_value="DESKTOP-ABC\\User"),
             patch("subprocess.run", side_effect=fake_run),
             patch("os.chmod"),
             caplog.at_level(logging.CRITICAL),
@@ -175,11 +169,6 @@ class TestDegradeSafe:
         sid = "S-1-5-21-1-2-3-1001"
 
         def fake_run(cmd, **kwargs):
-            joined = " ".join(cmd)
-            if "powershell" in cmd[0].lower():
-                m = MagicMock()
-                m.stdout = (sid + "\n") if "User.Value" in joined else "DESKTOP-ABC\\User\n"
-                return m
             if cmd[0] == "whoami":
                 m = MagicMock(returncode=0)
                 m.stdout = ""
@@ -194,6 +183,8 @@ class TestDegradeSafe:
 
         with (
             patch("getpass.getuser", side_effect=OSError("no username")),
+            patch.object(fp_mod.identidad_windows, "sid_de_la_cuenta", return_value=sid),
+            patch.object(fp_mod.identidad_windows, "nombre_de_la_cuenta", return_value="DESKTOP-ABC\\User"),
             patch("subprocess.run", side_effect=fake_run),
             patch("os.chmod"),
             caplog.at_level(logging.CRITICAL),
