@@ -81,7 +81,7 @@ relicensed under Sky-Claw's software license. Full license text is provided in
 | **OpenSSL (`libcrypto-3.dll`, `libssl-3.dll`)** | `3.0.x` | `Apache-2.0` | Copyright © 1998-2024 The OpenSSL Project |
 | **SQLite (`sqlite3.dll`)** | `3.x` | `Public-Domain` | Public Domain (blessing) |
 | **libffi (`libffi-8.dll`)** | `3.4.x` | `MIT` | Copyright © 1996-2024 Anthony Green, Red Hat, Inc. and others |
-| **Microsoft Windows Runtime (`ucrtbase.dll`, `api-ms-win-*.dll`, `ext-ms-win-*.dll`, `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll`, `MSVCP140.dll`, `MSVCP140_1.dll`, `MSVCP140_2.dll`, `CONCRT140.dll`, `VCOMP140.dll`)** | Windows OS / MSVC Runtime | `PROPRIETARY_REDISTRIBUTABLE` | Covered by **GPLv3 §1 System Library Exception** (`PR-LIC-06`): standard OS UCRT and MSVC compiler runtime DLLs excluded from Corresponding Source; does **not** extend to third-party libraries outside the OS/compiler toolchain. |
+| **Microsoft Windows Runtime (`ucrtbase.dll`, `api-ms-win-*.dll`, `ext-ms-win-*.dll`, `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll`, `MSVCP140.dll`, `MSVCP140_1.dll`, `MSVCP140_2.dll`, `CONCRT140.dll`, `VCOMP140.dll`)** | Windows OS / MSVC Runtime | External prerequisite | Excluded from both executable profiles. The **GPLv3 §1 System Library Exception** concerns Corresponding Source. It does not grant redistribution rights for Microsoft files. |
 
 ---
 
@@ -187,6 +187,14 @@ Original verbatim license/NOTICE texts for every package are indexed by SHA-256 
 |---|---|---|---|
 | `numpy` | `2.4.6` | `BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 AND Apache-2.0` | Full aggregated verbatim LICENSE preserved in `licenses/third_party/texts/` |
 | `pillow` | `13.0.0` | `MIT-CMU` | Full aggregated verbatim LICENSE preserved in `licenses/third_party/texts/` |
+
+Both executable profiles exclude Microsoft runtime DLLs. The native-parallax
+build compiles unmodified NumPy 2.4.6 sources for Windows x64, using NumPy's
+internal linear algebra routines and standard C floating-point checks. The
+additional OpenBLAS notices from the PyPI wheel are retained for provenance.
+That wheel's library and renamed Microsoft runtime are absent from this build.
+See [NumPy's source distribution](https://pypi.org/project/numpy/2.4.6/#files),
+the matching `uv.lock` entry and `scripts/compilar_numpy_windows.py` in the source bundle.
 
 ---
 
@@ -313,7 +321,7 @@ under which they were first recorded (e.g. `vendored_xterm_5.5.0_LICENSE_*` also
     vendored crates in `include/cargo` and `include/yyjson` (MIT)]). `meteorjson` is the Trail of Bits fork of `orjson`
     that `nicegui>=4.2` depends on; it replaces `orjson==3.11.9` (removed from every lockfile in `P1-D`).
   - `js:dompurify@3.5.1` and `js:mermaid@11.17.2` (bundled `dompurify@3.5.1`): owner elected `Apache-2.0` from their dual license (`Apache-2.0 OR MPL-2.0`) in `PR-LIC-05` (`B-LIC02-03` dual-license election resolved; carried forward in `P1-D`).
-  - **Public distribution status:** `GPL_MIGRATION_HOLD` is **CLOSED** (`PR-LIC-06`) and `RELEASE_PUBLICATION_HOLD` is **CLOSED** (`PR-LIC-07`).
+  - **Public distribution policy:** `GPL_MIGRATION_HOLD` is **CLOSED** (`PR-LIC-06`) and `RELEASE_PUBLICATION_HOLD` is **CLOSED** (`PR-LIC-07`).
     Tagged GitHub Releases (`.github/workflows/release.yml`) publish verified `SkyClawApp.exe`,
     `sbom.spdx.json`, Cosign keyless signature bundles and the companion `SkyClawApp-<version>-<profile>-compliance-sources.zip`
     with equivalent access from the same distribution point (LGPL-2.1 §6(d) and MPL-2.0 §3.2(a)) for both
@@ -328,7 +336,7 @@ under which they were first recorded (e.g. `vendored_xterm_5.5.0_LICENSE_*` also
   - `parchment.png` (unused) and `stone_bg.png` (unknown origin): removed from the repository; stone backdrop replaced by pure CSS gradients.
   - `sky_claw/local/assets/auto_parallax_regla.py`: declared transcription of `src/XSEPlugin.cpp` from `doodlum/skyrim-auto-parallax` (`https://github.com/doodlum/skyrim-auto-parallax`, `GPL-3.0-only`), retained with SPDX header and attribution (`GPL3_ONLY_ATTRIBUTED`). First-party repository code is licensed under `GPL-3.0-or-later` (`LICENSE`, `pyproject.toml`, `PR-LIC-06`), and the combined frozen binary `SkyClawApp.exe` is distributed as a whole under **`GPL-3.0-only`**.
   - `skyclaw-mo2-bridge-plugin` (`sky_claw/local/mo2/plugin_bundle/skyclaw_bridge`): runs in-process inside Mod Organizer 2 (GPL) without bundling `mobase` or `PyQt6`; not a redistribution blocker.
-  - Microsoft Windows Runtime DLLs (`ucrtbase.dll`, `api-ms-win-*.dll`, `ext-ms-win-*.dll`, `VCRUNTIME140*.dll`, `MSVCP140*.dll`, `CONCRT140.dll`, `VCOMP140.dll`): standard Windows OS UCRT and MSVC compiler runtime libraries covered strictly by the **GPLv3 §1 System Library Exception** (`PR-LIC-06`), excluded from Corresponding Source; does not exempt any third-party library outside the OS/compiler toolchain.
+  - Windows 10/11 supplies the Universal CRT. Install the [Microsoft Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170) separately when needed. The build excludes these DLLs and rejects their presence in the deliverable inventory. See [Microsoft redistribution terms](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170).
 - **Remaining Pending Scope:** None in the `PR-LIC-01..07` compliance migration pipeline (`js:plotly` excluded from `SkyClawApp.exe` in `base` and `native-parallax` via `PKG-02C`; `GPL_MIGRATION_HOLD` closed in `PR-LIC-06`; `RELEASE_PUBLICATION_HOLD` closed in `PR-LIC-07`).
 
 ---
@@ -374,7 +382,7 @@ components exercised by the laboratory.
   laboratory stages the Wrye Bash source, headless adapter, and license from
   the separate GPL build. The sidecar source corresponding to an executable
   must identify the exact revision, local changes, and build instructions.
-  [Wrye Bash license](https://github.com/wrye-bash/wrye-bash/blob/dev/LICENSE.md)
+  [Wrye Bash license](https://github.com/wrye-bash/wrye-bash/blob/v315/LICENSE.md)
 - **Mod Organizer 2 2.5.2 and USVFS** use GPL-3.0. The laboratory pins the
   actual MO2 executable and USVFS DLLs by SHA-256. Their source records must
   identify the exact builds used, including any patches or build scripts.
@@ -388,7 +396,17 @@ components exercised by the laboratory.
   [CPython 3.11.9 license](https://github.com/python/cpython/blob/v3.11.9/LICENSE)
   [Official Windows archive](https://www.python.org/ftp/python/3.11.9/)
 
-The build records for the laboratory identify these source revisions.
+The stock MO2 profile-copy path uses the Sky-Claw plugin with the user's own
+[MO2 2.5.2](https://github.com/ModOrganizer2/modorganizer/releases/tag/v2.5.2).
+Neither executable profile includes MO2, USVFS, [LOOT](https://github.com/loot/loot/releases),
+the game, mods, a prepared profile, or a Wrye Bash executable. Installing the
+application alone does not enable the experimental unattended patch builder.
+The separate leveled-list engine was checked against [upstream v315](https://github.com/wrye-bash/wrye-bash/tree/9b3e1c57a28f60580a6f15a7c0f5650a91781c89).
+That reference identifies the upstream base. Local adapters, modifications
+and the exact build recipe would also be required for a corresponding source offer.
+
+These are the recorded revisions of the earlier experimental laboratory.
+They do not identify the stock MO2 binary or a new auxiliary build.
 
 | Component | Recorded source revision |
 | --- | --- |
@@ -396,7 +414,7 @@ The build records for the laboratory identify these source revisions.
 | Mod Organizer 2 | `5b6a443662320fb3788aefc045d7a5093c91abb8` |
 | USVFS | `2d77ca77964b14eede3c68067e245090e70e9592` |
 
-The sidecar source seal records a test resource submodule. The copy of the
+The earlier sidecar source seal records a test resource submodule. The copy of the
 source included in the laboratory runtime has an empty submodule manifest.
 Keep the separate source seal with the build records when reviewing this
 component.

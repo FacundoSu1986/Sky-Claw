@@ -42,7 +42,7 @@ from sky_claw.app.security.sanitize import sanitize_for_prompt
 from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, Sequence
 
     from sky_claw.local.tools.bodyslide_catalogo import Catalogo, SalidasDeGrupo
     from sky_claw.local.tools.bodyslide_copia import CopiaFija
@@ -316,6 +316,19 @@ def destino_de_instancia(*, mods_dir: pathlib.Path, data_root: pathlib.Path, per
         almacen=AlmacenDeJournal(),
         maquina=identidad_de_maquina(),
     )
+
+
+def _como_seguir(destino: DestinoDePublicacion, publicaciones: Sequence[pathlib.Path]) -> str:
+    """Qué hacer con las publicaciones que quedaron en disco, según lo que hay ahora en cada una. Solo lectura."""
+    from sky_claw.local.tools.bodyslide_publicacion import diagnosticar_publicacion
+
+    textos = [
+        diagnosticar_publicacion(
+            ruta, almacen=destino.almacen, maquina=destino.maquina, mods_dir=destino.mods_dir
+        ).que_hacer
+        for ruta in publicaciones
+    ]
+    return sanitize_for_prompt(f"Para volver a construir: {' '.join(textos)}")
 
 
 def _descartar_staging(corrida: pathlib.Path) -> None:
@@ -1003,7 +1016,16 @@ class BodySlidePipelineService:
             revalidar_staging,
         )
 
-        # 1. Precondiciones, sin mutar nada: grupo, mod de salida y ninguna publicación pendiente.
+        # 1. Precondiciones, sin mutar nada: ninguna publicación pendiente, grupo y mod de salida. La publicación
+        # va primero: con una a medias el mod puede faltar o tener cambios del usuario, y pedirle que lo cree o que
+        # saque lo ajeno no destraba nada.
+        pendientes = await asyncio.to_thread(listar_publicaciones, destino.almacen)
+        if pendientes:
+            como_seguir = await asyncio.to_thread(_como_seguir, destino, pendientes)
+            return _fallo(
+                EstadoBodySlide.PRECONDITION_FAILED,
+                f"Una construcción anterior de BodySlide quedó a medias y no se lanzó otra. {como_seguir}",
+            )
         try:
             validar_nombre_de_grupo(group)
             manifiesto = await asyncio.to_thread(salida.exigir_mod_de_salida, destino.mods_dir, destino.modlist)
@@ -1014,11 +1036,6 @@ class BodySlidePipelineService:
             return _fallo(EstadoBodySlide.OUTPUT_MOD_NOT_READY, sanitize_for_prompt(str(exc)))
         except salida.ModDeSalidaAjenoError as exc:
             return _fallo(EstadoBodySlide.OUTPUT_MOD_NOT_OWNED, sanitize_for_prompt(str(exc)))
-        if await asyncio.to_thread(listar_publicaciones, destino.almacen):
-            return _fallo(
-                EstadoBodySlide.PRECONDITION_FAILED,
-                "Hay una publicación de BodySlide sin recuperar: la resuelve el arranque antes de otra corrida.",
-            )
         # 2. Staging nuevo de la corrida (D2) y BodySlide sobre él, con los handles retenidos (D9).
         run_id = secrets.token_hex(16)
         try:
@@ -1246,20 +1263,20 @@ class BodySlidePipelineService:
                 return _fallo(
                     EstadoBodySlide.PUBLISH_ROLLED_BACK, f"La publicación falló y el mod se restauró: {detalle}"
                 )
+            como_seguir = await asyncio.to_thread(_como_seguir, destino, [pub.ruta])
             if tx.lease_lost:
                 return _fallo(
                     EstadoBodySlide.HOLD_LEASE_LOST,
-                    f"Se perdió la lease durante la publicación; el backup y el journal quedan: {detalle}",
+                    f"Se perdió la lease durante la publicación y quedó a medias: {detalle}. {como_seguir}",
                 )
             if abortada_tras_publicar.is_set():
                 return _fallo(
                     EstadoBodySlide.PUBLISH_ROLLBACK_PENDING,
-                    "No se pudo confirmar el journal de la publicación; el mod verificado, el backup y el "
-                    f"journal quedan para el arranque: {detalle}",
+                    f"El mod se verificó, pero no se pudo confirmar la publicación: {detalle}. {como_seguir}",
                 )
             return _fallo(
                 EstadoBodySlide.PUBLISH_ROLLBACK_PENDING,
-                f"La publicación falló y la restauración no terminó; el arranque restaura o deja el journal en HOLD: {detalle}",
+                f"La publicación falló y la restauración no terminó: {detalle}. {como_seguir}",
             )
 
         if rollback.finalization_completed:

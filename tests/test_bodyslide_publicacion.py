@@ -208,7 +208,8 @@ MATRIZ = {
     "apartado_sin_mover": (Veredicto.SIN_CAMBIOS, "previo", False, False),
     "apartado_sin_salida": (Veredicto.RESTAURADO, "previo", False, False),
     "apartado_salida_vacia": (Veredicto.RESTAURADO, "previo", False, False),
-    "apartado_salida_nueva": (Veredicto.CONCURRENT_MODIFICATION, "nuevo", True, True),
+    # La salida sin confirmar no se pierde: va a ``rescate/`` (``tests/test_publicacion_rescate.py``).
+    "apartado_salida_nueva": (Veredicto.RESTAURADO, "previo", False, False),
     "apartado_ambos_ausentes": (Veredicto.RESTORE_FAILED, None, False, True),
     "publicada_con_backup": (Veredicto.SIN_CAMBIOS, "nuevo", False, False),
     "publicada_sin_backup": (Veredicto.SIN_CAMBIOS, "nuevo", False, False),
@@ -248,7 +249,7 @@ def test_primera_publicacion_interrumpida_sin_previo(almacen: AlmacenDeJournal, 
     assert not tx.ruta.exists()
 
 
-def test_primera_publicacion_con_salida_parcial_se_preserva(almacen: AlmacenDeJournal, mods: pathlib.Path) -> None:
+def test_primera_publicacion_con_salida_parcial_se_rescata(almacen: AlmacenDeJournal, mods: pathlib.Path) -> None:
     import shutil
 
     shutil.rmtree(_target(mods))
@@ -258,9 +259,11 @@ def test_primera_publicacion_con_salida_parcial_se_preserva(almacen: AlmacenDeJo
 
     (informe,) = _recuperar(almacen, mods)
 
-    assert informe.veredicto is Veredicto.CONCURRENT_MODIFICATION
-    assert (_target(mods) / "parcial.nif").exists()
-    assert tx.ruta.exists()
+    assert informe.veredicto is Veredicto.RESTAURADO
+    assert not _target(mods).exists()
+    rescate = tx.backup_dir.parent.parent / "rescate" / RUN_ID / pub.NOMBRE_DEL_MOD_DE_SALIDA
+    assert (rescate / "parcial.nif").read_bytes() == b"x"
+    assert not tx.ruta.exists()
 
 
 # ------------------------------------------------------------------ recuperación: HOLD enumerados
@@ -592,15 +595,29 @@ def test_todo_move_aside_de_bodyslide_lleva_su_backup_dir() -> None:
 
 
 def test_los_importadores_productivos_de_la_publicacion_estan_congelados() -> None:
-    usuarios: set[str] = set()
+    usuarios: dict[str, set[str]] = {}
     for ruta in sorted((RAIZ / "sky_claw").rglob("*.py")):
         if ruta.name == "bodyslide_publicacion.py":
             continue
         for nodo in ast.walk(ast.parse(ruta.read_text(encoding="utf-8"))):
             if isinstance(nodo, ast.ImportFrom) and nodo.module and nodo.module.endswith("bodyslide_publicacion"):
-                usuarios.add(ruta.relative_to(RAIZ).as_posix())
-    # 2d-2c-2b: el servicio abre la publicación.
-    assert usuarios == {"sky_claw/local/tools/rollback_reconciler.py", "sky_claw/local/tools/bodyslide_service.py"}
+                usuarios.setdefault(ruta.relative_to(RAIZ).as_posix(), set()).update(a.name for a in nodo.names)
+    assert usuarios == {
+        # El arranque recupera; nadie más lo hace.
+        "sky_claw/local/tools/rollback_reconciler.py": {"recuperar_publicaciones"},
+        # 2d-2c-2b: el servicio abre la publicación.
+        "sky_claw/local/tools/bodyslide_service.py": {
+            "abrir_publicacion",
+            "diagnosticar_publicacion",
+            "listar_publicaciones",
+        },
+        # ``bodyslide-recovery status``: la muestra, sin recuperarla.
+        "sky_claw/local/tools/bodyslide_operador.py": {
+            "diagnosticar_publicacion",
+            "leer_publicacion",
+            "listar_publicaciones",
+        },
+    }
 
 
 def test_el_duenio_se_registra_con_pid_y_hora_de_creacion(almacen: AlmacenDeJournal, mods: pathlib.Path) -> None:
