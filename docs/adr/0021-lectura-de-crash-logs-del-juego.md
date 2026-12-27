@@ -9,6 +9,8 @@ PRs aparte.
 **Enmienda (2026-12-24):** correlación con MO2. Agrega §2.10 y dos límites.
 **Enmienda (2026-12-24):** diagnóstico. Agrega §2.11 y §2.12, y suma las DLL a la comparación de §2.10.
 **Enmienda (2026-12-25):** la ventana y el chat. Agrega §2.13.
+**Enmienda (2026-12-27):** Trainwreck no lista los plugins. Agrega §2.14 y cambian §2.1, §2.3, §2.11, §2.12, la evidencia
+de su formato y lo que queda sin confirmar.
 **Base:** `origin/main` `981acf5f`.
 **Rama:** `claude/optimistic-fermi-58rn08`
 
@@ -44,7 +46,7 @@ motivo de una lista cerrada:
 | `demasiado_grande` | Más de 16 MB o de 250.000 líneas |
 | `en_escritura` | Cambió mientras se leía |
 | `formato_desconocido` | No es de un logger soportado, no dice qué falló, tiene más de un crash o la numeración de plugins no cierra |
-| `truncado` | La lista de plugins falta, tiene un renglón roto o no llega al total que el log declara |
+| `truncado` | Lo último que escribe el logger falta, tiene un renglón roto o no cierra con lo demás que dice el log: la lista de plugins (§2.3) o, en Trainwreck, la de DLL (§2.14) |
 
 Si alcanza, pero algo quedó afuera, la lectura lo avisa: que un dato no figure no prueba que no estaba. Pasa con una línea
 demasiado larga, con un renglón que no se entiende y con los nulos que deja un corte de luz donde no se llegó a escribir.
@@ -67,6 +69,9 @@ El nombre sí se usa para **no perder** un crash: un archivo vacío o ilegible c
 en la lista. Saltearlo haría pasar por «el último crash» a uno anterior.
 
 ### 2.3 La lista de plugins es la prueba de que el log está entero
+
+Vale para Crash Logger y .NET Script Framework; Trainwreck no la trae y tiene su propia prueba (§2.14). Cada formato declara cuál es
+la suya en `lo_ultimo`, y `tests/test_crash_juego_formatos.py` los enumera: uno nuevo que no lo diga rompe el test.
 
 Es lo último que se escribe. Si el log declara un total, tiene que coincidir con lo leído, y la numeración
 tiene que ser correlativa. Con un renglón de menos, todos los FormID siguientes apuntarían a otro mod. Se numera en
@@ -181,7 +186,8 @@ Se diagnostica el último crash log de todas las carpetas donde escribe un logge
 3. SKSE no arrancó después de esa fecha. Si arrancó, hubo otra partida, y pudo cerrarse por otra cosa sin dejar log. No se
    compara con la hora del archivo, que puede terminar de escribirse con el juego ya abierto otra vez;
 4. el perfil tiene activado lo mismo que el juego tenía cargado. No todos los logs listan las DLL de SKSE: alcanza con
-   que la que falló, o una de la pila, esté ahora solo en un mod apagado.
+   que la que falló, o una de la pila, esté ahora solo en un mod apagado. Trainwreck lista las DLL pero no los plugins: de esos
+   no se puede comprobar nada, y la respuesta lo dice (§2.14).
 
 Si algo de eso falla, la respuesta es `INCONCLUSIVE`: dice el motivo y dónde se cerró, tal como está en el log, y no
 señala a nadie. Si una carpeta no se puede mirar tampoco se contesta, porque el último podría estar ahí. Si lo que
@@ -205,7 +211,8 @@ Se prueban en ese orden. Si las pistas llevan a más de un mod no se elige ningu
 nombrados y cuántos son en total.
 
 Toda respuesta que no llega a `MEDIUM` dice, además, por qué el culpable podría ser otro: que al log le falta una parte,
-que algún mod no se pudo revisar, o que el juego usaba archivos que ahora solo están en mods apagados. Esto último no
+que algún mod no se pudo revisar, que el log no lista los plugins, o que el juego usaba archivos que ahora solo están en mods
+apagados. Esto último no
 prueba que el perfil cambió, porque pudo leerlos de un `.bsa`, así que se cuenta y no se acusa a nadie.
 
 No son pistas el jugador ni el mundo de Skyrim, que están en casi todos los crashes, ni los objetos que vienen con el
@@ -233,6 +240,34 @@ Panel y la tool `diagnosticar_crash` del agente, así que no pueden diferir ni e
   veredicto, el motivo y qué probar van siempre. `truncado` avisa que faltó algo.
 - **Si no se sabe dónde está MO2 o Skyrim, lo dice** y explica cómo configurarlo, sin repetir el texto del error, que trae rutas.
 
+### 2.14 Trainwreck no dice qué plugins había, y no por eso está cortado
+
+Trainwreck 1.4.0 termina en `SCRIPT EXTENDER PLUGINS:`, la lista de las DLL de SKSE, y nunca escribe la de plugins. Exigírsela daba
+por cortados todos sus logs: 14 de 14 en la PC del operador. Por eso la prueba de que el log está entero es esa otra lista. No dice
+cuántas DLL son, pero se la puede comparar con lo demás del mismo log. Tiene que cumplir todo esto:
+
+1. Cada renglón, con nombre y versión, dice lo mismo que `MODULES`. Uno a medio escribir, o dos pegados, no coinciden.
+2. Después no hay nada: ni el principio de otro renglón, ni los nulos que deja un corte de luz.
+3. Figura `trainwreck.dll`, que seguro estaba cargada. La lista va en orden alfabético, así que hasta ahí no falta nada.
+4. Las versiones van en una columna que deja lugar justo para el nombre más largo. Si sobra lugar, ese nombre falta. Con nombres
+   que no son ASCII no se mira, porque no se sabe cuántas letras contó el logger.
+
+Queda un corte que el log solo no deja ver: justo al final de un renglón de los que van después de `trainwreck.dll`. Lo delata el
+perfil. Si `MODULES` nombra una DLL que iría más abajo y es de un mod, el juego la tenía cargada y el log no llegó a anotarla: es
+`truncado`. Solo cuentan las que terminan en `.dll` en minúsculas, que son las que Trainwreck anota: `DynDOLOD.DLL` no figura
+nunca, aunque esté cargada. Si además ese mod ya no está en el disco, o no se pudo revisar, el corte no se nota; lo que se pierde
+son nombres de DLL del final de la lista, porque la excepción, la pila y los módulos van antes.
+
+Con el log entero se contesta con lo que trae: dónde falló, la pila de llamadas y los archivos que nombra la memoria. De los plugins
+no se afirma nada. `CrashLog.plugins` es `None`, que no es lo mismo que una lista vacía («el juego se cerró antes de cargarlos»):
+
+- Si falló una DLL de un mod, la confianza es la de siempre, porque eso no depende de los plugins. El detalle técnico avisa que
+  no se sabe si cambiaron.
+- En cualquier otro caso el resumen dice que el culpable puede ser un plugin y que Trainwreck no los anota, y la guía recomienda
+  Crash Logger, que sí.
+
+La lista trae también a `skse64_1_6_1170.dll`. No cuenta como plugin de SKSE: es SKSE, y puede estar en la pila de llamadas sin tener la culpa.
+
 ## 3. Evidencia de los formatos
 
 Las formas salen de logs que usuarios publicaron. No se leyó el código de ningún logger: esto es lo que se ve en
@@ -247,8 +282,8 @@ los logs, no una especificación. Las fixtures de `tests/fixtures/crash_juego/` 
 | Propiedades de un objeto (`FormID`, `File`, `Modified by`) | [2GexqTZr](https://pastebin.com/2GexqTZr), [eLYCT0iF](https://pastebin.com/eLYCT0iF) |
 | `Light: 55 Regular: 63 Total: 118` | [SPmzyuri](https://pastebin.com/SPmzyuri) |
 | Índices de los plugins | [gVsudYmn](https://pastebin.com/gVsudYmn) |
-| Trainwreck: cabecera, pila y registros | [A8pftfur](https://pastebin.com/A8pftfur), [9Miqu9GR](https://pastebin.com/9Miqu9GR) |
-| Trainwreck: lista de DLL de SKSE | [foro de Nexus](https://forums.nexusmods.com/topic/13521788-crashlog-skyrim/) |
+| Trainwreck 1.4.0, de punta a punta: secciones, pila (`[0 ]`), `RAM:`, `MODULES` y `SCRIPT EXTENDER PLUGINS`, sin plugins | [A8pftfur](https://pastebin.com/A8pftfur), [7h9b0qr9](https://pastebin.com/7h9b0qr9) (1.5.97), [X22zr9V0](https://pastebin.com/X22zr9V0) (1.6.640), [211SQ052](https://pastebin.com/211SQ052), [QUzC8SHG](https://pastebin.com/QUzC8SHG) (1.6.1130), [9Miqu9GR](https://pastebin.com/9Miqu9GR), [1CRbfA4E](https://pastebin.com/1CRbfA4E), [W6TyGH8Q](https://pastebin.com/W6TyGH8Q), [zMSRucqZ](https://pastebin.com/zMSRucqZ) (1.6.1170) |
+| Trainwreck: `DynDOLOD.DLL` cargada y sin listar; una DLL con `Version:` en blanco | [QUzC8SHG](https://pastebin.com/QUzC8SHG); [A8pftfur](https://pastebin.com/A8pftfur) |
 | .NET Script Framework: cabecera, objetos y `Game plugins (903)` | [vh5y4rNm](https://pastebin.com/vh5y4rNm), [Z41aGBrN](https://pastebin.com/Z41aGBrN) |
 | .NET Script Framework: plugins light (`[FE 01C]`) | [foro de Nexus](https://forums.nexusmods.com/topic/10507268-help-reading-crash-log/) |
 | `skse64.log`: cabecera y estado de cada DLL | [LSMU2iXD](https://pastebin.com/LSMU2iXD), [cH5GFz5e](https://pastebin.com/cH5GFz5e) |
@@ -258,11 +293,14 @@ los logs, no una especificación. Las fixtures de `tests/fixtures/crash_juego/` 
 | `SkyrimSE.exe+D6DDDA` en 1.5.97: falta de memoria | [Nolvus](https://www.nolvus.net/catalog/crashlog), [Wildlander](https://wiki.wildlandermod.com/01Support/CTDs/) |
 | Dónde escribe cada logger | Crash Logger: [Nexus 59818](https://www.nexusmods.com/skyrimspecialedition/mods/59818). Trainwreck: [Nexus 106440](https://nexusmods.com/skyrimspecialedition/mods/106440). .NET Script Framework con MO2: [Nexus 199712](https://www.nexusmods.com/skyrimspecialedition/mods/199712?tab=description) |
 
-**Sin confirmar**, porque solo se pudieron leer extractos y no los archivos enteros:
+En esos nueve logs de Trainwreck, los 390 renglones de la lista de DLL coinciden en nombre y versión con `MODULES`, van en orden, están
+en la misma columna y ninguno falta. Cortados en cada renglón, y letra por letra en el final, solo pasan los cortes que dice §2.14.
+
+**Sin confirmar.** De Crash Logger y .NET Script Framework solo se pudieron leer extractos y no los archivos enteros:
 
 - La sangría exacta de cada sección. Sin ella, el lector reconoce las secciones pero no de qué objeto es cada dato, y
   lo avisa.
-- Si Trainwreck escribe la lista de plugins del juego. Si no la escribe, todos sus logs salen `truncado`.
+- Si otra versión de Trainwreck escribe distinto. Todos los logs vistos son de la 1.4.0; uno con otra forma sale `truncado`.
 - Cómo se numeran los plugins comunes a partir del décimo. Se acepta hexadecimal o decimal, pero no las dos.
 - El nombre de las secciones que Crash Logger agregó desde la 1.26, entre ellas la de los últimos modelos
   pedidos. Hoy se saltean, y sería la evidencia más directa de una malla dañada.
@@ -270,13 +308,15 @@ los logs, no una especificación. Las fixtures de `tests/fixtures/crash_juego/` 
 - Si `init complete` va siempre después de la última DLL. Entonces, que falte delataría también el corte que hoy se
   escapa.
 
-Dos o tres logs reales del operador alcanzan para cerrarlo.
+Dos o tres logs reales de esos dos loggers alcanzan para cerrarlo.
 
 ## 4. Alternativas descartadas
 
 - **Que el LLM lea el log crudo.** Un log pesa cientos de KB, y su texto lo escriben los mods.
 - **Decidir por la fecha del archivo.** Copiarlo, sincronizarlo o restaurarlo la cambia.
 - **Usar `Papyrus.0.log`.** Registra scripts, no crashes: casi siempre tiene errores que no cerraron el juego.
+- **Sacarle a Trainwreck la exigencia de los plugins y nada más.** Un log cortado pasaría por entero, y la respuesta diría que
+  Skyrim se cerró antes de cargar los plugins.
 - **Leer lo que se pueda de un log cortado y diagnosticar igual.** El dato que falta es, justamente, el que
   dice de qué mod es cada objeto.
 

@@ -3,9 +3,9 @@
 Los tres escriben lo mismo con otra forma: una cabecera, qué falló, y secciones. El formato se decide por la **cabecera** —el nombre del
 archivo lo cambia cualquiera— y las formas aceptadas salen de logs públicos citados en el ADR 0021.
 
-**Falla cerrado.** La lista de plugins es lo último que se escribe, así que es la prueba de que el log está entero: si falta, tiene un
-renglón roto o no cierra con el total que el propio log declara, la lectura sale con ``motivo``. Una sección que no se conoce se saltea
-completa.
+**Falla cerrado.** Lo último que se escribe es la prueba de que el log está entero, y cada formato dice qué es (``lo_ultimo``): la lista de
+plugins o, en Trainwreck, que no la trae, la de DLL. Si falta, tiene un renglón roto o no cierra con lo demás que dice el propio log, la
+lectura sale con ``motivo``. Una sección que no se conoce se saltea completa.
 
 **Expresiones regulares.** El texto lo eligen los mods, así que la única repetición sin tope es la que cierra la expresión: ahí no hay
 nada después que la obligue a probar de nuevo.
@@ -56,6 +56,7 @@ class _Parte(Enum):
     RELEVANTES = auto()
     REGISTROS = auto()
     PILA = auto()
+    MODULOS = auto()
     DLLS = auto()
     PLUGINS = auto()
 
@@ -65,34 +66,46 @@ class _Formato:
     logger: Logger
     version_del_logger: re.Pattern[str]
     version_del_juego: re.Pattern[str]
-    #: Solo las secciones que se usan. ``MODULES`` y, en .NET Script Framework, ``Plugins`` (los suyos, no los de SKSE) no figuran.
+    #: Solo las que se usan. ``Plugins``, de .NET Script Framework, no figura: son los suyos y no los de SKSE.
     secciones: Mapping[str, _Parte]
+    #: La que se escribe al final: si está entera, el log también. ``PLUGINS`` o, si el logger no los lista, ``DLLS``.
+    lo_ultimo: _Parte
 
 
-_SECCIONES_DE_CRASH_LOGGER: Final = MappingProxyType(
-    {
-        "SYSTEM SPECS": _Parte.SISTEMA,
-        "PROBABLE CALL STACK": _Parte.LLAMADAS,
-        "POSSIBLE RELEVANT OBJECTS": _Parte.RELEVANTES,
-        "REGISTERS": _Parte.REGISTROS,
-        "STACK": _Parte.PILA,
-        "SKSE PLUGINS": _Parte.DLLS,
-        "PLUGINS": _Parte.PLUGINS,
-    }
-)
 _VERSION: Final = r"(\d{1,5}(?:[.-]\d{1,5}){0,3})"
 _FORMATOS: Final = (
     _Formato(
         logger=Logger.CRASH_LOGGER,
         version_del_logger=re.compile(rf"\bCrashLoggerSSE v{_VERSION}"),
         version_del_juego=re.compile(rf"\bSkyrim SSE v{_VERSION}"),
-        secciones=_SECCIONES_DE_CRASH_LOGGER,
+        secciones=MappingProxyType(
+            {
+                "SYSTEM SPECS": _Parte.SISTEMA,
+                "PROBABLE CALL STACK": _Parte.LLAMADAS,
+                "POSSIBLE RELEVANT OBJECTS": _Parte.RELEVANTES,
+                "REGISTERS": _Parte.REGISTROS,
+                "STACK": _Parte.PILA,
+                "SKSE PLUGINS": _Parte.DLLS,
+                "PLUGINS": _Parte.PLUGINS,
+            }
+        ),
+        lo_ultimo=_Parte.PLUGINS,
     ),
     _Formato(
         logger=Logger.TRAINWRECK,
         version_del_logger=re.compile(rf"\btrainwreck v{_VERSION}"),
         version_del_juego=re.compile(rf"\bSkyrimSE v{_VERSION}"),
-        secciones=_SECCIONES_DE_CRASH_LOGGER,
+        secciones=MappingProxyType(
+            {
+                "SYSTEM SPECS": _Parte.SISTEMA,
+                "PROBABLE CALL STACK": _Parte.LLAMADAS,
+                "REGISTERS": _Parte.REGISTROS,
+                "STACK": _Parte.PILA,
+                "MODULES": _Parte.MODULOS,
+                "SCRIPT EXTENDER PLUGINS": _Parte.DLLS,
+            }
+        ),
+        lo_ultimo=_Parte.DLLS,
     ),
     _Formato(
         logger=Logger.NET_SCRIPT_FRAMEWORK,
@@ -111,6 +124,7 @@ _FORMATOS: Final = (
                 "Game plugins": _Parte.PLUGINS,
             }
         ),
+        lo_ultimo=_Parte.PLUGINS,
     ),
 )
 
@@ -160,6 +174,10 @@ _SIN_PLUGINS: Final = (
     "No pude leer entera la lista de plugins, que es lo último que se escribe: "
     "el log está cortado o es de una versión que todavía no conozco."
 )
+_SIN_DLLS: Final = (
+    "No pude leer entera la lista de DLL de SKSE, que es lo último que escribe Trainwreck: "
+    "el log está cortado o es de una versión que todavía no conozco."
+)
 _PLUGINS_DESORDENADOS: Final = (
     "La numeración de la lista de plugins no es la que espero: así no sé de qué mod es cada objeto."
 )
@@ -194,7 +212,16 @@ def interpretar_crash(texto: TextoDeLog) -> LecturaDeCrash:
     objetos, faltan_objetos = _leer_objetos(secciones)
     rutas, faltan_rutas = _leer_rutas(secciones)
     dlls, faltan_dlls = _leer_dlls(secciones.get(_Parte.DLLS))
-    plugins, motivo, detalle = _leer_plugins(secciones.get(_Parte.PLUGINS))
+    plugins: tuple[PluginDelJuego, ...] | None = None
+    motivo: MotivoInconcluso | None = None
+    detalle = ""
+    sin_anotar: tuple[str, ...] = ()
+    if formato.lo_ultimo is _Parte.PLUGINS:
+        plugins, motivo, detalle = _leer_plugins(secciones.get(_Parte.PLUGINS))
+    elif _estan_todas_las_dlls(secciones, texto.lineas):
+        sin_anotar = _despues_de_la_ultima_dll(secciones)
+    else:
+        motivo, detalle = MotivoInconcluso.TRUNCADO, _SIN_DLLS
     crash = CrashLog(
         nombre_de_archivo=texto.nombre,
         huella=texto.huella,
@@ -208,6 +235,7 @@ def interpretar_crash(texto: TextoDeLog) -> LecturaDeCrash:
         objetos=objetos,
         rutas=rutas,
         dlls_de_skse=dlls,
+        sin_anotar=sin_anotar,
         plugins=plugins,
         sistema=_leer_sistema(_lineas(secciones, _Parte.SISTEMA)),
         recortado=texto.recortado or faltan_objetos or faltan_rutas or faltan_dlls,
@@ -354,11 +382,15 @@ def _lineas(secciones: _Secciones, parte: _Parte) -> Sequence[_Linea]:
 
 # --- Pila de llamadas, DLL y sistema ---------------------------------------------------------------------------------
 
-_MARCO: Final = re.compile(r"\[ {0,8}\d{1,5}\]\s{0,8}(?:\[[A-Z]{1,4}\]\s{0,8})?0x[0-9A-Fa-f]{1,16}\b(.*)")
+_MARCO: Final = re.compile(r"\[ {0,8}\d{1,5} {0,8}\]\s{0,8}(?:\[[A-Z]{1,4}\]\s{0,8})?0x[0-9A-Fa-f]{1,16}\b(.*)")
 #: El nombre, la versión y lo que haya después. ``v`` y ``v1.`` no son versiones: están cortadas.
-_DLL: Final = re.compile(r"(.{1,250}\.dll)(?:\s{1,80}v([0-9](?:[\w.-]{0,40}\w)?))?(\s.*)?", re.IGNORECASE)
+_DLL: Final = re.compile(r"(.{1,250}\.dll)(?:\s{1,250}v([0-9](?:[\w.-]{0,40}\w)?))?(\s.*)?", re.IGNORECASE)
+#: Lo que carga a los demás no es uno de ellos: Trainwreck lista ``skse64_1_6_1170.dll`` junto con sus plugins.
+_SKSE: Final = re.compile(r"skse64_[\d_]{1,40}\.dll", re.IGNORECASE | re.ASCII)
+_LA_DE_TRAINWRECK: Final = "trainwreck.dll"
+_ENCABEZADO_DE_DLLS: Final = "SCRIPT EXTENDER PLUGINS:"
 _RAM: Final = re.compile(
-    r"PHYSICAL MEMORY:\s{0,8}(\d{1,6}(?:\.\d{1,4})?)\s?(?:GB)?\s?/\s?(\d{1,6}(?:\.\d{1,4})?)\s?GB", re.ASCII
+    r"(?:PHYSICAL MEMORY|RAM):\s{0,8}(\d{1,6}(?:\.\d{1,4})?)\s?(?:Gi?B)?\s?/\s?(\d{1,6}(?:\.\d{1,4})?)\s?Gi?B", re.ASCII
 )
 _GPU: Final = "GPU #1:"
 
@@ -379,8 +411,51 @@ def _leer_dlls(seccion: _Seccion | None) -> tuple[tuple[DllDeSkse, ...] | None, 
     if seccion is None:
         return None, False
     halladas = [_DLL.fullmatch(linea.texto) for linea in seccion.lineas]
-    dlls = tuple(DllDeSkse(hallada[1], hallada[2]) for hallada in halladas if hallada)
+    dlls = tuple(
+        DllDeSkse(hallada[1], hallada[2]) for hallada in halladas if hallada and not _SKSE.fullmatch(hallada[1])
+    )
     return dlls, any(hallada is None or (hallada[2] is None and hallada[3]) for hallada in halladas)
+
+
+def _estan_todas_las_dlls(secciones: _Secciones, lineas: Sequence[str]) -> bool:
+    """¿Está entera la lista de DLL de Trainwreck? No dice cuántas son, así que se la compara con lo demás que dice el log.
+
+    Cada renglón tiene que decir lo mismo que ``MODULES``, y después no puede haber nada: así ninguno quedó por la mitad. Tiene que
+    figurar la del propio logger, que seguro estaba cargada. Y las versiones van en una columna que deja lugar justo para el nombre más
+    largo: si sobra, ese nombre falta. Lo que esto no ve lo dice ``CrashLog.sin_anotar``.
+    """
+    seccion = secciones.get(_Parte.DLLS)
+    if seccion is None or seccion.encabezado != _ENCABEZADO_DE_DLLS or not seccion.lineas:
+        return False
+    halladas = [hallada for linea in seccion.lineas if (hallada := _DLL.fullmatch(linea.texto)) and not hallada[3]]
+    if len(halladas) < len(seccion.lineas) or any(lineas[seccion.lineas[-1].numero :]):
+        return False
+    dlls = {(hallada[1], hallada[2]) for hallada in halladas}
+    columna = max(hallada.end(1) for hallada in halladas) + len(" v")
+    en_columna = {hallada.start(2) for hallada in halladas if hallada[2]} <= {columna}
+    # Fuera del ASCII no se sabe cuántas letras contó el logger.
+    en_columna |= not all(nombre.isascii() for nombre, _ in dlls)
+    return en_columna and dlls <= set(_leer_modulos(secciones)) and _LA_DE_TRAINWRECK in dict(dlls)
+
+
+def _despues_de_la_ultima_dll(secciones: _Secciones) -> tuple[str, ...]:
+    """La lista va en orden alfabético y solo con lo que termina en ``.dll``, en minúsculas: ``DynDOLOD.DLL`` nunca figura."""
+    ultima = secciones[_Parte.DLLS].lineas[-1].texto.lower()
+    return tuple(
+        nombre for nombre, _ in _leer_modulos(secciones) if nombre.endswith(".dll") and nombre.lower() > ultima
+    )
+
+
+def _leer_modulos(secciones: _Secciones) -> list[tuple[str, str | None]]:
+    """``(nombre, versión)`` de todo lo que estaba cargado. Lo que lleva dos puntos no es un archivo: es un dato del de arriba."""
+    modulos: list[tuple[str, str | None]] = []
+    for linea in _lineas(secciones, _Parte.MODULOS):
+        clave, dos_puntos, valor = linea.texto.partition(":")
+        if not dos_puntos:
+            modulos.append((linea.texto, None))
+        elif clave == "Version" and modulos:
+            modulos[-1] = (modulos[-1][0], valor.strip().removeprefix("v") or None)
+    return modulos
 
 
 def _leer_sistema(lineas: Iterable[_Linea]) -> Sistema:

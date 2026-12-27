@@ -39,6 +39,14 @@ _LARGO_DE_ID: Final = 12
 _TOPE_DE_OTROS: Final = 5
 #: Cuántos se citan de una lista que puede tener cientos.
 _TOPE_DE_NOMBRES: Final = 5
+#: De los loggers que se leen, Trainwreck es el único que no lista los plugins.
+_NO_ANOTA_LOS_PLUGINS: Final = (
+    "Trainwreck no anota qué plugins cargó Skyrim: no sé de cuál era cada objeto ni si cambiaste alguno después"
+)
+_PUDO_SER_UN_PLUGIN: Final = "Trainwreck no anota los plugins, así que no puedo saber si fue uno de ellos."
+_USA_CRASH_LOGGER: Final = (
+    "Si se repite, usá Crash Logger SSE AE VR en lugar de Trainwreck: también anota los plugins, y puedo decirte más."
+)
 _CARPETAS: Final = {Capa.OVERWRITE: "la carpeta Overwrite de Mod Organizer 2", Capa.JUEGO: "la carpeta de Skyrim"}
 
 
@@ -97,6 +105,12 @@ def _explicar(
         return inconcluso(*problema, [falla(crash)])
     try:
         vista = VistaDelPerfil(carpetas)
+        if faltan := vista.dlls_sin_anotar(crash):
+            return inconcluso(
+                MotivoInconcluso.TRUNCADO,
+                f"Al log le falta el final: no llegó a anotar todo lo que Skyrim tenía cargado ({_nombrar(faltan)}).",
+                [falla(crash)],
+            )
         cambios = vista.cambios_desde(crash)
     except PerfilNoLeidoError as error:
         return inconcluso(MotivoInconcluso.PERFIL_ILEGIBLE, str(error), [falla(crash)])
@@ -114,7 +128,13 @@ def _explicar(
         confianza = Confianza.LOW
     if confianza is not Confianza.MEDIUM:
         evidencia += _lo_que_no_se_sabe(crash, vista)
-    if not crash.plugins:
+    if crash.plugins is None:
+        evidencia.append(Evidencia(fuente=Fuente.CRASH_LOG, texto=_NO_ANOTA_LOS_PLUGINS))
+        if confianza is not Confianza.MEDIUM:
+            diagnostico = diagnostico.con(
+                resumen=f"{diagnostico.resumen} {_PUDO_SER_UN_PLUGIN}", guia=(*diagnostico.guia, _USA_CRASH_LOGGER)
+            )
+    elif not crash.plugins:
         texto = "Skyrim se cerró al arrancar, antes de cargar los plugins"
         evidencia.append(Evidencia(fuente=Fuente.CRASH_LOG, texto=texto))
     if not es_seguro:
