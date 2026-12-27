@@ -84,7 +84,11 @@ no desactiva ni borra nada. También se lo podés preguntar al asistente: «¿po
 Skyrim?».
 
 Hace falta un mod que guarde ese registro: Crash Logger, Trainwreck o .NET Script Framework.
-Sin ninguno, la tarjeta te lo avisa.
+Sin ninguno, la tarjeta te lo avisa. Si vas a instalar uno, elegí Crash Logger SSE AE VR.
+
+Con Trainwreck, Sky-Claw puede decirte si falló la DLL de un mod, pero no si fue un plugin
+(`.esp`, `.esm` o `.esl`): Trainwreck no anota cuáles tenías cargados. Cuando eso importa, la
+respuesta te lo dice.
 
 | Lo que dice | Cómo tomarlo |
 |---|---|

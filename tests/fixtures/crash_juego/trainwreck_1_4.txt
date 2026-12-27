@@ -1,37 +1,106 @@
 SkyrimSE v1.6.1170
 trainwreck v1.4.0
 
-Unhandled exception "EXCEPTION_ACCESS_VIOLATION" at 0x7FF7674B1F22 SkyrimSE.exe+0CE9843	mov rax, [rcx]
+Unhandled exception "EXCEPTION_ACCESS_VIOLATION" at 0x7FF7674B1F22 SkyrimSE.exe+0CE9843
 
 SYSTEM SPECS:
-	OS: Microsoft Windows 10 Pro v10.0.19045
-	CPU: AuthenticAMD AMD Ryzen 7 5700X 8-Core Processor
-	GPU #1: AMD Navi 31 [Radeon RX 7900 XT/7900 XTX]
-	PHYSICAL MEMORY: 18.89 GB/31.91 GB
+    OS: Microsoft Windows 10 Pro 22H2 19045.3930
+    CPU: AuthenticAMD AMD Ryzen 7 5700X 8-Core Processor             
+    GPU #1: AMD Radeon RX 7900 XT
+    GPU #2: Microsoft Basic Render Driver
+    RAM: 18.89 GiB/31.91 GiB
+    PAGE FILE: 25.43 GiB/42.81 GiB
 
 PROBABLE CALL STACK:
-	[0] 0x7FF7674B1F22 SkyrimSE.exe+0CE9843	mov rax, [rcx]
-	[1] 0x7FFB30022222 EjemploIconos.dll+0022222
+    [0 ] 0x7FF7674B1F22      SkyrimSE.exe+0CE9843
+        mov rax,[rcx]
+    [1 ] 0x7FFB30022222 EjemploIconos.dll+0022222
+        test al,al
+    [2 ] 0x7FF7674B1100      SkyrimSE.exe+0601100
+        nop
+    [3 ] 0x7FF7674B1200      SkyrimSE.exe+0601200
+        nop
+    [4 ] 0x7FF7674B1300      SkyrimSE.exe+0601300
+        nop
+    [5 ] 0x7FF7674B1400      SkyrimSE.exe+0601400
+        nop
+    [6 ] 0x7FF7674B1500      SkyrimSE.exe+0601500
+        nop
+    [7 ] 0x7FF7674B1600      SkyrimSE.exe+0601600
+        nop
+    [8 ] 0x7FF7674B1700      SkyrimSE.exe+0601700
+        nop
+    [9 ] 0x7FF7674B1800      SkyrimSE.exe+0601800
+        nop
+    [10] 0x7FFB95397344      KERNEL32.DLL+0017344 BaseThreadInitThunk
+        mov ecx,eax
+    [11] 0x7FFB96B826B1         ntdll.dll+00526B1 RtlUserThreadStart
+        jmp short 0000000000000022h
 
 REGISTERS:
-	RAX 0x0                (size_t)
-	R13 0x14315CFC0        (void* -> SkyrimSE.exe+315CFC0)
+    RAX 0x0                (size_t)
+    RCX 0x1E5A063C0E0      (NiNode*)
+    RDX 0x1E5A0700000      (char*) "un texto cualquiera"
+    R8  0x1E5A0D00000      (Character*)
+    R13 0x14315CFC0        (void* -> SkyrimSE.exe+315CFC0)
+        add [rax],al
 
 STACK:
-	[RSP+0  ] 0x0                (size_t)
-	[RSP+138] 0x14315CFD0        (char*) "\x07"
+    [RSP+0   ] 0x0                (size_t)
+    [RSP+8   ] 0x1E5A063C0E0      (NiNode*)
+    [RSP+138 ] 0x14315CFD0        (char*) "\x07"
+    [RSP+1428] 0x7FFB30022222     (void* -> EjemploIconos.dll+0022222)
+        test al,al
 
 MODULES:
-	SkyrimSE.exe 0x7FF7667C8000
+    EjemploConNombreLargo.dll
+        Address: 0x7FFB30000000
+        SHA: 0000000000000000000000000000000000000000
+    EjemploIconos.dll
+        Address: 0x7FFB30100000
+        SHA: 0000000000000000000000000000000000000001
+        Version: v3.1.0
+    KERNEL32.DLL
+        Address: 0x7FFB30200000
+        SHA: 0000000000000000000000000000000000000002
+        Version: v10.0.19041.3636
+    ntdll.dll
+        Address: 0x7FFB30300000
+        SHA: 0000000000000000000000000000000000000003
+        Version: v10.0.19041.3636
+    skse64_1_6_1170.dll
+        Address: 0x7FFB30400000
+        SHA: 0000000000000000000000000000000000000004
+        Version: v0.2.2.6
+    SkyrimSE.exe
+        Address: 0x7FFB30500000
+        SHA: 0000000000000000000000000000000000000005
+        Version: v1.6.1170.0
+    trainwreck.dll
+        Address: 0x7FFB30600000
+        SHA: 0000000000000000000000000000000000000006
+        Version: v1.4.0
+    USER32.dll
+        Address: 0x7FFB30700000
+        SHA: 0000000000000000000000000000000000000007
+        Version: v10.0.19041.3636
+    VCRUNTIME140.dll
+        Address: 0x7FFB30800000
+        SHA: 0000000000000000000000000000000000000008
+        Version: v14.38.33130.0
+    ViajeEjemplo.dll
+        Address: 0x7FFB30900000
+        SHA: 0000000000000000000000000000000000000009
+        Version: v1.0.2
+    ZonasEjemplo.dll
+        Address: 0x7FFB30A00000
+        SHA: 000000000000000000000000000000000000000A
+        Version: v2.0.0
 
-SKSE PLUGINS:
-	EjemploIconos.dll v3.1.0
-	trainwreck.dll v1.4.0
-
-PLUGINS:
-	Light: 0	Regular: 5	Total: 5
-	[ 0] Skyrim.esm
-	[ 1] Update.esm
-	[ 2] Dawnguard.esm
-	[ 3] HearthFires.esm
-	[ 4] Dragonborn.esm
+SCRIPT EXTENDER PLUGINS:
+    EjemploConNombreLargo.dll 
+    EjemploIconos.dll         v3.1.0
+    skse64_1_6_1170.dll       v0.2.2.6
+    trainwreck.dll            v1.4.0
+    ViajeEjemplo.dll          v1.0.2
+    ZonasEjemplo.dll          v2.0.0

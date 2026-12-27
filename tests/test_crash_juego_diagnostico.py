@@ -18,11 +18,12 @@ import pytest
 from sky_claw.aislamiento import ENV_PERFIL_AISLADO
 from sky_claw.local.crash_juego import fuentes, leer_crash_log, leer_skse_log, reglas
 from sky_claw.local.crash_juego.diagnostico import CausaDeCrash, Confianza, DiagnosticoDeCrash, Lugar
-from sky_claw.local.crash_juego.modelos import CrashLog, MotivoInconcluso
+from sky_claw.local.crash_juego.modelos import CrashLog, Logger, MotivoInconcluso
 from sky_claw.local.crash_juego.servicio import diagnosticar_crash
 from sky_claw.local.mo2.plugin_sources import OFFICIAL_MASTERS
 from tests._instancia_de_mo2 import InstanciaDeMO2
 from tests._symlink_guard import symlink_guard
+from tests.test_crash_juego_formatos import _TODOS, _TW, CORTES_QUE_NO_SE_VEN
 
 _FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures" / "crash_juego"
 
@@ -32,6 +33,10 @@ _CUANDO_DE_NSF = datetime(2024, 2, 7, 12, 7, 26)
 
 _HUD = {"Ejemplo HUD": ("SKSE/Plugins/EjemploHUD.dll",)}
 _OTRO = {"Otro Mod": ("SKSE/Plugins/OtroMod.dll",)}
+_ICONOS = {"Ejemplo Iconos": ("SKSE/Plugins/EjemploIconos.dll",)}
+
+#: Cambio para el log de Trainwreck: saca de la pila a la única DLL de un mod.
+_TW_SIN_PILA = {"    [1 ] 0x7FFB30022222 EjemploIconos.dll+0022222\n": ""}
 
 #: Cambios para el log ``crash_logger_1_20``, que tiene a ``OtroMod.dll`` en la pila y a un parche en uso.
 _SIN_PILA = {"\t[ 1][S] 0x7FFB20011111          OtroMod.dll+0011111\n": ""}
@@ -83,8 +88,9 @@ class _Caso(InstanciaDeMO2):
 
     def perfil(self, crash: CrashLog, mods: Mapping[str, tuple[str, ...]]) -> None:
         """Activa *mods*, del que gana al que pierde, y otro con todo lo que el log nombra y ellos no traen."""
-        oficiales = [plugin.nombre for plugin in crash.plugins if plugin.nombre in OFFICIAL_MASTERS]
-        nombres = [plugin.nombre for plugin in crash.plugins if plugin.nombre not in OFFICIAL_MASTERS]
+        plugins = [plugin.nombre for plugin in crash.plugins or ()]
+        oficiales = [nombre for nombre in plugins if nombre in OFFICIAL_MASTERS]
+        nombres = [nombre for nombre in plugins if nombre not in OFFICIAL_MASTERS]
         traidos = {archivo for archivos in mods.values() for archivo in archivos}
         demas = {*nombres, *(f"SKSE/Plugins/{dll.nombre}" for dll in crash.dlls_de_skse or ())} - traidos
         for nombre, archivos in {**mods, "Lo demás": tuple(demas)}.items():
@@ -422,7 +428,7 @@ def test_el_archivo_que_estaba_usando_tambien_es_una_pista(caso: _Caso) -> None:
         "trainwreck_1_4",
         mods={"Cascos": ("meshes/armor/ejemplo/casco_0.nif",)},
         cambios={
-            "\t[1] 0x7FFB30022222 EjemploIconos.dll+0022222\n": "",
+            **_TW_SIN_PILA,
             '(char*) "\\x07"': '(char*) "data\\\\MESHES\\\\armor\\\\ejemplo\\\\casco_0.nif"',
         },
     )
@@ -586,12 +592,123 @@ def test_de_un_objeto_cuenta_quienes_lo_tocaron(caso: _Caso) -> None:
 
 
 def test_lo_que_trae_el_juego_no_es_sospechoso(caso: _Caso) -> None:
-    caso.crash("trainwreck_1_4", mods={}, cambios={"\t[1] 0x7FFB30022222 EjemploIconos.dll+0022222\n": ""})
+    caso.crash("trainwreck_1_4", mods={}, cambios=_TW_SIN_PILA)
 
     resultado = caso.diagnosticar()
 
     assert resultado.motivo is MotivoInconcluso.SIN_SOSPECHOSO
     assert _que_dice(resultado) == (Confianza.INCONCLUSIVE, None, [])
+
+
+# --- Un log que no dice qué plugins había ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("cambios", "confianza", "causa", "sospechosos"),
+    [
+        (
+            {"at 0x7FF7674B1F22 SkyrimSE.exe+0CE9843": "at 0x7FFB30022222 EjemploIconos.dll+0022222"},
+            Confianza.MEDIUM,
+            CausaDeCrash.DLL_DE_UN_MOD,
+            [("EjemploIconos.dll", "Ejemplo Iconos", Lugar.MOD)],
+        ),
+        ({}, Confianza.LOW, CausaDeCrash.MOD_EN_LA_PILA, [("EjemploIconos.dll", "Ejemplo Iconos", Lugar.MOD)]),
+        (_TW_SIN_PILA, Confianza.INCONCLUSIVE, None, []),
+    ],
+    ids=["fallo_su_dll", "su_dll_esta_en_la_pila", "sin_sospechoso"],
+)
+def test_con_trainwreck_contesta_con_lo_que_trae_y_dice_lo_que_no(
+    caso: _Caso,
+    cambios: Mapping[str, str],
+    confianza: Confianza,
+    causa: CausaDeCrash | None,
+    sospechosos: list[tuple[str, str, Lugar]],
+) -> None:
+    """No lista los plugins. Si la DLL que falló es de un mod, no cambia nada; si no, el culpable puede ser uno de ellos."""
+    caso.crash(_TW, mods=_ICONOS, cambios=cambios)
+
+    resultado = caso.diagnosticar()
+
+    assert _que_dice(resultado) == (confianza, causa, sospechosos)
+    assert resultado.motivo is (None if causa else MotivoInconcluso.SIN_SOSPECHOSO)
+    assert "Trainwreck no anota qué plugins" in " ".join(evidencia.texto for evidencia in resultado.evidencia)
+    # Lo que se lee sin abrir el detalle: el resumen lo dice y la guía explica cómo saberlo la próxima.
+    es_una_duda = confianza is not Confianza.MEDIUM
+    assert ("Trainwreck no anota los plugins, así que no puedo saber si fue uno de ellos." in resultado.resumen) is (
+        es_una_duda
+    )
+    assert any("Crash Logger SSE AE VR" in paso for paso in resultado.guia) is es_una_duda
+    assert "antes de cargar" not in " ".join(evidencia.texto for evidencia in resultado.evidencia)
+
+
+@pytest.mark.parametrize("fixture", _TODOS)
+def test_solo_de_trainwreck_se_dice_que_no_anota_los_plugins(caso: _Caso, fixture: str) -> None:
+    """El texto lo nombra: otro formato sin plugins necesita el suyo."""
+    cuando = _CUANDO_DE_NSF if fixture == "net_script_framework_15" else _CUANDO
+    crash = caso.crash(fixture, cuando, mods={})
+
+    texto = caso.diagnosticar().model_dump_json()
+
+    assert ("no anota" in texto) is (crash.plugins is None) is (crash.logger is Logger.TRAINWRECK)
+
+
+@pytest.mark.parametrize("fixture", _TODOS)
+def test_un_log_entero_tiene_respuesta_y_uno_cortado_no(caso: _Caso, fixture: str) -> None:
+    """Con cada logger soportado: ni un formato que siempre parezca cortado, ni uno que nunca."""
+    cuando = _CUANDO_DE_NSF if fixture == "net_script_framework_15" else _CUANDO
+    caso.crash(fixture, cuando, mods={})
+    entero = caso.diagnosticar()
+    ruta = caso.skse / f"crash-{cuando:%Y-%m-%d-%H-%M-%S}.log"
+    texto = ruta.read_text(encoding="utf-8")
+    caso.guardar(ruta, texto[: len(texto) * 9 // 10], cuando)
+
+    cortado = caso.diagnosticar()
+
+    assert entero.motivo in (None, MotivoInconcluso.SIN_SOSPECHOSO, MotivoInconcluso.VARIOS_SOSPECHOSOS)
+    assert (cortado.motivo, cortado.sospechosos) == (MotivoInconcluso.TRUNCADO, ())
+
+
+@pytest.mark.parametrize("ahora", ["+", "-"], ids=["activado", "apagado_despues"])
+@pytest.mark.parametrize("renglon", CORTES_QUE_NO_SE_VEN[_TW])
+def test_lo_que_le_falta_al_final_de_un_log_de_trainwreck_lo_delata_el_perfil(
+    caso: _Caso, renglon: str, ahora: str
+) -> None:
+    """El log cortado es igual a uno entero. Pero la que falta estaba cargada, y es de un mod."""
+    caso.crash(_TW, mods={"Zonas": ("SKSE/Plugins/ZonasEjemplo.dll",), "Viaje": ("SKSE/Plugins/ViajeEjemplo.dll",)})
+    caso.modlist(f"{ahora}Zonas", f"{ahora}Viaje", "+Lo demás")
+    ruta = caso.skse / f"crash-{_CUANDO:%Y-%m-%d-%H-%M-%S}.log"
+    texto = ruta.read_text(encoding="utf-8")
+    cortado = texto[: texto.rindex(renglon) + len(renglon)] + "\n"
+    caso.guardar(ruta, cortado, _CUANDO)
+    assert leer_crash_log(ruta).motivo is None
+
+    resultado = caso.diagnosticar()
+
+    assert (resultado.motivo, resultado.sospechosos) == (MotivoInconcluso.TRUNCADO, ())
+    assert "ZonasEjemplo.dll" in resultado.resumen
+    assert resultado.crash is not None
+    assert resultado.crash.donde == "SkyrimSE.exe+CE9843"
+
+
+def test_una_dll_que_trainwreck_no_lista_nunca_no_es_un_corte(caso: _Caso) -> None:
+    """Solo anota lo que termina en ``.dll``: ``DynDOLOD.DLL`` es de un mod, se carga siempre y no figura."""
+    en_modules = "\nSCRIPT EXTENDER PLUGINS:"
+    cambios = {en_modules: f"    ZumoEjemplo.DLL\n        Address: 0x7FFB30B00000\n{en_modules}"}
+    caso.crash(_TW, mods={**_ICONOS, "Zumo": ("SKSE/Plugins/ZumoEjemplo.DLL",)}, cambios=cambios)
+
+    assert caso.diagnosticar().motivo is None
+
+
+def test_skse_en_la_pila_no_es_una_pista_ni_un_cambio_en_el_perfil(caso: _Caso) -> None:
+    """Trainwreck la lista con los plugins de SKSE. Con Root Builder, al cerrar el juego ya no está en su carpeta."""
+    caso.crash(
+        _TW, mods={}, cambios={"EjemploIconos.dll+0022222\n        test": "skse64_1_6_1170.dll+0010638\n        test"}
+    )
+
+    resultado = caso.diagnosticar()
+
+    assert _que_dice(resultado) == (Confianza.INCONCLUSIVE, None, [])
+    assert resultado.motivo is MotivoInconcluso.SIN_SOSPECHOSO
 
 
 # --- Cuándo no se puede decir ----------------------------------------------------------------------------------------
@@ -864,7 +981,7 @@ def test_si_no_se_puede_leer_el_log_de_otra_edicion_la_ultima_partida_pudo_ser_e
 
 
 def test_sin_saber_cuando_fue_la_ultima_partida_un_empate_sigue_siendo_un_empate(caso: _Caso) -> None:
-    caso.crash("trainwreck_1_4", mods={}, cambios={"\t[1] 0x7FFB30022222 EjemploIconos.dll+0022222\n": ""})
+    caso.crash("trainwreck_1_4", mods={}, cambios=_TW_SIN_PILA)
     (caso.skse / "skse64.log").unlink()
 
     assert caso.diagnosticar().confianza is Confianza.INCONCLUSIVE
