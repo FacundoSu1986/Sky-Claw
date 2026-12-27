@@ -45,6 +45,10 @@ _TASKKILL_TIMEOUT = 5.0
 _TAMANO_BLOQUE_LECTURA = 65536
 
 
+class IncompleteOutputError(OSError):
+    """El proceso cerró stdout a mitad de una línea del protocolo."""
+
+
 class OutputLimitExceededError(OSError):
     """La salida combinada de stdout y stderr excedió ``max_output_bytes``."""
 
@@ -131,6 +135,7 @@ async def _capturar_acotado(
     *,
     input_bytes: bytes | None,
     max_output_bytes: int,
+    on_stdout_line: Callable[[bytes], bytes | None] | None = None,
 ) -> tuple[bytes, bytes]:
     """Lee stdout y stderr por bloques acotados y falla si la suma supera ``max_output_bytes``."""
     chunks_out: list[bytes] = []
@@ -144,6 +149,9 @@ async def _capturar_acotado(
             if input_bytes:
                 proc.stdin.write(input_bytes)
                 await proc.stdin.drain()
+            if on_stdout_line is not None:
+                # La conversación queda a cargo del lector de stdout.
+                return
             proc.stdin.close()
             if hasattr(proc.stdin, "wait_closed"):
                 await proc.stdin.wait_closed()
@@ -151,13 +159,15 @@ async def _capturar_acotado(
             # Si el hijo cerró stdin/salió antes, los pipes de salida y returncode informan la causa.
             pass
         finally:
-            with contextlib.suppress(BrokenPipeError, ConnectionResetError, OSError):
-                proc.stdin.close()
+            if on_stdout_line is None:
+                with contextlib.suppress(BrokenPipeError, ConnectionResetError, OSError):
+                    proc.stdin.close()
 
     async def _leer(stream: asyncio.StreamReader | None, destino: list[bytes]) -> None:
         nonlocal total
         if stream is None:
             return
+        pendiente = bytearray()
         while True:
             restante = max_output_bytes - total
             # Limitar la lectura evita acumular bloques enormes en StreamReader antes de comprobar el tope.
@@ -169,6 +179,20 @@ async def _capturar_acotado(
             if total > max_output_bytes:
                 raise OutputLimitExceededError(f"la salida del proceso excedió el límite de {max_output_bytes} bytes")
             destino.append(chunk)
+            if on_stdout_line is not None and destino is chunks_out and proc.stdin is not None:
+                # No usar readline: una respuesta válida puede superar los 64 KiB.
+                partes = chunk.split(b"\n")
+                pendiente.extend(partes[0])
+                for parte in partes[1:]:
+                    siguiente = on_stdout_line(bytes(pendiente))
+                    pendiente = bytearray(parte)
+                    if siguiente is None:
+                        proc.stdin.close()
+                    elif siguiente:
+                        proc.stdin.write(siguiente)
+                        await proc.stdin.drain()
+        if pendiente.strip():
+            raise IncompleteOutputError("respuesta parcial al cerrar el proceso")
 
     tareas: list[asyncio.Task[Any]] = [
         asyncio.create_task(_leer(proc.stdout, chunks_out)),
@@ -202,6 +226,7 @@ async def run_capture(
     env: Mapping[str, str] | None = None,
     require_job: bool = False,
     max_output_bytes: int | None = None,
+    on_stdout_line: Callable[[bytes], bytes | None] | None = None,
     on_process_started: Callable[[int], None] | None = None,
 ) -> tuple[bytes, bytes, int]:
     """Run *args* to completion, capturing stdout/stderr under *timeout*.
@@ -234,6 +259,9 @@ async def run_capture(
         Tope opcional sobre los bytes combinados de ``stdout`` y ``stderr``. Si se
         supera, se mata y cosecha el proceso y se eleva ``OutputLimitExceededError``
         (subclase de ``OSError``) sin entregar salida truncada.
+    on_stdout_line:
+        Con captura acotada, responde a cada línea de stdout por stdin. None
+        como respuesta cierra la entrada. El plazo y el tope cubren todo el diálogo.
     on_process_started:
         Hook opcional que recibe el PID del hijo apenas lanzado (ya dentro de su Job
         Object) y ANTES de esperarlo. Lo usa el monitor de SSEEdit en modo script de
@@ -259,6 +287,8 @@ async def run_capture(
     ValueError
         If *max_output_bytes* is not a strictly positive integer.
     """
+    if on_stdout_line is not None and (max_output_bytes is None or input_bytes is None):
+        raise ValueError("el diálogo requiere entrada inicial y límite de salida")
     if max_output_bytes is not None and (isinstance(max_output_bytes, bool) or max_output_bytes <= 0):
         raise ValueError(f"max_output_bytes debe ser un entero > 0 (recibido: {max_output_bytes!r})")
 
@@ -296,7 +326,9 @@ async def run_capture(
             on_process_started(proc.pid)
         if max_output_bytes is not None:
             stdout, stderr = await asyncio.wait_for(
-                _capturar_acotado(proc, input_bytes=input_bytes, max_output_bytes=max_output_bytes),
+                _capturar_acotado(
+                    proc, input_bytes=input_bytes, max_output_bytes=max_output_bytes, on_stdout_line=on_stdout_line
+                ),
                 timeout=timeout,
             )
         else:

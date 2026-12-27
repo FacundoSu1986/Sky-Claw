@@ -187,6 +187,12 @@ def test_otros_nombres_del_almacen_no_son_publicaciones(almacen: AlmacenDeJourna
 _RESTAURADO = ("backup restaurado", (MOD,))
 
 
+def _rescate_canonico(mods: pathlib.Path) -> pathlib.Path:
+    """Dónde queda la salida sin confirmar, con la grafía canónica de ``mods_dir`` (como el backup, #1202)."""
+    raiz = pathlib.Path(os.path.normcase(os.path.abspath(mods))).parent
+    return raiz.joinpath(".skyclaw", "bodyslide", "rescate", RUN_ID, MOD)
+
+
 def _apartar(tx: pub.PublicacionEnCurso, mods: pathlib.Path) -> None:
     """El move-aside del servicio: el mod de salida pasa al backup que registró el journal."""
     (mods / MOD).rename(tx.backup)
@@ -206,16 +212,12 @@ def _apartar(tx: pub.PublicacionEnCurso, mods: pathlib.Path) -> None:
         ("aside_con_backup_sin_mod", (Veredicto.RESTAURADO, *_RESTAURADO), b"previo\n", False),
         # PUBLISHING_ASIDE · backup presente · mod vacío → se descarta el vacío y se restaura.
         ("aside_con_backup_mod_vacio", (Veredicto.RESTAURADO, *_RESTAURADO), b"previo\n", False),
-        # PUBLISHING_ASIDE · backup presente · mod con datos → HOLD, se preservan ambos.
+        # PUBLISHING_ASIDE · backup presente · mod con datos → la salida va a ``rescate/`` y se restaura el backup.
         (
             "aside_con_backup_mod_con_datos",
-            (
-                Veredicto.CONCURRENT_MODIFICATION,
-                "salida sin confirmar y backup presentes: el sistema de archivos no dice cuál vale",
-                (),
-            ),
-            b"nuevo\n",
-            True,
+            (Veredicto.RESTAURADO, "backup restaurado; la salida sin confirmar quedó en '{rescate}'", (MOD,)),
+            b"previo\n",
+            False,
         ),
         # PUBLISHING_ASIDE · ambos ausentes con previo → HOLD (backup perdido).
         (
@@ -259,7 +261,9 @@ def test_golden_matriz_de_recuperacion(
 
     informe = _recuperar(almacen, mods)
 
-    assert (informe.veredicto, informe.detalle, informe.restaurados) == esperado
+    veredicto, detalle, restaurados = esperado
+    detalle = detalle.format(rescate=_rescate_canonico(mods))
+    assert (informe.veredicto, informe.detalle, informe.restaurados) == (veredicto, detalle, restaurados)
     assert informe.journal == tx.ruta
     if mod_final is None:
         assert not mod.exists()
@@ -278,8 +282,8 @@ def test_golden_matriz_de_recuperacion(
         ("primera_con_vacio", (Veredicto.SIN_CAMBIOS, "primera publicación interrumpida sin salida"), None),
         (
             "primera_con_datos",
-            (Veredicto.CONCURRENT_MODIFICATION, "primera publicación sin confirmar: la salida parcial se preserva"),
-            b"parcial\n",
+            (Veredicto.RESTAURADO, "primera publicación sin confirmar: la salida quedó en '{rescate}'"),
+            None,
         ),
     ],
 )
@@ -301,7 +305,9 @@ def test_golden_primera_publicacion(
 
     informe = _recuperar(almacen, mods)
 
-    assert (informe.veredicto, informe.detalle, informe.restaurados) == (*esperado, ())
+    veredicto, detalle = esperado
+    detalle = detalle.format(rescate=_rescate_canonico(mods))
+    assert (informe.veredicto, informe.detalle, informe.restaurados) == (veredicto, detalle, ())
     if mod_final is None:
         assert not mod.exists()
     else:
@@ -480,6 +486,8 @@ def test_la_fachada_conserva_su_api_publica() -> None:
             "PublicacionEnCurso",
             "TransicionNoAutorizadaError",
             "abrir_publicacion",
+            "diagnosticar_publicacion",
+            "leer_publicacion",
             "listar_publicaciones",
             "recuperar_publicacion",
             "recuperar_publicaciones",

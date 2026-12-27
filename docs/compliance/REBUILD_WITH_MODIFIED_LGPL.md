@@ -46,16 +46,38 @@ La recombinación normal **no** requiere privilegios de administrador ni desacti
 
 1. **Python 3.11.9 (64-bit, ABI `cp311-win_amd64`):**
    Instalador oficial en https://www.python.org/downloads/release/python-3119/ (PSF-2.0).
-2. **Solo si modificás una extensión nativa C (`pybcj`, `inflate64` o `pyppmd`):**
+2. **Si elegís `native-parallax` o modificás una extensión C (`pybcj`, `inflate64` o `pyppmd`)**
    **Microsoft Visual C++ Build Tools** (carga *Desktop development with C++*, con compilador MSVC
    x64 y **Windows 10/11 SDK** oficial) desde https://visualstudio.microsoft.com/visual-cpp-build-tools/
-   (licencia Microsoft; exento de redistribución conforme a la excepción de componentes del SO/compilador
-   de LGPL-2.1 §6).
+   (herramientas externas sujetas a las condiciones de Microsoft).
 3. **Acceso de red a PyPI** (o caché local verificada) para descargar las ruedas binarias no modificadas
    fijadas por `--hash=sha256` en `requirements-build.lock` y `requirements*.lock`. Si no hay red y no
    se provee caché local, `pip` fallará de forma explícita y cerrada sin instalar paquetes sin verificar.
    También hace falta `api.nuget.org`: `sky_claw.spec` baja de ahí el `sqlite3.dll` fijado por SHA-256 en
    `scripts/sqlite_fijado.py` (dominio público) y corta la compilación si no lo consigue.
+4. En Windows 10/11 x64, instalar si hace falta el [runtime oficial de Visual C++](https://learn.microsoft.com/es-es/cpp/windows/latest-supported-vc-redist?view=msvc-170).
+   El script `scripts/runtime_windows.py` se incluye en las fuentes y el `.spec` lo usa
+   para excluir esas DLL también durante la recombinación.
+
+### Receta adicional para `native-parallax` en Windows x64
+
+La rueda de NumPy 2.4.6 de PyPI depende de una copia de MSVCP140 con un nombre privado.
+El instalador oficial de Microsoft proporciona la DLL con su nombre estándar. El constructor y
+el recombinador usan `scripts/compilar_numpy_windows.py` en sus entornos virtuales nuevos.
+Se necesita conexión a PyPI, incluida la descarga desde `files.pythonhosted.org`.
+
+El script toma la [fuente de NumPy](https://files.pythonhosted.org/packages/d0/ad/fed0499ce6a338d2a03ebae59cd15093910c8875328855781952abf6c2fe/numpy-2.4.6.tar.gz)
+de `uv.lock` y coteja su SHA-256 con `requirements-native-parallax.lock`. Crea un entorno
+temporal para las herramientas fijadas en `scripts/numpy_build_windows.txt`. Compila con
+MSVC y las [rutinas internas de NumPy](https://numpy.org/doc/2.4/building/blas_lapack.html).
+El código fuente se conserva intacto. Las opciones de compilación usan las funciones de C
+para verificar valores finitos, infinitos y NaN. Algunas operaciones de álgebra lineal pueden
+ser más lentas que con OpenBLAS.
+
+Para comprobar el EXE de este perfil, ejecutar desde la carpeta de fuentes extraídas
+`python scripts/smoke_frozen_executable.py RUTA_AL_EXE --profile native-parallax`.
+Además de abrir la ayuda, procesa dos píxeles en memoria y comprueba una transformada de
+Fourier y la clasificación de números. El perfil `base` conserva su prueba de arranque.
 
 ---
 

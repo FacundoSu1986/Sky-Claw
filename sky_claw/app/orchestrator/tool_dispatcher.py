@@ -79,6 +79,9 @@ from sky_claw.app.orchestrator.tool_strategies.scan_asset_conflicts import (
 from sky_claw.app.orchestrator.tool_strategies.validate_plugin_limit import (
     ValidatePluginLimitStrategy,
 )
+from sky_claw.app.orchestrator.tool_strategies.xedit_bridge import OperacionXEdit
+from sky_claw.app.xedit_trabajos import TrabajosBridge
+from sky_claw.local.tools.xedit_bridge_catalogo import CATALOGO, CON_APROBACION
 
 if TYPE_CHECKING:
     from sky_claw.app.orchestrator.dispatcher_dependencies import (
@@ -373,6 +376,18 @@ def build_orchestration_dispatcher(
             gate=gate,
         ),
     )
+
+    trabajos_xedit = TrabajosBridge()
+    for nombre in CATALOGO:
+        error, invalido = f"{nombre}Failed", f"{nombre}InvalidResult"
+        dispatcher.register(
+            OperacionXEdit(nombre, dependencies.xedit_bridge_service, trabajos_xedit),
+            middleware=(
+                _destructive_middleware(error_reason=error, invalid_result_reason=invalido, gate=gate)
+                if nombre in CON_APROBACION
+                else [ErrorWrappingMiddleware(error), DictResultGuardMiddleware(invalido)]
+            ),
+        )
 
     # Los callables explícitos conservan la resolución lazy del detector de
     # assets sin exponer el objeto que compone toda la aplicación.

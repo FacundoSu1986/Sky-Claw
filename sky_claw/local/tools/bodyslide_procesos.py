@@ -4,7 +4,8 @@ Propiedad: *Sky-Claw no siembra la config con otro BodySlide abierto, y una corr
 abierto nunca es un éxito*. BodySlide y Outfit Studio comparten ``Config.xml``: uno abierto pudo leer la
 siembra —con la salida apuntando al staging— y guardarla al cerrarse, después de la restauración.
 
-Lo llama solo ``BodySlideRunner.run_batch``, por donde pasan la GUI y el agente. Una instancia externa que se
+Lo llaman ``BodySlideRunner.run_batch``, por donde pasan la GUI y el agente, y la acción
+``restore-original`` del operador, que copia esa config. Una instancia externa que se
 abra y se cierre DENTRO de la corrida no se ve en ninguno de los dos censos (residual declarado).
 Ancla: ``tests/test_bodyslide_censo_de_procesos.py``.
 """

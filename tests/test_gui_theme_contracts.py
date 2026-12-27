@@ -1222,6 +1222,11 @@ _CONSUMIDORES_C2: dict[str, str] = {
     # D-N7: un botón por outfit en conflicto; dorado el ganador guardado, fantasma el resto.
     "_bodyslide_choques:ganador": "gold",
     "_bodyslide_choques:candidato": "ghost",
+    # «Volver a la configuración anterior» de BodySlide, cerrar su aviso y el modal de confirmación.
+    "_bodyslide_traba:restaurar": "gold",
+    "_bodyslide_traba:entendido": "ghost",
+    "_open_restaurar_bodyslide_dialog:cancel": "ghost",
+    "_open_restaurar_bodyslide_dialog:ok": "gold",
     # P11 (rig MVP 2026-12-07): «Habilitar orden de carga» del resultado de LOOT y su modal de confirmación.
     "_ritual_loot_result_panel:habilitar": "gold",
     "_open_habilitar_orden_dialog:cancel": "ghost",

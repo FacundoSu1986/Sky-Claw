@@ -611,7 +611,9 @@ def test_b02_01_validar_identidad_build_rechaza_build_no_certificable_y_mezcla_p
     commit = "1" * 40
     tree = "2" * 40
 
-    def _escribir(*, certifiable: bool = True, inv_exe_sha: str = exe_sha, profile: str = "base") -> None:
+    def _escribir(
+        *, certifiable: bool = True, inv_exe_sha: str = exe_sha, profile: str = "base", runtime: str = ""
+    ) -> None:
         archivos = {
             "exe_sha256.json": {"archivo": "SkyClawApp.exe", "sha256": exe_sha, "bytes": len(exe_data)},
             "analysis_toc.json": {"entries": []},
@@ -629,8 +631,16 @@ def test_b02_01_validar_identidad_build_rechaza_build_no_certificable_y_mezcla_p
                     for nom, meta in sorted(COMPONENTES_COPYLEFT_REQUERIDOS.items())
                 ],
             },
-            "inventory.json": {"exe": {"sha256": inv_exe_sha, "bytes": len(exe_data)}},
+            "inventory.json": {
+                "exe": {"sha256": inv_exe_sha, "bytes": len(exe_data)},
+                "entries": [{"name": "VCRUNTIME140.dll" if runtime == "inventario" else "python311.dll"}],
+            },
             "reconciliation_report.json": {
+                **(
+                    {}
+                    if runtime == "ausente"
+                    else {"windows_system_dlls": ["ucrtbase.dll"] if runtime == "informe" else []}
+                ),
                 "exe": {"sha256": exe_sha, "bytes": len(exe_data)},
                 "packages_summary": {"redistributed": sorted(COMPONENTES_COPYLEFT_REQUERIDOS)},
             },
@@ -680,6 +690,9 @@ def test_b02_01_validar_identidad_build_rechaza_build_no_certificable_y_mezcla_p
             "verdict": {
                 "technical_build_valid": True,
                 "certifiable_controlled_build": certifiable,
+                "legal_gate_passed": True,
+                "legal_blockers": [],
+                "technical_blockers": [],
                 "legal_certification": False,
                 "source_mutated_during_build": False,
             },
@@ -706,6 +719,26 @@ def test_b02_01_validar_identidad_build_rechaza_build_no_certificable_y_mezcla_p
     _escribir()
     ok = validar_identidad_build(build_dir=bdir, exe_path=exe_path, perfil="base", repo_root=REPO_ROOT)
     assert ok["commit_sha"] == commit
+
+    # No alcanzar la publicación con una validación histórica ni con un bloqueo conocido.
+    for campo, valor in (
+        ("legal_gate_passed", False),
+        ("legal_blockers", ["pendiente"]),
+        ("technical_blockers", ["error"]),
+    ):
+        _escribir()
+        ruta = bdir / "build_manifest.json"
+        manifiesto = json.loads(ruta.read_text(encoding="utf-8"))
+        manifiesto["verdict"][campo] = valor
+        ruta.write_text(json.dumps(manifiesto), encoding="utf-8")
+        with pytest.raises(EmpaquetadoCopyleftError, match="gate de publicación"):
+            validar_identidad_build(build_dir=bdir, exe_path=exe_path, perfil="base", repo_root=REPO_ROOT)
+
+    # Un informe anterior podía dar un verde con las DLL de Microsoft presentes.
+    for caso in ("informe", "inventario", "ausente"):
+        _escribir(runtime=caso)
+        with pytest.raises(EmpaquetadoCopyleftError, match="runtime de Microsoft"):
+            validar_identidad_build(build_dir=bdir, exe_path=exe_path, perfil="base", repo_root=REPO_ROOT)
 
     # Build no certificable
     _escribir(certifiable=False)
@@ -839,9 +872,14 @@ def test_b02_06_identidad_real_exe_sbom_evidencias_03b_schema2(tmp_path: Path) -
                 for nom, meta in sorted(COMPONENTES_COPYLEFT_REQUERIDOS.items())
             ],
         }
-        inv_json = {"schema_version": 1, "exe": {"sha256": exe_sha, "bytes": len(exe_bytes)}, "entries": []}
+        inv_json = {
+            "schema_version": 1,
+            "exe": {"sha256": exe_sha, "bytes": len(exe_bytes)},
+            "entries": [{"name": "python311.dll"}],
+        }
         rec_json = {
             "schema_version": 1,
+            "windows_system_dlls": [],
             "exe": {"sha256": exe_sha, "bytes": len(exe_bytes)},
             "packages_summary": {"redistributed": sorted(COMPONENTES_COPYLEFT_REQUERIDOS)},
         }
@@ -905,6 +943,9 @@ def test_b02_06_identidad_real_exe_sbom_evidencias_03b_schema2(tmp_path: Path) -
             "verdict": {
                 "technical_build_valid": True,
                 "certifiable_controlled_build": True,
+                "legal_gate_passed": True,
+                "legal_blockers": [],
+                "technical_blockers": [],
                 "legal_certification": False,
                 "source_mutated_during_build": False,
             },

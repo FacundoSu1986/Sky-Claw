@@ -22,6 +22,11 @@ from typing import Any
 
 from nicegui import app, ui
 
+from sky_claw.app.gui.controllers.bodyslide_traba_controller import (
+    TEXTO_DEL_BOTON,
+    hay_avisos_de_bodyslide,
+    traba_de_bodyslide,
+)
 from sky_claw.app.gui.controllers.etapa9_estado import (
     STORE_KEY_CHECKLIST_ETAPA9,
     lineas_de_progreso,
@@ -68,6 +73,7 @@ from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 from .sections import create_preflight_panel
 from .sections.acerca_de import crear_tarjeta_acerca_de
 from .sections.cofre import crear_tarjeta_cofre
+from .sections.copia_wb import boton_copia_wb
 from .sections.crash_juego import crear_informe_de_crash
 from .sections.guia_etapa9 import crear_guia_antes_de_arrancar, html_del_paso, vista_de_checklist
 
@@ -87,7 +93,8 @@ _RITUAL_RESUME_CALLBACKS: dict[str, Callable] = {}
 _ETAPA9_CALLBACKS: dict[str, Callable] = {}
 
 # BodySlide PR 4b2b: abrir la elección, elegir grupo y confirmar el preset. Los cablea el page (sky_claw_gui) a los
-# lanzadores de ``ritual_runner``; el panel solo expresa la intención del operador.
+# lanzadores de ``ritual_runner``; el panel solo expresa la intención del operador. «restaurar» y «descartar_avisos»
+# van a ``bodyslide_traba_controller``.
 _BODYSLIDE_CALLBACKS: dict[str, Callable] = {}
 
 # P11 (rig MVP 2026-12-07): «Habilitar orden de carga» del panel de resultado de LOOT. Lo cablea el page (sky_claw_gui)
@@ -486,6 +493,8 @@ def render_forge_dashboard(
     _BODYSLIDE_CALLBACKS["grupo"] = _cb(callbacks, "on_bodyslide_grupo")
     _BODYSLIDE_CALLBACKS["confirmar"] = _cb(callbacks, "on_bodyslide_confirmar")
     _BODYSLIDE_CALLBACKS["ganador"] = _cb(callbacks, "on_bodyslide_ganador")
+    _BODYSLIDE_CALLBACKS["restaurar"] = _cb(callbacks, "on_bodyslide_restaurar")
+    _BODYSLIDE_CALLBACKS["descartar_avisos"] = _cb(callbacks, "on_bodyslide_descartar_avisos")
     _CUTOVER_CALLBACKS["habilitar"] = _cb(callbacks, "on_cutover_habilitar")
     _CUTOVER_CALLBACKS["recuperar"] = _cb(callbacks, "on_reserva_recuperar")
     _CUTOVER_CALLBACKS["leer_reserva"] = _cb(callbacks, "on_reserva_leer")
@@ -553,6 +562,9 @@ def render_forge_dashboard(
                             _cb(callbacks, "on_cofre_accion"),
                             _cb(callbacks, "on_cofre_configurar"),
                         )
+                        nueva_copia = _cb(callbacks, "on_copia_wb")
+                        if nueva_copia is not None:
+                            boton_copia_wb(nueva_copia, current_tab_id, _dialogo_fuera_de_paneles)
                         _informe_de_crash(callbacks)
                         _rituales(callbacks)
                         with ui.element("div").classes("sc-dos"):
@@ -1702,6 +1714,79 @@ def _bodyslide_choques(vista: dict[str, Any], texto: str) -> None:
                     boton.props("disabled")
 
 
+def _bodyslide_traba(texto: str) -> None:
+    """Arriba de la elección: qué dejó pendiente BodySlide, qué hacer y, si se puede resolver acá, el botón.
+
+    El botón no toca nada: abre la confirmación. Los mensajes traen rutas del usuario: van como texto, no como HTML.
+    """
+    traba = traba_de_bodyslide(get_store())
+    if traba is None:
+        return
+    on_restaurar = _BODYSLIDE_CALLBACKS.get("restaurar")
+    on_descartar = _BODYSLIDE_CALLBACKS.get("descartar_avisos")
+    with ui.element("div").style(
+        "display:flex; flex-direction:column; align-items:flex-start; gap:8px; padding:10px 12px;"
+        "border-left:3px solid #e0b26a; background:rgba(224,178,106,.08);"
+    ):
+        for mensaje in traba["mensajes"]:
+            ui.label(mensaje).style(texto + " color:#ecd3a4; overflow-wrap:anywhere;")
+        with ui.element("div").style("display:flex; gap:8px; flex-wrap:wrap;"):
+            if traba["restaurable"] and on_restaurar is not None:
+                restaurar = (
+                    ui.element("button").classes("sc-btn sc-btn--gold").style("padding:8px 10px; font-size:11px;")
+                )
+                with restaurar:
+                    ui.html(TEXTO_DEL_BOTON)
+                restaurar.on("click", lambda _=None: _open_restaurar_bodyslide_dialog(on_restaurar))
+            if hay_avisos_de_bodyslide(get_store()) and on_descartar is not None:
+                entendido = (
+                    ui.element("button").classes("sc-btn sc-btn--ghost").style("padding:8px 10px; font-size:11px;")
+                )
+                with entendido:
+                    ui.html("Entendido")
+                entendido.on("click", lambda _=None: on_descartar())
+
+
+def _open_restaurar_bodyslide_dialog(on_restaurar: Callable) -> None:
+    """Confirmación de «Volver a la configuración anterior» de BodySlide.
+
+    Pide confirmar y no evidencia: que BodySlide esté cerrado y que la corrida cortada haya terminado lo comprueba
+    ``AppContext.restaurar_config_de_bodyslide``, que sin esas pruebas no toca nada.
+    """
+    card = "width:520px; max-width:92vw; padding:22px 24px; color:#e8e2d4;"
+    with (
+        _dialogo_fuera_de_paneles(TEXTO_DEL_BOTON) as dialog,
+        ui.element("div").classes(_TARJETA_MODAL).style(card),
+    ):
+        ui.html(
+            "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">VOLVER A LA CONFIGURACIÓN ANTERIOR</div>"
+            "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:8px;\">"
+            "BodySlide vuelve a la configuración que tenía antes de la construcción que se cortó. Lo que cambiaste "
+            "después deja de estar activo, pero no se pierde: Sky-Claw guarda una copia y te dice en qué carpeta.</div>"
+            "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#f0d9a8; line-height:1.45; margin-bottom:14px;\">"
+            "<strong>Cerrá BodySlide y Outfit Studio antes de seguir.</strong> Si alguno está abierto, no se cambia "
+            "nada.</div>"
+        )
+        with ui.element("div").style("display:flex; gap:11px; justify-content:flex-end;"):
+            cancel = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--ghost")
+                .style("padding:9px 18px; font-size:12px; letter-spacing:.08em;")
+            )
+            with cancel:
+                ui.html("Cancelar")
+            cancel.on("click", lambda _=None: dialog.close())
+            ok = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--gold")
+                .style("padding:9px 18px; font-size:12px; letter-spacing:.08em;")
+            )
+            with ok:
+                ui.html("Guardar copia y volver")
+            ok.on("click", lambda _=None: (on_restaurar(), dialog.close()))
+    dialog.open()
+
+
 @ui.refreshable
 def _bodyslide_eleccion_panel() -> None:
     """BodySlide PR 4b2b: la elección de grupo y preset de esta pestaña, como panel descartable.
@@ -1729,6 +1814,7 @@ def _bodyslide_eleccion_panel() -> None:
             ui.label("Forjar cuerpos · BodySlide").style(
                 "font-family:'Cinzel',serif; font-weight:700; font-size:13px; letter-spacing:.12em; color:#e7d6ad;"
             )
+            _bodyslide_traba(texto)
             if vista["grupos"]:
                 ui.select(
                     vista["grupos"],

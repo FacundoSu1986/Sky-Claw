@@ -178,6 +178,10 @@ LANZADORES_ESPERADOS = {
     "sky_claw/local/mo2/vfs_worker.py": 3,
     # Stage 6 arranca la copia admitida de MO2 con sólo ModOrganizer.exe como argv.
     "sky_claw/local/mo2/wb315_candidate_lab.py": 1,
+    # G54 abre el ejecutable original sin argumentos. El motor de copia tiene su propio contrato.
+    "sky_claw/local/mo2/wb315_stock.py": 1,
+    # G58 relanza la GUI congelada propia (--mode gui ... --wait-pid) en la copia verificada.
+    "sky_claw/local/mo2/wb315_sesion.py": 1,
     "sky_claw/local/tools/_process.py": 3,
     # T5-v2.1: el ejecutor del gate UIA lanza el HELPER de observación (mismo
     # intérprete, módulo propio) para poder matar y reapear una llamada COM
@@ -340,7 +344,9 @@ PROCEDENCIA_DE_FLAGS = {
         "Synthesis-Collective/FaceFixer por SHA; s5/evidence/PR3E_FUENTES_GIT_2026-11-23.md)"
     ),
     "sky_claw/local/tools/xedit_bridge_client.py": (
-        "xEdit Bridge 1.1.0 — run_admit.py (argparse: config posicional, --mo2 'MO2 instance folder (the "
+        "xEdit Bridge 1.6.0 (23cafcf) — consola del operador bridge.py y xedit_bridge/cli.py, "
+        "run_admit.py --snapshot --language, xedit_job sobre la misma sesión MCP. "
+        "Compatible con xEdit Bridge 1.1.0 — run_admit.py (argparse: config posicional, --mo2 'MO2 instance folder (the "
         "one with ModOrganizer.ini)', --profile, --plugin), xedit_bridge/mcp_server.py (initialize, "
         "tools/call xedit_check, _text_result: isError = not ok) y el arranque -I -S -B de su "
         "codex-mcp.example.toml; EJECUTADO contra la instalación (tests/test_xedit_bridge_smoke_real.py)"
@@ -476,6 +482,21 @@ def test_lanzadores_de_subproceso_estan_congelados() -> None:
         "declarando contra qué fuente verificaste sus argumentos — no contra un "
         "informe ni contra lo que hacía el runner de al lado."
     )
+
+
+def test_mo2_original_se_abre_sin_flags_y_el_auxiliar_recibe_solo_la_copia() -> None:
+    """Contratos de G54 con MO2 portable y el parser portable315/bridge_entry.py del auxiliar."""
+    arbol = ast.parse((PAQUETE / "local/mo2/wb315_stock.py").read_text(encoding="utf-8"))
+    llamadas = [n for n in ast.walk(arbol) if isinstance(n, ast.Call)]
+    (mo2,) = [n for n in llamadas if ast.unparse(n.func) == "subprocess.Popen"]
+    assert len(mo2.args) == 1 and ast.unparse(mo2.args[0]) == "[str(mo / 'ModOrganizer.exe')]"
+    assert all(kw.arg not in (None, "shell", "executable") for kw in mo2.keywords)
+    (motor,) = [
+        n
+        for n in llamadas
+        if ast.unparse(n.func) == "tx.fenced_io" and n.args and ast.unparse(n.args[0]) == "motor.ejecutar"
+    ]
+    assert ast.unparse(motor.args[1]) == "[str(exe), '--run-root', str(sitio)]"
 
 
 def test_todo_lanzador_de_herramienta_declara_procedencia() -> None:

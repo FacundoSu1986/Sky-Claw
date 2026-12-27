@@ -37,6 +37,9 @@ MAPA_SOP_ACCEPTANCE: dict[str, str | None] = {
     "resolve_conflict_with_patch": PENDIENTE,
     # ADR 0018: copia al laboratorio del xEdit Bridge (no escribe en MO2). Sin acceptance todavía.
     "admitir_plugin_nativo": PENDIENTE,
+    "xedit_admit_snapshot": PENDIENTE,
+    "xedit_refresh": PENDIENTE,
+    "xedit_patch_create": PENDIENTE,
     # PR 4b2a (D-L): BodySlide desde la GUI. Sin acceptance hasta que exista la vista (4b2b) y la barrera
     # de contención se levante.
     "run_bodyslide": PENDIENTE,

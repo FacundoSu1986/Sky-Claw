@@ -21,6 +21,8 @@
 6. [Flujo seguro](safe_workflows.md) antes de ejecutar un ritual.
 7. [Diagnóstico](troubleshooting.md) si el preflight o una operación falla.
 
+Para inspeccionar registros o crear parches con SSEEdit, consultá [xEdit Bridge 1.6](xedit_bridge.md).
+
 El modo [Telegram](telegram.md) es opcional. La documentación de usuario no
 reemplaza el [SOP técnico del pipeline](../pipeline/skyrim_sop.md), que define
 el orden canónico de herramientas.

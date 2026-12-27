@@ -591,6 +591,8 @@ CENSO_DE_LECTORES = {
     "sky_claw/local/mo2/plugin_sources.py": 1,
     "sky_claw/local/mo2/vfs_attestation.py": 1,
     "sky_claw/local/mo2/wb315_candidate_lab.py": 1,
+    # G54 coteja la lista exacta y vuelve a leerla para recorrer las capas efectivas.
+    "sky_claw/local/mo2/wb315_vista.py": 2,
     "sky_claw/local/native_parallax/diagnostico_perfil.py": 1,
     # #997: la guía de la etapa 9 lista las capas de Data donde buscar el DLL de DynDOLOD DLL NG.
     "sky_claw/local/tools/dyndolod_guia.py": 1,
@@ -632,6 +634,7 @@ CLASIFICACION_DE_CONSUMIDORES = {
     "sky_claw/local/mo2/mod_effectivity.py": "resuelve_indice",
     "sky_claw/local/mo2/vfs_attestation.py": "lee_y_resuelve_indice",
     "sky_claw/local/mo2/wb315_candidate_lab.py": "resuelve_indice",
+    "sky_claw/local/mo2/wb315_vista.py": "valida_capas",
     "sky_claw/local/native_parallax/diagnostico_perfil.py": "delega_a_indexar_ganadores",
     # #997: enumera capas (Data, overwrite, mods habilitados) para buscar un archivo; no resuelve identidad de mods.
     "sky_claw/local/tools/dyndolod_guia.py": "enumera_capas",
@@ -662,6 +665,7 @@ MECANISMO_POR_CLASE = {
     "resuelve_indice": "_coincidencias_de_mod",
     "lee_y_resuelve_indice": "_coincidencias_de_mod",
     "exige_unico": "_exigir_sin_repetidos",
+    "valida_capas": "_exigir_enabled",
     "delega_a_indexar_ganadores": "indexar_ganadores",
     "delega_a_bashed_patch_en_overlay": "bashed_patch_en_overlay",
     "enumera_capas": None,

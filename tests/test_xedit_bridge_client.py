@@ -546,3 +546,10 @@ async def test_xb_sc_05_servicio_devuelve_fail_closed_si_salida_supera_limite(
     res = await XEditBridgeService(path_resolver=_Rutas(raiz)).auditar("Mod.esp", timeout=10)
     assert (res["success"], res["aprobado"]) == (False, False)
     assert "límite" in res["message"]
+
+
+async def test_respuesta_mcp_truncada_al_cerrar_el_proceso(tmp_path: Path) -> None:
+    instalacion = _bridge(tmp_path, "fin_de_linea_truncado")
+    with pytest.raises(BridgeError, match="respuesta MCP truncada") as error:
+        await auditar_plugin(instalacion, "Mod.esp", timeout=10)
+    assert "no se pudo lanzar" not in str(error.value)

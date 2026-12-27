@@ -1534,6 +1534,28 @@ class LootSortingService:
                         ) from exc
                 else:
                     after_order = _read_plugin_order(_primary_load_order_file(target_files))
+                asentar = getattr(type(runner), "asentar_tras_sort", None)
+                if verdict.success and callable(asentar):
+                    await tx.assert_owned()
+                    try:
+                        if perfil_vfs:
+                            perfil_vfs.exigir_vigente()
+                        # La segunda sesión puede escribir y tiene su propio cierre.
+                        # Si se interrumpe, la primera no autoriza restaurar archivos.
+                        tx.iniciar_mutacion()
+                        asentado = await asentar(runner)
+                        tx.acreditar_cierre()
+                        if perfil_vfs:
+                            perfil_vfs.exigir_vigente(asentado_por_mo2=asentado is True)
+                    except Exception as exc:  # noqa: BLE001 — mantener el fallo dentro de los locks y TX
+                        logger.error("Falló el asentamiento de MO2 original tras LOOT: %s", exc, exc_info=True)
+                        raise _LootSortFailedError(
+                            result,
+                            LootSortVerdict.fail(
+                                LootSortFailureReason.STATE_UNOBSERVABLE,
+                                f"El sort de LOOT terminó, pero el asentamiento de MO2 original falló: {exc}",
+                            ),
+                        ) from exc
                 # T-21: validar DENTRO del lock — con el lock liberado, otro
                 # Ritual concurrente podría mutar el load order antes de la
                 # lectura y el reporte quedaría atribuido a este sort (review

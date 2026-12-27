@@ -150,8 +150,11 @@ def _check_tool_loop(
     guardrail: AgenticLoopGuardrail,
     tool_name: str,
     tool_args: dict[str, Any],
+    tools: AsyncToolRegistry | None,
 ) -> str | None:
     """Registra una acción LLM y devuelve feedback cuando abre el circuito."""
+    if tool_name == "xedit_job" and tools is not None and tools.sondeo_xedit_activo(tool_args):
+        return None
     try:
         guardrail.register_and_check(tool_name, tool_args)
     except CircuitBreakerTrippedError as exc:
@@ -873,7 +876,7 @@ class LLMRouter:
                         for call in calls:
                             tool_name_h = call["name"]
                             tool_args_h = call["arguments"]
-                            loop_response = _check_tool_loop(tool_loop_guardrail, tool_name_h, tool_args_h)
+                            loop_response = _check_tool_loop(tool_loop_guardrail, tool_name_h, tool_args_h, self._tools)
                             if loop_response is not None:
                                 return loop_response
                             try:
@@ -976,7 +979,7 @@ class LLMRouter:
                         )
                         continue
 
-                    loop_response = _check_tool_loop(tool_loop_guardrail, tool_name, tool_input)
+                    loop_response = _check_tool_loop(tool_loop_guardrail, tool_name, tool_input, self._tools)
                     if loop_response is not None:
                         return loop_response
 
