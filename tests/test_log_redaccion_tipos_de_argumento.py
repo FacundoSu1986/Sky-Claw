@@ -27,7 +27,7 @@ import threading
 import types
 import uuid
 from collections.abc import Callable, Hashable, Iterator, Mapping
-from typing import Any
+from typing import Any, NamedTuple
 
 import aiohttp
 import pytest
@@ -239,6 +239,135 @@ def test_despues_del_filtro_no_queda_nada_por_convertir_a_texto(portador: str, v
     assert isinstance(record.msg, str | dict)
     assert _es_nativo(record.msg)
     assert _es_nativo(getattr(record, "dato", None))
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Secretos sin forma: ningún patrón los reconoce, solo los delata el NOMBRE de su campo
+# --------------------------------------------------------------------------------------------------------------------
+
+_SIN_FORMA = "a1b2c3d4e5f6g7h8"
+
+
+@dataclasses.dataclass
+class _Credencial:
+    client_secret: str
+    paso: int = 3
+
+
+@dataclasses.dataclass
+class _CredencialQueNoSeCopia:
+    client_secret: str
+    paso: int = 3
+    candado: Any = dataclasses.field(default_factory=threading.Lock)
+
+
+@dataclasses.dataclass
+class _CredencialCiclica:
+    client_secret: str
+    paso: int = 3
+    izquierda: Any = None
+    derecha: Any = None
+
+
+class _TuplaConNombres(NamedTuple):
+    client_secret: str
+    paso: int = 3
+
+
+def _ciclica(valor: str) -> _CredencialCiclica:
+    credencial = _CredencialCiclica(valor)
+    credencial.izquierda = credencial.derecha = credencial
+    return credencial
+
+
+#: Cada forma en que un valor viaja pegado al nombre de su campo. La clave de un mapeo puede no ser texto.
+_CAMPOS_CON_NOMBRE: dict[str, Callable[[str], Any]] = {
+    "clave_str": lambda t: {"client_secret": t},
+    "clave_bytes": lambda t: {b"client_secret": t},
+    "clave_ruta": lambda t: {pathlib.PurePosixPath("client_secret"): t},
+    "clave_enum_por_nombre": lambda t: {enum.Enum("Campo", {"client_secret": 1}).client_secret: t},  # type: ignore[attr-defined]
+    "clave_enum_por_valor": lambda t: {enum.Enum("Campo", {"CLAVE": "client_secret"}).CLAVE: t},  # type: ignore[attr-defined]
+    "clave_objeto_con_str": lambda t: {_ConStr("client_secret"): t},
+    "clave_tupla": lambda t: {("nexus", "client_secret"): t},
+    "dataclass": _Credencial,
+    "dataclass_con_bytes": lambda t: _Credencial(t.encode()),  # type: ignore[arg-type]
+    "dataclass_que_no_se_copia": _CredencialQueNoSeCopia,
+    "dataclass_ciclico": _ciclica,
+    "dataclass_dentro_de_otro_que_no_se_copia": lambda t: _PedidoQueNoSeCopia(url=_Credencial(t)),  # type: ignore[arg-type]
+    "dataclass_en_una_cola": lambda t: collections.deque([_CredencialQueNoSeCopia(t)]),
+    "tupla_con_nombres": _TuplaConNombres,
+    "espacio_de_nombres": lambda t: types.SimpleNamespace(client_secret=t),
+    "objeto_con_repr": lambda t: _ConRepr(f"client_secret={t!r}"),
+    "excepcion_con_el_repr": lambda t: ValueError(f"no sirve {_Credencial(t)!r}"),
+}
+
+
+@pytest.mark.parametrize("portador", _CAMPOS_CON_NOMBRE)
+def test_control_sin_filtro_cada_campo_con_nombre_filtra_el_valor(portador: str) -> None:
+    record = _VIAS["arg_%s"](_CAMPOS_CON_NOMBRE[portador](_SIN_FORMA))
+
+    assert _SIN_FORMA in record.getMessage()
+
+
+#: Un mapeo no puede ser clave de otro: ``extra_en_la_clave`` lo pasaría a texto antes de registrarlo, y no es del filtro.
+_CAMPOS_POR_VIA = [
+    (portador, via)
+    for portador, armar in _CAMPOS_CON_NOMBRE.items()
+    for via in _VIAS
+    if via != "extra_en_la_clave" or not isinstance(armar(_SIN_FORMA), Mapping)
+]
+
+
+@pytest.mark.parametrize(("portador", "via"), _CAMPOS_POR_VIA)
+@pytest.mark.parametrize(
+    "valor",
+    [_SIN_FORMA, f"con espacios, 'comillas' y {_SIN_FORMA}", f"""con 'unas' y "otras" {_SIN_FORMA}"""],
+    ids=["simple", "con_comillas", "con_comillas_escapadas"],
+)
+def test_un_secreto_sin_forma_se_tacha_por_el_nombre_de_su_campo(valor: str, portador: str, via: str) -> None:
+    record = _filtrar(_VIAS[via](_CAMPOS_CON_NOMBRE[portador](valor)))
+    escrito = _escrito(record)
+
+    assert _SIN_FORMA not in escrito
+    assert "[REDACTED" in escrito
+    assert _es_nativo(record.msg)
+    assert _es_nativo(getattr(record, "dato", None))
+
+
+@pytest.mark.parametrize(
+    ("texto", "esperado"),
+    [
+        (f"{{'client_secret': '{_SIN_FORMA}', 'paso': 3}}", "{'client_secret': '[REDACTED]', 'paso': 3}"),
+        (f'{{"client_secret":"{_SIN_FORMA}","paso":3}}', '{"client_secret":"[REDACTED]","paso":3}'),
+        (f'{{\\"client_secret\\": \\"{_SIN_FORMA}\\", 3}}', '{\\"client_secret\\": \\"[REDACTED]\\", 3}'),
+        (f"cortado: Cfg(client_secret='{_SIN_FORMA}", "cortado: Cfg(client_secret='[REDACTED]'"),
+        (f"cortado: client_secret='{_SIN_FORMA}\nsigue", "cortado: client_secret='[REDACTED]'\nsigue"),
+    ],
+    ids=["repr", "json", "json_dentro_de_json", "cortado", "cortado_en_un_renglon"],
+)
+def test_el_nombre_del_campo_tambien_cuenta_en_un_texto_ya_armado(texto: str, esperado: str) -> None:
+    assert _filtrar(_record("%s", (texto,))).getMessage() == esperado
+
+
+@pytest.mark.parametrize("clase", [_Credencial, _CredencialQueNoSeCopia, _CredencialCiclica])
+def test_tachar_un_campo_de_un_dataclass_conserva_los_demas(clase: Callable[[str], Any]) -> None:
+    campos = json.loads(_escrito(_filtrar(_record("dato", dato=clase(_SIN_FORMA)))).splitlines()[0])
+
+    assert campos["dato"]["client_secret"] == "[REDACTED]"
+    assert campos["dato"]["paso"] == 3
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "bot_token: falta configurarlo",
+        "client_secret sin definir",
+        "{'token_count': 1500, 'max_tokens': '4096'}",
+        "refresh_token=None",
+    ],
+)
+def test_nombrar_un_campo_sin_su_valor_no_tacha_nada(texto: str) -> None:
+    assert _filtrar(_record("%s", (texto,))).getMessage() == texto
 
 
 # --------------------------------------------------------------------------------------------------------------------
