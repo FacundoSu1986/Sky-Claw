@@ -42,6 +42,7 @@ from sky_claw.app.security.hitl import (
     HITLGuard,
     new_hitl_request_id,
 )
+from sky_claw.local.tools.dyndolod_guia import efecto_sobre_los_mods_de_lod
 from sky_claw.local.tools.dyndolod_uia_driver import SolicitudAprobacionDesatendida, SolicitudModalConocido
 from sky_claw.local.tools.dyndolod_uia_gate import ResultadoConfirmacion
 
@@ -76,6 +77,7 @@ def texto_de_configuracion(solicitud: SolicitudAprobacionDesatendida) -> tuple[s
             f"preset {herramienta.preset} (huella {herramienta.preset_huella[:12]}…) · "
             f"Output {herramienta.output_esperado}"
         )
+    lineas.append(f"mods de LOD: {efecto_sobre_los_mods_de_lod(create_snapshot=solicitud.create_snapshot)}")
     lineas.append(f"timeout de esta aprobación: {solicitud.timeout_seconds:.0f}s")
     return reason, "\n".join(lineas)
 
