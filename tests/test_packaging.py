@@ -199,3 +199,12 @@ def test_pr_lic_03b_hook_analysis_toc_y_lock_de_build_presentes() -> None:
     contenido = build_lock.read_text(encoding="utf-8")
     assert "pyinstaller==" in contenido
     assert "--hash=sha256:" in contenido
+
+
+def test_la_receta_separada_de_wb315_no_se_reparte_con_la_aplicacion() -> None:
+    """Hatch añade por defecto las fuentes de otro producto al sdist, aunque no estén en el wheel."""
+    targets = _config_hatch_build()["targets"]
+    excluidos = set(targets.get("sdist", {}).get("exclude", []))
+    assert {"/auxiliares/wb315/", "/tests/test_wb315_fuentes_publicas.py"} <= excluidos
+    assert targets["wheel"]["packages"] == ["sky_claw"]
+    assert not any(p.startswith("auxiliares/") for p in targets["wheel"]["force-include"])
