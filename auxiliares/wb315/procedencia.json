@@ -1,0 +1,327 @@
+{
+  "adaptacion": {
+    "CHANGELOG.md": "80890a5ed2a27c1875bbfee3e8f1cb58cf5c772acea49af124611e689e7deba4",
+    "REBUILD_WB315_AUX.md": "30339edccc8056b8620f6bbf206a3c0ec46f42dda4ca265b069c6bb66c023cb5",
+    "SkyClawWB315LL.spec": "1431b034676b004763d268e754b0be4ee89a35cf2d4eb00ece875e9ae7ade2db",
+    "bootstrap_portable.py": "ef2881806cb5f57e740843f500fdf62ba23884420e691f6e3f450fe663ada8af",
+    "build-flags.json": "4943bb4c9af61029189da89f4161bc113e92d12dd2e1305584237459c12adbe2",
+    "ll315/__init__.py": "e878787f6ff7a276dc7c3ee44bf43914ab49bafba34837e527ab91cb6d5d9fab",
+    "ll315/config.py": "46477e611f3c4ca536ac7c355bfa9b24ad6244e4c177029483eaf74b008922f7",
+    "ll315/gui_oracle.py": "5690a3b618d53e91234c231d4203586bc05e11e342084bfd69d5c319ce805f02",
+    "ll315/safety.py": "205d804ae6de2232c1a7f57d256a99d04cc8102d7a9bd1afd1517ac0678a532f",
+    "portable315/__init__.py": "0b4f6fa638924b6984a91898a3b9de1dde8fac9f515ba4930687ab3c4c7b3af1",
+    "portable315/bridge_entry.py": "05cc621ac5927bf029c6259247bad08c44bc2ba4ebe32df8434143e31d3def73",
+    "portable315/build.py": "4b8894be9b5e084fc6674fd15bffa5ded756ad7f735dd7bbbd477e4cbadd1bec",
+    "portable315/layout.py": "c8df05cf5ec5ad1821f359ae3d09920445a3c1ba748e03913ebaa43d1e91fa6d",
+    "rebuild_wb315.py": "ed75a57c19f6bd7ce118092acd32203561070967de9ecf85ea502a8adede22e7",
+    "requirements-wb315.lock": "b06f50fd1c2fc6d9bbb510fc8ae26a2fd4e77d8e40ded8743997e3fdcb1b34fa",
+    "verify_wb315.py": "235b5aa92a30b6b686b0a747a80e2ddcdee0b3dfc0e154ea831cc1c0b5cefbef",
+    "version.txt": "68110cd4ec160739da8b8f9381f6caf608c2525670ef9aa1b7335a1fd5aa640d"
+  },
+  "inventario": {
+    "auxiliary_mode": "onedir",
+    "binary_included": false,
+    "changes": "CHANGELOG.md",
+    "edition": "wb315-perfiles-v2",
+    "engine": "Wrye Bash v315",
+    "excluded_test_resource": {
+      "Mopy/bash/tests/test_resources": "5de34bd56ceea1a01cf15303c344036cc591da29"
+    },
+    "gitlinks_required": [],
+    "individual_hashes": "upstream.json",
+    "legal_certification": false,
+    "license_id": "GPL-3.0-or-later",
+    "modified": [
+      "Mopy/bash/parsers.py",
+      "ll315/safety.py"
+    ],
+    "protocol": "wb315-ll-profile/1",
+    "public_distribution_satisfied": false,
+    "python": "3.11.9 win-amd64",
+    "python_lock": "b06f50fd1c2fc6d9bbb510fc8ae26a2fd4e77d8e40ded8743997e3fdcb1b34fa",
+    "research_commits": [
+      "17bdd30a6bca3eb846af1063f026703571b20829",
+      "a54c6c6c3bf4891be4645988b7edaf84f0158340",
+      "ac714ec444c31c22f153aabd0b8c8c69853578ed",
+      "420ab2f52884b610986518ea5231bb7dcaa6d24d",
+      "0b180a7c8d08da0bed4aad64d0b248ff1e618b9a"
+    ],
+    "schema": 1,
+    "upstream_commit": "9b3e1c57a28f60580a6f15a7c0f5650a91781c89",
+    "upstream_tree": "615e56fba599cbea80f778bd847a15d3fd5abd7a",
+    "upstream_url": "https://github.com/wrye-bash/wrye-bash",
+    "version": "315.0.61.2"
+  },
+  "oficiales": {
+    "LICENSE.md": "33bc26d4498c183b703d1760ee45b8774d21d6e0178ca393dc715271840c7a21",
+    "Mopy/LICENSE-THIRD-PARTY": "d874dda7a634135c0c58eb2669836005d3f636bd8593e10af1224dcaed3b865b",
+    "Mopy/bash/ScriptParser.py": "b9d2f242c52a52b688ddb837a096214f98ae34ab9bdc656102bb817e3f45171e",
+    "Mopy/bash/__init__.py": "ff0371be5c933e0ac1414ee91900c4b4b6d9ba9e09a5799f6c1407945f02e29e",
+    "Mopy/bash/archives.py": "0d14697c20fb989dfaba44368896bffa556e89d1051ce49c977fcf7a7cffbb49",
+    "Mopy/bash/balt.py": "c167455a7c539c8f48c93c0d7741b9a57f2100d2daf6cac378524d511d55ab60",
+    "Mopy/bash/barb.py": "5f102d492950e54f5694c66aa7eb4f7d7ff5f7aa144b321cbec6af251afb582f",
+    "Mopy/bash/barg.py": "b5bfd5ea9f7ae15948a75695a7ade3e39b8d697a6a4ec59564f932ea239a5816",
+    "Mopy/bash/bash.py": "92de317eede5c620f2fd4f7a3a5c549b7bdf4526087c95f2990c0fc19339a116",
+    "Mopy/bash/basher/__init__.py": "353ecc89f6b1025a83f0e7122c62e60448bb4a97b3338a0cdedd19a821954c8a",
+    "Mopy/bash/basher/app_buttons.py": "f432feaa03ea555789fcf0c949f2cc4a4592752b9d4cab25a863fe868f5fbc2d",
+    "Mopy/bash/basher/belt.py": "58c97bba24723f7c23070770264075446027137dacba4600820c6a77f8a80a95",
+    "Mopy/bash/basher/bsa_links.py": "930369bb1be494afa32389dad75c3451aa78430a1bac544abd407d0b90baf3f6",
+    "Mopy/bash/basher/constants.py": "7782dce9c42fbaa95f32b44972ec41e2f0c61e5066a8f4f2f0f1d7ba209ad539",
+    "Mopy/bash/basher/dialogs.py": "eceaac921e58b2f737cae4620856ea8ec93521ac4a434566d0b9c5416007bde8",
+    "Mopy/bash/basher/files_links.py": "750a2bceac7098ece54d3b9371fac4bf15c7f3edc9a8dac2d10821484a7c584a",
+    "Mopy/bash/basher/frames.py": "c1060a96b9fb732feec6d13a81635578ff4dd9b218065eb74d71743a4c1a3e01",
+    "Mopy/bash/basher/gui_fomod.py": "25cadaaa57fa1397711a2f91930026d8f7afa69927ec03584902790d121b223c",
+    "Mopy/bash/basher/gui_patchers.py": "5a4c20b25d927025d7ca8b97415f5f17f41c069563c09be13586e2d9b03d761c",
+    "Mopy/bash/basher/ini_links.py": "6667b6bc4f49cae4d5391210c39f1fbf7434710565e8b62d29617d4e3f0df295",
+    "Mopy/bash/basher/installer_links.py": "7a4590d4bc48880c863fd852ebc8e3b7dceb4126ddc91d5ad278868581aad770",
+    "Mopy/bash/basher/installers_links.py": "0dd6f8adc22a726b376111ec5abdc2277e62f85a5b33e09cb44615a04cfc4853",
+    "Mopy/bash/basher/links_init.py": "caaa06869e16700b8b72c09346c5861dcc664241dd728415b49cb55d69a353d9",
+    "Mopy/bash/basher/misc_links.py": "6ea97a8e27d39b3d2123ac28b6fe8e8eb761063c6f2197c46332ba64cbe5519f",
+    "Mopy/bash/basher/mod_links.py": "da7c7d5c2878b74b719e03eae356ff0b56212f8ce8623cb8bd1116bd993fdd6e",
+    "Mopy/bash/basher/mods_links.py": "28aa0370950b4da1619b7c7f970089dd4f38d8892eda45e77a3a118561a2c345",
+    "Mopy/bash/basher/patcher_dialog.py": "7001f1470b0dbc91d052ae6e777f87f907e41d4b3c2b86d17bb782ae7203a796",
+    "Mopy/bash/basher/saves_links.py": "dbac596bb1c02790ca3047148f7c824e75061b3dcb8fc8816e8a20ee80518cee",
+    "Mopy/bash/basher/settings_dialog.py": "3d42fec010bf26c91326ead84bd47c65bc3e5155756447bb67e98f042b3904ec",
+    "Mopy/bash/bass.py": "c1900a2b69bd1bd091f411e7e6d1ae2dbbc9e0a305383b6a641d322bff293eff",
+    "Mopy/bash/bolt.py": "e6363d054c5a7f6ba6229fbd04884b79d9913aba2bf2a59bede0988ae6e5a3c7",
+    "Mopy/bash/bosh/__init__.py": "1d4c642f5f4dbe997d721e4bed33946f75699300c28341486648fb00d47fed71",
+    "Mopy/bash/bosh/_saves.py": "3fb833389b84bdd0117e7bbc2a72c36bba9fbfc431d06d11eb852e57e6cf4e60",
+    "Mopy/bash/bosh/bain.py": "edd6196c16121a2766c16b8f79b77e0b954644870a25ffeadcd12e5ce7fa39dc",
+    "Mopy/bash/bosh/bsa_files.py": "f381be3443d4956e36366627b26652898828aacbaa9e5d21a744fa21ff1f0214",
+    "Mopy/bash/bosh/converters.py": "905ad597096ab8dc9d04f0c3d433b20f2079aec7d164160ee8d2cf9e377c614d",
+    "Mopy/bash/bosh/cosaves.py": "31fc2e69a6de1bd2976b18da62da7518f56266526723e983ffd80428112309ac",
+    "Mopy/bash/bosh/dds_files.py": "a7a1ad88aa308ad391fa71b5b5fc0bd2ab47ee41de462e246ce7c483095e513b",
+    "Mopy/bash/bosh/faces.py": "ab164128e54b8cd91cb0268341d20929712f29b68ebca2d37a191ec6409d9282",
+    "Mopy/bash/bosh/mods_metadata.py": "98678de0fdbd1a8696742a54079c81d3312183435a46d68c804412b6e4115cdc",
+    "Mopy/bash/bosh/omods.py": "c18aec67eb52ea5cba8e36fe82419739f0902e683b7d0ed71ddac26e4381ebd7",
+    "Mopy/bash/bosh/save_headers.py": "12ef3aebee8bc8dd5be77156a5ce61961bed0b51a86ef7c5996d6f99a6e80738",
+    "Mopy/bash/brec/__init__.py": "2117dcbd98ec98f02b236b7ba72a85f88b2c4deb387ab4628da54087defe97e8",
+    "Mopy/bash/brec/advanced_elements.py": "308f716a67bf7c0b3b490dd9e3c43e1695a09f33e3ec683878d8131c84a5ba93",
+    "Mopy/bash/brec/basic_elements.py": "fdb619c2a86a695d58a48143a24d28add256989123cbae52c3779d165d32a800",
+    "Mopy/bash/brec/common_records.py": "6f506bbbd6341fe07ba4924ff6bb5ad749cf1b5edcc7cd349ac0e556a7e8cc65",
+    "Mopy/bash/brec/common_subrecords.py": "6863717a4c034fab8001f10dc0b871aa354db7f2439290227928db9dafbd14e0",
+    "Mopy/bash/brec/complex_subrecords.py": "7d0729f19eaa363858fe17f024cbac3f79dd46f4dcec9ee8e1fec243c2c853bf",
+    "Mopy/bash/brec/mod_io.py": "4c3c6c30c362d7e60cbda87fd3167dc9f90c12b35c16d4044bb6e45f49af5e4f",
+    "Mopy/bash/brec/record_groups.py": "b3b7d2cdb6cbc473e5b019052ec5d987fa4b458c44236179943c844cfdcc693d",
+    "Mopy/bash/brec/record_structs.py": "964f71ef517ecef22bcb25c7faaa56407dbab6b86bf2aea8d9ce18f5299406e6",
+    "Mopy/bash/brec/utils_constants.py": "c40c6f3cddd9049d4459a4ce88500454f4b8aab7c1bfb5a8c5be0122ed565061",
+    "Mopy/bash/bush.py": "cdcc43bd2204e9294134b9285dbffbd9183cf85e5d97bb69d7cfe05788b53655",
+    "Mopy/bash/env/__init__.py": "9d68e10daa87e0bf0a2e8dfa4e60a60625364c1a5dd363e32318e2fdda6e1975",
+    "Mopy/bash/env/common.py": "90be8c1fbb423e07000c2f5c0b7a9368b04f8e295c258b9caace5cc816cdba06",
+    "Mopy/bash/env/linux.py": "f3d6091c3773011b4fff31173b78a22eaa0b354772f177cf63b2f21d8bea128f",
+    "Mopy/bash/env/windows.py": "a93960554ecf4120d212bdb15d0cc14227dcf428e3ae060d5bc3199909586692",
+    "Mopy/bash/exception.py": "83c3ab1b88774ee00bb86ef4e35bd4eefd751f762fda8401b82c3662a8621e4f",
+    "Mopy/bash/fomod.py": "1d542cfbd253106852548a257a1b465d49eafee54164b90fbcd7b827b4e266f8",
+    "Mopy/bash/fomod_schema.py": "bda5b1bfb749752c23892c8f5dbe9e219d549eb3c6a0ddce6ec68a38d1e7512b",
+    "Mopy/bash/game/__init__.py": "bf82bc847c7a14a52f017581e7ca43639213ea7d6b821c4f11b467fcd6d96402",
+    "Mopy/bash/game/enderal/__init__.py": "3c4d65b6d62ffc75bdaa920d097fc49bbdb4766be67c2bf68897b6fcf2aed4eb",
+    "Mopy/bash/game/enderal/default_tweaks.py": "6c76a0407b40cacf685e599c7d844e4074aeafef6f559fa85978fcc5923b23cd",
+    "Mopy/bash/game/enderal/vanilla_files.py": "1a5ea19e7453791fcec5b275f08449be87d15e2bca73192bff40789d9f87e748",
+    "Mopy/bash/game/enderalse/__init__.py": "4c5c997aeb080905e0c6948add615b1d613fd6bf5f245575254c3f4a5fbca90c",
+    "Mopy/bash/game/enderalse/default_tweaks.py": "2c7c72c59f22555baa62d4b5a4e43dc9d3837443e38c1f253489d4d0840d218b",
+    "Mopy/bash/game/enderalse/vanilla_files.py": "740cd81383ffbee4feef63056952004b7c7fbb643d72ee4b4cac1564b8f98dbf",
+    "Mopy/bash/game/fallout3/__init__.py": "4ac9be65b8265f1043ae7aeed7282a59f30b9a4048314dfe88d3475277618b50",
+    "Mopy/bash/game/fallout3/default_tweaks.py": "c486c4a5da9ea5e4d65e85d831f2721154a605eea5442ff7edc0edc95b46bd07",
+    "Mopy/bash/game/fallout3/records.py": "403c3b0c1790f87b68d96ca7953853172bc8d570532b1ddb0ba48a6591ac21b6",
+    "Mopy/bash/game/fallout3/vanilla_files.py": "e66f774f0c9f55ff4bf30baa253ff08592681df0f09f93e4713dab30db1ff31f",
+    "Mopy/bash/game/fallout4/__init__.py": "298cf62303795388cad5507a6d8f5cc4740fa019c155ed16ef27a4e8cfde3389",
+    "Mopy/bash/game/fallout4/default_tweaks.py": "a8286ad5814cb70779af6272e5aa1eb19cc352cb9a20588ad32642ee799f23cf",
+    "Mopy/bash/game/fallout4/records.py": "aa53f7be6242a6d5ce9d4b427610211eca677e67300680556793e1f1aa852caa",
+    "Mopy/bash/game/fallout4/vanilla_files.py": "3110700368f0f3a893f53ab5ccd85175f3733c59899782c8735387e85422c1cf",
+    "Mopy/bash/game/fallout4vr/__init__.py": "65103609e42f06fd7c2811ef9b1468de69b7226923fa7e7956f402a4ee322bc3",
+    "Mopy/bash/game/fallout4vr/default_tweaks.py": "412e603bda2c133ee00587cd1a87dd7c95c4cd7bf5b0e98b79d56bbb1e31373d",
+    "Mopy/bash/game/fallout4vr/records.py": "66a10214ceb02eee7b0cc080889d0007c7727a174df45f2c1b1a8c6553aac3f5",
+    "Mopy/bash/game/fallout4vr/vanilla_files.py": "05acae6032bd96d173dc65d52ccc0aead6bab3be70854e550cee514be61d9fab",
+    "Mopy/bash/game/falloutnv/__init__.py": "e3f743980ed9d8a348d24864b6d4b8e5c9e7c8a918767054d50cd7ea578ef37a",
+    "Mopy/bash/game/falloutnv/default_tweaks.py": "dc9f57f358a8bb046500a41b37d616467af6d67bab94a2cf31ba2966c7250adc",
+    "Mopy/bash/game/falloutnv/patcher/__init__.py": "3f80e43ba5ab8d5ee488a9c7e9f44e76b3ccd4d7ab90198a03c5a60149c0925a",
+    "Mopy/bash/game/falloutnv/patcher/preservers.py": "a7486e59fbada56716ff263b4179adefc713f3af712673b09c89f454a513a66f",
+    "Mopy/bash/game/falloutnv/records.py": "9858f686eb37d80d336d71b28fbae5ffadbbdf19c7de0d0a670df3ff3c4fb28f",
+    "Mopy/bash/game/falloutnv/vanilla_files.py": "42affc45d8fd0a9bf6ec59bedec94c9dfb1bc815921faa2fd08dffb89275f9a3",
+    "Mopy/bash/game/morrowind/__init__.py": "d74069209de3881ff06d9cf5c061735538ad8fc36f177020d880135172d886ca",
+    "Mopy/bash/game/morrowind/default_tweaks.py": "2e7c4dff5c775614bce74826ed8a9279acccb138d90a842a556ce1b76c170704",
+    "Mopy/bash/game/morrowind/records.py": "6d84a1e7bc3f2b88f66ea0b665e96b51ab51b5436aed50a7f3764e35dce62e45",
+    "Mopy/bash/game/morrowind/vanilla_files.py": "2b1a8f2914389dbdbe4bbb05093cc3b635a6cfcdb0882aec51d8783fbac8a469",
+    "Mopy/bash/game/nehrim/__init__.py": "66c482832fccd8a0a65f8509f9552c835a2408b7d74373a4cca25136fe7a569f",
+    "Mopy/bash/game/nehrim/default_tweaks.py": "4d4ef3d3f81d41b6c1dc864a76347f4d7377c2a54c0fbc4205c917b9360ff94c",
+    "Mopy/bash/game/nehrim/vanilla_files.py": "67c222574bd4c61c4d16d028240607440c5e2b323930b9d7da5ec5ce242ac3e6",
+    "Mopy/bash/game/oblivion/__init__.py": "b1ee2e330424e6bae2e8eafbc536ceb317e71640c612d93e1736b41fa90f4357",
+    "Mopy/bash/game/oblivion/default_tweaks.py": "3c439c90f25b041bb36c7502a1af0e6f5271499013741bba636daf4593a31740",
+    "Mopy/bash/game/oblivion/patcher/__init__.py": "93ae958d8224859416db9200f80c2dcd0c7176b12f68a48ba33912a5a2ddffb9",
+    "Mopy/bash/game/oblivion/patcher/_shared.py": "6e95ec3af7af6b17ab216ea5fe76359153fae94a71bb15b02fd780de8ed7d47f",
+    "Mopy/bash/game/oblivion/patcher/checkers.py": "c3a111178ed9932876848fda69a1d4529e4d1ed8eb14505e820dddb6c8dc62f5",
+    "Mopy/bash/game/oblivion/patcher/preservers.py": "d56b659669941f3703a1b53af1afec3d4f3e9412c89e6f88bdf840fd2e1d9b28",
+    "Mopy/bash/game/oblivion/records.py": "e111e80fcbbc7919e38e551a1f7e0e25985269580fc30c74bef601f05af1a0cf",
+    "Mopy/bash/game/oblivion/vanilla_files.py": "2554734913568058204c8fd52061c85c7dea54f809ee7bec940addc785e058c2",
+    "Mopy/bash/game/oblivionre/__init__.py": "2bc7da641c2c98b62dfbb7400bc68a2752de431150087c8527858d61b838af29",
+    "Mopy/bash/game/oblivionre/default_tweaks.py": "4d4ef3d3f81d41b6c1dc864a76347f4d7377c2a54c0fbc4205c917b9360ff94c",
+    "Mopy/bash/game/oblivionre/vanilla_files.py": "3eccc4204eb7d7d625871fda8bbc6eee25a2611307c72ddcede32821ce645316",
+    "Mopy/bash/game/patch_game.py": "404ed13aa1bb924d4a2521bb3facab1c5930e77a547dcb8b5296cae7bad1ec1d",
+    "Mopy/bash/game/skyrim/__init__.py": "686d042b1bb5d4690bdc23f3b049372c3f87593ec2b510253bc632232447d05d",
+    "Mopy/bash/game/skyrim/default_tweaks.py": "4e872f2ecf85cd7fb5a10edd0f2be0e43426f9990e418760005e833a990eab12",
+    "Mopy/bash/game/skyrim/records.py": "302d0569efdbaa62dcee089a015d129ec90e60a5e118171c86dc593706be83ff",
+    "Mopy/bash/game/skyrim/vanilla_files.py": "83fdfb3d8c6771dc907d9e1a17ba5d5d4312c27ef66026afb4783eb42db6dc69",
+    "Mopy/bash/game/skyrimse/__init__.py": "b7223e3ce7eff4b4edd6675e90fc7be614ffd94565c1e70d8a9deaaf52ae9456",
+    "Mopy/bash/game/skyrimse/default_tweaks.py": "692f1262f788b1eaa6afa5f6601e13f3541d4576b78b4f9ff91109e3a3d2f51d",
+    "Mopy/bash/game/skyrimse/records.py": "76970ea92e99fcf757a8dd49a99c9b7ebffc0500859117f142c054592c5c6e52",
+    "Mopy/bash/game/skyrimse/vanilla_files.py": "c1142ebe7fdb5944383b05dee4de1bb1481ba2c09fe00a3bef9f58a2a185d9fb",
+    "Mopy/bash/game/skyrimvr/__init__.py": "c0bde481605728f3fd3d3179f713310273d958ba86f96593f206787b591c70f0",
+    "Mopy/bash/game/skyrimvr/default_tweaks.py": "579019778f85b57c840843d8e46b5017ba16c0dfa7d4caba9d8959826b0d0732",
+    "Mopy/bash/game/skyrimvr/vanilla_files.py": "65f5fb5a5bdff3c847ec7b6af2a30c1091a9f486ac35e9dd09e1748bc53124b4",
+    "Mopy/bash/game/starfield/__init__.py": "876ddd9e2ec64c2af53b7d73802225c7887031efdd7d9aa5607e832f719b5309",
+    "Mopy/bash/game/starfield/default_tweaks.py": "4f8f0c15f0165536da80de0d49935477eeef5bc4f2a99b77b0b34020b68bae00",
+    "Mopy/bash/game/starfield/records.py": "4cd862f02f900a0b552180dd80309bcdc9f3f053d4182c82db5001bc9a1b78f2",
+    "Mopy/bash/game/starfield/vanilla_files.py": "e16be10672a6a335baa3d75ee6bb79ffd3fc5464dae5c7613b2994587101d10a",
+    "Mopy/bash/game/store_mixins.py": "8f04732b6282bdd3f60690b1cdcc7340f072926b5222ca4580032d1d5c6fbd2f",
+    "Mopy/bash/games_lo.py": "6c0cf82cfc09c9d33dbe72ab4935a4a489d598c3c43f590162cb2a1716755190",
+    "Mopy/bash/gen_ini.py": "2f889c92818956dba8598a857013e4eb3d74b83b272f8e046a3279af09af672e",
+    "Mopy/bash/gui/__init__.py": "5da04bf62c147b6565802793151361c2b5722ca77a662dbd419436a038141e4c",
+    "Mopy/bash/gui/_gui_globals.py": "78d33a3d99ec87a2dff646f66c4f6c755ed01e51427d4ea59474679a8f712b03",
+    "Mopy/bash/gui/base_components.py": "d7ddae9ca76f8efd5e96189d600be5d6202bc4ed7ffad3545e5f607f628dc2c4",
+    "Mopy/bash/gui/buttons.py": "f83b19e5fbca59514fcb87f366f4bfb98884aa2eead88b3c402fc7f921798b74",
+    "Mopy/bash/gui/checkables.py": "d38db82c63c032dbe7a5d9f1ae5708ecd64155216602ccc4043a3f7adce57190",
+    "Mopy/bash/gui/combos.py": "b342fb5ba6d2af5639b49863195baaebbb4132fc4f8b06e2f4081d258bbe187c",
+    "Mopy/bash/gui/doc_viewer.py": "e0d1e08411b9992adfbdadc835eb177ef0e5eb7f5c2c59302625a823948b19c2",
+    "Mopy/bash/gui/events.py": "aa1480d4745a4407a12a2b771da314835dfd4525afdb0f19d8ddad1c62ef2783",
+    "Mopy/bash/gui/functions.py": "d7d0be4ac9f82982262bb8ac788ab0a870d566d479245549a976b21f3d4c7953",
+    "Mopy/bash/gui/images.py": "c564208fc109db10baf3b23590253c9c2b7b56b7bc216594bf730d7c8629a74e",
+    "Mopy/bash/gui/layouts.py": "7e62ca8711e57259f94e3d1943476c52d3ca9e45011a2b2966ea9d9305fafa22",
+    "Mopy/bash/gui/list_ctrl.py": "0585f495d1c1f089a07402f9b0ba41a49d01572d97f8ebac5e8b0a3843629b7d",
+    "Mopy/bash/gui/menus.py": "513e8c684dd21c5c898b6041b275b6d93e20cd1c2becaebccfb255b94312f93b",
+    "Mopy/bash/gui/misc_components.py": "2f01d1525380d51663f0bb39a3a1121c4023e64d78a5ae96468f05a0bb5035d2",
+    "Mopy/bash/gui/multi_choices.py": "f13a368e0014c93366a5ed8ecba9c70b7a497244f9bb0d7b3637ed986c89982f",
+    "Mopy/bash/gui/popups.py": "2be6c23ef14aea56f3795a1efcde77a1f46ca35cbfe63c0d90a2d48779ffd9fb",
+    "Mopy/bash/gui/text_components.py": "78b7a0f71608e71afba87482faadf86b8ce65054a4508d13c5b475a78bfc33e0",
+    "Mopy/bash/gui/top_level_windows.py": "368c65e174497b53444f6e80c94f4439bd6ca04b92ca90d98ba389ffb57698ba",
+    "Mopy/bash/gui/trees.py": "28cc428dcc01337d9144464e3476a9f3ff39e75b729bc1f0f42929e904e56aa9",
+    "Mopy/bash/gui/wizards.py": "c7d1477e1422b81e19d5d4a48527f1198fe8528ca6a35edf4cb4f5d94918f81c",
+    "Mopy/bash/images/ICON_LICENSES.md": "01430a20ac8ce431b868d4c805e810531041ee762003859ecdc13687df9e35c9",
+    "Mopy/bash/ini_files.py": "89ee0dcc194fb16fe3c0ad6473e2c1ed8975e1637b7011f09ab6dae44ce889c5",
+    "Mopy/bash/initialization.py": "3db949a01d725af461b09910f9fbef247f897a21a2897b36e6ded85abf45b01e",
+    "Mopy/bash/load_order.py": "8a1d6f6b8bd3e81ec707befcd509a106b3ef10045c9b09ffc4b1393724755f85",
+    "Mopy/bash/localize.py": "2bd197f974f6086f5323c64c16934ffe53bd9d5b1444d5d2305c29e62516a70a",
+    "Mopy/bash/loot_conditions.py": "72fc7398e40f4003c9bc61dc0e5b53bc590576d2bd84b5a2725c04989a68c0f9",
+    "Mopy/bash/loot_parser.py": "6e01425074f9adda960633bc09223705db5f51d87440c7827295d3ec8cc50d42",
+    "Mopy/bash/mod_files.py": "5fba57aeb705c765258bf9e4303906830a99403492822ea6a0cc420d0e100bdb",
+    "Mopy/bash/nexus.py": "7b89c9b605efb22f496bcf21d0b024290114801b4d9556b7754aa170dc5d9e98",
+    "Mopy/bash/parsers.py": "0ac08c2d4c294ee425a9c0f1d0a3845cd7f4cce1dde31c5a1b85afc244eabd87",
+    "Mopy/bash/patcher/__init__.py": "223425c41cd5fa78f9a0fe4e2d3e0c9fee51cacd236efb097d520accb41e52bb",
+    "Mopy/bash/patcher/base.py": "da937d3a5c2e8b032822dc3c0b6d94d7d8d3713d4f7d736357036ed745373fe0",
+    "Mopy/bash/patcher/patch_files.py": "8e83d64213af3bbca1bc7236dda70f7642be52d2c2fb304c4f4872a133bc5ca6",
+    "Mopy/bash/patcher/patchers/__init__.py": "6cebd89bd6ca81198380bcf302c88c32c1ac276636327512c4ff1918af6d9483",
+    "Mopy/bash/patcher/patchers/base.py": "4062e4838c4596e1639e9e91f02df693094ea70ba23facfa4e1383222ef59df8",
+    "Mopy/bash/patcher/patchers/checkers.py": "64261f1fb78c84870d25a3c4fd59c67121c3055274b788fb101f439e375293b8",
+    "Mopy/bash/patcher/patchers/mergers.py": "931514f0970df93ee2a8259fcf66658788f80e05f919f7d7645029fbe404a53e",
+    "Mopy/bash/patcher/patchers/multitweak_actors.py": "11e1d6e479bf93d37ce909f699d3033ebb35e60664c36a586fbf189339994074",
+    "Mopy/bash/patcher/patchers/multitweak_assorted.py": "d71b3c23e2d852f25c25c2624fccddac07e3fc826b85be654b32c5f138acaf20",
+    "Mopy/bash/patcher/patchers/multitweak_clothes.py": "5cec030352cf66b9a55526838b7be35be9812eb62c087fc193661164dcc3c907",
+    "Mopy/bash/patcher/patchers/multitweak_names.py": "7ba2f3e18942410f5e75a139d432a36a21e98125827c313a53cae20b1b65c620",
+    "Mopy/bash/patcher/patchers/multitweak_races.py": "477e23cad3ae883b0be5da35a30b33c3f8ec1b06f683e11e541c8433e5d99387",
+    "Mopy/bash/patcher/patchers/multitweak_settings.py": "99dbd234afb57ac2accc7111b8d19db2086f8ff702c3fc20d9bb345c4fadcea5",
+    "Mopy/bash/patcher/patchers/preservers.py": "1dc8adf9f9883373a7e858586badcf7be8811733da0cf389df070e33d352cdf1",
+    "Mopy/bash/plugin_types.py": "b97fc62cdca2c56fb6bb6753070dc3122bd5cb6366cbbe87079321b63c3b3638",
+    "Mopy/bash/update_checker.py": "50557c9b20d4d69ebb41fd704239d2925ee33a34ec2c3550c1fe66e4f104e3f9",
+    "Mopy/bash/wbtemp.py": "ab1e19f5254001117ebf25466619069f641e8e7906c35e08a6bc06fea493291b",
+    "Mopy/bash/web.py": "e97818725a10d604a0066d5af842101a64dcab947cf70f111dd1d3b45f983a68",
+    "Mopy/bash/wrye_text.py": "267a85e3f942dfcf890899d72e3a939c4218cdef04bf8d7e17dd8f319b5c051e"
+  },
+  "ruedas": {
+    "altgraph-0.17.4-py2.py3-none-any.whl": {
+      "sha256": "642743b4750de17e655e6711601b077bc6598dbfa3ba5fa2b2a35ce12b508dff",
+      "url": "https://files.pythonhosted.org/packages/4d/3f/3bc3f1d83f6e4a7fcb834d3720544ca597590425be5ba9db032b2bf322a2/altgraph-0.17.4-py2.py3-none-any.whl"
+    },
+    "certifi-2026.10.23-py3-none-any.whl": {
+      "sha256": "e9b54de76e530bb6cf0ccd036787103acb58fd42ba930ea8bf948ddbaa2f61d1",
+      "url": "https://files.pythonhosted.org/packages/32/d1/a3652fe2c19134d0d15922177821d863cbd7e842d53a21bbe7e8e3a1b5ac/certifi-2026.10.23-py3-none-any.whl"
+    },
+    "chardet-5.2.0-py3-none-any.whl": {
+      "sha256": "e1cf59446890a00105fe7b7912492ea04b6e6f06d4b742b2c788469e34c82970",
+      "url": "https://files.pythonhosted.org/packages/38/6f/f5fbc992a329ee4e0f288c1fe0e2ad9485ed064cac731ed2fe47dcc38cbf/chardet-5.2.0-py3-none-any.whl"
+    },
+    "charset_normalizer-3.5.2-cp311-cp311-win_amd64.whl": {
+      "sha256": "87e50a3e7cb90af586b6c5faf23e302a970415ac73bd7bd90a515a04b427ef96",
+      "url": "https://files.pythonhosted.org/packages/e8/fc/fdf8cf52ff21cd5bf158f20978991cf985325842f74283eb6df26c8a39d8/charset_normalizer-3.5.2-cp311-cp311-win_amd64.whl"
+    },
+    "comtypes-1.4.17-py3-none-any.whl": {
+      "sha256": "4e0a221dde2c589b82977bed802efd71cd5eb67a380347b732e02735e597f586",
+      "url": "https://files.pythonhosted.org/packages/89/9c/d0bc1fb69ad22a04bdc01dd9b5613a2ebc4d02ba1ec24b02127dc93791ba/comtypes-1.4.17-py3-none-any.whl"
+    },
+    "idna-3.20-py3-none-any.whl": {
+      "sha256": "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c",
+      "url": "https://files.pythonhosted.org/packages/58/a2/bb081bab032533a855d44de1d56f8e8426114ff1ba5d1f07a438a0a654f8/idna-3.20-py3-none-any.whl"
+    },
+    "ifileoperation-1.2.6-py3-none-any.whl": {
+      "sha256": "3e76f62541cb9619102162000b92fc188b98e49bd29658aa58c1fdaa988d5916",
+      "url": "https://files.pythonhosted.org/packages/c3/55/4d3adca63fdccc9929c4bb9542cff6927857db6b1f947048569054117d18/ifileoperation-1.2.6-py3-none-any.whl"
+    },
+    "lz4-4.4.5-cp311-cp311-win_amd64.whl": {
+      "sha256": "8a842ead8ca7c0ee2f396ca5d878c4c40439a527ebad2b996b0444f0074ed004",
+      "url": "https://files.pythonhosted.org/packages/18/47/715865a6c7071f417bef9b57c8644f29cb7a55b77742bd5d93a609274e7e/lz4-4.4.5-cp311-cp311-win_amd64.whl"
+    },
+    "packaging-26.0-py3-none-any.whl": {
+      "sha256": "b36f1fef9334a5588b4166f8bcd26a14e521f2b55e6b9de3aaa80d3ff7a37529",
+      "url": "https://files.pythonhosted.org/packages/b7/b9/c538f279a4e237a006a2c98387d081e9eb060d203d8ed34467cc0f0b9b53/packaging-26.0-py3-none-any.whl"
+    },
+    "pefile-2024.8.26-py3-none-any.whl": {
+      "sha256": "76f8b485dcd3b1bb8166f1128d395fa3d87af26360c2358fb75b80019b957c6f",
+      "url": "https://files.pythonhosted.org/packages/54/16/12b82f791c7f50ddec566873d5bdd245baa1491bac11d15ffb98aecc8f8b/pefile-2024.8.26-py3-none-any.whl"
+    },
+    "pyfiglet-1.0.4-py3-none-any.whl": {
+      "sha256": "65b57b7a8e1dff8a67dc8e940a117238661d5e14c3e49121032bd404d9b2b39f",
+      "url": "https://files.pythonhosted.org/packages/9f/5c/fe9f95abd5eaedfa69f31e450f7e2768bef121dbdf25bcddee2cd3087a16/pyfiglet-1.0.4-py3-none-any.whl"
+    },
+    "pyinstaller-6.10.0-py3-none-win_amd64.whl": {
+      "sha256": "95b55966e563e8b8f31a43882aea10169e9a11fdf38e626d86a2907b640c0701",
+      "url": "https://files.pythonhosted.org/packages/c2/13/fe1ea2fb379a4ea86fa38c224b853b94227246840484feccbb4f2fded615/pyinstaller-6.10.0-py3-none-win_amd64.whl"
+    },
+    "pyinstaller_hooks_contrib-2026.9-py3-none-any.whl": {
+      "sha256": "fb3e67dd64122561724c48ad0366ac9e8c16e638b63bf7d85de03bf3fdbf06c3",
+      "url": "https://files.pythonhosted.org/packages/93/fe/ded0e20de0580257d97dbabb4db7ab4d96ad8ade7d41149e66308057cf52/pyinstaller_hooks_contrib-2026.9-py3-none-any.whl"
+    },
+    "pywin32-311-cp311-cp311-win_amd64.whl": {
+      "sha256": "3ce80b34b22b17ccbd937a6e78e7225d80c52f5ab9940fe0506a1a16f3dab503",
+      "url": "https://files.pythonhosted.org/packages/51/8f/9bb81dd5bb77d22243d33c8397f09377056d5c687aa6d4042bea7fbf8364/pywin32-311-cp311-cp311-win_amd64.whl"
+    },
+    "pywin32_ctypes-0.2.3-py3-none-any.whl": {
+      "sha256": "8a1513379d709975552d202d942d9837758905c8d01eb82b8bcc30918929e7b8",
+      "url": "https://files.pythonhosted.org/packages/de/3d/8161f7711c017e01ac9f008dfddd9410dff3674334c233bde66e7ba65bbf/pywin32_ctypes-0.2.3-py3-none-any.whl"
+    },
+    "pyyaml-6.0.3-cp311-cp311-win_amd64.whl": {
+      "sha256": "9f3bfb4965eb874431221a3ff3fdcddc7e74e3b07799e0e84ca4a0f867d449bf",
+      "url": "https://files.pythonhosted.org/packages/da/e3/ea007450a105ae919a72393cb06f122f288ef60bba2dc64b26e2646fa315/pyyaml-6.0.3-cp311-cp311-win_amd64.whl"
+    },
+    "requests-2.33.0-py3-none-any.whl": {
+      "sha256": "3324635456fa185245e24865e810cecec7b4caf933d7eb133dcde67d48cee69b",
+      "url": "https://files.pythonhosted.org/packages/56/5d/c814546c2333ceea4ba42262d8c4d55763003e767fa169adc693bd524478/requests-2.33.0-py3-none-any.whl"
+    },
+    "setuptools-80.10.2-py3-none-any.whl": {
+      "sha256": "95b30ddfb717250edb492926c92b5221f7ef3fbcc2b07579bcd4a27da21d0173",
+      "url": "https://files.pythonhosted.org/packages/94/b8/f1f62a5e3c0ad2ff1d189590bfa4c46b4f3b6e49cef6f26c6ee4e575394d/setuptools-80.10.2-py3-none-any.whl"
+    },
+    "urllib3-2.8.0-py3-none-any.whl": {
+      "sha256": "0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3",
+      "url": "https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl"
+    },
+    "vdf-3.4-py2.py3-none-any.whl": {
+      "sha256": "68c1a125cc49e343d535af2dd25074e9cb0908c6607f073947c4a04bbe234534",
+      "url": "https://files.pythonhosted.org/packages/96/60/6456b687cf55cf60020dcd01f9bc51561c3cc84f05fd8e0feb71ce60f894/vdf-3.4-py2.py3-none-any.whl"
+    },
+    "websocket_client-1.9.0-py3-none-any.whl": {
+      "sha256": "af248a825037ef591efbf6ed20cc5faa03d3b47b9e5a2230a529eeee1c1fc3ef",
+      "url": "https://files.pythonhosted.org/packages/34/db/b10e48aa8fff7407e67470363eac595018441cf32d5e1001567a7aeba5d2/websocket_client-1.9.0-py3-none-any.whl"
+    }
+  },
+  "upstream": {
+    "commit": "9b3e1c57a28f60580a6f15a7c0f5650a91781c89",
+    "modified": {
+      "Mopy/bash/parsers.py": {
+        "change": "import local de .balt.Progress",
+        "downstream": "b5f11569cd4fa2383aeb38a8ae1d9d8d0b2f9d49",
+        "normalized_sha256": "e99c3510360bb2033eb1ae46c92947225e6828cea8ca542ba77eb03caeebe089"
+      }
+    },
+    "ref": "v315",
+    "repo": "wrye-bash/wrye-bash",
+    "tree": "615e56fba599cbea80f778bd847a15d3fd5abd7a"
+  }
+}
