@@ -376,14 +376,17 @@ def test_todo_sitio_que_acuna_un_token_pasa_por_acuniar_token() -> None:
     ]
     assert len(inserciones) == 2, "cambió la familia de sitios que insertan una lease: decidí la receta del nuevo"
 
-    # (resource_id, agent_id, token, expires_at, ahora): el token es la IDENTIDAD de la lease; el
-    # reloj real gobierna la expiración y el predicado de vencimiento (``expires_at < ?``).
+    # (resource_id, agent_id, token, expires_at, token, *dueno, ahora): el token es la IDENTIDAD de la
+    # lease y también ata al dueño (``owner_token``) a ESTA toma; el reloj real gobierna la expiración y
+    # el predicado de vencimiento (``expires_at < ?``).
     for insercion in inserciones:
         params = insercion.args[1]
-        assert isinstance(params, ast.Tuple) and len(params.elts) == 5
+        assert isinstance(params, ast.Tuple) and len(params.elts) == 7
         assert _nombre_punteado(params.elts[2]) == "token", "el token de la inserción no sale de la variable acuñada"
         assert _nombre_punteado(params.elts[3]) == "expires_at"
-        assert _nombre_punteado(params.elts[4]) == "ahora", (
+        assert _nombre_punteado(params.elts[4]) == "token", "el dueño no queda atado a la toma que lo registró"
+        assert ast.unparse(params.elts[5]) == "*dueno", "la inserción no registra qué proceso tomó la lease"
+        assert _nombre_punteado(params.elts[6]) == "ahora", (
             "el predicado de vencimiento tiene que medirse con el reloj real, no con el token"
         )
 
