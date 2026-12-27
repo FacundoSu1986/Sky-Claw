@@ -88,7 +88,7 @@ def test_un_informe_que_no_se_puede_reemplazar_no_toca_el_anterior_ni_deja_tempo
     monkeypatch.setattr(cli.os, "replace", falla)
     salida = io.StringIO()
 
-    escrito = cli._escribir_informe(_informe_de_muestra(), [], cli._nueva_corrida(), str(destino), salida)
+    escrito = cli._escribir_informe(_informe_de_muestra(), cli._nueva_corrida([], None), str(destino), salida)
 
     assert escrito is False
     assert json.loads(destino.read_text(encoding="utf-8")) == {"anterior": True}  # ni truncado ni a medias
@@ -100,7 +100,7 @@ def test_un_informe_escrito_reemplaza_al_anterior_y_no_deja_temporales(tmp_path:
     destino = tmp_path / "informe.json"
     destino.write_text('{"anterior": true}\n', encoding="utf-8")
 
-    escrito = cli._escribir_informe(_informe_de_muestra(), [], cli._nueva_corrida(), str(destino), io.StringIO())
+    escrito = cli._escribir_informe(_informe_de_muestra(), cli._nueva_corrida([], None), str(destino), io.StringIO())
 
     assert escrito is True
     assert "version_del_lote" in json.loads(destino.read_text(encoding="utf-8"))
