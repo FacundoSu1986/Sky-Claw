@@ -12,7 +12,7 @@ import pytest
 from sky_claw.local.native_parallax import gates
 from sky_claw.local.native_parallax.bench import matsynth
 from sky_claw.local.native_parallax.experiments import calibracion, medicion, revision
-from sky_claw.local.native_parallax.integrate import Bordes
+from sky_claw.local.native_parallax.integrate import Bordes, FiltroDeIntegracion
 
 EVIDENCIA = Path(__file__).resolve().parents[1] / "docs/design/research/native-parallax/np-d0b-matsynth-2026-12-27.json"
 
@@ -69,7 +69,8 @@ def test_el_ensayo_se_puede_recontar_sin_aceptar_ningun_mapa_por_esa_razon():
         confianza=0.95,
         tasa_de_revision_maxima=0.15,
     )
-    assert asdict(ensayo) == datos["ensayo"]
+    # La medición histórica precede al filtro de coherencia. Su ausencia tiene un único significado.
+    assert asdict(ensayo) == {**datos["ensayo"], "filtro": FiltroDeIntegracion.NINGUNO}
     assert (
         gates.huella_del_candidato(gates.VERSION_DE_METRICAS, 1, ensayo.candidato.limites) == datos["huella_candidato"]
     )

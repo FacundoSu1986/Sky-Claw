@@ -33,6 +33,7 @@ import pytest
 from sky_claw.local.native_parallax import diagnostico_perfil
 from sky_claw.local.native_parallax.cli import EstadoDeLaCorrida
 from sky_claw.local.native_parallax.gates import Veredicto as VeredictoDelGenerador
+from sky_claw.local.native_parallax.integrate import FiltroDeIntegracion
 from sky_claw.local.native_parallax.lote import (
     VERSION_DEL_LOTE,
     EstadoDeArchivo,
@@ -150,6 +151,30 @@ def test_una_sola_en_revision_alcanza_para_no_ser_pass() -> None:
 
     assert decision.veredicto is VeredictoDelLote.REVIEW
     assert decision.rutas == ("textures/b_p.dds",)
+
+
+def test_ningun_informe_filtrado_puede_pasar_con_una_autoaceptacion_contradictoria() -> None:
+    # Contrato del JSON. Las recetas cubren también futuros filtros de la CLI.
+    assert {f.value for f in FiltroDeIntegracion} == {"ninguno", "coherencia"}
+    for nombre in ("ninguno", "coherencia"):
+        for veredicto in sorted(VEREDICTOS_CONOCIDOS):
+            informe = _informe([_archivo("textures/a_p.dds", veredicto=veredicto)])
+            informe["parametros"] = {"filtro": nombre}
+            decision = dictar(informe)
+            if veredicto == "REVIEW":
+                assert decision.veredicto is VeredictoDelLote.REVIEW
+            elif nombre == "coherencia":
+                assert decision.veredicto is VeredictoDelLote.INCONSISTENTE
+                assert codigo_de_salida(decision) == 2
+            else:
+                assert decision.veredicto is VeredictoDelLote.PASS
+
+
+@pytest.mark.parametrize("parametros", [None, [], {"filtro": None}, {"filtro": []}, {"filtro": "otro"}])
+def test_parametros_de_filtro_invalidos_no_se_interpretan_como_algoritmo_anterior(parametros: object) -> None:
+    informe = _informe([_archivo("textures/a_p.dds")])
+    informe["parametros"] = parametros
+    assert dictar(informe).veredicto is VeredictoDelLote.INCONSISTENTE
 
 
 def test_lote_limpio_es_pass() -> None:

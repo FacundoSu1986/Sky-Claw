@@ -5,13 +5,14 @@ from __future__ import annotations
 from dataclasses import replace
 from hashlib import sha256
 from itertools import product
+from pathlib import Path
 
 import pytest
 
 from sky_claw.local.native_parallax import gates
 from sky_claw.local.native_parallax.bench import matsynth
 from sky_claw.local.native_parallax.experiments import calibracion, revision
-from sky_claw.local.native_parallax.integrate import Bordes
+from sky_claw.local.native_parallax.integrate import PONDERACION_DEL_PRODUCTO, Bordes, FiltroDeIntegracion, integrar
 
 
 def _caso(i, *, p95=2.0, error=0.02, prefijo="test"):
@@ -45,6 +46,63 @@ def test_una_simulacion_puede_pasar_los_numeros_sin_cambiar_la_decision_de_produ
     assert informe.cota_ideal == informe.cota_superior
     assert ensayo.candidato.validacion is None
     assert gates.decidir_con(casos[0].medicion.metricas, ensayo.candidato).veredicto is gates.Veredicto.REVIEW
+
+
+def _filtrada(observacion):
+    return replace(observacion, medicion=replace(observacion.medicion, filtro=FiltroDeIntegracion.COHERENCIA))
+
+
+def test_cada_algoritmo_se_evalua_solo_con_mediciones_del_mismo_algoritmo():
+    prueba = [_caso(1)]
+    desarrollo = [_caso(2, prefijo="train")]
+    base = _preparar(prueba, desarrollo)
+    filtro = _preparar(prueba, map(_filtrada, desarrollo))
+    assert base.candidato.etiqueta != filtro.candidato.etiqueta
+    assert filtro.filtro is FiltroDeIntegracion.COHERENCIA
+    assert filtro.candidato.validacion is None
+    assert filtro.evaluar(map(_filtrada, prueba)).reporte.total == base.evaluar(prueba).reporte.total
+    for ensayo, casos in [(base, map(_filtrada, prueba)), (filtro, prueba)]:
+        with pytest.raises(revision.ParametroDeRevisionInvalidoError, match="filtro"):
+            ensayo.evaluar(casos)
+
+
+def test_ningun_calculo_de_limites_mezcla_mediciones_de_filtros_distintos():
+    a, b = _caso(1, prefijo="train"), _filtrada(_caso(2, prefijo="train"))
+    par = [a.medicion, b.medicion]
+    with pytest.raises(revision.ParametroDeRevisionInvalidoError, match="filtro"):
+        _preparar([_caso(3)], [a, b])
+    with pytest.raises(revision.ParametroDeRevisionInvalidoError, match="filtro"):
+        revision.simular_revision(
+            par,
+            _preparar([_caso(3)]).candidato,
+            bordes_de_los_limites=Bordes.PERIODICOS,
+            tolerancia_de_altura=0.05,
+        )
+    with pytest.raises(revision.ParametroDeRevisionInvalidoError, match="filtro"):
+        revision.simular_dejando_un_caso_fuera(
+            par, cuantil=0.95, tolerancia_de_altura=0.05, signo_esperado=1, huella_del_corpus="0" * 64
+        )
+    with pytest.raises(revision.MedicionInvalidaError, match="filtro"):
+        replace(a.medicion, filtro="coherencia")
+
+
+@pytest.mark.parametrize("filtro", list(FiltroDeIntegracion))
+def test_el_ensayo_real_mide_la_altura_del_filtro_pedido(monkeypatch, filtro):
+    import numpy as np
+
+    muestra = _caso(1)
+    y, x = np.mgrid[:64, :64] * (2.0 * np.pi / 64)
+    pendiente = 0.02 * np.sin(x)
+    normal = np.stack([0.15 * np.sin(8 * x) + pendiente, pendiente, np.ones_like(y)], axis=-1)
+    normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
+    altura = np.cos(8 * x)
+    monkeypatch.setattr(matsynth, "preparar", lambda *_: matsynth.Muestra(muestra.registro, normal, altura))
+    medida = calibracion.medir(muestra.registro.fuente, b"fila", Path("normal"), Path("altura"), filtro=filtro).medicion
+    assert medida.filtro is filtro
+    esperada = integrar(normal, bordes=Bordes.PERIODICOS, ponderacion=PONDERACION_DEL_PRODUCTO, filtro=filtro).altura
+    referencia = (altura - altura.min()) / np.ptp(altura)
+    normalizada = (esperada - esperada.min()) / np.ptp(esperada)
+    assert medida.error_de_altura == pytest.approx(float(np.sqrt(np.mean((normalizada - referencia) ** 2))))
 
 
 def test_cuenta_errores_de_altura_sin_estimar_la_calidad_visual():

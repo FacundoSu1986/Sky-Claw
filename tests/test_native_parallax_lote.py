@@ -45,7 +45,13 @@ from sky_claw.local.native_parallax.decode import (
 )
 from sky_claw.local.native_parallax.export import ExportError, generar_mips
 from sky_claw.local.native_parallax.gates import Decision, GateError, MetricasDeCalidad, Motivo, Veredicto
-from sky_claw.local.native_parallax.integrate import Bordes, Centrado, IntegracionError, ModoNormalizacion
+from sky_claw.local.native_parallax.integrate import (
+    Bordes,
+    Centrado,
+    FiltroDeIntegracion,
+    IntegracionError,
+    ModoNormalizacion,
+)
 from sky_claw.local.native_parallax.lote import (
     EXPORTADOR_ID,
     EstadoDeArchivo,
@@ -280,6 +286,42 @@ async def test_los_parametros_que_cambian_los_bytes_cambian_la_clave_y_los_que_n
     informe = await escenario.lote([normal], parametros=otra)
     assert informe.archivos[0].efecto is EfectoDeSalida.REEMPLAZADA
     assert escenario.manifiesto().entradas[0].clave_de_cache != clave_base
+
+
+async def test_el_filtro_opcional_no_hereda_la_autoaceptacion_ni_la_cache_del_lote_base(escenario: Escenario) -> None:
+    normal = escenario.normal("prueba")
+
+    def aceptar(_: Any) -> Decision:
+        return _AUTOACEPTAR
+
+    # Esta decisión simulada solo tiene sentido para la integración anterior.
+    opcion = FiltroDeIntegracion.COHERENCIA
+    retenido = await escenario.lote([normal], parametros=ParametrosDelLote(filtro=opcion), decisor=aceptar)
+    assert retenido.archivos[0].estado is EstadoDeArchivo.EN_REVISION
+    assert retenido.archivos[0].veredicto is Veredicto.REVIEW
+    assert retenido.archivos[0].motivos == (Motivo.SIN_UMBRALES.name,)
+    assert not escenario.exportador.alturas
+
+    await escenario.lote([normal], decisor=aceptar)
+    anterior = escenario.manifiesto().entradas[0]
+    assert "filtro" not in json.loads(anterior.procedencia.parametros)
+    parametros = ParametrosDelLote(filtro=opcion, escribir_revision=True)
+    nuevo = await escenario.lote([normal], parametros=parametros, decisor=aceptar)
+    entrada = escenario.manifiesto().entradas[0]
+    assert nuevo.archivos[0].veredicto is Veredicto.REVIEW
+    assert nuevo.archivos[0].efecto is EfectoDeSalida.REEMPLAZADA
+    assert entrada.clave_de_cache != anterior.clave_de_cache
+    assert entrada.procedencia.algoritmo_id != anterior.procedencia.algoritmo_id
+    assert json.loads(entrada.procedencia.parametros)["filtro"] == opcion.value
+    assert not np.array_equal(*escenario.exportador.alturas)
+    assert (await escenario.lote([normal], parametros=parametros)).archivos[0].efecto is EfectoDeSalida.OMITIDA
+    await escenario.lote([normal])
+    assert escenario.manifiesto().entradas[0].clave_de_cache == anterior.clave_de_cache
+
+
+def test_el_lote_no_admite_un_filtro_sin_validar() -> None:
+    with pytest.raises(ParametrosDelLoteInvalidosError, match="filtro"):
+        ParametrosDelLote(filtro="coherencia")  # type: ignore[arg-type]
 
 
 async def test_el_centrado_es_opt_in_cambia_la_clave_y_apagado_deja_la_procedencia_de_siempre(

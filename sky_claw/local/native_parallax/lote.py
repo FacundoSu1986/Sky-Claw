@@ -65,11 +65,12 @@ from sky_claw.app.db.locks import LockError
 from sky_claw.app.security.links import rmtree_link_aware
 from sky_claw.local.native_parallax.decode import CanalesDXT5, ConvencionNormal, NormalDecodeError, NormalDecoder
 from sky_claw.local.native_parallax.export import ExportError
-from sky_claw.local.native_parallax.gates import Decision, GateError, MetricasDeCalidad, Veredicto, decidir
+from sky_claw.local.native_parallax.gates import Decision, GateError, MetricasDeCalidad, Veredicto, decidir, decidir_con
 from sky_claw.local.native_parallax.integrate import (
     PONDERACION_DEL_PRODUCTO,
     Bordes,
     Centrado,
+    FiltroDeIntegracion,
     IntegracionError,
     ModoNormalizacion,
     _exigir_escala,
@@ -286,6 +287,7 @@ class ParametrosDelLote:
     escribir_revision: bool = False
     retirar_no_incluidas: bool = False
     dxt5: CanalesDXT5 = CanalesDXT5.RECHAZAR
+    filtro: FiltroDeIntegracion = FiltroDeIntegracion.NINGUNO
 
     def __post_init__(self) -> None:
         for nombre, tipo in (
@@ -294,6 +296,7 @@ class ParametrosDelLote:
             ("bordes", Bordes),
             ("normalizacion", ModoNormalizacion),
             ("centrado", Centrado),
+            ("filtro", FiltroDeIntegracion),
         ):
             if not isinstance(getattr(self, nombre), tipo):
                 raise ParametrosDelLoteInvalidosError(
@@ -330,6 +333,8 @@ class ParametrosDelLote:
             "percentil_bajo": None if self.percentil_bajo is None else float(self.percentil_bajo),
             "percentil_alto": None if self.percentil_alto is None else float(self.percentil_alto),
         }
+        if self.filtro is not FiltroDeIntegracion.NINGUNO:
+            procedencia["filtro"] = self.filtro.value
         if self.centrado is not Centrado.NINGUNO:
             procedencia["centrado"] = self.centrado.value
         if es_dxt5 and self.dxt5 is not CanalesDXT5.RECHAZAR:
@@ -540,6 +545,7 @@ def _medir(ruta: pathlib.Path, parametros: ParametrosDelLote, decisor: Decisor) 
         escala_x=parametros.escala_x,
         escala_y=parametros.escala_y,
         ponderacion=PONDERACION_DEL_PRODUCTO,
+        filtro=parametros.filtro,
     )
     altura = normalizar_altura(
         integrada.altura,
@@ -566,7 +572,8 @@ def _medir(ruta: pathlib.Path, parametros: ParametrosDelLote, decisor: Decisor) 
         integrada.algoritmo,
         antes,
         metricas,
-        decisor(metricas),
+        # La política del integrador original (incluso si se inyectó) no valida una reconstrucción distinta.
+        decisor(metricas) if parametros.filtro is FiltroDeIntegracion.NINGUNO else decidir_con(metricas, None),
         descripcion,
         es_dxt5,
     )

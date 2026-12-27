@@ -14,7 +14,7 @@ from pathlib import Path
 from sky_claw.local.native_parallax import gates
 from sky_claw.local.native_parallax.bench import matsynth
 from sky_claw.local.native_parallax.experiments import medicion, revision
-from sky_claw.local.native_parallax.integrate import Bordes
+from sky_claw.local.native_parallax.integrate import ALGORITMO_COHERENCIA_PERIODICO, Bordes, FiltroDeIntegracion
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,7 +33,14 @@ class Observacion:
             raise ValueError("La medición no corresponde al material y procedimiento de NP-D0b")
 
 
-def medir(fuente: matsynth.Fuente, fila: bytes, normal: Path, altura: Path) -> Observacion:
+def medir(
+    fuente: matsynth.Fuente,
+    fila: bytes,
+    normal: Path,
+    altura: Path,
+    *,
+    filtro: FiltroDeIntegracion = FiltroDeIntegracion.NINGUNO,
+) -> Observacion:
     """Mide un par verificado. Dos campos planos tampoco acreditan que se haya recuperado relieve."""
     par = matsynth.preparar(fuente, fila, normal, altura)
     m = medicion.medir_textura(
@@ -43,6 +50,7 @@ def medir(fuente: matsynth.Fuente, fila: bytes, normal: Path, altura: Path) -> O
         es_control_negativo=False,
         altura_verdadera=par.altura,
         bordes=Bordes.PERIODICOS,
+        filtro=filtro,
     )
     # En NP-X0b el caso sintético plano tiene un error de cero si se reconstruye plano.
     # En esta prueba real se declaró de antemano que una referencia sin rango es inutilizable.
@@ -72,6 +80,7 @@ class Ensayo:
     tasa_de_revision_maxima: float
     candidato: gates.Umbrales = field(init=False)
     huella_de_prueba: str = field(init=False)
+    filtro: FiltroDeIntegracion = field(init=False)
 
     def __post_init__(self, derivacion: Iterable[Observacion], reservados: Iterable[matsynth.Registro]) -> None:
         tasa_de_revision_maxima = self.tasa_de_revision_maxima
@@ -93,12 +102,19 @@ class Ensayo:
         limites = revision.derivar_limites(
             (c.medicion for c in casos), cuantil=self.cuantil, tolerancia_de_altura=self.tolerancia_de_altura
         )
+        # derivar_limites exige una muestra no vacía y homogénea.
+        filtro = casos[0].medicion.filtro
+        etiquetas = {
+            FiltroDeIntegracion.NINGUNO: "NP-D0b MatSynth CC0 1024 v1",
+            FiltroDeIntegracion.COHERENCIA: f"NP-D1 MatSynth CC0 1024 {ALGORITMO_COHERENCIA_PERIODICO}",
+        }
         candidato = revision.candidato_desde_limites(
             limites,
-            etiqueta="NP-D0b MatSynth CC0 1024 v1",
+            etiqueta=etiquetas[filtro],
             huella_de_derivacion=h_derivacion,
             signo_esperado=self.signo_esperado,
         )
+        object.__setattr__(self, "filtro", filtro)
         object.__setattr__(self, "candidato", candidato)
         object.__setattr__(self, "huella_de_prueba", h_prueba)
 
@@ -110,6 +126,7 @@ class Ensayo:
             (c.medicion for c in casos),
             self.candidato,
             bordes_de_los_limites=Bordes.PERIODICOS,
+            filtro_de_los_limites=self.filtro,
             tolerancia_de_altura=self.tolerancia_de_altura,
         )
         t = reporte.total

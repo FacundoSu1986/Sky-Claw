@@ -22,6 +22,28 @@
   - **Juego real** (2026-11-08, clima y hora normales, distancia normal): el relieve se notó en **2 de 6** lugares; en los otros 4, «casi nada». Sin tirones, parpadeos ni picos. Una textura (el piso debajo del trono del Jarl de Falkreath) se vio «grumosa».
 - **No validado:** otras máquinas, otros mods de texturas, otros observadores, ENB, LOD, clima controlado.
 
+## Probar la corrección de inclinaciones
+
+En `generar`, `--filtro coherencia` reduce el relieve de las escalas donde las pendientes de la normal
+se contradicen. Puede servir si una pared se ve inclinada de punta a punta. También puede reducir
+una ondulación real. El ajuste predeterminado sigue siendo `--filtro ninguno`. Es independiente de
+`--centrado` y de la profundidad del efecto.
+
+1. Usá una carpeta de prueba con su subcarpeta `textures` y dos destinos vacíos distintos.
+   Compará la opción anterior y la nueva con el mismo material, convención y canales.
+2. Usá `--incluir-revision` solo para producir las copias que vas a inspeccionar. El filtro es
+   experimental y siempre genera un veredicto de revisión. Sin esa opción el lote las retiene.
+3. Verificá el informe y los DDS de cada destino. Un código 0 de `generar` indica que terminó el lote.
+   Solo un 0 de `verificar` permite continuar automáticamente. La revisión devuelve 3. El verificador
+   también pide revisión si trabajaste sin perfil. Si un informe declara `AUTO_ACCEPT` con el filtro
+   experimental, el verificador lo considera inconsistente y devuelve 2.
+4. Para volver al método anterior, omití `--filtro` o elegí `ninguno`. Cambiar el filtro invalida la
+   caché del material. El cambio de opción por sí solo deja los archivos ya escritos en su sitio.
+
+La [calibración de coherencia](../design/research/native-parallax/np-d1-coherencia.md) documenta las
+pruebas con alturas de referencia. Las comparaciones visuales anteriores a esa calibración corresponden
+al modo original.
+
 ## Antes de tocar la amplitud: ¿el plugin usa la salida?
 
 Gran parte de los «no se nota» no es un problema de amplitud. Comprobá, en este orden:

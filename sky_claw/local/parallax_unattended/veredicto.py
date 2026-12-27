@@ -286,6 +286,14 @@ def _leer_salida_anterior(
 
 
 def _leer_archivos(informe: Mapping[str, object], vistas: set[str]) -> tuple[_Archivo, ...]:
+    # La ausencia de filtro identifica la reconstrucción original. El filtro experimental
+    # todavía no tiene política validada. Un AUTO_ACCEPT suyo contradice al generador.
+    parametros = informe.get("parametros", {})
+    if not isinstance(parametros, Mapping):
+        raise InformeInvalidoError("'parametros' debe ser un objeto")
+    filtro = _texto(parametros.get("filtro", "ninguno"), "parametros.filtro")
+    if filtro not in {"ninguno", "coherencia"}:
+        raise InformeInvalidoError(f"filtro de integración desconocido: {filtro!r}")
     crudo = informe.get("archivos")
     if not isinstance(crudo, list):
         raise InformeInvalidoError("falta 'archivos' o no es una lista")
@@ -314,6 +322,8 @@ def _leer_archivos(informe: Mapping[str, object], vistas: set[str]) -> tuple[_Ar
             raise InformeInvalidoError(
                 f"archivos[{posicion}].veredicto = {veredicto!r} no está en {sorted(VEREDICTOS_CONOCIDOS)}"
             )
+        if veredicto == "AUTO_ACCEPT" and filtro != "ninguno":
+            raise InformeInvalidoError(f"archivos[{posicion}] declara AUTO_ACCEPT para un filtro experimental")
         if veredicto == "AUTO_ACCEPT" and entrada.get("motivos") != []:
             raise InformeInvalidoError(f"archivos[{posicion}] declara AUTO_ACCEPT sin una lista vacía de motivos")
         _validar_amplitud(entrada.get("amplitud"), f"archivos[{posicion}].amplitud")

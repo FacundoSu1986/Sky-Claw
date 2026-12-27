@@ -97,7 +97,7 @@ from sky_claw.local.native_parallax.export import (
     ExportError,
     inspeccionar_dds_bc4,
 )
-from sky_claw.local.native_parallax.integrate import Bordes, Centrado, ModoNormalizacion
+from sky_claw.local.native_parallax.integrate import Bordes, Centrado, FiltroDeIntegracion, ModoNormalizacion
 from sky_claw.local.native_parallax.lote import (
     MOTIVO_SIN_CONTENIDO,
     VERSION_DEL_LOTE,
@@ -417,6 +417,12 @@ def construir_parser() -> argparse.ArgumentParser:
         default=CanalesDXT5.RECHAZAR.value,
         help="canales de TODAS las normales DXT5/BC3 de la carpeta. Dejá 'rechazar' si no los conocés. "
         "'rgb' usa XYZ en RGB, 'ag' usa XY en alfa y verde (DXT5nm). Separá las variantes en lotes distintos",
+    )
+    gen.add_argument(
+        "--filtro",
+        choices=[f.value for f in FiltroDeIntegracion],
+        default=FiltroDeIntegracion.NINGUNO.value,
+        help="coherencia atenúa las escalas con pendientes incompatibles (experimental, siempre a revisión)",
     )
     gen.add_argument("--escala-x", type=float, default=1.0)
     gen.add_argument("--escala-y", type=float, default=1.0)
@@ -947,6 +953,7 @@ async def _generar(
         percentil_bajo=args.percentil_bajo,
         percentil_alto=args.percentil_alto,
         centrado=Centrado(args.centrado),
+        filtro=FiltroDeIntegracion(args.filtro),
         escribir_revision=args.incluir_revision,
         retirar_no_incluidas=args.retirar_no_incluidas,
     )

@@ -33,7 +33,7 @@ from sky_claw.local.native_parallax.cli import (
 )
 from sky_claw.local.native_parallax.diagnostico_texconv import DiagnosticoDeTexconv, EstadoDeTexconv
 from sky_claw.local.native_parallax.export import TexconvNoCoincideError, generar_mips
-from sky_claw.local.native_parallax.integrate import Bordes, Centrado
+from sky_claw.local.native_parallax.integrate import Bordes, Centrado, FiltroDeIntegracion
 from sky_claw.local.native_parallax.lote import EstadoDeArchivo, InformeDelLote, ParametrosDelLote
 from sky_claw.local.native_parallax.output import NOMBRE_DEL_MOD_DE_SALIDA, RutaDeSalidaInvalidaError
 from sky_claw.local.native_parallax.output_writer import SalidaOcupadaError
@@ -278,6 +278,29 @@ def test_con_incluir_revision_se_escriben_las_salidas_y_se_informan(mundo: pathl
     assert sorted(p.name for p in (salida / _CARPETA).iterdir()) == ["muro01_p.dds", "muro02_p.dds"]
     assert "2 escrita" in texto and "Informe:" in texto
     assert json.loads((mundo / "informe.json").read_text(encoding="utf-8"))["conteos"]["ESCRITA"] == 2
+
+
+def test_la_cli_solo_filtra_a_pedido_y_conserva_la_revision(mundo: pathlib.Path) -> None:
+    assert {f.value for f in FiltroDeIntegracion} == {"coherencia", "ninguno"}
+    informe = mundo / "informe.json"
+    for opciones, efecto in [
+        ([], "PUBLICADA"),
+        (["--filtro", "ninguno"], "OMITIDA"),
+        (["--filtro", "coherencia"], "REEMPLAZADA"),
+        (["--filtro", "coherencia"], "OMITIDA"),
+        ([], "REEMPLAZADA"),
+    ]:
+        codigo, texto = _generar(mundo, "--incluir-revision", *opciones)
+        assert codigo == CODIGO_OK, texto
+        datos = json.loads(informe.read_bytes())
+        if "coherencia" in opciones:
+            assert datos["parametros"]["filtro"] == "coherencia"
+        else:
+            assert "filtro" not in datos["parametros"]
+        assert [a["efecto"] for a in datos["archivos"]] == [efecto, efecto]
+        assert all(a["veredicto"] == "REVIEW" for a in datos["archivos"])
+    with pytest.raises(SystemExit):
+        _generar(mundo, "--filtro", "otro")
 
 
 def test_dxt5_explicito_cambia_solo_la_procedencia_y_la_cache_de_las_normales_bc3(mundo: pathlib.Path) -> None:

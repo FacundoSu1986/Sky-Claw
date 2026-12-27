@@ -50,6 +50,12 @@ La política clean-room, `docs/design/research/native-parallax/` y
   `integrar` pasa `ponderacion=PONDERACION_DEL_PRODUCTO` (hoy el lote y la medición: lo que se publica y lo que mide el gate
   salen del MISMO integrador); el ancla por AST y la enumeración de los formatos de entrada aceptados están en
   `tests/test_native_parallax_normales_fuera_de_dominio.py`. Ver ADR 0014, "Actualización: integración ponderada".
+- `--filtro coherencia` es experimental. `_coherencia.py` recibe la grilla, los pesos y las pendientes de
+  `integrate.py` después de converger. El filtro se aplica antes de medir y normalizar. Se registra al activarlo,
+  tiene una clave de caché distinta y queda en `REVIEW` aunque el decisor anterior aceptara el material.
+  La calibración y las simulaciones separan sus mediciones. Anclas en `test_native_parallax_coherencia.py`,
+  `test_native_parallax_ensayo_coherencia.py` y el censo de llamadores de `integrar`.
+  [Experimento NP-D1](../../../docs/design/research/native-parallax/np-d1-coherencia.md).
 - `metrics.py` (NP-Q0a) son métricas que DESCRIBEN, no deciden: no hay umbrales ni gates ahí (se derivan del
   benchmark, ADR 0014 §6) y `rango_dinamico` exige los percentiles. La derivada H → gradientes y la inversa
   normal → gradientes tienen UNA definición (`espectral.gradientes_espectrales`, `integrate.gradientes_de_normal`):

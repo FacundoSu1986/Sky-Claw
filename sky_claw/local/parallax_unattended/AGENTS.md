@@ -45,6 +45,9 @@ veredicto y sale con `codigo_de_salida`. **No recompongas la secuencia a mano**:
 `PASS` con artefactos planos. El ancla `test_nadie_fuera_de_la_capa_recompone_la_secuencia_a_mano` lo verifica por AST, y
 `test_decidir_corrida_compone_dictar_auditar_combinar_una_vez_y_en_ese_orden` congela el orden.
 
+- En `parametros`, la ausencia de `filtro` corresponde al modo original. `coherencia` solo admite revisión
+  como decisión de calidad. Cualquier `AUTO_ACCEPT` en ese modo o un filtro desconocido invalida el informe.
+  El test de paridad en `tests/test_parallax_unattended_veredicto.py` enumera los filtros del generador.
 - Las dos rutas son explícitas: el generador prohíbe que el informe viva DENTRO de la raíz de salida.
 - Un informe ilegible (ausente, no UTF-8, JSON roto, que no es un objeto, con claves repetidas, `NaN`/`Infinity` o BOM)
   es `INCONSISTENTE` con `FORMA_INVALIDA`; nunca una excepción ni un `PASS`.
