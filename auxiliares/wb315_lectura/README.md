@@ -2,7 +2,7 @@
 
 Esta edición experimental combina listas niveladas con el motor de Wrye Bash v315. Lee los plugins seleccionados, las tablas sueltas y las tablas de idioma de archivos BSA directamente desde su ubicación. El cálculo genera el ESP en un espacio privado. No requiere extraer las tablas ni replicar el juego para ese cálculo.
 
-**El comando público disponible en este árbol es un diagnóstico.** No construye el parche desde el Panel, no inicia MO2, no sustituye la autorización de la sesión y no activa el ESP. Para usar Wrye Bash hoy, conservá la vía asistida con la [versión oficial](https://github.com/wrye-bash/wrye-bash/releases/tag/v315).
+El **Panel de Sky-Claw** admite esta edición en una sesión privada con MO2 original y LOOT. La preparación y la aprobación del cálculo son explícitas. El diagnóstico por sí solo sigue siendo de lectura. El recorrido asistido con la [versión oficial](https://github.com/wrye-bash/wrye-bash/releases/tag/v315) continúa disponible.
 
 ## Compilación local en Windows x64
 
@@ -47,35 +47,21 @@ El diagnóstico lee `Skyrim.ccc` en la carpeta del juego, junto a `Data`. `loado
 
 Si las listas discrepan, guardá el diagnóstico y verificá el perfil en MO2. No crees un `Skyrim.ccc` ni edites los archivos para forzar el resultado. Esta edición sólo admite nombres ASCII sin ambigüedad en la declaración y rechaza otros primarios presentes en la selección. Una lectura compatible con el formato de LOOT no acredita que LOOT haya ordenado esa selección.
 
-## Cotejo opcional con MO2 abierto
+## Construir en el Panel
 
-Esta prueba es experimental. Requiere una instancia portable de laboratorio, los INI locales del perfil y un puente de la misma revisión que el comando. Usá la misma cuenta de Windows y el mismo directorio de configuración para ambos. Reservá la instancia para la prueba. Si la usa otro proceso, esperá a que termine. Dejá tu instalación habitual intacta.
+El recorrido completo está en `docs/user/wb315.md` del repositorio de Sky-Claw. Requiere el código del controlador y un `SkyClawApp.exe` compilado desde la misma revisión. El ZIP del auxiliar por sí solo no incluye el controlador.
 
-1. Verificá primero el perfil en disco con el comando anterior. Si falla, conservá el diagnóstico. No borres contenido de Overwrite ni cambies el orden para forzar la prueba.
-2. Comprobá que el puente normal esté instalado en la instancia de laboratorio. Sólo si necesitás instalarlo, cerrá MO2 y usá el [instalador del puente de Sky-Claw](../../docs/api/cli_ref.md) con un EXE de **Sky-Claw** compilado desde esta revisión. Esta operación separada escribe en la carpeta de plugins de la instancia elegida. Conservá el EXE en su ubicación. El auxiliar de WB315 no instala el puente.
-
-```powershell
-$instalador = Start-Process -FilePath "D:\Prueba\SkyClawApp.exe" -ArgumentList '--mode install-vfs-bridge --mo2-root "D:\Prueba\MO2"' -Wait -PassThru -WindowStyle Hidden -ErrorAction Stop
-if ($instalador.ExitCode -ne 0) { throw "No se pudo preparar el puente de laboratorio." }
-```
-
-3. Cerrá Sky-Claw. Abrí únicamente el MO2 de prueba y esperá a que termine de cargar el perfil ya elegido. No cambies la selección durante la consulta. Desde el entorno del proyecto repetí el diagnóstico con `--sesion`.
-
-```powershell
-python -B -m sky_claw.local.mo2.wb315_externo --auxiliar $aux --mo2 "D:\Prueba\MO2" --juego "D:\Prueba\Skyrim SE" --perfil "Prueba" --sesion
-```
-
-El diagnóstico abre una conexión local y usa el directorio de estado de Sky-Claw para reservar la instancia y publicar temporalmente el descriptor del broker. No instala el puente, no inicia un worker y no solicita cerrar MO2. Consulta dos veces los archivos ganadores y el orden de los plugins de esa sesión. Antes y después comprueba los datos en disco. Sólo acepta el proveedor normal de MO2 original y una selección de hasta 2.048 rutas en ocho lotes como máximo.
-
-Una coincidencia describe esos instantes. No prueba que LOOT haya ordenado la lista, no autoriza un trabajo posterior y no crea el Bashed Patch. Una desconexión, un cambio de perfil, una respuesta tardía o una configuración de otra versión impiden confirmar la vista. Conservá el mensaje y verificá la versión y la instancia. Si hay una cuarentena, mantenela. No edites los identificadores ni el descriptor manualmente.
-
-La prueba de integración usó el broker local con respuestas simuladas a partir de una selección guardada de 92 mods. Sigue pendiente el cotejo con la interfaz de una instancia real abierta en una instalación limpia.
+1. Usá una copia independiente de MO2 portable 2.5.2, el juego y LOOT 0.29.2 con las rutas y los INI locales indicados en la guía. El perfil de la copia debe estar seleccionado.
+2. Con las aplicaciones cerradas, usá `python -B -m scripts.wb315_panel preparar` con los argumentos de la guía. El comando comprueba el auxiliar, prepara los datos locales e instala el puente mediante el EXE de Sky-Claw en la copia. La primera preparación necesita las listas oficiales o una copia con su procedencia. No instales un segundo puente a mano.
+3. Abrí la sesión con las acciones `panel` y `mo2`, en ese orden. Ejecutá LOOT y esperá la confirmación del orden. Revisá y aprobá la selección para «Crear Parche». Verificá el resultado en el Panel sin activarlo. Si la conexión cambia o se requiere recuperación, conservá la copia y las evidencias para revisión.
 
 ## Evidencia y límites
 
-El 26 de diciembre de 2026 se comprobó en Windows el motor compilado con una selección de laboratorio de 86 plugins activos y 43 fuentes de listas. Dio 392 registros y 25 maestros equivalentes a la previsión independiente y al parche de referencia. Se contrastaron tanto 27 tablas sueltas y tres en un BSA como 30 tablas en seis BSA sin extraerlas. En este último caso se usó una respuesta simulada de MO2 con 90 mods habilitados, 60 de ellos sintéticos, y tres plugins inactivos. El parche quedó privado e inactivo. No se acreditan perfiles arbitrarios, otros idiomas, una segunda máquina ni un recorrido nuevo del Panel.
+En Windows, el 26 de diciembre de 2026 se comprobó el motor con 86 plugins activos y 43 fuentes de listas. Dio 392 registros y 25 maestros equivalentes a la previsión independiente y al parche de referencia. Se contrastaron tanto 27 tablas sueltas y tres en un BSA como 30 tablas en seis BSA sin extraerlas. Los primeros ensayos de la vista usaron respuestas simuladas.
 
-El controlador debe obtener una vista vigente del puente de MO2 original, confirmar el orden de LOOT, pedir aprobación para esa selección y custodiar la ejecución y su cierre. Las pruebas sin una sesión viva no conceden esas garantías. El protocolo `wb315-ll-read/1` y la edición `wb315-lectura-v1` son independientes de la vía anterior. No sustituyas el EXE de una instalación previa ni cambies sus huellas.
+El 27 de diciembre de 2026, dos ejecuciones con el controlador de desarrollo, el Panel y MO2 original en Windows completaron el orden de LOOT, la construcción y la verificación privada. Las selecciones de 92 y 90 mods incluían 60 mods sintéticos cada una y 86 y 85 plugins activos respectivamente. Tenían 43 fuentes contribuyentes en común. Los parches fueron equivalentes y quedaron inactivos. Son muestras de laboratorio de una versión concreta. No acreditan combinadores adicionales, perfiles arbitrarios, otros idiomas ni el uso del ESP dentro del juego.
+
+El protocolo `wb315-ll-read/1` y la edición `wb315-lectura-v1` son independientes de la vía anterior. No sustituyas el EXE de una instalación previa ni cambies sus huellas.
 
 ## Origen y licencia
 

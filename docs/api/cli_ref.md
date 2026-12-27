@@ -162,6 +162,8 @@ ruta exacta antes de mover; el arranque la deja en el log como `WARNING`. Grass 
 
 ## GUI con MO2 original y WB315 en lectura privada (experimental)
 
+Para una copia nueva, usá el [asistente de preparación y arranque](../user/wb315.md). El módulo `scripts.wb315_panel` prepara el estado privado, comprueba las listas de LOOT y llama al instalador del EXE. Las acciones `panel` y `mo2` reutilizan esa configuración. Los argumentos de bajo nivel que siguen describen el contrato entre el asistente y la GUI.
+
 `--mode gui --wb315-lectura AUXILIAR SALIDA` selecciona el auxiliar de listas niveladas para esta sesión aislada. La primera carpeta debe contener la edición completa **315.0.63.1** de lectura. La segunda debe existir y estar separada de MO2, el juego, LOOT y el auxiliar. Es una opción de ensayo en Windows. La entrega pública de fuentes de la edición 315.0.61.2 tiene otro contrato.
 
 1. Prepará una instancia portable de MO2 2.5.2 con su propio juego y el puente instalado desde el mismo ejecutable de Sky-Claw. Usá un perfil de laboratorio con INI locales, recursos de idioma compatibles y Overwrite vacío. Antes de ordenar, comprobá que `Skyrim.ini` de la copia ya tenga `bEnableFileSelection=1` en `[Launcher]`. MO2 puede incorporar esa línea al abrir la primera herramienta. Si cambia el INI durante el ordenamiento, la verificación se detiene. Sky-Claw comprueba esta opción sin editar el archivo. El perfil, el juego y el destino deben quedar fuera de la instalación habitual.

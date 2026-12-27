@@ -56,11 +56,7 @@ punta a punta en el rig, con un solo mod de prueba y la evidencia fuera del repo
 
 ### Wrye Bash con MO2 original
 
-Para crear el Bashed Patch hoy, usá el recorrido asistido con Wrye Bash. La
-[receta independiente de WB315](auxiliares/wb315/README.md) permite reconstruir
-el auxiliar experimental de listas niveladas en Windows. Compilarlo no habilita
-la ejecución desatendida en la versión pública. El paquete de la aplicación
-no incluye el auxiliar, MO2 ni archivos del juego.
+El modo asistido sigue disponible. Para probar la construcción desatendida de listas niveladas en una **copia independiente**, seguí la [guía de MO2, LOOT y WB315](docs/user/wb315.md). La [edición de lectura](auxiliares/wb315_lectura/README.md) se compila localmente. El Panel pide tu aprobación, construye el parche y permite verificarlo sin activarlo. El paquete de la aplicación no incluye el auxiliar, MO2 ni archivos del juego.
 
 El inventario completo de pendientes, verificado contra el código, está en
 [`docs/pending_ooda_status.md`](docs/pending_ooda_status.md).

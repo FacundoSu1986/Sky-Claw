@@ -1,0 +1,333 @@
+"""Arranque de la GUI de lectura en una copia portable, sin kits de laboratorio.
+
+La preparación sólo instala el puente mediante el ejecutable congelado. El
+comprobante local detecta cambios entre aperturas. No concede la aprobación
+de un cálculo ni reemplaza al broker, al orden de LOOT o al diario.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import configparser
+import json
+import os
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from sky_claw.app.security.links import exigir_arbol_copiable_sin_reparse, iter_archivos_propios
+from sky_claw.local.loot import masterlist_provision as loot
+from sky_claw.local.loot.binary_version import read_loot_binary_version
+from sky_claw.local.loot.data_root import resolve_loot_data_path
+from sky_claw.local.loot.masterlist_provision import MasterlistFetcher
+from sky_claw.local.mo2 import wb315_externo as externo
+from sky_claw.local.mo2 import wb315_perfil as perfiles
+from sky_claw.local.mo2 import wb315_sesion as sesion
+from sky_claw.local.mo2.bridge_bundle import digest_del_bundle_del_producto
+from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.protocol import bundle_digest
+from sky_claw.local.mo2.vfs_broker import vfs_instance_id
+from sky_claw.local.mo2.vfs_contracts import VFS_PROTOCOL_VERSION
+from sky_claw.local.mo2.wb315_candidate_lab import digest
+from sky_claw.local.mo2.wb315_preparacion import _directorio_usuario, _nuevo
+from sky_claw.local.mo2.wrye_bash_contract import _path
+
+_JUEGO = "Skyrim Special Edition"
+_VERSION_LOOT = "0.29.2"
+
+
+@dataclass(frozen=True, slots=True)
+class Solicitud:
+    copia: str
+    perfil: str
+    sky_claw: str
+    auxiliar: str
+
+
+@dataclass(frozen=True, slots=True)
+class Lanzamiento:
+    comando: tuple[str, ...]
+    directorio: Path
+    entorno: dict[str, str]
+
+
+@dataclass(frozen=True, slots=True)
+class _Plan:
+    datos: sesion.DatosCopiaLanzable
+    auxiliar: Path
+    listas: Path
+    version: str
+
+    @property
+    def privado(self) -> Path:
+        return self.datos.controller.parent
+
+    @property
+    def config(self) -> Path:
+        return self.datos.controller / "home/.sky_claw/config.toml"
+
+    @property
+    def plugin(self) -> Path:
+        return self.datos.mo2_root / "plugins/skyclaw_bridge"
+
+    @property
+    def broker(self) -> Path:
+        return self.config.parent / "vfs_bridge" / self.datos.ident
+
+    def lanzamiento(self, *cmd: str, organizador: bool = False, manual: bool = False) -> Lanzamiento:
+        base = self.privado / "organizador" if organizador else self.datos.controller
+        datos = replace(self.datos, controller=base)
+        env = sesion.entorno_sesion_aislada(datos.raiz, datos=datos, heredar_sin_navegador=False)
+        env.update(
+            SKYCLAW_ISOLATED_MACHINE_ID=datos.ident,
+            PYTHONDONTWRITEBYTECODE="1",
+            PYTHONNOUSERSITE="1",
+            PYTHONUTF8="1",
+            XDG_CACHE_HOME=str(base / "cache"),
+            XDG_CONFIG_HOME=str(base / "home"),
+            XDG_DATA_HOME=str(base / "home"),
+        )
+        if manual:
+            env["SKY_CLAW_GUI_NO_BROWSER"] = "1"
+        for nombre in ("HOME", "TEMP", "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME"):
+            if not _path(env[nombre]).is_dir():
+                raise ValueError("La sesión perdió una de las carpetas privadas.")
+        return Lanzamiento(cmd, datos.mo2_root if organizador else base, env)
+
+
+def _copia_fisica(carpeta: Path) -> None:
+    exigir_arbol_copiable_sin_reparse(carpeta)
+    if any(st.st_nlink != 1 for _, st in iter_archivos_propios(carpeta)):
+        raise ValueError("Se necesita una copia física sin archivos compartidos por enlaces duros.")
+
+
+def _perfil(d: sesion.DatosCopiaLanzable) -> Path:
+    mo = d.mo2_root
+    carpeta = perfiles.carpeta(mo, d.perfil)
+    config = configparser.ConfigParser(interpolation=None)
+    config.read_string(_path(carpeta / "settings.ini").read_text("utf-8-sig"))
+    if not config.getboolean("General", "LocalSettings", fallback=False):
+        raise ValueError("Activá los INI locales en el perfil de la copia.")
+    if not externo.ini_para_ordenar(mo, d.perfil):
+        raise ValueError("Comprobá [Launcher] y bEnableFileSelection=1 en el Skyrim.ini de la copia.")
+    # La lista puede estar desordenada. La previsión de las fusiones corresponde
+    # al orden REAL posterior a LOOT, nunca a este chequeo previo en disco.
+    vista = externo.inventario_perfil(mo, d.skyrim_path, d.perfil)
+    externo.ini_del_perfil(mo, d.perfil, vista.entradas)
+    externo.tablas_verificables(vista.orden.orden, vista.entradas)
+    if "bashed patch, 0.esp" in vista.entradas:
+        raise ValueError("La vista de esta copia ya contiene un Bashed Patch.")
+    return carpeta
+
+
+def _plan(s: Solicitud, *, nueva: bool) -> _Plan:
+    raiz, exe, aux = _path(s.copia), _path(s.sky_claw), _path(s.auxiliar)
+    if not raiz.is_dir() or raiz.parent == raiz or exe.name.lower() != "skyclawapp.exe" or not exe.is_file():
+        raise ValueError("Elegí una copia privada y el SkyClawApp.exe de esta versión.")
+    if exe.is_relative_to(raiz) or aux.is_relative_to(raiz) or raiz.is_relative_to(aux):
+        raise ValueError("Conservá Sky-Claw y el auxiliar fuera de la copia.")
+    nombres = {"MO2", "Skyrim SE", "LOOT"}
+    if not nueva:
+        nombres.add("WB315")
+    if {p.name for p in raiz.iterdir()} != nombres:
+        raise ValueError("Usá una carpeta exclusiva con MO2, Skyrim SE y LOOT. Prepará WB315 una sola vez.")
+    mo, juego = _path(raiz / "MO2"), _path(raiz / "Skyrim SE")
+    ejecutable = _path(raiz / "LOOT/LOOT.exe")
+    if not _path(juego / "SkyrimSE.exe").is_file() or not _path(mo / "plugins").is_dir() or not ejecutable.is_file():
+        raise ValueError("Faltan componentes de Skyrim SE, MO2 o LOOT en la copia.")
+    for carpeta in (mo, juego, ejecutable.parent):
+        _copia_fisica(carpeta)
+    version = read_loot_binary_version(ejecutable)
+    if version != _VERSION_LOOT:
+        raise ValueError(f"Esta receta requiere LOOT independiente {_VERSION_LOOT}.")
+    externo.comprobar_auxiliar(aux)
+    privado = _path(raiz / "WB315")
+    admin = privado / "admin"
+    d = sesion.DatosCopiaLanzable(
+        raiz,
+        vfs_instance_id(mo),
+        s.perfil,
+        exe,
+        privado / "control",
+        mo,
+        juego,
+        admin / "mod_registry.db",
+        admin / "staging",
+        admin / "tools",
+        ejecutable,
+    )
+    _perfil(d)
+    base = _path(d.controller / "home/.sky_claw/state/loot")
+    esperado = _path(base / d.ident / d.perfil)
+    listas = resolve_loot_data_path(
+        instance_id=d.ident,
+        profile=d.perfil,
+        base_dir=base,
+        game_path=juego,
+        loot_exe=ejecutable,
+        mods_dir=mo / "mods",
+        data_root=mo,
+    )
+    if listas != esperado:
+        raise ValueError("La ubicación de las listas no coincide con la sesión.")
+    plan = _Plan(d, aux, listas, version)
+    if nueva and _path(plan.plugin).exists():
+        raise ValueError("Esta copia ya tiene un puente. No se reemplazará.")
+    return plan
+
+
+def _configuracion(d: sesion.DatosCopiaLanzable) -> bytes:
+    datos = {
+        "mo2_root": str(d.mo2_root),
+        "skyrim_path": str(d.skyrim_path),
+        "install_dir": str(d.install_dir),
+        "loot_exe": str(d.loot_exe),
+        "first_run": False,
+        "llm_provider": "ollama",
+        "loot_local_only": True,
+    }
+    etapa = {"mode": "headless_experimental", "operator_opt_in": True, "profile": d.perfil, "agent_opt_in": False}
+
+    def bloque(valores: dict[str, object]) -> str:
+        return "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in valores.items())
+
+    return (bloque(datos) + "\n[stage6]\n" + bloque(etapa)).encode()
+
+
+def _archivos(base: Path) -> tuple[Path, ...]:
+    archivos = []
+    for p in (loot.prelude_path(base), loot.masterlist_path(base, _JUEGO)):
+        for archivo, tope in ((p, loot.MAX_MASTERLIST_BYTES), (p.with_name(p.name + ".skyclaw-source"), 2048)):
+            if not 0 < _path(archivo).stat().st_size <= tope:
+                raise ValueError("Falta una lista de LOOT o su origen no es válido.")
+            archivos.append(archivo)
+    return tuple(archivos)
+
+
+def _proveer(base: Path, plan: _Plan, fetch: MasterlistFetcher | None) -> None:
+    if fetch is None:
+        _archivos(base)
+    informe = asyncio.run(loot.provision_masterlist(base, game_folder=_JUEGO, loot_version=plan.version, fetch=fetch))
+    for aviso in informe.avisos:
+        print(aviso)
+
+
+def _crear(plan: _Plan) -> None:
+    d = plan.datos
+    plan.privado.mkdir()
+    org = plan.privado / "organizador"
+    for p in (d.controller, org):
+        _directorio_usuario(p)
+    for p in (d.staging_dir, d.install_dir, plan.privado / "salida"):
+        _path(p).mkdir(parents=True)
+    perfil = perfiles.carpeta(d.mo2_root, d.perfil)
+    for nombre in ("plugins.txt", "loadorder.txt", "Skyrim.ini", "SkyrimCustom.ini", "SkyrimPrefs.ini"):
+        src = _path(perfil / nombre)
+        if not src.exists() and nombre in ("SkyrimCustom.ini", "SkyrimPrefs.ini"):
+            continue
+        ruta = org / ("local" if nombre.endswith(".txt") else "home/Documents/My Games")
+        _nuevo(ruta / _JUEGO / nombre, src.read_bytes())
+    _nuevo(plan.config, _configuracion(d))
+
+
+def _puente(plan: _Plan) -> None:
+    d = plan.datos
+    plugin = _path(plan.plugin)
+    ruta = _path(plugin / "bridge_config.json")
+    esperado = {
+        "protocol_version": VFS_PROTOCOL_VERSION,
+        "instance_id": d.ident,
+        "worker_executable": str(d.exe),
+        "worker_prefix": ["--vfs-worker"],
+        "descriptor_path": str(plan.broker / f"{d.ident}.json"),
+        "bundle_digest": digest_del_bundle_del_producto(),
+    }
+    if (
+        ruta.stat().st_size > 65536
+        or json.loads(ruta.read_bytes()) != esperado
+        or bundle_digest(plugin) != esperado["bundle_digest"]
+    ):
+        raise ValueError("El puente no corresponde a esta versión, copia y ejecutable.")
+
+
+def _recibo(plan: _Plan) -> bytes:
+    d = plan.datos
+    if _path(plan.config).read_bytes() != _configuracion(d):
+        raise ValueError("Cambió la configuración de la sesión privada.")
+    if _path(plan.broker / f".{d.ident}.quarantine").exists():
+        raise ValueError("Esta instancia está en cuarentena. Conservá la sesión para revisión.")
+    for p in (d.staging_dir, d.install_dir, plan.privado / "salida"):
+        if not _path(p).is_dir():
+            raise ValueError("Falta una carpeta de la sesión.")
+    return json.dumps(
+        {
+            "version": 1,
+            "perfil": d.perfil,
+            "instancia": d.ident,
+            "auxiliar": str(plan.auxiliar),
+            "puente": digest_del_bundle_del_producto(),
+            "archivos": {str(p): digest(_path(p)) for p in (d.exe, d.loot_exe, plan.config, *_archivos(plan.listas))},
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+    ).encode()
+
+
+def preparar(
+    solicitud: Solicitud,
+    *,
+    instalar: Callable[[Lanzamiento], int],
+    listas: str | None,
+    descargar: MasterlistFetcher | None,
+) -> None:
+    """Generar el comprobante al final. Una preparación parcial nunca arranca la GUI."""
+    if (listas is None) == (descargar is None):
+        raise ValueError("Elegí un solo origen de listas para LOOT.")
+    plan = _plan(solicitud, nueva=True)
+    d = plan.datos
+    programas = digest(d.exe), digest(d.loot_exe)
+    if listas is not None:
+        fuente = _path(listas)
+        if fuente.is_relative_to(d.raiz) or d.raiz.is_relative_to(fuente):
+            raise ValueError("Las listas previas deben venir de otra carpeta.")
+        _proveer(fuente, plan, None)
+    _crear(plan)
+    if listas is not None:
+        for origen in _archivos(fuente):
+            destino = plan.listas / origen.relative_to(fuente)
+            _nuevo(destino, origen.read_bytes())
+            # Una copia anterior no recupera vigencia por el hecho de copiarse.
+            fecha = origen.stat().st_mtime_ns
+            os.utime(destino, ns=(fecha, fecha))
+    _proveer(plan.listas, plan, descargar)
+
+    if (
+        _plan(solicitud, nueva=False) != plan
+        or _path(plan.plugin).exists()
+        or (digest(d.exe), digest(d.loot_exe)) != programas
+    ):
+        raise ValueError("La copia cambió antes de instalar el puente.")
+    recibo = _recibo(plan)
+    comando = plan.lanzamiento(str(d.exe), "--mode", "install-vfs-bridge", "--mo2-root", str(d.mo2_root))
+    codigo = instalar(comando)
+    if codigo != 0:
+        raise ValueError(f"El instalador del puente terminó con código {codigo}. Conservá los registros.")
+    _puente(plan)
+    if recibo != _recibo(plan):
+        raise ValueError("La sesión cambió durante la instalación.")
+    _nuevo(plan.privado / "sesion.json", recibo)
+
+
+def abrir(solicitud: Solicitud, accion: str, *, manual: bool = False) -> Lanzamiento:
+    """Volver a comparar identidades y construir el comando sin leer argumentos del recibo."""
+    if accion not in {"mo2", "panel"} or (manual and accion != "panel"):
+        raise ValueError("Elegí el Panel o MO2.")
+    plan = _plan(solicitud, nueva=False)
+    d = plan.datos
+    _puente(plan)
+    ruta = _path(plan.privado / "sesion.json")
+    if ruta.stat().st_size > 65536 or ruta.read_bytes() != _recibo(plan):
+        raise ValueError("La sesión quedó incompleta o cambiaron los programas o las listas.")
+    if accion == "mo2":
+        return plan.lanzamiento(str(d.mo2_root / "ModOrganizer.exe"), organizador=True)
+    args = sesion.construir_comando_sesion(d)
+    return plan.lanzamiento(*args, "--wb315-lectura", str(plan.auxiliar), str(plan.privado / "salida"), manual=manual)
