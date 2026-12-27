@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, NoReturn, Protocol, cast
 
 if TYPE_CHECKING:
     from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker
+    from sky_claw.local.mo2.wb315_orden import Entrega
 
 from sky_claw.local.loot.cli import (
     DEFAULT_LOOT_INTERNAL_GAME_ID,
@@ -188,6 +189,9 @@ class BrokeredLootRunner:
             f"vfs-result-{id(self)}",
             default=None,
         )
+        self._entrega: contextvars.ContextVar[tuple[Entrega, str] | None] = contextvars.ContextVar(
+            f"vfs-orden-loot-{id(self)}", default=None
+        )
         self._uso_mo2_gestionado: contextvars.ContextVar[bool] = contextvars.ContextVar(
             f"vfs-managed-mo2-{id(self)}",
             default=False,
@@ -312,6 +316,18 @@ class BrokeredLootRunner:
         """Devuelve los targets fisicos que el daemon debe snapshotear."""
         return tuple(path.resolve() for path in self._mutation_targets())
 
+    async def _motivo_ini_de_lectura(self) -> str | None:
+        if getattr(self._broker, "perfil_lectura_wb315", None) != self._profile:
+            return None
+        from sky_claw.local.mo2.wb315_externo import ini_para_ordenar
+
+        if await asyncio.to_thread(ini_para_ordenar, self._data_root, self._profile):
+            return None
+        return (
+            "Antes de ordenar, revisá que Skyrim.ini del perfil de la copia tenga "
+            "bEnableFileSelection=1 en [Launcher]. Usá sólo la copia de laboratorio."
+        )
+
     async def motivo_si_el_backend_no_puede_servir(self) -> str | None:
         """¿Por qué el broker rechazaría esta corrida AHORA? ``None`` si puede servirla (H-6).
 
@@ -347,8 +363,9 @@ class BrokeredLootRunner:
                 return (
                     self._motivo_de_cuarentena() or str(exc).strip() or "el broker no tiene el bridge de MO2 conectado"
                 )
+        motivo_ini = await self._motivo_ini_de_lectura()
         # Se relee al terminar la espera: el productor de cuarentena corre en el mismo loop durante el ``await``.
-        return self._motivo_de_cuarentena()
+        return self._motivo_de_cuarentena() or motivo_ini
 
     def _motivo_de_cuarentena(self) -> str | None:
         cuarentena = getattr(self._broker, "quarantine_reason", None)
@@ -407,6 +424,11 @@ class BrokeredLootRunner:
 
     async def asentar_tras_sort(self) -> bool:
         """Ejecuta el asentamiento post-LOOT de MO2 original si esta corrida lo gestionó."""
+        entrega = self._entrega.get()
+        self._entrega.set(None)
+        if entrega is not None:
+            anterior, job_id = entrega
+            return await anterior.asentar(cast("VfsExecutionBroker", self._broker), job_id)
         gestionado = self._uso_mo2_gestionado.get()
         self._uso_mo2_gestionado.set(False)
         if not gestionado:
@@ -421,6 +443,7 @@ class BrokeredLootRunner:
         return True
 
     async def sort(self, *, update_masterlist: bool = False) -> LOOTResult:
+        self._entrega.set(None)
         # PR-1: fail-closed si falta loot_data_path en productivo
         if self._loot_data_path is None:
             raise ValueError(
@@ -463,6 +486,20 @@ class BrokeredLootRunner:
         gestionar_mo2 = copia is not None and not await self._broker_conectado()
         if gestionar_mo2 and (cuarentena := self._motivo_de_cuarentena()) is not None:
             raise LOOTPreconditionError(cuarentena)
+        anterior = None
+        if not gestionar_mo2 and getattr(self._broker, "perfil_lectura_wb315", None) == self._profile:
+            from sky_claw.local.mo2 import wb315_orden
+
+            if motivo_ini := await self._motivo_ini_de_lectura():
+                raise LOOTPreconditionError(motivo_ini)
+            try:
+                anterior = await wb315_orden.antes(
+                    cast("VfsExecutionBroker", self._broker), self._data_root, self._game_data_dir.parent, self._profile
+                )
+            except (OSError, ValueError, RuntimeError) as exc:
+                raise LOOTPreconditionError(
+                    "Antes de ordenar, comprobá que MO2 muestre el perfil de lectura y el mismo orden que en disco."
+                ) from exc
         try:
             if gestionar_mo2:
                 from sky_claw.local.mo2 import wb315_stock
@@ -521,6 +558,8 @@ class BrokeredLootRunner:
         failure_kind = tool.get("loot_failure_kind")
         if failure_kind is not None:
             _typed_worker_failure(result, failure_kind, timeout=self._timeout)
+        if anterior is not None and result.success and result.job_id == job.job_id and result.exit_code == 0:
+            self._entrega.set((anterior, job.job_id))
         sorted_plugins = _string_list(tool.get("sorted_plugins"))
         warnings = _string_list(tool.get("warnings"))
         errors = _string_list(tool.get("errors"))

@@ -1997,6 +1997,8 @@ _SITIOS_QUE_CONSTRUYEN_EL_BROKER = {
     "sky_claw/app_context.py",
     # Laboratorio WB315 (RC6): instancia MO2 portátil propia de la corrida.
     "sky_claw/local/mo2/wb315_candidate_lab.py",
+    # --sesion reserva el broker de la instancia indicada sin iniciar el worker.
+    "sky_claw/local/mo2/wb315_externo.py",
 }
 
 

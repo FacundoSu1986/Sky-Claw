@@ -950,7 +950,7 @@ class WryeBashPipelineService:
                             "reason": "Stage6PerfilNoPreparado",
                             "message": (
                                 "No se inició la construcción. Revisá el perfil elegido en MO2, "
-                                "el orden de LOOT y la referencia de la copia de WB315."
+                                "el orden de LOOT y la versión del auxiliar de WB315."
                             ),
                             "terminal_state": "not_started",
                             "confirmed_terminal": False,
@@ -959,11 +959,20 @@ class WryeBashPipelineService:
                         }
                 # Construir muta: escribe el parche y lanza MO2. Se pregunta después de las precondiciones (no se
                 # aprueba lo que se va a rechazar) y sin canal no se construye. Verificar sólo lee.
-                rechazo = (
-                    "no hay canal de aprobación configurado"
-                    if aprobar_construccion is None
-                    else await aprobar_construccion(profile)
-                )
+                rechazo: str | None
+                if aprobar_construccion is None:
+                    rechazo = "no hay canal de aprobación configurado"
+                else:
+                    from sky_claw.local.mo2.wb315_calculo_lectura import Pregunta
+
+                    pregunta = getattr(backend, "pregunta", None)
+                    # Sólo la solicitud interna de lectura envuelve el canal. Un método
+                    # homónimo de otro backend no puede responder por el operador.
+                    rechazo = (
+                        await pregunta.pedir(profile, aprobar_construccion)
+                        if type(pregunta) is Pregunta
+                        else await aprobar_construccion(profile)
+                    )
                 if rechazo is not None:
                     return {
                         "success": False,

@@ -10,21 +10,26 @@ import pathlib
 import socket
 import sys
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal, overload
 
 from sky_claw.app.db.load_order_coordination import LoadOrderCoordination, LoadOrderTransaction
 from sky_claw.app.db.locks import SnapshotTransactionLock
 from sky_claw.app.orchestrator.preview.action_manifest import build_action_manifest
 from sky_claw.app.orchestrator.preview.flight_report import build_flight_report
 from sky_claw.config import SystemPaths
+from sky_claw.local.mo2 import wb315_calculo_lectura as calculo
 from sky_claw.local.mo2 import wb315_candidate_lab as lab
+from sky_claw.local.mo2 import wb315_contrato_lectura as contrato
 from sky_claw.local.mo2 import wb315_portable as port
 from sky_claw.local.mo2 import wb315_stock as stock
 from sky_claw.local.mo2 import wb315_transaction as transaction
 from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import portable, vista_stock
 from sky_claw.local.mo2.vfs_broker import VfsInstanceQuarantinedError, vfs_instance_id
 from sky_claw.local.mo2.vfs_contracts import VFS_PROTOCOL_VERSION
+from sky_claw.local.mo2.wb315_calculo_lectura import SesionLectura as SesionLectura
 from sky_claw.local.mo2.wrye_bash_contract import (
     MERGER_SHA256,
     SIDECAR_VERSION,
@@ -36,6 +41,11 @@ from sky_claw.local.mo2.wrye_bash_contract import (
 )
 from sky_claw.local.tools.plugin_semantic_compare import comparar_plugins, leer_estructura
 from sky_claw.local.tools.stage_readiness import StageReadinessState, evaluar_guard_etapa5
+
+if TYPE_CHECKING:
+    from sky_claw.app.db.locks import DistributedLockManager
+    from sky_claw.app.db.snapshot_manager import FileSnapshotManager
+    from sky_claw.app.orchestrator.rollback_factory import RollbackComponents
 
 _AGENTE = "wb315-native-stage6"
 
@@ -96,8 +106,22 @@ def _exigir_health_previo(report: dict[str, Any], run_id: str) -> None:
         raise ValueError("el Job del health no terminó antes de comenzar la construcción")
 
 
-async def _guard_orden_bajo_lease(journal: object, instancia: pathlib.Path, perfil: str) -> str | None:
-    """Exige evidencia vigente del mismo perfil tras adquirir el bloqueo de orden de carga."""
+@overload
+async def _guard_orden_bajo_lease(
+    journal: object, instancia: pathlib.Path, perfil: str, *, con_transaccion: Literal[False] = False
+) -> str | None: ...
+
+
+@overload
+async def _guard_orden_bajo_lease(
+    journal: object, instancia: pathlib.Path, perfil: str, *, con_transaccion: Literal[True]
+) -> int: ...
+
+
+async def _guard_orden_bajo_lease(
+    journal: object, instancia: pathlib.Path, perfil: str, *, con_transaccion: bool = False
+) -> str | int | None:
+    """La lectura en origen necesita identificar el mismo sort incluso si dejó los mismos bytes."""
     carpeta = instancia / "profiles" / perfil
     veredicto = await evaluar_guard_etapa5(
         journal=journal,
@@ -106,8 +130,57 @@ async def _guard_orden_bajo_lease(journal: object, instancia: pathlib.Path, perf
         perfil=carpeta,
     )
     if veredicto.estado is StageReadinessState.COMMITTED_FRESH:
-        return None
-    return "El último sort de LOOT no acredita este perfil bajo el bloqueo de orden de carga."
+        if not con_transaccion:
+            return None
+        if type(veredicto.tx_id) is not int or veredicto.tx_id <= 0:
+            raise ValueError("No se pudo identificar la transacción del último ordenamiento de LOOT.")
+        return veredicto.tx_id
+    motivo = "El último sort de LOOT no acredita este perfil bajo el bloqueo de orden de carga."
+    if con_transaccion:
+        raise ValueError(motivo)
+    return motivo
+
+
+def _lease_orden(
+    *,
+    estado: pathlib.Path,
+    lock_manager: DistributedLockManager,
+    snapshot_manager: FileSnapshotManager,
+    agente: str,
+    metadata: dict[str, Any] | None = None,
+) -> SnapshotTransactionLock:
+    """D-01 comparte el mismo recurso y la misma autoridad con la GUI previa."""
+    if _path(SystemPaths.runtime_state_dir()) != estado:
+        raise ValueError("la autoridad de orden de carga no es la del controlador")
+    return SnapshotTransactionLock(
+        lock_manager=lock_manager,
+        snapshot_manager=snapshot_manager,
+        resource_id="load-order",
+        agent_id=agente,
+        target_files=[],
+        metadata=metadata,
+    )
+
+
+@asynccontextmanager
+async def _reservar_lectura(
+    estado: pathlib.Path, grupo: RollbackComponents
+) -> AsyncIterator[tuple[SnapshotTransactionLock, LoadOrderTransaction]]:
+    """Sólo para el cotejo, sin mutación del perfil ni emisión de un manifiesto."""
+    agente = "wb315-lectura"
+    lease = _lease_orden(
+        estado=estado,
+        lock_manager=grupo.lock_manager,
+        snapshot_manager=grupo.snapshot_manager,
+        agente=agente,
+    )
+    async with (
+        lease,
+        LoadOrderCoordination(state_root=estado) as coord,
+        coord.transaccion(agent_id=agente, snapshot_manager=grupo.snapshot_manager) as orden,
+    ):
+        orden.acreditar_cierre()
+        yield lease, orden
 
 
 class _ReservaRetenidaError(Exception):
@@ -131,9 +204,23 @@ class PreparedWryeBackend:
     journal: Any
     audit_case: str = "build"
     seleccion: stock.SeleccionAprobable | None = None
+    lectura: SesionLectura | None = None
+    pregunta: calculo.Pregunta | None = None
+
+    def _autoridades(self) -> contrato.AutoridadesLectura:
+        return contrato.AutoridadesLectura(self.lock_manager, self.snapshot_manager, self.journal)
 
     async def para_aprobacion(self, profile: str) -> PreparedWryeBackend:
         """Una copia inmutable por pregunta. Nunca compartir la aprobación entre solicitudes."""
+        if self.lectura is not None:
+            if profile != self.selected_profile or self.audit_case != "build" or self.pregunta is not None:
+                raise ValueError("Se requiere el perfil seleccionado y una pregunta nueva.")
+            pregunta = await self.lectura.proponer(
+                self.data_root, self.game_path, profile, self.broker, self._autoridades()
+            )
+            preparado = replace(self, pregunta=pregunta)
+            await preparado._destino(profile)
+            return preparado
         if not vista_stock.es_de_perfiles(self.data_root.parent.parent.parent):
             return self
         root, run_id, sesion = await self._destino(profile)
@@ -147,6 +234,37 @@ class PreparedWryeBackend:
 
     async def _destino(self, profile: str) -> tuple[pathlib.Path, str, port.Sesion | None]:
         data = _path(self.data_root)
+        mods_portables = data / "mods"
+        if self.lectura is not None:
+            ultimo = self.lectura.ultimo
+            if self.pregunta is not None:
+                trabajo = self.pregunta.trabajo
+            elif ultimo is not None:
+                trabajo = ultimo.trabajo
+            else:
+                raise ValueError("Falta una aprobación o un cálculo verificado en esta sesión.")
+            r = trabajo.revision
+            if (
+                self.audit_case != "build"
+                or self.seleccion is not None
+                or profile != self.selected_profile
+                or profile != r.perfil
+                or _path(self.install_root) != data
+                or _path(self.mods_dir) != mods_portables
+                or r.mo != data
+                or r.juego != _path(self.game_path)
+                or r.auxiliar != self.lectura.auxiliar
+                or r.raiz.parent != self.lectura.destino
+                or r.broker is not self.broker
+                or r.grupo.journal is not self.journal
+                or r.grupo.lock_manager is not self.lock_manager
+                or r.grupo.snapshot_manager is not self.snapshot_manager
+                or self.broker.quarantine_reason
+            ):
+                raise ValueError("La instancia o el destino no coinciden con la solicitud de WB315.")
+            if await r.contexto(existente=self.pregunta is None) != trabajo.estado:
+                raise ValueError("Cambió la autoridad del controlador.")
+            return r.raiz, r.ident, None
         run_id = data.parent.name
         if str(uuid.UUID(run_id)) != run_id or data.name != "mo2" or data.parent.parent.name != "instances":
             raise ValueError("instancia fuera de la copia preparada")
@@ -163,7 +281,7 @@ class PreparedWryeBackend:
             profile != self.selected_profile
             or (profile != "WB315RC" and not vista_stock.es_de_perfiles(root))
             or _path(self.install_root) != data
-            or _path(self.mods_dir) != data / "mods"
+            or _path(self.mods_dir) != mods_portables
             or _path(self.game_path) != root / "runs" / run_id / "game"
             or self.broker._instance_id != vfs_instance_id(data)
         ):
@@ -197,20 +315,24 @@ class PreparedWryeBackend:
         # del laboratorio y antes de este rechazo ya habrían abierto transacción y persistido manifiesto.
         if fase not in {"preparar", "verificar"} or self.audit_case not in lab.PRODUCT_AUDIT_CASES:
             raise ValueError("operación experimental desconocida")
+        trabajo = None
+        if self.lectura is not None:
+            if fase == "preparar" and self.pregunta is not None:
+                trabajo = self.pregunta.consumir()
+            elif fase == "verificar" and self.pregunta is None and self.lectura.ultimo is not None:
+                trabajo = self.lectura.ultimo.trabajo
+            else:
+                raise ValueError("La fase no corresponde a la solicitud de lectura.")
         root, run_id, sesion = await self._destino(profile)
         with port.vincular(sesion):
-            lease = SnapshotTransactionLock(
+            state = trabajo.estado if trabajo else root / "controller/home/.sky_claw/state"
+            lease = _lease_orden(
+                estado=state,
                 lock_manager=self.lock_manager,
                 snapshot_manager=self.snapshot_manager,
-                resource_id="load-order",
-                agent_id=_AGENTE,
-                target_files=[],
+                agente=_AGENTE,
                 metadata={"stage6_mode": "headless_experimental", "run_id": run_id},
             )
-
-            state = root / "controller/home/.sky_claw/state"
-            if _path(SystemPaths.runtime_state_dir()) != state:
-                raise ValueError("la autoridad de orden de carga no es la del controlador")
             # D-01 mantiene la exclusión con la GUI previa. LOOT y Grass ya
             # coordinan en B4. Sin cutover o con reserva pendiente no se arranca.
             try:
@@ -224,8 +346,17 @@ class PreparedWryeBackend:
                     ) as orden,
                 ):
                     orden.acreditar_cierre()  # Hasta iniciar_mutacion sólo leemos.
-                    async with self.broker.prestamo_etapa6(construir=fase == "preparar"):
-                        return await self._bajo_reserva(root, run_id, profile, fase, lease, orden)
+                    # En lectura el puente sigue conectado para consultas de MO2. El motor
+                    # privado tiene su propio Job y no se despacha por el proveedor VFS.
+                    async with self.broker.prestamo_etapa6(construir=trabajo is None and fase == "preparar"):
+                        custodia = AsyncExitStack()
+                        try:
+                            if trabajo is not None:
+                                self.broker.exigir_vista_vigente_wb315(trabajo.seleccion.turno)
+                                await custodia.enter_async_context(self.broker.hold_instance_ownership())
+                            return await self._bajo_reserva(root, run_id, profile, fase, lease, orden)
+                        finally:
+                            await custodia.aclose()
             except _ReservaRetenidaError as pendiente:
                 return pendiente.resultado
 
@@ -266,7 +397,26 @@ class PreparedWryeBackend:
 
         await assert_owned()
         run = root / "runs" / run_id
-        if fase == "verificar":
+        lectura = self.lectura
+        trabajo = None
+        muestra = None
+        if lectura is not None:
+            if fase == "verificar":
+                ultimo = lectura.ultimo
+                if ultimo is None or ultimo.trabajo.revision.raiz != root:
+                    raise ValueError("No hay una construcción vigente en esta sesión.")
+                verificado = await calculo.verificar(ultimo, assert_owned)
+                await self._exigir_commit(ultimo.transaccion, run, profile)
+                await assert_owned()
+                ultimo.trabajo.exigir_sesion()
+                return verificado
+            if self.pregunta is None or self.pregunta.trabajo.revision.raiz != root:
+                raise ValueError("Falta la selección de lectura.")
+            trabajo = self.pregunta.trabajo
+            muestra = await trabajo.contrastar(existente=False)
+            await assert_owned()
+            trabajo.exigir_sesion()
+        elif fase == "verificar":
             async with self.broker.hold_instance_ownership():
                 if self.broker.quarantine_reason:
                     raise VfsInstanceQuarantinedError("marcador durable activo tras adquirir ownership")
@@ -278,14 +428,24 @@ class PreparedWryeBackend:
                 self.broker.assert_instance_owned()
                 return verified
         recipe = None
-        if vista_stock.es_de_perfiles(root):
+        if lectura is not None:
+            destinos = [str(root)]
+            resumen = "Etapa 6. Sólo salida privada de listas niveladas. Sin activación ni restauración del perfil."
+        else:
+            destinos = [str(p) for p in wrye_mutation_targets(run, self.data_root, profile)]
+            resumen = (
+                "Etapa 6 experimental. Recuperación específica desde reports/"
+                + run_id
+                + "/snapshot.json; requiere terminalidad y ownership."
+            )
+        if lectura is None and vista_stock.es_de_perfiles(root):
             if self.seleccion is None or self.seleccion != await transaction.fenced_io(
                 stock.seleccionar, root, run_id, profile
             ):
                 raise ValueError("la autorización no corresponde a esta versión del perfil")
-        elif stock.es_copia(root):
+        elif lectura is None and stock.es_copia(root):
             await transaction.fenced_io(stock.receta, root, run_id, profile)
-        else:
+        elif lectura is None:
             recipe = await transaction.fenced_io(lab.resolve_prepared, root, run_id, profile)
         if (fallo := await previo()) is not None:
             return fallo
@@ -297,11 +457,9 @@ class PreparedWryeBackend:
             ritual_id="wb315-" + run_id,
             tool="Wrye Bash",
             tool_version="315",
-            target_files=[str(p) for p in wrye_mutation_targets(run, self.data_root, profile)],
+            target_files=destinos,
             snapshots=[],
-            summary="Etapa 6 experimental. Recuperación específica desde reports/"
-            + run_id
-            + "/snapshot.json; requiere terminalidad y ownership.",
+            summary=resumen,
         )
         # Abrir la transacción cedió el control. Si se perdió D-01 o B4, la
         # transacción y la reserva deben quedar pendientes, sin otra emisión.
@@ -328,6 +486,19 @@ class PreparedWryeBackend:
                 await self.journal.mark_transaction_rolled_back(tx_id)
 
         await assert_owned()
+        if lectura is not None:
+            if trabajo is None or muestra is None:
+                raise ValueError("Falta la captura de la selección aprobada.")
+            lectura.ultimo = None
+            trabajo.exigir_sesion()
+            calculado = await calculo.calcular(trabajo, muestra, tx_id, assert_owned)
+            await finish(calculado.resultado(), "committed")
+            await self._exigir_commit(tx_id, run, profile)
+            await assert_owned()
+            trabajo.exigir_sesion()
+            orden.acreditar_cierre()
+            lectura.ultimo = calculado
+            return calculado.resultado()
         if recipe is None:
             async with self.broker.hold_instance_ownership():
                 report = await stock.ejecutar(
@@ -450,13 +621,15 @@ class PreparedWryeBackend:
             "ritual_id": "wb315-" + run.name,
             "tool": "Wrye Bash",
             "tool_version": "315",
-            "files_touched": [str(p) for p in wrye_mutation_targets(run, self.data_root, profile)],
+            "files_touched": [str(run.parent.parent)]
+            if self.lectura is not None
+            else [str(p) for p in wrye_mutation_targets(run, self.data_root, profile)],
         }
         if (
             len(rows) != 2
             or rows[0].id >= rows[1].id
             or any(
-                row.target_path != str(run)
+                row.target_path != str(run.parent.parent if self.lectura is not None else run)
                 or row.agent_id != _AGENTE
                 or row.status is not OperationStatus.COMPLETED
                 or row.operation_type is not OperationType.FILE_MODIFY
