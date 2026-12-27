@@ -39,6 +39,7 @@ class CausaDeCrash(StrEnum):
     FUERA_DE_LOS_MODS = "fuera_de_los_mods"  #: Falló algo que no está en ningún mod: Windows, el driver de video o ENB.
     MEMORIA = "memoria"
     MOD_EN_LA_PILA = "mod_en_la_pila"  #: Falló el juego o Windows mientras trabajaba una DLL de ese mod.
+    SCRIPT = "script"  #: Falló el juego o Windows mientras cargaba un script de ese mod.
     EN_USO = "en_uso"  #: Falló el juego mientras usaba algo de ese mod.
 
 
