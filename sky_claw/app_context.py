@@ -2650,6 +2650,7 @@ class AppContext:
             # dueño muerto, carpeta física idéntica, terminalidad probada y bytes
             # esperados; si falta algo queda en HOLD y se reporta. Best-effort: nunca
             # bloquea el arranque. Sin `bodyslide_exe` no hay instalación que recuperar.
+            config_salteada = False
             try:
                 exe_bodyslide = getattr(local_cfg, "bodyslide_exe", None)
                 if exe_bodyslide:
@@ -2665,6 +2666,7 @@ class AppContext:
                             lock_manager=lock_manager,
                         )
                     )
+                    config_salteada = resultado_bodyslide.omitido_por_lock
                     for informe in resultado_bodyslide.informes:
                         logger.info(
                             "Journal de BodySlide '%s': %s %s",
@@ -2702,9 +2704,11 @@ class AppContext:
                     )
                 )
                 self.avisos_de_bodyslide += avisos_de_publicaciones_recuperadas(resultado_publicacion.informes)
-                # Alcanza con mirar esta: la de la config (arriba) usa el mismo lock y el mismo almacén.
+                # Las dos toman el mismo lock en momentos distintos: puede soltarse entre la de la config y ésta.
                 self.avisos_de_bodyslide += await asyncio.to_thread(
-                    avisos_de_recuperacion_salteada, AlmacenDeJournal(), resultado_publicacion.omitido_por_lock
+                    avisos_de_recuperacion_salteada,
+                    AlmacenDeJournal(),
+                    config_salteada or resultado_publicacion.omitido_por_lock,
                 )
                 for informe in resultado_publicacion.informes:
                     logger.info(

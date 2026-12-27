@@ -271,7 +271,18 @@ def test_si_no_pudo_revisar_lo_pendiente_lo_dice(
     assert "10 minutos" in aviso and "abrir Sky-Claw" in aviso
 
 
-def test_el_arranque_junta_el_aviso_de_lo_que_salteo() -> None:
-    fuente = (RAIZ / "sky_claw/app_context.py").read_text(encoding="utf-8")
-    assert "avisos_de_recuperacion_salteada" in fuente
-    assert "resultado_publicacion.omitido_por_lock" in fuente
+def test_el_arranque_avisa_si_se_salteo_cualquiera_de_las_dos_recuperaciones() -> None:
+    """Toman el mismo candado en momentos distintos: puede soltarse entre una y otra (review CodeRabbit #1315)."""
+    arbol = ast.parse((RAIZ / "sky_claw/app_context.py").read_text(encoding="utf-8"))
+    (aviso,) = [
+        n
+        for n in ast.walk(arbol)
+        if isinstance(n, ast.Call) and n.args and ast.unparse(n.args[0]) == "avisos_de_recuperacion_salteada"
+    ]
+    assert ast.unparse(aviso.args[2]) == "config_salteada or resultado_publicacion.omitido_por_lock"
+    asignados = [
+        ast.unparse(n.value)
+        for n in ast.walk(arbol)
+        if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == "config_salteada"
+    ]
+    assert asignados == ["False", "resultado_bodyslide.omitido_por_lock"], "sin BodySlide configurado no se salteó nada"
