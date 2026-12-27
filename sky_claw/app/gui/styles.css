@@ -1919,3 +1919,332 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
     .sc-guia { grid-template-columns: minmax(0, 1fr); padding: 22px 24px; }
     .sc-guia .sc-emblema { display: none; }
 }
+
+/* ── 19. Apariencia ───────────────────────────────────────────────────────────
+   La preferencia vive en el contenedor estable del cliente. Ni la navegación
+   ni el cambio de tema reemplazan inputs para aplicar una paleta. */
+.sc-apariencia {
+    align-items: flex-start;
+    color: #d8cfbb;
+    font-size: 15px;
+}
+.sc-apariencia > [role="heading"] {
+    font: 600 16px/1.25 var(--sky-font-display);
+    letter-spacing: .08em;
+    color: #f2dbab;
+}
+.sc-apariencia .sc-toggle .q-btn { min-width: 128px; }
+.sc-marco { display: none; }
+
+.sc-hielo {
+    --escarcha: #afe1ff;
+    --oro-claro: #f0d19c;
+    --hierro: linear-gradient(128deg, #aab9c2, #3b4854 18%, #1f252c 32%, #69747b 61%, #222c38 78%, #91a3ab);
+    --pizarra: linear-gradient(145deg, #1e2935, #101820 58%, #0b1017);
+    --esmaltado: radial-gradient(ellipse at 50% 115%, #256da4, transparent 65%), linear-gradient(#1a4162, #091a2a);
+    --sky-gold-bright: #b8e5ff;
+}
+.sc-hielo .sc-shell {
+    padding: 13px;
+    background: radial-gradient(ellipse at 60% 0%, #1e3449, transparent 53%), #070d14 !important;
+}
+.sc-hielo .sc-marco {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 40;
+    pointer-events: none;
+    border: 2px solid #56616b;
+    box-shadow: inset 0 0 0 2px #05080c, inset 0 0 0 3px #4e5965, inset 0 0 0 9px #10171f, inset 0 0 0 10px #46515a;
+}
+.sc-hielo .sc-marco i {
+    position: absolute;
+    width: 48px;
+    height: 48px;
+    background: url("/assets/esquina.svg") center / contain no-repeat;
+}
+.sc-hielo .sc-marco i:nth-child(1) { top: -2px; left: -2px; }
+.sc-hielo .sc-marco i:nth-child(2) { top: -2px; right: -2px; transform: scaleX(-1); }
+.sc-hielo .sc-marco i:nth-child(3) { bottom: -2px; left: -2px; transform: scaleY(-1); }
+.sc-hielo .sc-marco i:nth-child(4) { bottom: -2px; right: -2px; transform: scale(-1); }
+.sc-hielo .sc-shell aside {
+    background: radial-gradient(ellipse 110% 42% at 50% 0%, #203549, transparent), linear-gradient(155deg, #101922, #090e15) !important;
+    border-right-color: #4e5e6c !important;
+    width: 240px !important;
+}
+.sc-hielo .sc-marca { padding: 8px 8px 12px !important; }
+.sc-hielo .sc-marca img {
+    content: url("/assets/dragon_hielo.svg");
+    width: clamp(90px, 19vh, 198px) !important;
+    height: auto !important;
+}
+.sc-hielo .sc-marca > :last-child { display: none; }
+.sc-hielo .sc-conexion { margin: 9px 13px 4px !important; }
+.sc-hielo .sc-perfil { margin: 7px 13px 0 !important; flex-direction: column; gap: 3px !important; }
+.sc-hielo .sc-perfil span { max-width: 100%; }
+.sc-hielo .sc-perfil > :last-child { color: #d5ebff !important; }
+.sc-hielo .sc-buscador { background: #070d16 !important; border-color: #44586d !important; }
+.sc-hielo .sc-shell header button[title="Ajustes"] { background: #101d29 !important; border-color: #4e6275 !important; }
+.sc-hielo .sc-ayuda { color: #b7c7d7 !important; font-size: 14px !important; }
+.sc-hielo .sc-nav:hover, .sc-hielo .sc-row:hover { background: #579bd319; }
+.sc-hielo .sc-nav[aria-current="page"] {
+    background: linear-gradient(90deg, #153b5b, #0d1925) !important;
+    box-shadow: inset 0 0 0 1px #5c89a9, inset 0 -2px 8px #3199f043 !important;
+}
+.sc-hielo .sc-nav[aria-current="page"] svg {
+    stroke: var(--escarcha);
+    filter: drop-shadow(0 0 4px #47b6fe);
+}
+.sc-hielo .sc-shell header {
+    height: 100px !important;
+    background: radial-gradient(ellipse at 75% 180%, #243d54, transparent 65%), linear-gradient(165deg, #121b25, #080d14) !important;
+    border-bottom-color: #52616e !important;
+}
+.sc-hielo .sc-cabecera {
+    order: 1;
+    flex: 1 0 240px;
+    color: var(--escarcha);
+    text-align: center;
+}
+.sc-hielo .sc-shell header > :last-child { order: 2; }
+.sc-hielo .sc-cabecera::before {
+    content: "SKY·CLAW";
+    display: block;
+    font: 550 clamp(28px, 2.65vw, 46px)/1.2 var(--sky-font-display);
+    letter-spacing: .095em;
+    background: linear-gradient(#fff9ea 18%, #d9ad6f 47%, #fff4dc 65%, #b98b57 94%);
+    color: transparent;
+    background-clip: text;
+    filter: drop-shadow(0 2px 1px #000);
+}
+.sc-hielo .sc-cabecera > :first-child {
+    font-size: 13px !important;
+    font-weight: 500 !important;
+    color: #c0dcf4 !important;
+}
+.sc-hielo .sc-cabecera > :last-child { display: none; }
+.sc-hielo .sc-cabecera::after {
+    content: "";
+    display: block;
+    height: 10px;
+    margin: 5px auto 0;
+    width: min(260px, 92%);
+    background: linear-gradient(90deg, transparent, #c89e5d, #ffe8b9, #c89e5d, transparent);
+    clip-path: polygon(0 43%, 43% 43%, 44% 23%, 45% 43%, 48% 43%, 50% 0, 52% 43%, 55% 43%, 56% 23%, 57% 43%, 100% 43%, 100% 57%, 57% 57%, 56% 77%, 55% 57%, 52% 57%, 50% 100%, 48% 57%, 45% 57%, 44% 77%, 43% 57%, 0 57%);
+}
+.sc-hielo .sc-contenido { padding: 18px 23px 32px !important; }
+.sc-hielo .sc-scroll { scrollbar-color: #617b90 #0b121b; }
+.sc-hielo .sc-scroll::-webkit-scrollbar-thumb { background: var(--hierro); }
+.sc-hielo .sc-btn--gold:not(:disabled) {
+    background: var(--esmaltado);
+    color: #f2f8ff;
+    border-color: #a9d8f1;
+    --sc-btn-filo: #a9d8f1;
+    box-shadow: inset 0 0 8px #52b9ff55;
+    text-shadow: 0 1px 2px #040a11;
+}
+.sc-hielo .sc-btn--ghost { background: #131e2a; border-color: #607282; color: #c6e5fb; }
+.sc-hielo .sc-toggle.q-btn-toggle { border-color: #546677; background: #080e16; }
+.sc-hielo .sc-toggle .q-btn { color: #d1deec; }
+.sc-hielo .sc-toggle .q-btn[aria-pressed="true"] {
+    color: #e4f5ff;
+    background: var(--esmaltado);
+    box-shadow: inset 0 0 0 1px #82b5d8, inset 0 -2px 7px #2b89c388;
+}
+.sc-hielo :is(.sc-apariencia, .sc-ajustes) {
+    background: var(--pizarra) !important;
+    border-color: #516478 !important;
+    box-shadow: inset 0 1px 1px #ffffff17, 0 8px 17px #0005;
+}
+.sc-hielo .sc-ajustes span { text-shadow: 0 1px 1px #000; }
+.sc-hielo .sc-placa:not(.sc-ritual--al-rojo) {
+    --sc-canto: var(--hierro);
+    --sc-fondo: var(--sc-brillo), var(--pizarra);
+    --sc-brillo: linear-gradient(175deg, #e3f1ff14, transparent 32px);
+}
+.sc-hielo .sc-placa::after { box-shadow: inset 0 0 0 2px #070a0e, inset 0 0 0 3px #a5cdec26; }
+.sc-hielo .sc-pergamino:not(.sc-pergamino--alerta) { filter: drop-shadow(0 6px 8px #0008); }
+.sc-hielo .sc-pergamino:not(.sc-pergamino--alerta)::before {
+    background: var(--pizarra);
+    border: 1px solid #445564;
+    mask: none;
+    clip-path: polygon(10px 0, calc(100% - 10px) 0, 100% 10px, 100% calc(100% - 10px), calc(100% - 10px) 100%, 10px 100%, 0 calc(100% - 10px), 0 10px);
+}
+
+/* En el centro queda la mirada del dragón. El sello de salud y la acción
+   siguen en flujo incluso cuando la zona de contenido se angosta. */
+.sc-hielo .sc-guia { margin-bottom: 20px; }
+.sc-hielo .sc-hero { min-height: 177px; align-items: center; padding: 20px 24px; margin-bottom: 12px; }
+.sc-hielo .sc-hero::before { background: var(--hierro); }
+.sc-hielo .sc-hero-fondo {
+    background:
+        linear-gradient(90deg, #0b121b 1%, #0a121cf2 21%, transparent 39%, transparent 60%, #0a111af2 78%, #0a1017),
+        linear-gradient(0deg, #04080c99, transparent 34%, transparent 69%, #04070acc),
+        #0a1017 url("/assets/dragon_hero_bg.jpg") 48.5% 42% / 49% auto no-repeat;
+    box-shadow: inset 0 0 0 2px #050a10, inset 0 0 0 3px #8eb3cf38;
+}
+.sc-hielo .sc-hero-aurora { background: radial-gradient(ellipse at 50% 100%, #60b9ff27, transparent 72%); }
+.sc-hielo .sc-hero h1 { font-size: clamp(23px, 2.22cqi, 34px); font-weight: 550; line-height: 1.2; }
+.sc-hielo .sc-hero-texto { width: 100%; }
+.sc-hielo .sc-hero-cejilla { color: var(--escarcha); }
+.sc-hielo .sc-hero p { margin: 6px 0 12px; font-size: 15px; }
+.sc-hielo .sc-cta-forja { filter: drop-shadow(0 0 7px #2685cb4d); }
+.sc-hielo .sc-cta-forja .sc-btn { padding: 12px 32px !important; }
+.sc-hielo .sc-fragua { background: #09111c80; }
+.sc-hielo .sc-fragua::before { background: var(--hierro); }
+.sc-hielo .sc-fragua::after { background: linear-gradient(#13212eeb, #0a0f17ef); }
+.sc-hielo .sc-fragua-titulo { color: var(--oro-claro); }
+.sc-hielo .sc-hogar::before { left: -12px; width: calc(100% + 24px); }
+.sc-hielo .sc-hierro { height: 15px; }
+.sc-hielo .sc-bar--estable { background-image: linear-gradient(90deg, #3077a3, #acebff, #3077a3); }
+.sc-hielo .sc-bar--vigilante { background-image: linear-gradient(90deg, #b76512, #ffd073, #b76512); }
+.sc-hielo .sc-hierro-tramo::before {
+    content: "ᛞᚱᚪᚷᚩᚾᛒᚩᚱᚾ ᛞᚱᚪᚷᚩᚾᛒᚩᚱᚾ ᛞᚱᚪᚷᚩᚾᛒᚩᚱᚾ";
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    font: 12px/15px var(--sky-font-runic);
+    letter-spacing: .34em;
+    color: #fff6d89c;
+}
+.sc-hielo .sc-fragua:not(.sc-fragua--disputa) .sc-hierro-punta {
+    background: radial-gradient(3px 13px at 40px 50%, white, transparent), radial-gradient(36px 18px at 39px 50%, #75dfff, #1198f29c 42%, transparent);
+}
+@container sc-tablero (min-width: 860px) {
+    .sc-hielo .sc-hero-texto {
+        display: grid;
+        grid-template-columns: minmax(274px, 30%) 1fr minmax(284px, 29%);
+        align-items: center;
+    }
+    .sc-hielo .sc-hero-acciones { display: contents; }
+    .sc-hielo .sc-hero-cejilla, .sc-hielo .sc-hero p { display: none; }
+    .sc-hielo .sc-hero h1 { margin: 0 0 17px; text-align: center; }
+    .sc-hielo .sc-cta-forja { grid-area: 2 / 1; justify-self: center; }
+    .sc-hielo .sc-fragua { grid-area: 1 / 3 / 3; }
+}
+@container sc-tablero (max-width: 859px) {
+    .sc-hielo .sc-hero-fondo {
+        background: linear-gradient(90deg, #0a111afc, #0a111acc 44%, #0a111a40), #0a1017 url("/assets/dragon_hero_bg.jpg") center 42% / cover;
+    }
+    .sc-hielo .sc-hero-acciones { gap: 12px; }
+}
+
+/* Medallas de Hielo y fuego: una lámina local, cinco columnas por tres filas.
+   Forja conserva los dibujos en línea y sus tintas originales. */
+.sc-hielo .sc-emblema[data-motivo] {
+    background: url("/assets/medallas.svg") 0 0 / 500% 300% no-repeat;
+    filter: drop-shadow(0 2px 2px #02060c);
+}
+.sc-hielo .sc-emblema[data-motivo] > * { visibility: hidden; }
+.sc-hielo .sc-emblema[data-motivo="mods"] { background-position: 0% 0%; }
+.sc-hielo .sc-emblema[data-motivo="pending"] { background-position: 25% 0%; }
+.sc-hielo .sc-emblema[data-motivo="conflicts"] { background-position: 50% 0%; }
+.sc-hielo .sc-emblema[data-motivo="space"] { background-position: 75% 0%; }
+.sc-hielo .sc-emblema[data-motivo="cofre"] { background-position: 100% 0%; }
+.sc-hielo .sc-emblema[data-motivo="loot"] { background-position: 0% 50%; }
+.sc-hielo .sc-emblema[data-motivo="xedit"] { background-position: 25% 50%; }
+.sc-hielo .sc-emblema[data-motivo="wrye_bash"] { background-position: 50% 50%; }
+.sc-hielo .sc-emblema[data-motivo="pandora"] { background-position: 75% 50%; }
+.sc-hielo .sc-emblema[data-motivo="dyndolod"] { background-position: 100% 50%; }
+.sc-hielo .sc-emblema[data-motivo="bodyslide"] { background-position: 0% 100%; }
+.sc-hielo .sc-emblema[data-motivo="skse"] { background-position: 25% 100%; }
+.sc-hielo .sc-emblema[data-motivo="community_shaders"] { background-position: 50% 100%; }
+.sc-hielo .sc-emblema[data-motivo="cuervo"] { background-position: 75% 100%; }
+.sc-hielo .sc-emblema[data-motivo="martillo"] { background-position: 100% 100%; }
+.sc-hielo :is(.sc-insignia, .sc-medallon)::before {
+    background: conic-gradient(from -32deg, #ecd29f, #735638 10%, #deeaf1 25%, #515b6c 40%, #e1ba77 56%, #3f5261 70%, #b9d1e5 83%, #66513b 94%, #ecd29f);
+}
+.sc-hielo :is(.sc-insignia, .sc-medallon)::after {
+    inset: 2px;
+    background: radial-gradient(circle at 50% 62%, #213e58, #0a121d 57%, #030911 68%, #8292a4 70%);
+    box-shadow: inset 0 0 0 2px #080b10, inset 0 0 0 3px #8190a358;
+}
+.sc-hielo .sc-medallon { filter: drop-shadow(0 3px 4px #000a); }
+.sc-hielo .sc-ritual--frio .sc-emblema[data-motivo] { filter: grayscale(.8) brightness(.92); }
+.sc-hielo .sc-ritual--al-rojo .sc-emblema[data-motivo] { filter: sepia(.9) saturate(2) drop-shadow(0 0 5px #ff8f38); }
+.sc-hielo .sc-kpis { gap: 12px; margin-bottom: 20px; }
+.sc-hielo .sc-kpi { min-height: 88px; padding: 12px 18px; flex-direction: row-reverse; justify-content: center; gap: 22px; }
+.sc-hielo .sc-kpi-rotulo { font-size: 13px; color: #e1e6ec; }
+.sc-hielo .sc-kpi-cifra { font: 600 27px/1.04 var(--sky-font-display); color: var(--oro-claro); margin: 5px 0 0; }
+.sc-hielo .sc-kpi-bajada { color: #b7c6d6; }
+.sc-hielo .sc-insignia { width: 62px; height: 62px; filter: none; }
+.sc-hielo .sc-insignia .sc-emblema { width: 43px; height: 43px; }
+.sc-hielo .sc-rituales { gap: 12px; margin-bottom: 24px; }
+.sc-hielo .sc-ritual {
+    display: grid;
+    grid-template-columns: 62px minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+    align-content: start;
+    column-gap: 12px;
+    padding: 16px;
+}
+.sc-hielo .sc-ritual-cab { display: contents; }
+.sc-hielo .sc-ritual .sc-medallon { grid-area: 1 / 1 / 3; width: 62px !important; height: 62px !important; align-self: center; }
+.sc-hielo .sc-ritual .sc-emblema { width: 44px; height: 44px; }
+.sc-hielo .sc-ritual-tecnica {
+    grid-area: 2 / 2;
+    align-self: start;
+    color: var(--escarcha);
+    font: 400 16px/1.2 var(--sky-font-family);
+    white-space: normal;
+    border: 0;
+    background: transparent;
+    padding: 0;
+}
+.sc-hielo .sc-ritual-titulo { grid-area: 1 / 2; align-self: end; color: #fbedcf; }
+.sc-hielo .sc-ritual-bajada { grid-column: 1 / -1; margin: 11px 0; color: #c5d2e0; font-size: 15px; }
+.sc-hielo .sc-ritual-extra, .sc-hielo .sc-ritual-pie { grid-column: 1 / -1; }
+.sc-hielo .sc-ritual-extra { margin: 0 0 10px; }
+.sc-hielo .sc-ritual-pie { padding-top: 10px; border-top: 1px solid #90b7d32b; }
+.sc-hielo .sc-ritual:not(.sc-ritual--frio, .sc-ritual--al-rojo) .sc-ritual-btn:not(:disabled) {
+    color: #c2e7ff !important;
+    background: linear-gradient(#173653, #091828) !important;
+    border-color: #6286a5 !important;
+    --sc-btn-filo: #6286a5 !important;
+}
+.sc-hielo .sc-ritual-btn:hover:not(:disabled) { filter: brightness(1.26); }
+.sc-hielo .sc-panel-cab { background: #0a131e82; }
+.sc-hielo .sc-dos { gap: 16px; margin-top: 20px; }
+@media (max-height: 850px) {
+    .sc-hielo .sc-shell header { height: 78px !important; }
+    .sc-hielo .sc-cabecera::before { font-size: 27px; }
+    .sc-hielo .sc-marca img { width: 102px !important; }
+    .sc-hielo .sc-marca { padding: 4px !important; }
+    .sc-hielo .sc-nav { padding: 7px 10px !important; gap: 9px !important; }
+    .sc-hielo .sc-trenza { margin: 6px 14px 0; }
+    .sc-hielo .sc-vitalidad { padding: 8px 16px 10px !important; }
+    .sc-hielo .sc-vitalidad > div { margin-bottom: 6px !important; }
+    .sc-hielo .sc-vitalidad > :last-child { display: none !important; }
+    .sc-hielo .sc-conexion { margin: 5px 10px 0 !important; padding: 5px 8px !important; }
+    .sc-hielo .sc-perfil { padding: 5px 10px !important; margin: 6px 10px 0 !important; }
+    .sc-hielo .sc-sidebar-pie { padding-block: 0 6px; }
+    .sc-hielo .sc-sidebar-pie .sc-divisor-linea { display: none; }
+    .sc-hielo .sc-hero { min-height: 146px; padding-block: 12px; }
+}
+@media (max-width: 1290px) {
+    .sc-hielo .sc-shell aside { width: 224px !important; }
+    .sc-hielo .sc-hud { display: none !important; }
+    .sc-hielo .sc-nav { gap: 8px !important; padding-inline: 9px !important; }
+    .sc-hielo .sc-contenido { padding: 14px !important; }
+    .sc-hielo .sc-shell header { gap: 6px !important; padding: 0 12px !important; }
+}
+@media (max-width: 1060px) {
+    .sc-hielo .sc-cabecera { flex: 1 1 160px; }
+    .sc-hielo .sc-cabecera::before { font-size: 22px; }
+    .sc-hielo .sc-cabecera > :first-child { font-size: 10px !important; }
+}
+
+@media (max-height: 730px) {
+    .sc-hielo .sc-marca img { width: 78px !important; }
+    .sc-hielo .sc-trenza { display: none; }
+}
+@media (max-height: 675px) {
+    .sc-hielo .sc-shell aside { overflow-y: auto; scrollbar-width: thin; }
+    .sc-hielo .sc-shell aside > * { flex-shrink: 0; }
+    .sc-hielo .sc-shell aside nav { flex: none !important; }
+}
+@container sc-tablero (max-width: 1060px) {
+    .sc-hielo .sc-kpi { padding-inline: 10px; gap: 12px; }
+    .sc-hielo .sc-ritual { padding: 13px; column-gap: 9px; }
+    .sc-hielo .sc-ritual-titulo { font-size: 14px; }
+}
