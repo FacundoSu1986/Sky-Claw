@@ -148,6 +148,7 @@ def _lo_que_no_se_sabe(crash: CrashLog, vista: VistaDelPerfil) -> Iterator[Evide
     if crash.recortado:
         yield Evidencia(fuente=Fuente.CRASH_LOG, texto="Al log le falta una parte: puede haber otros sospechosos")
     ubicaciones = [vista.ubicar_archivo(ruta) for ruta in crash.rutas]
+    ubicaciones += [vista.ubicar_script(script.nombre) for script in crash.scripts or ()]
     if apagados := dict.fromkeys(mod for ubicacion in ubicaciones if ubicacion for mod in ubicacion.apagados):
         # No prueba que el perfil cambió: el juego pudo leerlos de un ``.bsa``.
         texto = f"Usaba archivos que están en mods desactivados: {_nombrar(list(apagados))}"

@@ -43,6 +43,9 @@ _SI_OTRO_LO_NECESITA: Final = (
 )
 _CUIDA_LA_PARTIDA: Final = "Mientras probás, no guardes encima de tu partida."
 
+#: Lo que un mod puede traer repetido: apagarlo no alcanza si otro también lo tiene.
+_LO_MISMO: Final = MappingProxyType({".dll": "la misma DLL", ".pex": "el mismo script"})
+
 QUE_HACER: Final[Mapping[MotivoInconcluso, tuple[str, ...]]] = MappingProxyType(
     {
         MotivoInconcluso.ILEGIBLE: (
@@ -114,8 +117,8 @@ def juzgar(crash: CrashLog, vista: VistaDelPerfil) -> DiagnosticoDeCrash:
         return _fallo_una_dll(crash, modulo, vista)
     if (crash.version_del_juego, crash.excepcion.offset) in FIRMAS_DE_MEMORIA:
         return _sin_memoria(crash)
-    if pistas := _en_la_pila(crash, vista):
-        return _por_una_pista(crash, CausaDeCrash.MOD_EN_LA_PILA, pistas)
+    if (resultado := _por_lo_que_hacia(crash, vista)) is not None:
+        return resultado
     if pistas := _en_uso(crash, vista):
         return _por_una_pista(crash, CausaDeCrash.EN_USO, pistas)
     donde = "dentro de su propio código" if modulo else "en un lugar de la memoria que no es de ningún archivo"
@@ -171,8 +174,8 @@ def _fallo_una_dll(crash: CrashLog, dll: str, vista: VistaDelPerfil) -> Diagnost
             evidencia=(falla(crash),),
         )
     # Si no la cargó SKSE es de Windows o de un driver: quien la llamó dice más que ella.
-    if not cargada and (pistas := _en_la_pila(crash, vista)):
-        return _por_una_pista(crash, CausaDeCrash.MOD_EN_LA_PILA, pistas)
+    if not cargada and (resultado := _por_lo_que_hacia(crash, vista)) is not None:
+        return resultado
     en_uso = [linea for _, linea in _en_uso(crash, vista)[:_TOPE_DE_SOSPECHOSOS]]
     if perdida:
         return inconcluso(
@@ -193,6 +196,29 @@ def _fallo_una_dll(crash: CrashLog, dll: str, vista: VistaDelPerfil) -> Diagnost
     )
 
 
+def _por_lo_que_hacia(crash: CrashLog, vista: VistaDelPerfil) -> DiagnosticoDeCrash | None:
+    """El script que se cargaba y las DLL que trabajaban pesan lo mismo: si son de mods distintos, no se elige.
+
+    Si cargaba un script y no se sabe de qué mod es, tampoco. Lo que además estaba en uso se cuenta, pero no explica que no se haya
+    podido cargar.
+    """
+    pistas: dict[tuple[str | None, str], _Pista] = {}
+    sin_duenio = _anotar_scripts(pistas, crash, vista)[:_TOPE_DE_SOSPECHOSOS]
+    causa = CausaDeCrash.SCRIPT if pistas else CausaDeCrash.MOD_EN_LA_PILA
+    _anotar_dlls(pistas, crash, vista)
+    if pistas:
+        diagnostico = _por_una_pista(crash, causa, list(pistas.values()))
+        return diagnostico.con(evidencia=(*diagnostico.evidencia, *sin_duenio))
+    if crash.scripts is None:
+        return None
+    en_uso = [linea for _, linea in _en_uso(crash, vista)]
+    return inconcluso(
+        MotivoInconcluso.SIN_SOSPECHOSO,
+        "Skyrim se cerró mientras cargaba un script, y no pude saber de qué mod es.",
+        [falla(crash), *sin_duenio, *en_uso[:_TOPE_DE_SOSPECHOSOS]],
+    )
+
+
 def _por_una_pista(crash: CrashLog, causa: CausaDeCrash, pistas: list[_Pista]) -> DiagnosticoDeCrash:
     sospechosos = [sospechoso for sospechoso, _ in pistas[:_TOPE_DE_SOSPECHOSOS]]
     renglones = (renglon for _, renglon in pistas[:_TOPE_DE_SOSPECHOSOS])
@@ -206,7 +232,7 @@ def _por_una_pista(crash: CrashLog, causa: CausaDeCrash, pistas: list[_Pista]) -
             sospechosos,
         )
     [sospechoso] = sospechosos
-    mientras = "trabajaba" if causa is CausaDeCrash.MOD_EN_LA_PILA else "usaba"
+    mientras = {CausaDeCrash.MOD_EN_LA_PILA: "trabajaba", CausaDeCrash.SCRIPT: "cargaba"}.get(causa, "usaba")
     return DiagnosticoDeCrash(
         confianza=Confianza.LOW,
         causa=causa,
@@ -227,11 +253,15 @@ def _que_probar(crash: CrashLog, sospechoso: Sospechoso) -> tuple[str, ...]:
     if sospechoso.mod is None:
         return (f"Probá jugar sin {sospechoso.nombre}. Guardá una copia antes de sacarlo.", _CUIDA_LA_PARTIDA)
     guia = [f"Desactivá «{sospechoso.mod}» en Mod Organizer 2 y volvé a jugar. Si ya no se cierra, era ese mod."]
-    if sospechoso.nombre.lower().endswith(".dll"):
+    extension = sospechoso.nombre.lower()[-4:]
+    if extension in _LO_MISMO:
         if sospechoso.tambien_en:
             otros = _enumerar(sospechoso.tambien_en)
-            guia.append(f"Si se sigue cerrando, desactivá también los otros que traen la misma DLL: {otros}.")
-        guia.append(f"Fijate si tiene una versión para tu Skyrim, que es el {crash.version_del_juego}.")
+            guia.append(f"Si se sigue cerrando, desactivá también los otros que traen {_LO_MISMO[extension]}: {otros}.")
+        if extension == ".dll":
+            guia.append(f"Fijate si tiene una versión para tu Skyrim, que es el {crash.version_del_juego}.")
+        else:
+            guia.append("Si era ese, reinstalalo o actualizalo: el script puede estar dañado.")
     return (*guia, _SI_OTRO_LO_NECESITA, _CUIDA_LA_PARTIDA)
 
 
@@ -239,9 +269,29 @@ def _la_cargo_skse(crash: CrashLog, modulo: str) -> bool:
     return modulo.lower() in {dll.nombre.lower() for dll in crash.dlls_de_skse or ()}
 
 
-def _en_la_pila(crash: CrashLog, vista: VistaDelPerfil) -> list[_Pista]:
+def _anotar_scripts(
+    pistas: dict[tuple[str | None, str], _Pista], crash: CrashLog, vista: VistaDelPerfil
+) -> list[Evidencia]:
+    """Los scripts de mods que Skyrim estaba cargando, uno por mod. Devuelve los que seguro son scripts y no se encontraron."""
+    sin_duenio = []
+    for script in crash.scripts or ():
+        archivo = f"{script.nombre}.pex"
+        if (ubicacion := vista.ubicar_script(script.nombre)) is None:
+            continue
+        if ubicacion.proveedores:
+            texto = f"Estaba cargando scripts, y la memoria nombra a {archivo}"
+            evidencia = Evidencia(fuente=Fuente.CRASH_LOG, linea=script.linea, texto=texto)
+            _anotar(pistas, _sospechoso(archivo, ubicacion), evidencia)
+        elif script.es_seguro:
+            texto = (
+                f"La memoria nombra a {archivo}, que no está suelto en tus mods: puede venir en un .bsa, y ahí no miro"
+            )
+            sin_duenio.append(Evidencia(fuente=Fuente.CRASH_LOG, linea=script.linea, texto=texto))
+    return sin_duenio
+
+
+def _anotar_dlls(pistas: dict[tuple[str | None, str], _Pista], crash: CrashLog, vista: VistaDelPerfil) -> None:
     """Las DLL de mods que estaban trabajando, una por mod."""
-    pistas: dict[tuple[str | None, str], _Pista] = {}
     for marco in crash.pila:
         if marco.modulo is None:
             continue
@@ -250,7 +300,6 @@ def _en_la_pila(crash: CrashLog, vista: VistaDelPerfil) -> list[_Pista]:
         if sospechoso.lugar in (Lugar.MOD, Lugar.OVERWRITE) or _la_cargo_skse(crash, marco.modulo):
             texto = f"{marco.modulo} está en la pila de llamadas"
             _anotar(pistas, sospechoso, Evidencia(fuente=Fuente.CRASH_LOG, linea=marco.linea, texto=texto))
-    return list(pistas.values())
 
 
 def _en_uso(crash: CrashLog, vista: VistaDelPerfil) -> list[_Pista]:

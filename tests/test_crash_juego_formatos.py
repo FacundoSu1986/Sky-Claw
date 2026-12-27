@@ -8,6 +8,7 @@ no ensucia lo que sí conoce*.
 from __future__ import annotations
 
 import pathlib
+from collections.abc import Mapping
 from datetime import datetime
 
 import pytest
@@ -24,6 +25,7 @@ from sky_claw.local.crash_juego.modelos import (
     OrigenDeObjeto,
     PluginDelJuego,
     RutaDeArchivo,
+    ScriptNombrado,
     Sistema,
     TextoDeLog,
 )
@@ -69,6 +71,22 @@ def _plugins(crash: CrashLog) -> tuple[PluginDelJuego, ...]:
 
 def _linea_de(contenido: str, fragmento: str) -> int:
     return next(n for n, linea in enumerate(contenido.split("\n"), start=1) if fragmento in linea)
+
+
+def en_la_pila(fixture: str, *valores: str) -> Mapping[str, str]:
+    """El cambio que pone *valores* al principio de la pila de esa fixture, escritos como los escribe su logger."""
+    empieza, renglon = {
+        _NSF: ("\nStack\n{\n", "  [SP+{:X}]     0x1E5A0900000        {}\n"),
+        _TW: ("\nSTACK:\n", "    [RSP+{:<4X}] 0x1E5A0900000      {}\n"),
+    }.get(fixture, ("\nSTACK:\n", "\t[RSP+{:<4X}] 0x1E5A0900000      {}\n"))
+    return {empieza: empieza + "".join(renglon.format(n * 8, valor) for n, valor in enumerate(valores))}
+
+
+def _con(fixture: str, *valores: str) -> str:
+    contenido = _fixture(fixture)
+    [(viejo, nuevo)] = en_la_pila(fixture, *valores).items()
+    assert contenido.count(viejo) == 1
+    return contenido.replace(viejo, nuevo)
 
 
 # --- Reconocer el formato --------------------------------------------------------------------------------------------
@@ -709,6 +727,95 @@ def test_una_ruta_repetida_se_cuenta_una_vez() -> None:
     assert [(r.ruta, r.repeticiones) for r in casco] == [("meshes/armor/ejemplo/casco_0.nif", 2)]
 
 
+# --- Scripts ---------------------------------------------------------------------------------------------------------
+
+_CARGADOR = "(BSScript::CompiledScriptLoader*)"
+
+
+@pytest.mark.parametrize("clase", ["BSScript::CompiledScriptLoader", "BSScript::LinkerProcessor"])
+@pytest.mark.parametrize("fixture", _TODOS)
+def test_si_skyrim_cargaba_un_script_se_queda_con_los_nombres(fixture: str, clase: str) -> None:
+    """Los dos objetos con los que lo hace. El nombre está suelto o es el del archivo del que salió."""
+    contenido = _con(fixture, '(char*) "ejemplo_luz"', f"({clase}*)", '(char*) "Ejemplo_Faro.psc"')
+
+    assert _crash(contenido).scripts == (
+        ScriptNombrado(linea=_linea_de(contenido, "ejemplo_luz"), nombre="ejemplo_luz", es_seguro=False),
+        ScriptNombrado(linea=_linea_de(contenido, "Ejemplo_Faro"), nombre="Ejemplo_Faro", es_seguro=True),
+    )
+
+
+def test_el_cargador_puede_figurar_solo_entre_los_objetos_relevantes() -> None:
+    contenido = _con(_CL_20, '(char*) "ejemplo_luz"').replace(
+        "POSSIBLE RELEVANT OBJECTS:\n", "POSSIBLE RELEVANT OBJECTS:\n\tRSP+60: (BSScript::CompiledScriptLoader*)\n"
+    )
+
+    assert [script.nombre for script in _crash(contenido).scripts or ()] == ["ejemplo_luz"]
+
+
+@pytest.mark.parametrize("fixture", _TODOS)
+def test_si_no_cargaba_ninguno_un_nombre_no_dice_nada(fixture: str) -> None:
+    """La máquina de scripts está en la pila de muchos crashes, y un texto puede decir cualquier cosa."""
+    contenido = _con(
+        fixture, "(BSScript::Internal::VirtualMachine*)", '(char*) "Ejemplo_Faro.psc"', f'(char*) "{_CARGADOR}"'
+    )
+
+    assert _crash(contenido).scripts is None
+
+
+@pytest.mark.parametrize(
+    ("texto", "nombre", "es_seguro"),
+    [
+        ("ejemplo_faro", "ejemplo_faro", False),
+        ("_Ejemplo2", "_Ejemplo2", False),
+        ("EJEMPLO.PEX", "EJEMPLO", True),
+        ("Scripts\\\\Ejemplo.pex", "Ejemplo", True),
+        # Quien lo compiló dejó su carpeta, que lleva su usuario de Windows: no se guarda.
+        ("C:\\Users\\Alguien\\Mis Mods\\Scripts\\Source\\Ejemplo.psc", "Ejemplo", True),
+        ("Data/Scripts/Source/Ejemplo.psc", "Ejemplo", True),
+    ],
+)
+def test_de_un_texto_sale_el_nombre_del_script_y_nada_mas(texto: str, nombre: str, es_seguro: bool) -> None:
+    [script] = _crash(_con(_TW, _CARGADOR, f'(char*) "{texto}"')).scripts or ()
+
+    assert (script.nombre, script.es_seguro) == (nombre, es_seguro)
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "",
+        "un texto cualquiera",
+        "2veces",
+        "Scripts\\ejemplo",
+        "\\x07",
+        "ejemplo.dll",
+        "ejemplo.psc.bak",
+        ".psc",
+        "../ejemplo",
+        "Ejemplo\u00f1.psc",
+        "a" * 201,
+    ],
+)
+def test_lo_que_no_puede_ser_un_script_no_se_busca(texto: str) -> None:
+    assert _crash(_con(_TW, _CARGADOR, f'(char*) "{texto}"')).scripts == ()
+
+
+@pytest.mark.parametrize("valor", ['(char*) "ejemplo', "(char*) ejemplo", '(wchar_t*) "ejemplo"', '(char*) "eje"mplo"'])
+def test_un_texto_que_no_se_cierra_puede_estar_cortado(valor: str) -> None:
+    """Un nombre a medias podría ser el de otro script."""
+    assert _crash(_con(_TW, _CARGADOR, valor)).scripts == ()
+
+
+def test_un_script_nombrado_varias_veces_es_uno_solo() -> None:
+    """Skyrim no distingue mayúsculas. Alcanza con que una vez diga la extensión para saber que es un script."""
+    contenido = _con(_TW, '(char*) "ejemplo_faro"', '(char*) "Ejemplo_Faro.psc"', _CARGADOR)
+
+    [script] = _crash(contenido).scripts or ()
+
+    assert (script.nombre, script.es_seguro) == ("ejemplo_faro", True)
+    assert script.linea == _linea_de(contenido, "ejemplo_faro")
+
+
 # --- DLL, plugins, sistema y fecha -----------------------------------------------------------------------------------
 
 
@@ -1305,7 +1412,12 @@ def test_avisa_cuando_deja_evidencia_afuera(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.undo()
     monkeypatch.setattr(formatos, "TOPE_DE_RUTAS", 1)
     con_menos_rutas = _crash(contenido)
+    monkeypatch.undo()
+    monkeypatch.setattr(formatos, "TOPE_DE_SCRIPTS", 1)
+    con_menos_scripts = _crash(_con(_CL_15, _CARGADOR, '(char*) "uno"', '(char*) "UNO"', '(char*) "dos"'))
 
+    assert [script.nombre for script in con_menos_scripts.scripts or ()] == ["uno"]
+    assert con_menos_scripts.recortado
     assert (len(con_menos_objetos.objetos), con_menos_objetos.recortado) == (2, True)
     assert (len(con_menos_rutas.rutas), con_menos_rutas.recortado) == (1, True)
 

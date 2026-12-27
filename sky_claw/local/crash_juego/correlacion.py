@@ -40,6 +40,7 @@ __all__ = [
 
 #: Donde SKSE busca sus DLL. Las que están en una subcarpeta no las carga.
 _CARPETA_DE_DLLS: Final = ("SKSE", "Plugins")
+_CARPETA_DE_SCRIPTS: Final = "Scripts"
 
 #: Primer byte de un FormID. Los objetos de los plugins light comparten uno; los que se crean durante la partida, otro.
 _LIGHT: Final = 0xFE
@@ -105,6 +106,7 @@ class VistaDelPerfil:
         self._juego = carpetas.juego
         self._listados: dict[pathlib.Path, Mapping[str, str] | None] = {}
         self._sin_revisar: set[Proveedor] = set()
+        self._scripts_de_skse: Ubicacion | None = None
         try:
             # De menor a mayor prioridad.
             activos = read_enabled_mods(carpetas.perfil / "modlist.txt")
@@ -136,6 +138,16 @@ class VistaDelPerfil:
     def ubicar_archivo(self, ruta: RutaDeArchivo) -> Ubicacion | None:
         """Una malla o textura suelta. ``None`` si la ruta es un pedazo: no alcanza para buscarla. No mira dentro de los ``.bsa``."""
         return self._ubicar(tuple(ruta.ruta.split("/"))) if ruta.exacta else None
+
+    def ubicar_script(self, nombre: str) -> Ubicacion | None:
+        """Un script suelto; ``None`` si también lo trae el juego o SKSE: son los que usan todos los demás. No mira dentro de los ``.bsa``."""
+        if self._scripts_de_skse is None:
+            # Muchos los instalan como un mod más: lo delata ``skse.pex``.
+            self._scripts_de_skse = self._ubicar((_CARPETA_DE_SCRIPTS, "skse.pex"))
+        ubicacion, skse = self._ubicar((_CARPETA_DE_SCRIPTS, f"{nombre}.pex")), self._scripts_de_skse
+        de_todos = {Proveedor(Capa.JUEGO), *skse.proveedores}
+        es_de_todos = not de_todos.isdisjoint(ubicacion.proveedores)
+        return None if es_de_todos or not set(skse.apagados).isdisjoint(ubicacion.apagados) else ubicacion
 
     def ubicar_modulo(self, nombre: str) -> Ubicacion:
         """Una DLL de SKSE o, si no hay ninguna con ese nombre, lo que esté junto a ``SkyrimSE.exe``: el propio juego o ENB."""

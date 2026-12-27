@@ -77,6 +77,10 @@ Con Trainwreck, Sky-Claw puede decirte si falló la DLL de un mod, pero no si fu
 (`.esp`, `.esm` o `.esl`): Trainwreck no anota cuáles tenías cargados. Cuando eso importa, la
 respuesta te lo dice.
 
+Si Skyrim se cerró al cargar un script, te nombra el mod que lo trae. Solo encuentra los scripts
+sueltos, los `.pex` de la carpeta `Scripts` del mod: si vienen empaquetados en un `.bsa` no
+los ve, y en ese caso no señala a nadie. El nombre del script puede estar en el detalle técnico.
+
 | Lo que dice | Cómo tomarlo |
 |---|---|
 | «Es lo más probable» | El registro dice dónde falló. Empezá por ahí |

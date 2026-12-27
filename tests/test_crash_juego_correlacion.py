@@ -198,6 +198,47 @@ def test_lo_que_el_juego_no_va_a_cargar_no_cuenta(instancia: _Instancia, archivo
     assert instancia.vista().ubicar_modulo("EjemploHUD.dll") == _NADIE
 
 
+@pytest.mark.parametrize("carpeta", ["Scripts", "scripts"])
+def test_un_script_es_del_mod_que_trae_su_pex(instancia: _Instancia, carpeta: str) -> None:
+    """El código fuente, ``.psc``, no se carga: que un mod lo traiga no dice nada."""
+    instancia.mod("Faros", f"{carpeta}/Ejemplo_Faro.pex")
+    instancia.mod("Fuentes", f"{carpeta}/Source/Ejemplo_Faro.psc", f"{carpeta}/Ejemplo_Faro.psc")
+    instancia.modlist("+Fuentes", "+Faros")
+
+    assert instancia.vista().ubicar_script("ejemplo_faro") == _lo_tiene(_mod("Faros"))
+    assert instancia.vista().ubicar_script("otro") == _NADIE
+
+
+@pytest.mark.parametrize("gana", ["+SKSE", "+Arreglos"])
+def test_un_script_que_trae_skse_no_es_de_ningun_mod(instancia: _Instancia, gana: str) -> None:
+    """``Actor`` y los demás del motor: los usan todos los scripts, aunque un mod traiga su versión. A SKSE lo delata ``skse.pex``."""
+    instancia.mod("SKSE", "Scripts/skse.pex", "Scripts/Actor.pex")
+    instancia.mod("Arreglos", "Scripts/Actor.pex", "Scripts/Ejemplo.pex")
+    instancia.modlist(gana, "+SKSE" if gana == "+Arreglos" else "+Arreglos")
+    vista = instancia.vista()
+
+    assert [vista.ubicar_script(nombre) for nombre in ("skse", "actor")] == [None, None]
+    assert vista.ubicar_script("Ejemplo") == _lo_tiene(_mod("Arreglos"))
+
+
+def test_un_script_que_esta_en_la_carpeta_del_juego_no_es_de_ningun_mod(instancia: _Instancia) -> None:
+    instancia.poner(instancia.carpetas.juego, "Data/Scripts/Actor.pex")
+    instancia.mod("Arreglos", "Scripts/Actor.pex")
+    instancia.modlist("+Arreglos")
+
+    assert instancia.vista().ubicar_script("Actor") is None
+
+
+def test_un_script_de_un_mod_apagado_se_sabe_salvo_que_sea_de_skse(instancia: _Instancia) -> None:
+    instancia.mod("Faros", "Scripts/Ejemplo_Faro.pex")
+    instancia.mod("SKSE", "Scripts/skse.pex", "Scripts/Actor.pex")
+    instancia.modlist("-Faros", "-SKSE")
+    vista = instancia.vista()
+
+    assert vista.ubicar_script("Ejemplo_Faro") == Ubicacion(proveedores=(), apagados=("Faros",))
+    assert vista.ubicar_script("Actor") is None
+
+
 # --- Mods apagados y mods que no se pudieron revisar -----------------------------------------------------------------
 
 

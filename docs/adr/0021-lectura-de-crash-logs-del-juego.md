@@ -11,6 +11,7 @@ PRs aparte.
 **Enmienda (2026-12-25):** la ventana y el chat. Agrega §2.13.
 **Enmienda (2026-12-27):** Trainwreck no lista los plugins. Agrega §2.14 y cambian §2.1, §2.3, §2.11, §2.12, la evidencia
 de su formato y lo que queda sin confirmar.
+**Enmienda (2026-12-27):** crashes al cargar un script. Agrega §2.15 y la causa `script` en §2.12.
 **Base:** `origin/main` `981acf5f`.
 **Rama:** `claude/optimistic-fermi-58rn08`
 
@@ -204,11 +205,12 @@ edición está pero no se puede leer, porque la última partida pudo ser esa.
 | Falló una que no se encuentra (Windows, el driver) y ningún mod la llamó | `fuera_de_los_mods` | `LOW` |
 | Lo mismo, pero quedó algún mod sin revisar: puede ser de ese | ninguna | `INCONCLUSIVE` |
 | Falló `SkyrimSE.exe` en un lugar conocido por la falta de memoria | `memoria` | `MEDIUM` |
+| Falló el juego o Windows mientras cargaba un script de un mod (§2.15) | `script` | `LOW` |
 | Falló el juego o Windows, con una DLL de un mod en la pila | `mod_en_la_pila` | `LOW` |
 | Falló el juego, y usaba un objeto o un archivo de un mod | `en_uso` | `LOW` |
 
-Se prueban en ese orden. Si las pistas llevan a más de un mod no se elige ninguno: es `INCONCLUSIVE`, con hasta cinco
-nombrados y cuántos son en total.
+Se prueban en ese orden, salvo el script y la DLL de la pila, que se miran juntos. Si las pistas llevan a más de un mod no se
+elige ninguno: es `INCONCLUSIVE`, con hasta cinco nombrados y cuántos son en total.
 
 Toda respuesta que no llega a `MEDIUM` dice, además, por qué el culpable podría ser otro: que al log le falta una parte,
 que algún mod no se pudo revisar, que el log no lista los plugins, o que el juego usaba archivos que ahora solo están en mods
@@ -268,6 +270,25 @@ no se afirma nada. `CrashLog.plugins` es `None`, que no es lo mismo que una list
 
 La lista trae también a `skse64_1_6_1170.dll`. No cuenta como plugin de SKSE: es SKSE, y puede estar en la pila de llamadas sin tener la culpa.
 
+### 2.15 Si se cerró al cargar un script, los nombres están en la memoria
+
+Skyrim lee los scripts con `BSScript::CompiledScriptLoader` y los une a los que usan con `BSScript::LinkerProcessor`. Si alguno de los
+dos está en los registros, en la pila o entre los objetos relevantes, el crash fue mientras hacía eso. Falla su propio código, así que
+sin esto la respuesta era que el log no señala a nadie. Pero los textos de al lado, `(char*)`, nombran al script: suelto
+(`ejemplo_faro`) o con el archivo del que salió (`Ejemplo_Faro.psc`).
+
+- **Se busca `Scripts/<nombre>.pex` en el perfil**, y el sospechoso es el mod del que lo lee el juego. Es una pista: `LOW`.
+- **Fuera del cargador esos textos no se miran.** La máquina de scripts está en la pila de muchos crashes que no tienen que ver.
+- **No se culpa a nadie** si ninguno de los nombres es de un mod. Si son de mods distintos, tampoco: es un empate, como cualquier otro.
+  Una DLL de otro mod en la pila también empata, porque elegir una de las dos cosas sería esconder la otra.
+- **No cuentan los scripts que trae el juego o SKSE**, como `Actor` o `Quest`: los usan todos los demás, así que aparecen siempre. Los de
+  SKSE suelen instalarse como un mod más, y a ese mod lo delata `skse.pex`. Vale aunque otro mod traiga su versión de uno de ellos.
+- **Los que vienen dentro de un `.bsa` no se ven.** Si el log nombra un script con su extensión y no está suelto, el detalle lo dice con
+  el nombre, para poder buscarlo a mano. Una palabra suelta no se cita: puede ser cualquier cosa.
+- **Lo que además estaba en uso se cuenta y no se acusa.** Estar cerca no explica un script que no se pudo cargar.
+
+De `C:\Users\…\Ejemplo_Faro.psc` queda solo el nombre: la carpeta es la de quien compiló el script y lleva su usuario de Windows.
+
 ## 3. Evidencia de los formatos
 
 Las formas salen de logs que usuarios publicaron. No se leyó el código de ningún logger: esto es lo que se ve en
@@ -300,6 +321,10 @@ en la misma columna y ninguno falta. Cortados en cada renglón, y letra por letr
 
 - La sangría exacta de cada sección. Sin ella, el lector reconoce las secciones pero no de qué objeto es cada dato, y
   lo avisa.
+- Cómo nombran Trainwreck y .NET Script Framework a los dos objetos del cargador de scripts. El caso visto es de Crash Logger 1.25, un
+  log del operador que no se publica. Se espera que igual, porque a otros de la misma familia, como
+  `(BSScript::Internal::VirtualMachine*)`, Trainwreck los nombra así. Si no, la respuesta es la de antes. En los nueve logs de
+  Trainwreck no figura ninguno de los dos, ni siquiera en los que tienen la máquina de scripts por toda la pila.
 - Si otra versión de Trainwreck escribe distinto. Todos los logs vistos son de la 1.4.0; uno con otra forma sale `truncado`.
 - Cómo se numeran los plugins comunes a partir del décimo. Se acepta hexadecimal o decimal, pero no las dos.
 - El nombre de las secciones que Crash Logger agregó desde la 1.26, entre ellas la de los últimos modelos

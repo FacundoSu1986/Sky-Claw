@@ -24,6 +24,7 @@ __all__ = [
     "PluginDelJuego",
     "PluginDeSkse",
     "RutaDeArchivo",
+    "ScriptNombrado",
     "SesionDeSkse",
     "Sistema",
     "TextoDeLog",
@@ -129,6 +130,15 @@ class RutaDeArchivo:
 
 
 @dataclass(frozen=True, slots=True)
+class ScriptNombrado:
+    """Un texto que estaba en la memoria mientras Skyrim cargaba scripts y puede ser el nombre de uno."""
+
+    linea: int
+    nombre: str  #: Sin extensión ni carpeta.
+    es_seguro: bool  #: El log lo nombra con ``.psc`` o ``.pex``. Si no, puede ser cualquier palabra.
+
+
+@dataclass(frozen=True, slots=True)
 class DllDeSkse:
     nombre: str
     version: str | None
@@ -161,6 +171,7 @@ class CrashLog:
     pila: tuple[Marco, ...]
     objetos: tuple[ObjetoDelJuego, ...]
     rutas: tuple[RutaDeArchivo, ...]
+    scripts: tuple[ScriptNombrado, ...] | None  #: ``None`` si Skyrim no estaba cargando ninguno.
     dlls_de_skse: tuple[DllDeSkse, ...] | None  #: ``None`` si el log no las lista (.NET Script Framework).
     #: Lo que estaba cargado y, por orden, iría después de la última de ``dlls_de_skse``. Suele ser de Windows: si una es de un mod, a la
     #: lista le falta el final. Vacío si el log prueba de otra forma que está entero.

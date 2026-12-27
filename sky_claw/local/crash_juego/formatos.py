@@ -33,6 +33,7 @@ from sky_claw.local.crash_juego.modelos import (
     OrigenDeObjeto,
     PluginDelJuego,
     RutaDeArchivo,
+    ScriptNombrado,
     Sistema,
     TextoDeLog,
 )
@@ -42,6 +43,7 @@ __all__ = ["fecha_del_nombre", "interpretar_crash", "parece_crash_log"]
 TOPE_DE_MARCOS: Final = 10
 TOPE_DE_OBJETOS: Final = 64
 TOPE_DE_RUTAS: Final = 64
+TOPE_DE_SCRIPTS: Final = 256
 _LINEAS_DE_CABECERA: Final = 40
 _LARGO_DE_DETALLE: Final = 160
 _LARGO_DE_NOMBRE: Final = 200
@@ -211,6 +213,7 @@ def interpretar_crash(texto: TextoDeLog) -> LecturaDeCrash:
     secciones = _partir_en_secciones(texto.lineas, formato.secciones)
     objetos, faltan_objetos = _leer_objetos(secciones)
     rutas, faltan_rutas = _leer_rutas(secciones)
+    scripts, faltan_scripts = _leer_scripts(secciones)
     dlls, faltan_dlls = _leer_dlls(secciones.get(_Parte.DLLS))
     plugins: tuple[PluginDelJuego, ...] | None = None
     motivo: MotivoInconcluso | None = None
@@ -234,11 +237,12 @@ def interpretar_crash(texto: TextoDeLog) -> LecturaDeCrash:
         pila=_leer_llamadas(_lineas(secciones, _Parte.LLAMADAS)),
         objetos=objetos,
         rutas=rutas,
+        scripts=scripts,
         dlls_de_skse=dlls,
         sin_anotar=sin_anotar,
         plugins=plugins,
         sistema=_leer_sistema(_lineas(secciones, _Parte.SISTEMA)),
-        recortado=texto.recortado or faltan_objetos or faltan_rutas or faltan_dlls,
+        recortado=texto.recortado or faltan_objetos or faltan_rutas or faltan_scripts or faltan_dlls,
     )
     return LecturaDeCrash(crash, motivo, detalle)
 
@@ -757,6 +761,42 @@ def _normalizar_ruta(cruda: str) -> tuple[str, bool]:
         if ":" not in cruda:
             return "/".join(partes), False
     return partes[-1].rpartition(":")[2], False
+
+
+# --- Scripts ---------------------------------------------------------------------------------------------------------
+
+#: Con lo que Skyrim lee un script del disco y lo une a los que usa. Si están, el crash fue mientras hacía eso.
+_CARGADOR: Final = re.compile(r"\(?BSScript::(?:CompiledScriptLoader|LinkerProcessor)\b")
+_TEXTO: Final = re.compile(r'\(char\*\)\s{1,8}"([^"]{1,4000})"')
+_SCRIPT: Final = re.compile(r"([A-Za-z_]\w{0,199})(\.(?:psc|pex))?", re.IGNORECASE | re.ASCII)
+
+
+def _leer_scripts(secciones: _Secciones) -> tuple[tuple[ScriptNombrado, ...] | None, bool]:
+    """Los scripts nombrados sin repetir, en orden de aparición, y si alguno quedó afuera por el tope. ``None`` si no cargaba ninguno.
+
+    De la carpeta en que se compiló no queda nada, que lleva el usuario de Windows de quien lo hizo.
+    """
+    vistos: dict[str, ScriptNombrado] = {}
+    cargaba = faltan = False
+    for parte, _ in _ORIGENES:
+        for linea in _lineas(secciones, parte):
+            if (entrada := _ENTRADA.match(linea.texto)) is None:
+                continue
+            cargaba |= _CARGADOR.match(entrada[1]) is not None
+            if (texto := _TEXTO.fullmatch(entrada[1])) is None:
+                continue
+            *carpetas, archivo = _SEPARADORES.split(texto[1])
+            hallado = _SCRIPT.fullmatch(archivo)
+            if hallado is None or (carpetas and not hallado[2]):
+                continue
+            clave, es_seguro = hallado[1].lower(), hallado[2] is not None
+            if previo := vistos.get(clave):
+                vistos[clave] = replace(previo, es_seguro=previo.es_seguro or es_seguro)
+            elif len(vistos) < TOPE_DE_SCRIPTS:
+                vistos[clave] = ScriptNombrado(linea.numero, hallado[1], es_seguro)
+            else:
+                faltan = True
+    return (tuple(vistos.values()), faltan) if cargaba else (None, False)
 
 
 # --- Plugins ---------------------------------------------------------------------------------------------------------
