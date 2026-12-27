@@ -370,6 +370,12 @@ The remaining inline SVGs are Sky-Claw's own drawings: the startup screen icons 
 the divider diamonds and the textures of `sky_claw/app/gui/styles.css` (brushed iron, vellum with its
 four torn edges, braid, embers and three flame curtains).
 
+The Hielo y fuego theme includes three standalone SVG files drawn for Sky-Claw with OpenAI Codex.
+`sky_claw/app/gui/assets/dragon_hielo.svg` contains the dragon emblem,
+`sky_claw/app/gui/assets/esquina.svg` the corner ornament, and
+`sky_claw/app/gui/assets/medallas.svg` the sheet of 15 card emblems.
+They use original SVG paths and gradients with no embedded images or third-party icon sets.
+
 ---
 
 ## 9. Wrye Bash 315 headless laboratory

@@ -1,0 +1,175 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 320 192">
+  <title>Hielo y fuego · insignias en celdas de 64 unidades</title>
+  <defs>
+    <linearGradient id="acero" x2=".72" y2="1">
+      <stop stop-color="#63849f"/><stop offset=".24" stop-color="#effaff"/><stop offset=".42" stop-color="#93b2c9"/>
+      <stop offset=".53" stop-color="#4c6782"/><stop offset=".8" stop-color="#c2ddee"/><stop offset="1" stop-color="#435b76"/>
+    </linearGradient>
+    <linearGradient id="oro" x2=".46" y2="1">
+      <stop stop-color="#fff5c7"/><stop offset=".26" stop-color="#cc9045"/><stop offset=".45" stop-color="#ffdf97"/>
+      <stop offset=".6" stop-color="#ffefbe"/><stop offset=".72" stop-color="#9e6334"/><stop offset="1" stop-color="#fbd488"/>
+    </linearGradient>
+    <linearGradient id="hielo" x2=".36" y2="1">
+      <stop stop-color="#efffff"/><stop offset=".32" stop-color="#76e7ff"/><stop offset=".7" stop-color="#1b8ad8"/><stop offset="1" stop-color="#053a85"/>
+    </linearGradient>
+    <linearGradient id="ascua" x2=".3" y2="1">
+      <stop stop-color="#fff6b0"/><stop offset=".34" stop-color="#ffb337"/><stop offset=".64" stop-color="#f75020"/><stop offset="1" stop-color="#8c1931"/>
+    </linearGradient>
+    <linearGradient id="sombra" x2=".8" y2="1">
+      <stop stop-color="#587896"/><stop offset=".4" stop-color="#1c334b"/><stop offset=".8" stop-color="#0b1424"/><stop offset="1" stop-color="#506478"/>
+    </linearGradient>
+    <style>
+      .metal{fill:url(#acero)}.oro{fill:url(#oro)}.azul{fill:url(#hielo)}.luz{fill:#e8fbff}
+      .fondo{fill:url(#sombra)}.fuego{fill:url(#ascua)}.oscuro{fill:#091424}
+      .filo{fill:none;stroke:#e5faff;stroke-width:1.25;stroke-linejoin:round}
+      .borde{stroke:#0b101c;stroke-width:1.4;stroke-linejoin:round}
+      .hilo{fill:none;stroke:#e7bd77;stroke-width:1.5;stroke-linejoin:round}
+    </style>
+    <g id="gema">
+      <path class="oro borde" d="M0-9 7 0 0 9-7 0Z"/>
+      <path class="azul" d="M0-6 4 0 0 6-4 0Z"/><path class="luz" d="M0-6 0 0-4 0Z"/>
+    </g>
+    <g id="espada">
+      <path class="metal borde" d="M27 40V10L32 0 37 10V40Z"/>
+      <path class="luz" d="M32 1 32 39H28V11Z"/><path class="fondo" d="M32 6 34 12V35L32 38Z"/>
+      <path class="oro borde" d="M29 40H35V56L32 60 29 56Z M17 36L32 40 47 36 44 44 32 43 20 44Z"/>
+      <path class="azul" d="M32 37 36 41 32 45 28 41Z"/>
+    </g>
+    <g id="pino"><path class="fondo" d="M0-24-7-10-4-11-10-2-2-4V0H2V-4L10-2 4-11 7-10Z"/>
+      <path class="metal" d="M0-24-7-10 0-15-9-3 0-7Z"/>
+    </g>
+    <g id="hoja"><path class="metal borde" d="M13 22 8 6 25 7 32 14 39 7 56 6 51 22 43 27 34 25 32 30 30 25 21 27Z"/>
+      <path class="fondo" d="M13 10 23 11 31 17 20 15 24 20 16 18ZM51 10 41 11 33 17 44 15 40 20 48 18Z"/>
+      <path class="hilo" d="M13 7 18 21 30 23M51 7 46 21 34 23"/>
+    </g>
+  </defs>
+
+  <!-- Escudo de guardia. -->
+  <g id="mods" transform="translate(0 0)">
+    <path class="oro borde" d="M32 2Q43 10 57 10L54 35Q51 49 32 62 13 49 10 35L7 10Q21 10 32 2Z"/>
+    <path class="fondo borde" d="M32 8 51 15 49 34Q47 45 32 56 17 45 15 34L13 15Z"/>
+    <path class="metal" d="M32 10V54Q19 43 17 34L15 16Z"/>
+    <path class="fondo" d="M20 19 29 14V39L21 32Z"/><path class="azul" d="M44 19 35 14V39L43 32Z"/>
+    <path class="hilo" d="M17 21 32 31 47 21M32 11V52"/><use xlink:href="#gema" x="32" y="30"/>
+  </g>
+  <!-- Renovación: flechas de hielo y brasa. -->
+  <g id="pending" transform="translate(64 0)">
+    <path class="oro borde" d="M5 34A27 27 0 0 1 51 12L58 5 57 26 36 25 44 18A20 20 0 0 0 5 34Z"/>
+    <path class="azul borde" d="M59 30A27 27 0 0 1 13 52L6 59 7 38 28 39 20 46A20 20 0 0 0 59 30Z"/>
+    <path class="filo" d="M9 22Q23 0 42 10M54 39Q43 62 21 54M8 40H24"/>
+    <use xlink:href="#gema" x="32" y="32"/>
+  </g>
+  <!-- Dos espadas en conflicto. -->
+  <g id="conflicts" transform="translate(128 0)">
+    <use xlink:href="#espada" transform="rotate(-44 32 32) scale(1.03)"/>
+    <use xlink:href="#espada" transform="rotate(44 32 32) scale(1.03)"/>
+    <path class="fuego borde" d="M32 13 36 26 49 32 36 36 32 51 28 36 15 32 28 26Z"/>
+    <path fill="#fff3ac" d="M32 22 34 30 41 32 34 33 32 39 30 33 23 32 30 30Z"/>
+  </g>
+  <!-- Lingotes. -->
+  <g id="space" transform="translate(192 0)">
+    <path class="metal borde" d="M2 48 7 32 28 26 48 28 43 45 25 55H5Z"/>
+    <path class="oro borde" d="M27 54 31 37 51 29 59 35 63 49 48 56H28Z"/>
+    <path class="fondo" d="M3 49 8 36 21 37 24 52H6ZM49 52 47 40 58 36 60 47Z"/>
+    <path class="oro borde" d="M12 33 17 15 36 6 52 9 56 25 36 36Z"/>
+    <path class="fondo" d="M16 30 19 18 31 19 34 33Z"/><path class="azul" d="M36 19 50 12 53 24 38 31Z"/>
+    <path class="filo" d="M18 16 33 17 51 9M33 17 36 34M30 39 45 40"/>
+  </g>
+  <g id="cofre" transform="translate(256 0)">
+    <path class="fondo borde" d="M4 29Q4 11 17 11H47Q60 11 60 29V54H4Z"/>
+    <path class="oro" d="M4 29Q4 10 17 10H47Q60 10 60 29ZM4 31H60V36H4ZM5 50H59V55H5Z"/>
+    <path class="fondo" d="M9 25Q10 13 19 14H45Q54 14 55 25Z"/>
+    <path class="metal" d="M13 14H18V52H13ZM46 14H51V52H46Z"/>
+    <path class="hilo" d="M6 36 15 44 24 36M40 36 49 44 58 36M24 16 32 23 40 16"/>
+    <use xlink:href="#gema" transform="translate(32 34) scale(1.55)"/>
+  </g>
+
+  <!-- LOOT: tres hojas de espada encastradas en una única guarda. -->
+  <g id="loot" transform="translate(0 64)">
+    <path class="metal borde" d="M9 17H21V41L15 49 9 41ZM43 17H55V41L49 49 43 41Z"/>
+    <path class="fondo" d="M15 18H20V41L15 48ZM49 18H54V41L49 48Z"/>
+    <path class="filo" d="M11 21V40L15 46M45 21V40L49 46"/>
+    <path class="oro borde" d="M24 16H40V47L32 62 24 47Z"/>
+    <path class="azul" d="M26 20H38V46L32 56 26 46Z"/><path class="luz" d="M27 20H32V56L27 46Z"/>
+    <path class="fondo" d="M32 23 35 28 32 50Z"/>
+    <path class="oro borde" d="M2 6 15 10 25 9 32 2 39 9 49 10 62 6 57 20 42 18 32 27 22 18 7 20Z"/>
+    <path class="fondo" d="M6 10 24 13 28 20 20 15 9 17ZM58 10 40 13 36 20 44 15 55 17Z"/>
+    <path class="filo" d="M8 10 24 11 32 4 40 11 56 10"/><use xlink:href="#gema" x="32" y="14"/>
+  </g>
+  <!-- SSEEdit: pergamino y pluma de cristal. -->
+  <g id="xedit" transform="translate(64 64)">
+    <path class="oro borde" d="M4 17Q2 7 12 7H47Q54 8 51 18H45L41 54H10L14 17Z"/>
+    <path class="fondo" d="M15 12H43L38 49H12Z"/><path class="hilo" d="M18 19H36M17 25H31M16 31H25"/>
+    <path class="oro borde" d="M4 47H37L42 56H9Q2 56 4 47Z"/>
+    <path class="azul borde" d="M24 44 29 27 40 15 43 19 44 11 61 3 58 22 50 25 55 27 45 37 36 36 39 40Z"/>
+    <path class="metal" d="M26 42 30 28 58 7Z"/><path class="filo" d="M18 53 56 10"/>
+  </g>
+  <!-- Wrye Bash: eslabones enlazados. -->
+  <g id="wrye_bash" transform="translate(128 64)">
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path stroke="url(#acero)" stroke-width="9" d="M27 24 19 24 7 36 7 48 16 57 28 57 41 44 41 35"/>
+      <path stroke="url(#oro)" stroke-width="9" d="M37 40 45 40 57 28 57 16 48 7 36 7 23 20 23 29"/>
+      <path stroke="#fcf3d9" stroke-width="1.6" d="M6 44V35L18 22H25M25 26V20L37 9H48L55 16"/>
+      <path stroke="#111c2a" stroke-width="12" d="M21 43 43 21"/>
+      <path stroke="url(#hielo)" stroke-width="7" d="M21 43 43 21"/>
+      <path stroke="#d8faff" stroke-width="2" d="M20 41 41 20"/>
+    </g>
+  </g>
+  <!-- Pandora: figura en movimiento. -->
+  <g id="pandora" transform="translate(192 64)">
+    <path class="azul" d="M0 24 24 19 18 24ZM6 31 23 27 20 31ZM1 40 19 35 15 40Z"/>
+    <circle class="oro borde" cx="43" cy="10" r="7"/>
+    <path class="metal borde" d="M22 12 37 16 45 19 51 30 61 23 57 34 46 38 39 27 33 35 47 43 40 61 35 57 37 47 20 37 30 21 22 18 10 21Z"/>
+    <path class="oro borde" d="M20 36 30 42 17 54 2 51 10 46 15 46Z"/>
+    <path class="azul" d="M33 19 42 22 32 32 26 33Z"/><path class="filo" d="M23 14 36 18 28 31M33 36 44 44 39 55"/>
+  </g>
+  <g id="dyndolod" transform="translate(256 64)">
+    <circle cx="43" cy="19" r="13" class="oro"/>
+    <path class="fondo borde" d="M1 50 16 23 21 28 31 6 46 31 50 25 63 49Z"/>
+    <path class="metal" d="M2 48 16 24 11 41 21 29 31 7 28 35 38 24 48 43 50 27 61 47Z"/>
+    <path class="luz" d="M18 35 31 6 42 25 33 19 31 24 27 20Z"/>
+    <path class="azul" d="M5 49 45 43 37 49 57 48 21 60 30 53Z"/>
+    <use xlink:href="#pino" x="12" y="54"/><use xlink:href="#pino" x="53" y="55"/>
+  </g>
+  <g id="bodyslide" transform="translate(0 128)">
+    <path class="metal borde" d="M11 20 32 24 53 20 46 40 49 53 32 61 15 53 18 40Z"/>
+    <path class="fondo" d="M32 26 48 24 43 39 46 51 32 58 18 51 21 39 16 24Z"/>
+    <path class="metal" d="M16 24 31 29V43L21 37ZM48 24 33 29V43L43 37Z"/>
+    <path class="hilo" d="M20 39 32 46 44 39M19 46 32 53 45 46"/>
+    <use xlink:href="#hoja"/><use xlink:href="#gema" x="32" y="22"/>
+  </g>
+  <g id="skse" transform="translate(64 128)">
+    <path class="metal borde" fill-rule="evenodd" d="M26 3H38L40 10 46 13 53 10 59 20 54 26V37L59 43 53 54 46 51 40 54 38 61H26L24 54 18 51 11 54 5 43 10 37V26L5 20 11 10 18 13 24 10ZM32 16A16 16 0 1 0 32 48 16 16 0 0 0 32 16Z"/>
+    <circle class="hilo" cx="32" cy="32" r="19"/>
+    <path class="azul" d="M32 12 44 31 32 52 20 31Z"/>
+    <path class="luz" d="M32 15 32 33 22 30Z"/><path class="fondo" d="M32 47 32 33 42 30Z"/>
+  </g>
+  <g id="community_shaders" transform="translate(128 128)">
+    <path class="hilo" d="M1 22 21 32 1 42M49 25 63 16M49 32H63M49 39 63 48"/>
+    <path class="azul borde" d="M32 2 52 39 32 61 12 39Z"/>
+    <path class="luz" d="M32 5 32 24 16 37Z"/><path class="metal" d="M32 25 48 38 32 58Z"/>
+    <path class="fondo" d="M16 39 32 43 32 58Z M32 5 49 37 32 23Z"/>
+    <path class="filo" d="M32 4V24L14 39 32 43 50 39 32 24"/>
+    <path class="oro" d="M51 0 54 10 63 13 54 15 51 25 48 15 39 13 48 10Z"/>
+  </g>
+  <g id="cuervo" transform="translate(192 128)">
+    <path class="fondo borde" d="M2 55 12 29Q15 6 33 5L46 10 60 20 62 29 49 24 41 28 40 39 35 35 31 51 27 44 20 60 17 49Z"/>
+    <path class="metal" d="M3 53 14 25Q22 2 39 8L47 13 32 17 24 24 30 21 10 46 15 32Z"/>
+    <path class="oro" d="M45 14 57 20 61 27 47 22 35 23Z"/>
+    <path class="azul" d="M24 17 39 15 34 20 29 20ZM16 52 25 33 32 27Z"/>
+    <path class="filo" d="M11 32Q20 4 36 8M42 21 54 23M27 27 21 37"/>
+    <circle cx="32" cy="17.5" r="1.9" class="luz"/>
+  </g>
+  <g id="martillo" transform="translate(256 128)">
+    <g transform="translate(32 32) rotate(40) scale(.88) translate(-32 -32)">
+      <path class="oro borde" d="M27 9H37V61H27Z"/>
+      <path class="fondo" d="M29 24H35V56H29Z"/>
+      <path class="hilo" d="M27 31 37 35M27 39 37 43M27 47 37 51"/>
+      <path class="metal borde" d="M5 10 11 5H53L59 10V25L53 30H11L5 25Z"/>
+      <path class="fondo" d="M12 10H52V25H12Z"/>
+      <path class="oro" d="M8 6H15V29H8ZM49 6H56V29H49Z"/>
+      <path class="filo" d="M18 13 25 17 18 21M46 13 39 17 46 21"/>
+      <use xlink:href="#gema" x="32" y="17"/>
+    </g>
+  </g>
+</svg>
