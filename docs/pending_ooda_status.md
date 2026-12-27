@@ -894,6 +894,15 @@ declaran**. Se verificó leyendo el parser de cada herramienta, no informes:
   probarlo con BodySlide real. Los dos casos parecidos del journal de **publicación** se reprodujeron y tienen salida:
   ver el punto que sigue. Anclas: `tests/test_bodyslide_restaurar_original.py` y
   `tests/test_bodyslide_boton_destrabar.py`.
+- **BodySlide, corte con la construcción en marcha resuelto desde la ventana (2026-12-27, cierre en código — sin rig
+  real):** el journal quedaba en `LANZADO` y la única salida eran dos comandos. Decisión del propietario (2026-12-27):
+  dos clics. «Volver a la configuración anterior» cierra también ese caso, y «Liberar cuarentena» se ve además en
+  **Forjar Cuerpos**. La terminalidad la prueba Sky-Claw con tres hechos en orden: el dueño del journal está muerto, no
+  hay ningún worker de Sky-Claw y, recién ahí, no hay ningún BodySlide. Si falta uno o no se puede medir, el botón no
+  aparece. `confirm-terminal` ahora se niega si ve vivo un worker o un BodySlide. Limitaciones 🟡: si lo que se cerró
+  fue MO2, su cuarentena tiene un trabajo registrado y sigue pidiendo `--mode vfs-quarantine`; el panel no se
+  actualiza solo al cerrar BodySlide, hay que volver a entrar; falta probarlo con BodySlide y MO2 reales. Ancla:
+  `tests/test_bodyslide_boton_destrabar.py`.
 - **BodySlide y Grass Cache, publicación cortada antes de confirmar (2026-12-26, cierre en código — sin rig real):**
   con la salida nueva ya en `mods/` y el journal en `PUBLISHING_ASIDE`, el arranque preservaba los dos mods y repetía
   `CONCURRENT_MODIFICATION` para siempre; se reprodujo en las dos herramientas, con y sin versión anterior. Decisión

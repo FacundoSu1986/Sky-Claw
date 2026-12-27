@@ -40,14 +40,14 @@ logger = logging.getLogger(__name__)
 
 _PASOS_PREVIOS_A_LIBERAR = (
     "Cerrá Sky-Claw, confirmá en el Administrador de tareas que no queda vivo ningún proceso del job (el worker "
-    "SkyClawApp.exe --vfs-worker ni la herramienta que lanzó: TexGen, DynDOLOD, LODGen…) y corré "
+    "SkyClawApp.exe --vfs-worker ni la herramienta que lanzó: BodySlide, TexGen, DynDOLOD, LODGen…) y corré "
 )
 #: Sin job registrado (lock huérfano reclamado; rig MVP 2026-12-07, P12). Review #1137: que no haya job registrado NO
 #: prueba que no haya trabajo: el Sky-Claw anterior pudo morir a mitad de uno sin llegar a escribir el marcador, y el
 #: worker o la herramienta pueden seguir vivos. Por eso el operador verifica las dos cosas.
 #: Lo que un Sky-Claw anterior pudo dejar corriendo. UNA sola lista para la CLI, el panel y el modal de la GUI
 #: (review #1137: el panel la había copiado sin el worker).
-QUE_PUDO_QUEDAR_VIVO = "el worker SkyClawApp.exe --vfs-worker, TexGen, DynDOLOD, LODGen…"
+QUE_PUDO_QUEDAR_VIVO = "el worker SkyClawApp.exe --vfs-worker, BodySlide, TexGen, DynDOLOD, LODGen…"
 
 _PASOS_PREVIOS_A_LIBERAR_SIN_TRABAJO = (
     "Un Sky-Claw anterior se cerró sin limpiar y no dejó registrado ningún trabajo, pero pudo haber dejado uno "

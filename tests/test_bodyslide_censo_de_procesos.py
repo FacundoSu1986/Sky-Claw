@@ -11,6 +11,7 @@ lista, salvo el de A9, que abre un proceso real llamado ``BodySlide.exe``.
 
 from __future__ import annotations
 
+import ast
 import os
 import pathlib
 import shutil
@@ -22,6 +23,7 @@ from typing import Any
 import psutil
 import pytest
 
+from sky_claw import __main__ as programa
 from sky_claw.local.mo2.vfs_contracts import BODYSLIDE_EXECUTABLE_NAMES
 from sky_claw.local.tools import bodyslide_procesos as bp
 from sky_claw.local.tools.bodyslide_headless import ManifiestoArtefactos
@@ -104,6 +106,90 @@ def test_una_tabla_de_procesos_ilegible_no_es_una_lista_vacia(
     _fijar(monkeypatch, falla)
     with pytest.raises(bp.CensoIlegibleError):
         bp.procesos_de_bodyslide(tmp_path / "BodySlide.exe")
+
+
+# ---------------------------------------------------------------------------
+# Quién puede lanzar un BodySlide: los workers de Sky-Claw dentro de MO2
+# ---------------------------------------------------------------------------
+
+
+def _fijar_comandos(monkeypatch: pytest.MonkeyPatch, vista: object) -> None:
+    def _medir() -> object:
+        if isinstance(vista, BaseException):
+            raise vista
+        return vista
+
+    monkeypatch.setattr(bp, "_procesos_con_comando", _medir)
+
+
+def _prefijos_que_registra_la_instalacion() -> list[tuple[str, ...]]:
+    """Con qué argumentos lanza MO2 al worker: todas las asignaciones de ``worker_prefix`` del programa."""
+    arbol = ast.parse(pathlib.Path(programa.__file__).read_text(encoding="utf-8"))
+    return [
+        ast.literal_eval(nodo.value)
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, ast.Assign) and ast.unparse(nodo.targets[0]) == "worker_prefix"
+    ]
+
+
+def test_todo_worker_que_la_instalacion_registra_se_reconoce(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Un prefijo nuevo que el censo no vea dejaría dar por terminada una construcción viva."""
+    prefijos = _prefijos_que_registra_la_instalacion()
+    assert len(prefijos) == 2
+    for prefijo in prefijos:
+        _fijar_comandos(monkeypatch, [{"pid": 5, "name": "x.exe", "cmdline": ["x.exe", *prefijo, "--job-id", "a"]}])
+        assert [w.pid for w in bp.workers_de_sky_claw()] == [5], prefijo
+
+
+@pytest.mark.parametrize(
+    "info",
+    [
+        {"name": "SkyClawApp.exe", "cmdline": ["SkyClawApp.exe"]},  # la ventana
+        {"name": "SkyClawApp.exe", "cmdline": ["SkyClawApp.exe", "--mode", "gui"]},
+        {"name": "Code.exe", "cmdline": ["Code.exe", "nota sobre --vfs-worker.txt"]},  # lo nombra, no lo es
+        {"name": "lsass.exe", "cmdline": None},  # Windows no deja leer los protegidos
+        {"name": None, "cmdline": None},
+    ],
+)
+def test_lo_que_no_es_un_worker_no_cuenta(monkeypatch: pytest.MonkeyPatch, info: dict[str, Any]) -> None:
+    _fijar_comandos(monkeypatch, [{"pid": 5, **info}])
+    assert bp.workers_de_sky_claw() == ()
+
+
+@pytest.mark.parametrize("cmdline", [None, []])
+@pytest.mark.parametrize("nombre", ["SkyClawApp.exe", "SKYCLAWAPP.EXE", pathlib.PurePath(sys.executable).name])
+def test_un_sky_claw_que_no_deja_leer_su_comando_es_no_se(
+    monkeypatch: pytest.MonkeyPatch, nombre: str, cmdline: list[str] | None
+) -> None:
+    """Por ejemplo, un MO2 abierto como administrador: puede ser el worker, y suponer que no lo es sería adivinar."""
+    _fijar_comandos(monkeypatch, [{"pid": 5, "name": nombre, "cmdline": cmdline}])
+    with pytest.raises(bp.CensoIlegibleError, match="pid 5"):
+        bp.workers_de_sky_claw()
+
+
+def test_los_comandos_ilegibles_no_son_una_lista_vacia(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fijar_comandos(monkeypatch, OSError("denegado"))
+    with pytest.raises(bp.CensoIlegibleError):
+        bp.workers_de_sky_claw()
+
+
+def test_ve_un_worker_de_verdad(
+    monkeypatch: pytest.MonkeyPatch, procesos_con_comando_reales: Callable[[], Any]
+) -> None:
+    """Con la medición de producción: el argumento llega tal como lo pasó quien lo lanzó."""
+    with subprocess.Popen(  # noqa: S603 - argv fijo
+        [sys.executable, "-c", "import sys; print('listo', flush=True); sys.stdin.read()", "--vfs-worker"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as proceso:
+        assert proceso.stdout is not None
+        assert proceso.stdout.readline().strip() == b"listo"
+        # Solo los de esta prueba: en la máquina puede haber otro Python del que no se lee el comando.
+        propios = {proceso.pid, *(h.pid for h in psutil.Process(proceso.pid).children(recursive=True))}
+        _fijar_comandos(monkeypatch, [i for i in procesos_con_comando_reales() if i["pid"] in propios])
+        vistos = {w.pid for w in bp.workers_de_sky_claw()}
+        proceso.communicate()
+    assert proceso.pid in vistos
 
 
 # ---------------------------------------------------------------------------
