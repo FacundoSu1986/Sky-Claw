@@ -29,11 +29,7 @@ def _simular_windows(
         raise OSError("sesión sin nombre en el entorno")
 
     def ejecutar(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-        if cmd[0] == "powershell" and "User.Value" in cmd[-1]:
-            texto = _SID
-        elif cmd[0] == "powershell" and "GetCurrent().Name" in cmd[-1]:
-            texto = nombre
-        elif cmd[0] == "whoami":
+        if cmd[0] == "whoami":
             texto = ""
         elif cmd[0] == "icacls" and "/grant:r" in cmd:
             concesiones.append(cmd[cmd.index("/grant:r") + 1])
@@ -48,6 +44,8 @@ def _simular_windows(
 
     monkeypatch.setattr(fp, "_IS_WINDOWS", True)
     monkeypatch.setattr(getpass, "getuser", sin_nombre)
+    monkeypatch.setattr(fp.identidad_windows, "sid_de_la_cuenta", lambda: _SID)
+    monkeypatch.setattr(fp.identidad_windows, "nombre_de_la_cuenta", lambda: nombre)
     monkeypatch.setattr(subprocess, "run", ejecutar)
     return concesiones
 
