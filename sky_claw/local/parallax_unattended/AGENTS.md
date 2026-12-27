@@ -62,6 +62,10 @@ veredicto y sale con `codigo_de_salida`. **No recompongas la secuencia a mano**:
   `INCONSISTENTE`. El generador lo escribe al empezar (`EN_CURSO`, `fin: null`) y lo reemplaza al terminar (`TERMINADA`): si el
   proceso muere a mitad queda lo primero, y no el informe de la corrida anterior. `EN_CURSO` es `FAIL` (`CORRIDA_SIN_TERMINAR`, sin
   sumar `LOTE_VACIO`: la entrada está bien). Las fechas se muestran, no se comparan. Tampoco se subió `VERSION_DEL_LOTE` por esto.
+- `perfil` (`null`, o `nombre`, `mod` y `avisos`, cada uno con `tipo`, `ruta` y `detalle`): qué dijo el perfil de MO2 de la salida. **Obligatorio**: sin la
+  clave no se sabe ni siquiera que no se miró, así que su ausencia, una forma inválida o un `tipo` fuera de `AVISOS_DEL_PERFIL_CONOCIDOS` es `INCONSISTENTE`.
+  Con avisos es `REVIEW` (`AVISOS_DEL_PERFIL`): el lote está bien escrito, pero el juego no lo va a usar, o lo va a usar en lugar del parallax que otro mod
+  ya trae. Con `null` también (`PERFIL_SIN_MIRAR`): no se sabe si pasa. De una corrida sin terminar no se juzga. Tampoco se subió `VERSION_DEL_LOTE` por esto.
 - `omitidas_al_enumerar` (lista de textos): lo que la enumeración dejó afuera. **Obligatorio**:
   sin el censo no se puede probar que no se omitió nada, así que su ausencia o una forma
   inválida es `INCONSISTENTE`, y un censo no vacío es `REVIEW` (`RUTAS_OMITIDAS`). Lo escribe
@@ -93,6 +97,7 @@ veredicto y sale con `codigo_de_salida`. **No recompongas la secuencia a mano**:
   `dictar`. El test de enumeración falla hasta que se haga, a propósito.
 - Un **efecto** nuevo del escritor: si deja archivo, agregarlo a `EFECTOS_QUE_DEJAN_ARCHIVO`.
   Si no deja, no.
+- Un **aviso** nuevo del perfil: agregarlo a `AVISOS_DEL_PERFIL_CONOCIDOS`. El test de paridad falla hasta que se haga.
 - Un **motivo** nuevo: decidir a qué conjunto pertenece (`MOTIVOS_DE_INCONSISTENCIA` o
   `MOTIVOS_DE_FALLA`) o si es de revisión, y escribir su caso.
 

@@ -16,6 +16,8 @@ Qué se verifica y con qué:
 - **Los códigos de salida son distintos y sólo ``PASS`` es 0.**
 - **Un informe que no dice que su corrida terminó no certifica nada.** Sin ``corrida`` es ``INCONSISTENTE``;
   ``EN_CURSO`` (la marca que el generador deja al empezar) es ``FAIL``.
+- **Lo que el perfil de MO2 avisó llega al veredicto.** Un lote con todo escrito cuya salida el juego no va a usar, o que
+  reemplaza el parallax de otro mod, no es ``PASS``; y uno que no miró ningún perfil tampoco: no sabe si eso pasa.
 
 Límite declarado: este módulo no abre archivos. Que el artefacto exista y tenga relieve lo
 verifica ``test_parallax_unattended_auditor.py``.
@@ -23,8 +25,12 @@ verifica ``test_parallax_unattended_auditor.py``.
 
 from __future__ import annotations
 
+import ast
+import inspect
+
 import pytest
 
+from sky_claw.local.native_parallax import diagnostico_perfil
 from sky_claw.local.native_parallax.cli import EstadoDeLaCorrida
 from sky_claw.local.native_parallax.gates import Veredicto as VeredictoDelGenerador
 from sky_claw.local.native_parallax.lote import (
@@ -37,6 +43,7 @@ from sky_claw.local.native_parallax.lote import (
 )
 from sky_claw.local.native_parallax.output_writer import EfectoDeSalida
 from sky_claw.local.parallax_unattended.veredicto import (
+    AVISOS_DEL_PERFIL_CONOCIDOS,
     CODIGOS_DE_SALIDA,
     EFECTOS_CONOCIDOS,
     EFECTOS_FALLIDOS,
@@ -64,6 +71,7 @@ _CORRIDA = {
     "fin": "2026-12-22T10:30:00+00:00",
 }
 _CORRIDA_EN_CURSO = {**_CORRIDA, "estado": "EN_CURSO", "fin": None}
+_PERFIL = {"nombre": "Default", "mod": "Texturas", "avisos": []}
 
 
 def _archivo(
@@ -101,6 +109,7 @@ def _informe(
     omitidas: list[str] | None = None,
     interrupcion: str | None = None,
     corrida: object = _CORRIDA,
+    perfil: object = _PERFIL,
 ) -> dict[str, object]:
     return {
         "version_del_lote": "np-a0a.v1",
@@ -112,6 +121,7 @@ def _informe(
         "omitidas_al_enumerar": [] if omitidas is None else omitidas,
         "interrupcion": interrupcion,
         "corrida": corrida,
+        "perfil": perfil,
     }
 
 
@@ -573,7 +583,7 @@ def test_el_generador_y_el_validador_juzgan_igual_cada_efecto_de_otras_rutas(efe
         ("may2026", _HUELLA),
     )
 
-    decision = dictar({**informe.a_diccionario(), "omitidas_al_enumerar": [], "corrida": _CORRIDA})
+    decision = dictar({**informe.a_diccionario(), "omitidas_al_enumerar": [], "corrida": _CORRIDA, "perfil": _PERFIL})
 
     if efecto in efectos_que_no_aplican_a_otras_rutas:
         assert decision.veredicto is VeredictoDelLote.INCONSISTENTE
@@ -671,7 +681,7 @@ def test_el_generador_y_el_validador_juzgan_igual_cada_estado_y_la_interrupcion(
         interrupcion=_INTERRUPCION if interrumpido or estado is EstadoDeArchivo.SIN_CONFIRMAR else None,
     )
 
-    decision = dictar({**informe.a_diccionario(), "omitidas_al_enumerar": [], "corrida": _CORRIDA})
+    decision = dictar({**informe.a_diccionario(), "omitidas_al_enumerar": [], "corrida": _CORRIDA, "perfil": _PERFIL})
 
     assert decision.veredicto is not VeredictoDelLote.INCONSISTENTE, decision.detalle or decision.motivos
     assert informe.completo is (decision.veredicto in {VeredictoDelLote.PASS, VeredictoDelLote.REVIEW})
@@ -686,7 +696,7 @@ def _marca_inicial() -> dict[str, object]:
     """Lo que el generador deja en disco al empezar: la forma completa del informe, sin ninguna textura todavía."""
 
     vacio = InformeDelLote(ParametrosDelLote(), (), (), None)
-    return {**vacio.a_diccionario(), "omitidas_al_enumerar": [], "corrida": _CORRIDA_EN_CURSO}
+    return {**vacio.a_diccionario(), "omitidas_al_enumerar": [], "corrida": _CORRIDA_EN_CURSO, "perfil": _PERFIL}
 
 
 def test_una_corrida_sin_terminar_es_falla_y_el_detalle_dice_que_paso_y_que_hacer() -> None:
@@ -779,3 +789,110 @@ def test_la_decision_dice_de_que_corrida_es(corrida: dict[str, str | None]) -> N
 
 def test_un_informe_que_no_se_puede_creer_no_tiene_corrida_que_mostrar() -> None:
     assert dictar({"version_del_lote": "otra"}).corrida is None
+
+
+# ---------------------------------------------------------------------------
+# Qué dijo el perfil de MO2: si el juego va a usar la salida, y a quién tapa
+# ---------------------------------------------------------------------------
+
+
+def _aviso(tipo: str, ruta: str = "textures/a_p.dds") -> dict[str, object]:
+    return {"tipo": tipo, "ruta": ruta, "detalle": "la gana 'Otro mod'"}
+
+
+@pytest.mark.parametrize("tipo", sorted(AVISOS_DEL_PERFIL_CONOCIDOS))
+def test_un_lote_impecable_con_un_aviso_del_perfil_no_es_pass(tipo: str) -> None:
+    """Escribir bien los archivos no alcanza si el juego no los usa, o si los usa en lugar de los que hizo otro autor."""
+
+    decision = dictar(_informe([_archivo_escrito_ok()], perfil={**_PERFIL, "avisos": [_aviso(tipo)]}))
+
+    assert (decision.veredicto, decision.motivos) == (VeredictoDelLote.REVIEW, (MotivoDelLote.AVISOS_DEL_PERFIL,))
+    assert f"1 {tipo}" in decision.detalle and codigo_de_salida(decision) != 0
+
+
+def test_el_detalle_cuenta_los_avisos_por_tipo_en_vez_de_repetirlos() -> None:
+    """Un mod con parallax propio para cientos de texturas da cientos de avisos: el detalle va a una línea de la terminal."""
+
+    tapa = diagnostico_perfil.TIPO_TAPA_PARALLAX_AJENO
+    avisos = [
+        _aviso("SALIDA NO HABILITADA", "Mod de salida"),
+        *(_aviso(tapa, f"textures/{i}_p.dds") for i in range(300)),
+    ]
+
+    detalle = dictar(_informe([_archivo_escrito_ok()], perfil={**_PERFIL, "avisos": avisos})).detalle
+
+    assert "1 SALIDA NO HABILITADA" in detalle and f"300 {tapa}" in detalle
+    assert len(detalle) < 250
+
+
+def test_un_lote_que_no_miro_ningun_perfil_no_es_pass_y_dice_que_es_lo_que_no_sabe() -> None:
+    decision = dictar(_informe([_archivo_escrito_ok()], perfil=None))
+
+    assert (decision.veredicto, decision.motivos) == (VeredictoDelLote.REVIEW, (MotivoDelLote.PERFIL_SIN_MIRAR,))
+    assert "no se sabe" in decision.detalle and "otro mod" in decision.detalle
+
+
+def test_un_informe_sin_la_clave_perfil_es_inconsistente_y_dice_como_se_arregla() -> None:
+    """Ausente no es ``null``: lo segundo lo escribe el generador para decir que no miró; lo primero es un informe anterior a esto."""
+
+    informe = _informe([_archivo_escrito_ok()])
+    del informe["perfil"]
+
+    decision = dictar(informe)
+
+    assert decision.veredicto is VeredictoDelLote.INCONSISTENTE
+    assert decision.motivos == (MotivoDelLote.FORMA_INVALIDA,)
+    assert "falta 'perfil'" in decision.detalle and "volvé a correr el lote" in decision.detalle
+
+
+@pytest.mark.parametrize(
+    "perfil",
+    [
+        "Default",
+        [],
+        {},
+        *({clave: valor for clave, valor in _PERFIL.items() if clave != falta} for falta in _PERFIL),
+        {**_PERFIL, "nombre": ""},
+        {**_PERFIL, "mod": None},
+        {**_PERFIL, "avisos": None},
+        {**_PERFIL, "avisos": {}},
+        {**_PERFIL, "avisos": ["SALIDA TAPADA"]},
+        {**_PERFIL, "avisos": [{**_aviso("SALIDA TAPADA"), "tipo": None}]},
+        {**_PERFIL, "avisos": [{**_aviso("SALIDA TAPADA"), "ruta": ""}]},
+        {**_PERFIL, "avisos": [{**_aviso("SALIDA TAPADA"), "detalle": 3}]},
+        {**_PERFIL, "avisos": [_aviso("ALGO NUEVO")]},  # uno que esta capa no sabe juzgar
+        {**_PERFIL, "avisos": [_aviso("ENTRADA TAPADA")]},  # esa textura no se procesó: va en las omitidas
+    ],
+)
+def test_un_perfil_con_forma_invalida_es_inconsistente(perfil: object) -> None:
+    decision = dictar(_informe([_archivo_escrito_ok()], perfil=perfil))
+
+    assert (decision.veredicto, decision.motivos) == (VeredictoDelLote.INCONSISTENTE, (MotivoDelLote.FORMA_INVALIDA,))
+    assert "perfil" in decision.detalle
+
+
+@pytest.mark.parametrize(
+    "perfil", [None, {**_PERFIL, "avisos": [_aviso("SALIDA TAPADA")]}], ids=["sin-mirar", "avisos"]
+)
+def test_de_una_corrida_sin_terminar_no_se_juzga_el_perfil(perfil: object) -> None:
+    """Lo único que hay que hacer es volver a correrla: sumarle motivos la haría parecer algo para revisar."""
+
+    decision = dictar({**_marca_inicial(), "perfil": perfil})
+
+    assert (decision.veredicto, decision.motivos) == (VeredictoDelLote.FAIL, (MotivoDelLote.CORRIDA_SIN_TERMINAR,))
+
+
+def test_los_avisos_conocidos_son_los_de_la_salida_que_emite_el_generador() -> None:
+    """Paridad por AST: un tipo nuevo de hallazgo que esta capa no conozca volvería ``INCONSISTENTE`` toda corrida que lo traiga."""
+
+    emitidos = {
+        getattr(diagnostico_perfil, tipo.id) if isinstance(tipo, ast.Name) else ast.literal_eval(tipo)
+        for tipo in (
+            nodo.args[0]
+            for nodo in ast.walk(ast.parse(inspect.getsource(diagnostico_perfil)))
+            if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Name) and nodo.func.id == "Hallazgo"
+        )
+    }
+
+    assert emitidos - diagnostico_perfil.TIPOS_QUE_IMPIDEN_MEDIR == AVISOS_DEL_PERFIL_CONOCIDOS
+    assert {"SALIDA NO HABILITADA", "SALIDA TAPADA", "TAPA EL PARALLAX DE OTRO MOD"} == AVISOS_DEL_PERFIL_CONOCIDOS
