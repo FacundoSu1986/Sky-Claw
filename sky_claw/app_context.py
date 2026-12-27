@@ -2687,7 +2687,10 @@ class AppContext:
             # aunque la herramienta ya no esté configurada. Sin journals es un no-op.
             try:
                 from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal, identidad_de_maquina
-                from sky_claw.local.tools.bodyslide_operador import avisos_de_publicaciones_recuperadas
+                from sky_claw.local.tools.bodyslide_operador import (
+                    avisos_de_publicaciones_recuperadas,
+                    avisos_de_recuperacion_salteada,
+                )
                 from sky_claw.local.tools.rollback_reconciler import reconcile_bodyslide_publicaciones
 
                 resultado_publicacion = await self._await_startup(
@@ -2699,6 +2702,10 @@ class AppContext:
                     )
                 )
                 self.avisos_de_bodyslide += avisos_de_publicaciones_recuperadas(resultado_publicacion.informes)
+                # Alcanza con mirar esta: la de la config (arriba) usa el mismo lock y el mismo almacén.
+                self.avisos_de_bodyslide += await asyncio.to_thread(
+                    avisos_de_recuperacion_salteada, AlmacenDeJournal(), resultado_publicacion.omitido_por_lock
+                )
                 for informe in resultado_publicacion.informes:
                     logger.info(
                         "Publicación de BodySlide '%s': %s %s",
@@ -3271,7 +3278,9 @@ class AppContext:
 
         async def _en_uso() -> bool:
             info = await lock_manager.get_lock_info(BODYSLIDE_MESHES_RESOURCE_ID)
-            return info is not None and not info.is_expired
+            # Un candado de un Sky-Claw que ya no existe no es una corrida en curso: el botón tiene que verse, y su
+            # restauración lo suelta con la misma pregunta (``_bajo_el_lock_del_ritual``).
+            return info is not None and not info.is_expired and not info.de_un_proceso_muerto
 
         def _leer() -> EstadoParaLaVentana:
             mods_dir = None if mo2 is None else mo2.mods_dir
