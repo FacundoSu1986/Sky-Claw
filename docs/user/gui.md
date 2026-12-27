@@ -63,6 +63,19 @@ instalado. Tocá «Revisar» y te dice qué está listo, qué falta y cómo arre
 falta, el botón de la tarjeta queda frenado hasta que lo resuelvas. Durante la corrida, el
 paso actual se lee arriba de los rituales.
 
+## Empezar una charla nueva
+
+El asistente recuerda lo último que hablaron, aunque cierres y vuelvas a abrir Sky-Claw. Para
+empezar de cero, tocá **Nueva charla**, arriba a la derecha del chat, o escribí `/nueva`. Eso
+borra la charla anterior y no se puede deshacer. No toca tus mods, tus ajustes ni las
+aprobaciones pendientes.
+
+Mientras el asistente responde, el botón queda apagado: esperá a que termine. Si la charla se
+hizo demasiado larga para seguir, el chat te avisa y te dice cómo empezar otra.
+
+Lo que hablaste hace más de 30 días se borra solo al abrir Sky-Claw. La charla de Telegram es
+otra: se borra desde Telegram.
+
 ## Si Skyrim se cierra solo
 
 En **Panel → ¿Por qué se cerró Skyrim?**, tocá **Averiguar**. Sky-Claw lee el registro del

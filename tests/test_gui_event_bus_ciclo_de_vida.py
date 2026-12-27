@@ -249,6 +249,7 @@ _RAIZ = Path(__file__).resolve().parent.parent
 _PUBLICADOS_EN_PRODUCCION = frozenset(
     {
         "AGENT_STATUS_CHANGE",
+        "CHAT_RESET",
         "CONFLICT_DETECTED",
         "EVENT_BROADCAST",
         "LLM_RESPONSE",

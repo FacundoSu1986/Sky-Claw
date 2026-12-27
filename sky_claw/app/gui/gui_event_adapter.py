@@ -45,6 +45,7 @@ class EventType(Enum):
     CONFLICT_DETECTED = "conflict_detected"
     CONFLICT_RESOLVED = "conflict_resolved"
     LLM_RESPONSE = "llm_response"
+    CHAT_RESET = "chat_reset"
     DOWNLOAD_PROGRESS = "download_progress"
     AGENT_STATUS_CHANGE = "agent_status_change"
     CONFIG_CHANGED = "config_changed"
