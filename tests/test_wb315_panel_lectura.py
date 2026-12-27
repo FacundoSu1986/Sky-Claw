@@ -17,7 +17,7 @@ from sky_claw.local.mo2.wrye_bash_contract import MERGER_SHA256
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
 from tests.test_wb315_contrato_lectura import _escribir, sha
 from tests.test_wb315_prevision import A, B, C, esperado
-from tests.test_wb315_vigencia_lectura import _atender, _entradas, _ordenar
+from tests.test_wb315_vigencia_lectura import _atender, _entradas, _ordenar_lectura
 from tests.test_wb315_vigencia_lectura import autoridades as autoridades
 from tests.test_wb315_vigencia_lectura import escenario as escenario
 
@@ -156,7 +156,7 @@ def _iniciar(d, monkeypatch, caso="normal", *, agente=False):
 async def test_solo_el_calculo_privado_con_doble_cotejo_da_paso_a_verificar(escenario, monkeypatch, caso):
     d = escenario
     servicio = _iniciar(d, monkeypatch, agente=caso == "agente")
-    sort = await _ordenar(d.grupo.journal, d.mo, d.perfil)
+    sort = await _ordenar_lectura(d)
 
     async def aprobar(perfil):
         assert not d.broker.trabajo_en_curso
@@ -199,12 +199,12 @@ async def test_no_escribe_ante_cambio_o_falta_de_aprobacion(escenario, monkeypat
     d = escenario
     servicio = _iniciar(d, monkeypatch)
     if caso != "sin_orden":
-        await _ordenar(d.grupo.journal, d.mo, d.perfil)
+        await _ordenar_lectura(d)
 
     async def aprobar(perfil):
         d.aprobaciones.append(perfil)
         if caso == "orden":
-            await _ordenar(d.grupo.journal, d.mo, d.perfil)
+            await _ordenar_lectura(d)
         if caso == "mod":
             (d.mo / "profiles" / perfil / "modlist.txt").write_bytes(b"+Menor\n+Mayor\n")
         return "rechazado" if caso == "denegado" else None
@@ -227,7 +227,7 @@ async def test_no_escribe_ante_cambio_o_falta_de_aprobacion(escenario, monkeypat
 async def test_un_esp_solo_no_acredita_la_operacion_y_se_retiene_la_reserva(escenario, monkeypatch, caso):
     d = escenario
     servicio = _iniciar(d, monkeypatch, caso)
-    await _ordenar(d.grupo.journal, d.mo, d.perfil)
+    await _ordenar_lectura(d)
 
     async def aprobar(perfil):
         d.aprobaciones.append(perfil)
@@ -242,7 +242,7 @@ async def test_un_esp_solo_no_acredita_la_operacion_y_se_retiene_la_reserva(esce
 async def test_el_backend_no_puede_sustituir_al_canal_del_operador(escenario):
     d = escenario
     servicio = _servicio(d)
-    await _ordenar(d.grupo.journal, d.mo, d.perfil)
+    await _ordenar_lectura(d)
     enviados = []
 
     class NoEsElOperador:
@@ -267,7 +267,7 @@ async def test_la_presentacion_de_la_pregunta_corresponde_a_esta_seleccion(escen
 
     d = escenario
     servicio = _iniciar(d, monkeypatch)
-    await _ordenar(d.grupo.journal, d.mo, d.perfil)
+    await _ordenar_lectura(d)
     previo = texto_de_aprobacion(d.perfil)
     vistos = []
 
@@ -290,7 +290,7 @@ async def test_la_presentacion_de_la_pregunta_corresponde_a_esta_seleccion(escen
 async def test_una_consulta_sin_aprobacion_o_ya_consumida_no_autoriza_despacho(escenario, monkeypatch, caso):
     d = escenario
     _iniciar(d, monkeypatch)
-    await _ordenar(d.grupo.journal, d.mo, d.perfil)
+    await _ordenar_lectura(d)
 
     async def decidir(perfil):
         return "no" if caso == "denegar" else None
@@ -312,7 +312,7 @@ async def test_la_ultima_lectura_y_su_entorno_preceden_al_job(escenario, monkeyp
 
     d = escenario
     servicio = _iniciar(d, monkeypatch)
-    await _ordenar(d.grupo.journal, d.mo, d.perfil)
+    await _ordenar_lectura(d)
     comprobar = contrato.comprobar_inicio
     ocurrio = []
 
@@ -417,3 +417,88 @@ async def test_el_panel_distingue_reverificacion_sin_repetir_calculo_ni_ofrecer_
         {"stage6_mode": "assisted"},
     ):
         assert (await aviso("verificar", **cambio))["text"] != verificar["text"]
+
+
+async def test_dos_pestanas_no_pueden_verificar_el_parche_de_la_otra(escenario, monkeypatch):
+    from sky_claw.app.gui.controllers import ritual_runner as ritual
+    from sky_claw.app.gui.state.reactive_store import ReactiveStore
+    from sky_claw.app.orchestrator.tool_strategies.generate_bashed_patch import GenerateBashedPatchStrategy
+
+    d = escenario
+    servicio = _iniciar(d, monkeypatch)
+    store = ReactiveStore()
+    await _ordenar_lectura(d)
+
+    async def aprobar(perfil):
+        d.aprobaciones.append(perfil)
+
+    async def pipeline(**kwargs):
+        return await servicio.ejecutar_fase_asistida(profile=d.perfil, **kwargs)
+
+    async def despachar(nombre, payload):
+        assert nombre == "generate_bashed_patch" and payload == {"fase": "verificar"}
+        return await GenerateBashedPatchStrategy(pipeline).execute(payload)
+
+    async def verificar(tab):
+        accion = ritual.resolve_ritual_resume_action(store, tab)
+        assert accion and accion["tool_key"] == "wrye_bash"
+        return await ritual.run_ritual(
+            "wrye_bash",
+            supervisor=SimpleNamespace(dispatch_tool=despachar),
+            store=store,
+            payload=accion["payload"],
+            tab_id=tab,
+        )
+
+    async with _atender(d):
+        parches = []
+        for tab in ("uno", "dos"):
+            d.aprobaciones.clear()
+            resultado = await pipeline(aprobar_construccion=aprobar)
+            assert resultado["build_success"] and resultado["patch_inactive"], resultado
+            parches.append(resultado)
+            ritual.publicar_resultado_de_ritual(store, tool_key="wrye_bash", resultado=resultado, tab_id=tab)
+        a, b = parches
+        assert a["run_id"] != b["run_id"] and a["artefacto"] != b["artefacto"]
+        Path(a["artefacto"]).write_bytes(b"modificacion ajena")
+        rechazo = await verificar("uno")
+        assert rechazo and not rechazo.get("build_success") and not rechazo.get("artifact_verified"), rechazo
+        assert not rechazo.get("success") and b["run_id"] not in str(rechazo)
+        assert rechazo["reason"] == "Stage6ConstruccionSustituida" and rechazo["terminal_state"] == "not_started"
+        segunda = await verificar("dos")
+        assert segunda == b and segunda["patch_inactive"]
+        assert d.trabajos == [a["run_id"], b["run_id"]]
+        assert (await estado_reserva()).token is None
+    assert _entradas(d) == d.antes
+
+
+@pytest.mark.parametrize("respuesta", ["distinta", "sin_id", "excepcion"])
+async def test_el_panel_descarta_una_respuesta_ajena_y_libera_el_contexto(respuesta):
+    from sky_claw.app.gui.controllers import ritual_runner as ritual
+    from sky_claw.app.gui.state.reactive_store import ReactiveStore
+    from sky_claw.local.mo2.wb315_calculo_lectura import verificacion_solicitada
+
+    store = ReactiveStore()
+    vistos = []
+
+    async def despachar(nombre, payload):
+        vistos.append((nombre, payload, verificacion_solicitada.get()))
+        if respuesta == "excepcion":
+            raise ValueError("error simulado")
+        salida = {"success": False, "pendiente": True, "build_success": True, "artifact_verified": True}
+        if respuesta == "distinta":
+            salida["run_id"] = "otro"
+        return salida
+
+    payload = {"fase": "verificar", "run_id_esperado": "propio"}
+    resultado = await ritual.run_ritual(
+        "wrye_bash", supervisor=SimpleNamespace(dispatch_tool=despachar), store=store, payload=payload, tab_id="uno"
+    )
+    assert vistos == [("generate_bashed_patch", {"fase": "verificar"}, "propio")]
+    assert verificacion_solicitada.get() is None and payload["run_id_esperado"] == "propio"
+    if respuesta == "excepcion":
+        assert resultado is None
+    else:
+        assert resultado["reason"] == "Stage6VerificacionAjena" and not resultado["success"]
+    assert store.get(ritual.STORE_KEY_RITUAL_FEEDBACK)["type"] == "negative"
+    assert ritual.resolve_ritual_resume_action(store, "uno") is None

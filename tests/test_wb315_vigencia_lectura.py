@@ -51,6 +51,23 @@ async def _ordenar(journal, mo, perfil):
     return tx
 
 
+async def _ordenar_lectura(d):
+    """El doble de LOOT deja la misma foto que el final del sort en la conexión del escenario."""
+    from sky_claw.local.mo2 import wb315_orden
+
+    foto = wb315_orden.capturar(d.mo, d.juego, d.perfil)
+    clave = await _ordenar(d.grupo.journal, d.mo, d.perfil)
+
+    def constancia(turno):
+        return wb315_orden.OrdenAsentada(clave, turno, d.mo, d.juego, d.perfil, foto)
+
+    if d.broker._bridge_connect_count:
+        d.broker.orden_lectura_wb315 = constancia(d.broker._bridge_connect_count)
+    else:
+        d.primera_conexion = constancia
+    return clave
+
+
 async def test_dos_ordenamientos_identicos_se_distinguen_por_la_transaccion(tmp_path, monkeypatch, autoridades):
     _, mo, _, perfil, _, _ = componentes(tmp_path, monkeypatch)
     diario = autoridades.journal
@@ -65,6 +82,9 @@ async def test_dos_ordenamientos_identicos_se_distinguen_por_la_transaccion(tmp_
 @asynccontextmanager
 async def _atender(datos):
     async with conexion(datos.broker) as (leer, enviar, _):
+        if datos.primera_conexion is not None:
+            datos.broker.orden_lectura_wb315 = datos.primera_conexion(datos.broker._bridge_connect_count)
+            datos.primera_conexion = None
 
         async def responder():
             while True:
@@ -91,7 +111,11 @@ async def escenario(tmp_path, monkeypatch, autoridades):
     config = Config.DEFAULT_CONFIG_DIR
     iid = vfs_instance_id(mo)
     broker = VfsExecutionBroker(
-        instance_id=iid, mo2_root=mo, state_dir=config / "vfs_bridge" / iid, descriptor_hardener=lambda _p: None
+        instance_id=iid,
+        mo2_root=mo,
+        state_dir=config / "vfs_bridge" / iid,
+        descriptor_hardener=lambda _p: None,
+        perfil_lectura_wb315=perfil,
     )
     datos = SimpleNamespace(
         raiz=tmp_path / ("wb315-" + ID),
@@ -105,6 +129,7 @@ async def escenario(tmp_path, monkeypatch, autoridades):
         archivos=archivos,
         orden=orden,
         consultas=[],
+        primera_conexion=None,
     )
     await broker.start()
     try:
@@ -141,7 +166,7 @@ async def _libre(d):
 
 async def test_conserva_el_mismo_trabajo_desde_la_pregunta_hasta_la_proyeccion(escenario, monkeypatch):
     d = escenario
-    tx = await _ordenar(d.grupo.journal, d.mo, d.perfil)
+    tx = await _ordenar_lectura(d)
     antes = _entradas(d)
     preguntas, proyecciones = [], []
     original = contrato.proyectar
@@ -177,12 +202,12 @@ async def test_conserva_el_mismo_trabajo_desde_la_pregunta_hasta_la_proyeccion(e
 
 async def test_un_segundo_sort_aunque_no_cambie_un_byte_invalida_la_aprobacion(escenario):
     d = escenario
-    await _ordenar(d.grupo.journal, d.mo, d.perfil)
+    await _ordenar_lectura(d)
     antes = _entradas(d)
 
     async def aprobar(ficha):
         await _libre(d)
-        assert await _ordenar(d.grupo.journal, d.mo, d.perfil) != ficha.tx_loot
+        assert await _ordenar_lectura(d) != ficha.tx_loot
         return ficha
 
     async with _atender(d):
@@ -208,7 +233,7 @@ async def test_sin_perfil_admitido_no_se_consulta_ni_el_journal(escenario, monke
 
 async def test_no_se_admite_una_entrada_que_cambia_al_consultar_loot_por_ultima_vez(escenario, monkeypatch):
     d = escenario
-    await _ordenar(d.grupo.journal, d.mo, d.perfil)
+    await _ordenar_lectura(d)
     original = binding._guard_orden_bajo_lease
     archivo = d.auxiliar / "_internal/biblioteca"
     cambios = []
@@ -235,7 +260,7 @@ async def test_no_se_admite_una_entrada_que_cambia_al_consultar_loot_por_ultima_
 @pytest.mark.parametrize("motivo", ["sin_canal", "rechazo", "otra_pregunta", "respuesta_ambigua", "diagnostico"])
 async def test_la_decision_es_solo_para_esta_pregunta(escenario, motivo):
     d = escenario
-    await _ordenar(d.grupo.journal, d.mo, d.perfil)
+    await _ordenar_lectura(d)
 
     async def aprobar(ficha):
         if motivo == "otra_pregunta":
@@ -257,7 +282,7 @@ async def test_la_decision_es_solo_para_esta_pregunta(escenario, motivo):
 async def test_sin_orden_vigente_no_llega_a_la_pregunta(escenario, motivo):
     d = escenario
     if motivo != "ausente":
-        await _ordenar(d.grupo.journal, d.mo, d.perfil)
+        await _ordenar_lectura(d)
     if motivo == "otro_perfil":
         d.perfil = "Vecino"
         (d.mo / "profiles" / d.perfil).mkdir()
@@ -301,7 +326,7 @@ async def test_despues_de_aprobar_no_se_admite_otra_seleccion(escenario, monkeyp
     suelta.parent.mkdir()
     suelta.write_bytes(b"tabla")
     d.archivos["strings/update_english.strings"] = str(suelta)
-    await _ordenar(d.grupo.journal, d.mo, d.perfil)
+    await _ordenar_lectura(d)
     afectados = []
 
     async def aprobar(ficha):
@@ -347,7 +372,7 @@ async def test_despues_de_aprobar_no_se_admite_otra_seleccion(escenario, monkeyp
 
 async def test_reconexion_de_mo2_con_el_mismo_perfil_no_hereda_la_aprobacion(escenario):
     d = escenario
-    await _ordenar(d.grupo.journal, d.mo, d.perfil)
+    await _ordenar_lectura(d)
     async with AsyncExitStack() as pila:
         await pila.enter_async_context(_atender(d))
 
@@ -366,7 +391,7 @@ async def test_reconexion_de_mo2_con_el_mismo_perfil_no_hereda_la_aprobacion(esc
 @pytest.mark.parametrize("causa", ["cancelacion", "lectura_denegada", "desconexion"])
 async def test_interrupcion_bajo_reserva_libera_la_lectura_y_no_arranca_nada(escenario, monkeypatch, causa):
     d = escenario
-    await _ordenar(d.grupo.journal, d.mo, d.perfil)
+    await _ordenar_lectura(d)
     antes = _entradas(d)
     original = d.broker.consultar_vista_wb315
     errores = {
@@ -415,7 +440,7 @@ async def test_frescura_sin_identidad_de_sort_no_acredita_esta_revision(escenari
 
 async def test_cerrar_la_sesion_durante_la_pregunta_no_vuelve_a_abrir_el_broker(escenario, monkeypatch):
     d = escenario
-    await _ordenar(d.grupo.journal, d.mo, d.perfil)
+    await _ordenar_lectura(d)
     publicaciones = []
     iniciar = d.broker._iniciar_bajo_mutex
 
@@ -442,7 +467,7 @@ async def test_cerrar_la_sesion_durante_la_pregunta_no_vuelve_a_abrir_el_broker(
 @pytest.mark.parametrize("campo", ["journal", "lock_manager", "broker", "raiz", "auxiliar", "juego"])
 async def test_solo_revisa_datos_separados_y_la_coordinacion_del_controlador(escenario, tmp_path, campo):
     d = escenario
-    await _ordenar(d.grupo.journal, d.mo, d.perfil)
+    await _ordenar_lectura(d)
     if campo in {"journal", "lock_manager"}:
         otro = create_rollback_components(tmp_path / "otro")
         d.grupo = replace(d.grupo, **{campo: getattr(otro, campo)})
@@ -471,7 +496,7 @@ async def test_perder_una_autoridad_despues_del_cotejo_no_da_un_resultado(
     from sky_claw.app.db.locks import SnapshotTransactionLock
 
     d = escenario
-    await _ordenar(d.grupo.journal, d.mo, d.perfil)
+    await _ordenar_lectura(d)
     original = SnapshotTransactionLock.assert_owned
     fallos = []
 
@@ -528,3 +553,95 @@ def test_la_prioridad_de_una_lista_larga_no_es_un_documento_del_motor(tmp_path, 
     assert contrato._sellar_solicitud(raiz, ID, mo, muestra)
     assert prioridades == [lab._pin_canonico({"mods": list(muestra.lista.mods)})]
     assert not raiz.exists()
+
+
+@pytest.mark.parametrize("caso", ["synthesis", "tabla", "reconexion", "sin_constancia"])
+async def test_el_primer_permiso_exige_orden_exacto_de_esta_conexion(escenario, monkeypatch, caso):
+    from sky_claw.local.mo2 import wb315_orden, wb315_perfil
+    from tests.test_wb315_lectura import plugin
+    from tests.test_wb315_prevision import BASE, SUR
+
+    d = escenario
+    carpeta = d.mo / "profiles" / d.perfil
+    synthesis = "Synthesis.esp"
+
+    def ubicar(*, delante):
+        for nombre, marca in (("plugins.txt", "*"), ("loadorder.txt", "")):
+            ruta = carpeta / nombre
+            lineas = ruta.read_text(encoding="utf-8-sig").splitlines()
+            item = marca + synthesis
+            if item in lineas:
+                lineas.remove(item)
+            lineas.insert(lineas.index(marca + SUR) + int(not delante), item)
+            ruta.write_bytes(("\r\n".join(lineas) + "\r\n").encode("utf-8"))
+        orden = wb315_perfil.leer_orden(carpeta)
+        d.orden.update({n.lower(): i for i, n in enumerate(orden.activos)})
+
+    if caso == "synthesis":
+        agregado = d.mo / "mods/Mayor" / synthesis
+        agregado.write_bytes(plugin(b"", (BASE,)))
+        d.archivos[synthesis.lower()] = str(agregado)
+        ubicar(delante=True)
+    elif caso == "tabla":
+        interfaz, _ = _ingles(d.mo, d.juego, d.perfil, monkeypatch)
+        d.archivos[interfaz.name.lower()] = str(interfaz)
+        suelta = d.mo / "mods/Mayor/Strings/Update_ENGLISH.STRINGS"
+        suelta.parent.mkdir()
+        suelta.write_bytes(b"tabla")
+        d.archivos["strings/update_english.strings"] = str(suelta)
+
+    async def prohibido(ficha):
+        pytest.fail("Se ofreció construir con una selección que LOOT no dejó en esta sesión.")
+
+    async with AsyncExitStack() as pila:
+        await pila.enter_async_context(_atender(d))
+        entrega = await wb315_orden.antes(d.broker, d.mo, d.juego, d.perfil)
+        tx = await _ordenar(d.grupo.journal, d.mo, d.perfil)
+        if caso != "sin_constancia":
+            assert not await entrega.asentar(d.broker, ID, tx_loot=tx)
+            assert d.broker.orden_lectura_wb315.foto == entrega.inicial
+        if caso == "synthesis":
+            ubicar(delante=False)
+        elif caso == "tabla":
+            suelta.write_bytes(b"otra tabla con el mismo nombre")
+        elif caso == "reconexion":
+            await pila.aclose()
+            await pila.enter_async_context(_atender(d))
+            assert d.broker._bridge_connect_count != entrega.turno
+
+        # La regla genérica para otras herramientas sigue vigente y el perfil es legible.
+        assert await binding._guard_orden_bajo_lease(d.grupo.journal, d.mo, d.perfil, con_transaccion=True) == tx
+        assert externo._capturar(d.mo, d.juego, d.perfil).lectura.diagnostico.perfil == d.perfil
+        with pytest.raises(ValueError, match="LOOT"):
+            await _revisar(d, prohibido)
+        await _libre(d)
+
+
+async def test_solo_el_sort_confirmado_de_la_misma_conexion_da_lugar_a_preguntar(escenario):
+    from sky_claw.local.mo2 import wb315_orden
+
+    d = escenario
+    async with _atender(d):
+        entrega = await wb315_orden.antes(d.broker, d.mo, d.juego, d.perfil)
+        tx = await _manifiesto(d.grupo.journal, d.mo / "profiles" / d.perfil / "plugins.txt", completar=True)
+        assert not await entrega.asentar(d.broker, ID, tx_loot=tx)
+        preguntas = []
+
+        async def aprobar(ficha):
+            preguntas.append(ficha.tx_loot)
+            return ficha
+
+        with pytest.raises(ValueError, match="LOOT"):
+            await _revisar(d, aprobar)
+        await d.grupo.journal.commit_transaction(tx)
+        with pytest.raises(ValueError, match="LOOT"):
+            await _revisar(d, aprobar)
+        assert not preguntas
+        await _informe(d.grupo.journal, tx)
+        assert (await _revisar(d, aprobar)).tx_loot == tx
+        assert preguntas == [tx]
+        await wb315_orden.antes(d.broker, d.mo, d.juego, d.perfil)
+        with pytest.raises(ValueError, match="LOOT"):
+            await _revisar(d, aprobar)
+        assert preguntas == [tx]
+        await _libre(d)

@@ -284,9 +284,18 @@ class Revision:
             turno,
             muestra,
         ):
+            orden = self.broker.orden_lectura_wb315
+            if (
+                self.broker.perfil_lectura_wb315 != self.perfil
+                or orden is None
+                or not orden.coincide(vigente, turno, self.mo, self.juego, muestra.lectura)
+            ):
+                raise ValueError(
+                    "Volvé a ejecutar LOOT en este perfil y en esta misma sesión de MO2 antes de construir."
+                )
             sello = await tx.fenced_io(_sellar_solicitud, self.raiz, self.ident, self.mo, muestra)
             # También la espera del journal debe quedar entre las dos consultas y relecturas.
-            if vigente != await self.transaccion():
+            if vigente != await self.transaccion() or self.broker.orden_lectura_wb315 is not orden:
                 raise ValueError("Cambió la transacción de LOOT durante la lectura.")
         actual = SeleccionLectura(
             self.raiz,

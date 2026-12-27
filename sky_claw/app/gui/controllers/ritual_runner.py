@@ -1072,8 +1072,24 @@ async def run_ritual(
     cid_token = _ritual_tab_id.set(tab_id)
     pending_token = _gui_pending_request_id.set(None)
     fase_solicitada = payload.get("fase") if payload else None
+    esperado = None
     try:
-        result = await supervisor.dispatch_tool(tool_name, dict(payload) if payload else {})
+        argumentos = dict(payload) if payload else {}
+        if tool_key == "wrye_bash" and fase_solicitada == FASE_VERIFICAR and "run_id_esperado" in argumentos:
+            from sky_claw.local.mo2.wb315_calculo_lectura import verificacion_solicitada
+
+            # El identificador proviene del resultado de esta pestaña. No ampliar
+            # el contrato de parámetros de la herramienta compartida con el agente.
+            esperado = argumentos.pop("run_id_esperado")
+            if not isinstance(esperado, str) or not esperado.strip():
+                raise ValueError("Identidad de cálculo ausente.")
+            solicitud = verificacion_solicitada.set(esperado)
+            try:
+                result = await supervisor.dispatch_tool(tool_name, argumentos)
+            finally:
+                verificacion_solicitada.reset(solicitud)
+        else:
+            result = await supervisor.dispatch_tool(tool_name, argumentos)
     except Exception as exc:  # noqa: BLE001 — fire-and-forget task must not crash the loop
         logger.exception("Ritual %s (%s) dispatch failed", tool_key, tool_name)
         store.set(
@@ -1096,6 +1112,16 @@ async def run_ritual(
         if pending_request_id is not None:
             clear_owned_hitl(store, tab_id, request_id=pending_request_id)
     resultado = result if isinstance(result, dict) else {}
+    if (
+        esperado is not None
+        and resultado.get("run_id") != esperado
+        and any(resultado.get(k) for k in ("success", "build_success", "artifact_verified", "pendiente"))
+    ):
+        resultado = {
+            "success": False,
+            "reason": "Stage6VerificacionAjena",
+            "message": "La respuesta no acredita el parche de esta pestaña. No se pudo verificar.",
+        }
     # F-001: el panel consume el dict ESTRUCTURAL — needs_deployment + path —
     # para ofrecer la acción de Resume. R-004/R-005: se publica en ENVELOPE
     # (dueño + tool_key real + dict), ANTES del texto del toast.
@@ -1226,14 +1252,19 @@ def _accion_etapa6_asistida(result: dict[str, Any]) -> dict[str, Any] | None:
     """
     if not es_etapa_pendiente(result):
         return None
+    payload: dict[str, Any] = {"fase": FASE_VERIFICAR}
     if result.get("stage6_mode") == "headless_experimental" and result.get("build_success") is True:
+        if "run_id" in result:
+            ident = result["run_id"]
+            if not isinstance(ident, str) or not ident.strip():
+                return None
+            payload["run_id_esperado"] = ident
         return {
             "tool_key": "wrye_bash",
             "label": "Verificar parche inactivo",
             "detail": f"Perfil {result.get('profile', '')}: activación independiente requerida",
-            "payload": {"fase": FASE_VERIFICAR},
+            "payload": payload,
         }
-    payload: dict[str, Any] = {"fase": FASE_VERIFICAR}
     testigo = _testigo_utilizable(result.get("testigo_previo"))
     if testigo is not None:
         payload["testigo_previo"] = testigo

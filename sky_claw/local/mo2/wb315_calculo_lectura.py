@@ -71,6 +71,8 @@ class Presentacion:
 
 # La vista sólo recibe estos datos mientras se muestra la confirmación de esta tarea.
 presentacion: ContextVar[Presentacion | None] = ContextVar("presentacion_wb315", default=None)
+# Limita la relectura al resultado elegido en la pestaña. Nunca habilita un cálculo.
+verificacion_solicitada: ContextVar[str | None] = ContextVar("verificacion_solicitada_wb315", default=None)
 
 
 class Pregunta:

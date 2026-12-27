@@ -423,12 +423,18 @@ class BrokeredLootRunner:
         self._prepared.set(None)
 
     async def asentar_tras_sort(self) -> bool:
+        return await self.asentar_tras_sort_con_transaccion(None)
+
+    async def asentar_tras_sort_con_transaccion(self, tx_loot: int | None) -> bool:
         """Ejecuta el asentamiento post-LOOT de MO2 original si esta corrida lo gestionó."""
         entrega = self._entrega.get()
         self._entrega.set(None)
         if entrega is not None:
             anterior, job_id = entrega
-            return await anterior.asentar(cast("VfsExecutionBroker", self._broker), job_id)
+            broker = cast("VfsExecutionBroker", self._broker)
+            if tx_loot is None:
+                return await anterior.asentar(broker, job_id)
+            return await anterior.asentar(broker, job_id, tx_loot=tx_loot)
         gestionado = self._uso_mo2_gestionado.get()
         self._uso_mo2_gestionado.set(False)
         if not gestionado:
@@ -691,6 +697,11 @@ class VfsRequiredLootRunner:
         if self._runner is None:
             return False
         return await self._runner.asentar_tras_sort()
+
+    async def asentar_tras_sort_con_transaccion(self, tx_loot: int | None) -> bool:
+        if self._runner is None:
+            return False
+        return await self._runner.asentar_tras_sort_con_transaccion(tx_loot)
 
     async def sort(self, *, update_masterlist: bool = False) -> LOOTResult:
         runner = await self.runner_efectivo()

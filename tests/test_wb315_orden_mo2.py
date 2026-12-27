@@ -383,3 +383,23 @@ def test_solo_el_monitor_del_lanzamiento_propio_puede_entregar_el_orden(tmp_path
         assert eventos[-1]["event"] == "worker_exit"
         assert eventos[-1]["job_empty_without_termination"] is (caso != "terminado_por_fuerza")
     assert not ctl.consumir_orden_loot(JOB, PERFIL)
+
+
+async def test_el_runner_liga_el_sort_privado_a_una_sola_transaccion(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from sky_claw.local.mo2 import wb315_orden as orden
+    from tests.test_loot_visibilidad_brokered import _BrokerQueCaptura, _runner
+
+    broker = _BrokerQueCaptura(success=True)
+    runner = _runner(tmp_path, broker)
+    (tmp_path / "MO2/profiles/Default/Skyrim.ini").write_bytes(b"[Launcher]\r\nbEnableFileSelection=1\r\n")
+    broker.perfil_lectura_wb315 = "Default"
+    antes = AsyncMock()
+    antes.return_value.asentar = AsyncMock(return_value=False)
+    monkeypatch.setattr(orden, "antes", antes)
+    await runner.sort()
+    [job] = broker.jobs
+    assert await runner.asentar_tras_sort_con_transaccion(73) is False
+    assert await runner.asentar_tras_sort_con_transaccion(74) is False
+    antes.return_value.asentar.assert_awaited_once_with(broker, job.job_id, tx_loot=73)

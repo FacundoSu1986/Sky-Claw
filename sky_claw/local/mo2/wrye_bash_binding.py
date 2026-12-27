@@ -321,6 +321,17 @@ class PreparedWryeBackend:
                 trabajo = self.pregunta.consumir()
             elif fase == "verificar" and self.pregunta is None and self.lectura.ultimo is not None:
                 trabajo = self.lectura.ultimo.trabajo
+                esperado = calculo.verificacion_solicitada.get()
+                if esperado is not None and esperado != trabajo.revision.ident:
+                    return {
+                        "success": False,
+                        "reason": "Stage6ConstruccionSustituida",
+                        "message": "Hay un cálculo posterior. Verificá el parche desde la pestaña que lo creó.",
+                        "terminal_state": "not_started",
+                        "confirmed_terminal": False,
+                        "terminality_unknown": False,
+                        "rollback_forbidden": False,
+                    }
             else:
                 raise ValueError("La fase no corresponde a la solicitud de lectura.")
         root, run_id, sesion = await self._destino(profile)

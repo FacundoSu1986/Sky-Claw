@@ -23,7 +23,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from enum import Enum
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import psutil
 
@@ -53,6 +53,9 @@ from sky_claw.local.mo2.vfs_job_identity import generar_nombre_de_job
 from sky_claw.local.mo2.vfs_manifest import VfsWorkerManifest, write_worker_manifest
 from sky_claw.local.mo2.vfs_session import VfsProcessSession
 from sky_claw.local.mo2.wb315_transaction import fenced_io, fenced_task
+
+if TYPE_CHECKING:
+    from sky_claw.local.mo2.wb315_orden import OrdenAsentada
 
 logger = logging.getLogger(__name__)
 
@@ -415,6 +418,7 @@ class VfsExecutionBroker:
         # que el bridge instalado va a buscar con el que este broker publica. ``None`` = no se compara (tests).
         self._mo2_root = None if mo2_root is None else mo2_root.resolve()
         self.perfil_lectura_wb315 = perfil_lectura_wb315
+        self.orden_lectura_wb315: OrdenAsentada | None = None
         self._state_dir = state_dir.resolve()
         self._session_id = str(uuid.uuid4())
         self._jobs_root = self._state_dir / "jobs"

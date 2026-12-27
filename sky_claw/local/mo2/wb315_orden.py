@@ -27,6 +27,28 @@ class Foto:
     rutas: tuple[str, ...]
     vista: str
     fijas: str
+    disco: str
+
+
+@dataclass(frozen=True, slots=True)
+class OrdenAsentada:
+    """La foto de llegada de LOOT. Sólo vale junto al commit y al informe del mismo sort."""
+
+    tx_loot: int
+    turno: int
+    mo: Path
+    juego: Path
+    perfil: str
+    foto: Foto
+
+    def coincide(self, tx_loot: int, turno: int, mo: Path, juego: Path, lectura: externo.Lectura) -> bool:
+        return (
+            (self.tx_loot, self.turno, self.mo, self.juego, self.perfil)
+            == (tx_loot, turno, mo, juego, lectura.diagnostico.perfil)
+            and self.foto.rutas == lectura.rutas
+            and self.foto.vista == lectura.vista
+            and self.foto.disco == lectura.disco
+        )
 
 
 def capturar(mo: Path, juego: Path, perfil: str) -> Foto:
@@ -48,6 +70,7 @@ def capturar(mo: Path, juego: Path, perfil: str) -> Foto:
         tuple(e.ruta for _, e in sorted(datos.entradas.items())),
         vista_activa.huella(mo, juego, datos.respuesta),
         fijas,
+        lab._pin_canonico(testigos),
     )
 
 
@@ -59,8 +82,9 @@ class Entrega:
     turno: int
     inicial: Foto
 
-    async def asentar(self, broker: VfsExecutionBroker, job_id: str) -> bool:
+    async def asentar(self, broker: VfsExecutionBroker, job_id: str, *, tx_loot: int | None = None) -> bool:
         async with broker.prestamo_etapa6(construir=False):
+            broker.orden_lectura_wb315 = None
             broker.exigir_vista_vigente_wb315(self.turno)
             final = await tx.fenced_io(capturar, self.mo, self.juego, self.perfil)
             if final.fijas != self.inicial.fijas or final.rutas != self.inicial.rutas:
@@ -79,12 +103,17 @@ class Entrega:
             if await tx.fenced_io(capturar, self.mo, self.juego, self.perfil) != final:
                 raise ValueError("El perfil cambió al incorporar el orden de LOOT.")
             broker.exigir_vista_vigente_wb315(turno)
+            # Todavía no hay commit. La revisión comprobará el journal y el informe
+            # independientemente antes de ofrecer o consumir una aprobación.
+            if type(tx_loot) is int and tx_loot > 0:
+                broker.orden_lectura_wb315 = OrdenAsentada(tx_loot, turno, self.mo, self.juego, self.perfil, final)
             logger.info("Orden de LOOT verificado en la misma sesión de MO2. Recarga solicitada=%s", recargar)
             return recargar
 
 
 async def antes(broker: VfsExecutionBroker, mo: Path, juego: Path, perfil: str) -> Entrega:
     async with broker.prestamo_etapa6(construir=False):
+        broker.orden_lectura_wb315 = None
         foto = await tx.fenced_io(capturar, mo, juego, perfil)
         turno, actual = await broker.consultar_vista_wb315(mo, perfil, list(foto.rutas))
         if actual != foto.vista:

@@ -1554,7 +1554,8 @@ class LootSortingService:
                         # La segunda sesión puede escribir y tiene su propio cierre.
                         # Si se interrumpe, la primera no autoriza restaurar archivos.
                         tx.iniciar_mutacion()
-                        asentado = await asentar(runner)
+                        con_tx = getattr(type(runner), "asentar_tras_sort_con_transaccion", None)
+                        asentado = await con_tx(runner, journal_tx_id) if callable(con_tx) else await asentar(runner)
                         tx.acreditar_cierre()
                         if perfil_vfs:
                             perfil_vfs.exigir_vigente(asentado_por_mo2=asentado is True)
