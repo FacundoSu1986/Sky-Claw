@@ -73,6 +73,7 @@ from sky_claw.app.core.db_lifecycle import (
     DatabaseLifecycleShuttingDownError,
     convertir_a_wal,
 )
+from sky_claw.app.core.vida_de_proceso import identidad_del_proceso_actual, proceso_dueno_sigue_vivo
 from sky_claw.app.db.rollback_veto import exception_forbids_rollback
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager, SnapshotInfo
 
@@ -222,17 +223,41 @@ CREATE TABLE IF NOT EXISTS resource_locks (
 );
 """
 
+#: Qué proceso tomó la lease (PID + ``create_time``). ``owner_token`` repite el ``acquired_at`` de esa toma: una versión
+#: anterior de Sky-Claw retoma la fila sin tocar estas columnas, y sin el token la identidad del dueño previo —quizás
+#: muerto— quedaría pegada a una lease viva. Se agregan por migración, también en una base nueva (un solo camino).
+_COLUMNAS_DUENO_DE_LEASE = (("owner_token", "REAL"), ("owner_pid", "INTEGER"), ("owner_create_time", "REAL"))
+
+
+async def _crear_esquema_en_conn(conn: aiosqlite.Connection) -> None:
+    """Crea ``resource_locks`` y le agrega las columnas del dueño si faltan (idempotente).
+
+    Corre dentro de la exclusión de bootstrap de ``initialize``. Las leases previas quedan sin dueño (``NULL``): cuentan
+    como vivas hasta su vencimiento.
+    """
+    await conn.executescript(_LOCKS_SCHEMA_SQL)
+    cursor = await conn.execute("SELECT name FROM pragma_table_info('resource_locks')")
+    existentes = {fila[0] async for fila in cursor}
+    for nombre, tipo in _COLUMNAS_DUENO_DE_LEASE:
+        if nombre not in existentes:
+            await conn.execute(f"ALTER TABLE resource_locks ADD COLUMN {nombre} {tipo}")
+
+
 _ACQUIRE_SQL = """\
-INSERT INTO resource_locks (resource_id, agent_id, acquired_at, expires_at)
-VALUES (?, ?, ?, ?)
+INSERT INTO resource_locks
+    (resource_id, agent_id, acquired_at, expires_at, owner_token, owner_pid, owner_create_time)
+VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(resource_id) DO UPDATE SET
-    agent_id    = excluded.agent_id,
-    acquired_at = excluded.acquired_at,
-    expires_at  = excluded.expires_at
+    agent_id          = excluded.agent_id,
+    acquired_at       = excluded.acquired_at,
+    expires_at        = excluded.expires_at,
+    owner_token       = excluded.owner_token,
+    owner_pid         = excluded.owner_pid,
+    owner_create_time = excluded.owner_create_time
 WHERE resource_locks.expires_at < ?
 """
-# Parámetros: (resource_id, agent_id, token, expires_at, ahora). El token
-# (``acquired_at``) es la IDENTIDAD de la lease y puede quedar por delante del
+# Parámetros: (resource_id, agent_id, token, expires_at, token, pid, create_time, ahora). El
+# token (``acquired_at``) es la IDENTIDAD de la lease y puede quedar por delante del
 # reloj; el vencimiento se mide SIEMPRE con el reloj real (``ahora``).
 
 _RENEW_SQL = """\
@@ -270,6 +295,9 @@ class LockInfo:
     #: duración la lee de acá. ``None`` cuando la lease se reconstruye desde la base (``get_lock_info``),
     #: que no guarda el TTL. Es metadato: no entra en la igualdad ni en el hash.
     lease_ttl_seconds: float | None = field(default=None, compare=False)
+    #: ``(pid, create_time)`` del proceso que la tomó, leído de la base. ``None`` si no se sabe (la tomó una versión
+    #: anterior, o el sistema no dio el ``create_time``). Metadato, como el TTL.
+    dueno: tuple[int, float] | None = field(default=None, compare=False)
 
     @property
     def remaining_ttl(self) -> float:
@@ -279,6 +307,16 @@ class LockInfo:
     @property
     def is_expired(self) -> bool:
         return time.time() >= self.expires_at
+
+    @property
+    def de_un_proceso_muerto(self) -> bool:
+        """¿Está PROBADO que el proceso que la tomó ya no existe? Ante la duda, ``False``.
+
+        No dice nada de las herramientas que ese proceso haya lanzado: pueden seguir corriendo. Por eso ``acquire_lock``
+        no la mira y la lease excluye hasta su vencimiento; quien la suelte antes tiene que traer sus propias pruebas
+        (``rollback_reconciler._bajo_el_lock_del_ritual``).
+        """
+        return self.dueno is not None and not proceso_dueno_sigue_vivo(*self.dueno)
 
 
 # =============================================================================
@@ -407,7 +445,7 @@ class DistributedLockManager:
                 # ``_owns_conn`` se fija en el MISMO bloque — no antes ni
                 # después — para que ``close()`` no tenga que inferir nada.
                 async with self._lifecycle.bootstrap_operation(self._db_path) as conn:
-                    await conn.executescript(_LOCKS_SCHEMA_SQL)
+                    await _crear_esquema_en_conn(conn)
                 self._conn = conn
             else:
                 # #474: hermano standalone del fix #473. La conexión vive en una
@@ -432,7 +470,7 @@ class DistributedLockManager:
                         conn = await aiosqlite.connect(self._db_path)
                         try:
                             await convertir_a_wal(conn, busy_timeout_ms=BUSY_TIMEOUT_POR_DEFECTO_MS)
-                            await conn.executescript(_LOCKS_SCHEMA_SQL)
+                            await _crear_esquema_en_conn(conn)
                         except BaseException as interno:
                             # D0.1: el bootstrap falló con la exclusión TOMADA. El
                             # cierre va ACÁ, antes de salir del contexto: si se
@@ -614,6 +652,7 @@ class DistributedLockManager:
         self._ensure_conn()  # contrato: LockError si initialize() no corrió
         ttl_seconds = ttl if ttl is not None else self._default_ttl
         cancel_event = _CANCELACION_ADQUISICION.get()
+        dueno = identidad_del_proceso_actual()
 
         for attempt in range(self._max_retries):
             # Si el llamador de adquirir_lease_definitiva se canceló antes de
@@ -635,7 +674,7 @@ class DistributedLockManager:
                         expires_at = ahora + ttl_seconds
                         async with conn.execute(
                             _ACQUIRE_SQL,
-                            (resource_id, agent_id, token, expires_at, ahora),
+                            (resource_id, agent_id, token, expires_at, token, *dueno, ahora),
                         ) as cursor:
                             rowcount = cursor.rowcount
                     # commit del wrapper ya terminó acá
@@ -646,7 +685,7 @@ class DistributedLockManager:
                     conn = self._ensure_conn()
                     async with conn.execute(
                         _ACQUIRE_SQL,
-                        (resource_id, agent_id, token, expires_at, ahora),
+                        (resource_id, agent_id, token, expires_at, token, *dueno, ahora),
                     ) as cursor:
                         rowcount = cursor.rowcount
                     await conn.commit()
@@ -957,7 +996,8 @@ class DistributedLockManager:
         async with (
             self._operacion() as conn,
             conn.execute(
-                "SELECT resource_id, agent_id, acquired_at, expires_at FROM resource_locks WHERE resource_id = ?",
+                "SELECT resource_id, agent_id, acquired_at, expires_at, owner_token, owner_pid, owner_create_time "
+                "FROM resource_locks WHERE resource_id = ?",
                 (resource_id,),
             ) as cursor,
         ):
@@ -969,6 +1009,7 @@ class DistributedLockManager:
                 agent_id=row[1],
                 acquired_at=row[2],
                 expires_at=row[3],
+                dueno=(row[5], row[6]) if row[4] == row[2] and None not in (row[5], row[6]) else None,
             )
 
     async def cleanup_expired(self) -> int:
