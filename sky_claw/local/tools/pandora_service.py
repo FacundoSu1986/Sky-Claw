@@ -716,7 +716,9 @@ class PandoraPipelineService:
                 lanzador.motivo_para_no_lanzar, runner.config.pandora_exe, runner.config.game_path
             )
             if motivo is not None:
-                logger.error("Pandora no se lanza: %s", motivo, extra={"pipeline_stage": ETAPA_DE_PANDORA})
+                logger.error(
+                    "Pandora no se lanza: %s", motivo, extra={"pipeline_stage": ETAPA_DE_PANDORA, "tx_id": None}
+                )
                 return _attach_preflight(
                     {"status": "error", "success": False, "message": motivo, "logs": motivo}, preflight_report
                 )

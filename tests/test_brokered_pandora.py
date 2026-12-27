@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import contextlib
 import functools
 import hashlib
 import json
@@ -39,6 +40,7 @@ from sky_claw.local.mo2.vfs_attestation import build_attestation_challenge
 from sky_claw.local.mo2.vfs_broker import (
     VfsBridgeLaunchError,
     VfsBridgeLostTeardownError,
+    VfsExecutionBroker,
     VfsInstanceQuarantinedError,
     VfsJobTimeoutError,
     VfsTeardownError,
@@ -50,6 +52,7 @@ from sky_claw.local.mo2.vfs_contracts import (
     VfsJob,
     VfsJobResult,
 )
+from sky_claw.local.mo2.vfs_ipc import read_authenticated_message, write_authenticated_message
 from sky_claw.local.mo2.vfs_manifest import VfsWorkerManifest
 from sky_claw.local.mo2.vfs_worker import PANDORA_PAYLOAD_KEYS, _default_handlers, _pandora_handler
 from sky_claw.local.tools.pandora_lanzador import PedidoDePandora, argv_de_pandora
@@ -60,6 +63,7 @@ from sky_claw.local.tools.pandora_runner import (
     PandoraTimeoutError,
 )
 from sky_claw.local.tools.pandora_service import PandoraPipelineService
+from tests.test_vfs_broker import _conectar_bridge, _reportar_como_worker, _reportar_salida_bridge
 
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
 PAQUETE = RAIZ / "sky_claw"
@@ -574,6 +578,76 @@ async def test_settings_solo_vuelve_si_el_proceso_termino(
         assert runner.aviso_de_settings is not None and str(copia) in runner.aviso_de_settings
 
 
+@pytest.mark.parametrize("job_vacio", [True, False], ids=["job-vacío", "job-sin-confirmar"])
+async def test_el_timeout_del_worker_no_devuelve_settings_hasta_probar_el_final(
+    tmp_path: pathlib.Path, job_vacio: bool
+) -> None:
+    """Con el broker REAL: el worker puede informar ``timeout`` sin haber podido matar a Pandora.
+
+    Ese resultado no alcanza para restaurar nada: ``submit`` lo retiene hasta que el bridge prueba que el Job
+    quedó vacío y, si no puede probarlo, lo cambia por un fallo con veto.
+    """
+    esc = _escenario(tmp_path)
+    broker = VfsExecutionBroker(
+        instance_id="portable-main",
+        state_dir=tmp_path / "state",
+        secret=b"x" * 32,
+        descriptor_hardener=lambda _ruta: None,
+    )
+    await broker.start()
+    reader, writer, secreto = await _conectar_bridge(broker)
+    runner = _runner(esc, broker)
+    try:
+        corrida = asyncio.create_task(runner.run_pandora())
+        launch = await asyncio.wait_for(read_authenticated_message(reader, secreto), timeout=5)
+        job_id = launch["job_id"]
+        fallo: dict[str, object] = {
+            "protocol_version": VFS_PROTOCOL_VERSION,
+            "job_id": job_id,
+            "success": False,
+            "message": "Pandora no terminó en 60s",
+            "exit_code": None,
+            "stdout": "",
+            "stderr": "",
+            "outputs": [],
+            "rollback_state": "pending",
+            "attestation": None,
+            "tool_result": {"pandora_failure_kind": "timeout"},
+        }
+        await _reportar_como_worker(broker, job_id=job_id, result=fallo)
+        listo, _ = await asyncio.wait({corrida}, timeout=0.2)
+        assert not listo, "el resultado del worker no prueba que Pandora haya terminado"
+        assert esc.settings.read_bytes() != SETTINGS_BYTES
+
+        if job_vacio:
+            await _reportar_salida_bridge(writer, secreto, broker=broker, job_id=job_id, exit_code=1)
+        else:
+            # Lo que manda el bridge si el Job sigue con procesos después de intentar terminarlo.
+            await write_authenticated_message(
+                writer,
+                {
+                    "protocol_version": VFS_PROTOCOL_VERSION,
+                    "type": "event",
+                    "event": "bridge_error",
+                    "command": "terminate",
+                    "job_id": job_id,
+                    "job_object": broker._job_objects[job_id],
+                    "message": "el Job conserva 1 proceso",
+                    "kind": "termination_failed",
+                },
+                secreto,
+            )
+        with pytest.raises(PandoraTimeoutError if job_vacio else PandoraExecutionError):
+            await asyncio.wait_for(corrida, timeout=5)
+    finally:
+        writer.close()
+        with contextlib.suppress(VfsTeardownError):  # la instancia queda en cuarentena y el cierre lo repite
+            await broker.close()
+
+    assert (esc.settings.read_bytes() == SETTINGS_BYTES) is job_vacio
+    assert (runner.aviso_de_settings is None) is job_vacio
+
+
 # ---------------------------------------------------------------------------
 # Servicio: salida, transacción y preflight
 # ---------------------------------------------------------------------------
@@ -632,7 +706,7 @@ async def test_la_salida_anterior_solo_vuelve_si_pandora_termino(
 
 
 async def test_pedir_brokered_sin_poder_cumplirlo_no_muta_nada(
-    tmp_path: pathlib.Path, gestores: dict[str, Any]
+    tmp_path: pathlib.Path, gestores: dict[str, Any], caplog: pytest.LogCaptureFixture
 ) -> None:
     esc = _escenario(tmp_path)
     _generacion_anterior(esc)
@@ -649,6 +723,8 @@ async def test_pedir_brokered_sin_poder_cumplirlo_no_muta_nada(
 
     assert resultado["success"] is False
     assert BARRERA in resultado["message"] and "standalone" in resultado["message"]
+    con_etapa = [vars(r) for r in caplog.records if hasattr(r, "pipeline_stage")]
+    assert con_etapa and all(r.get("tx_id", "ausente") is None for r in con_etapa), "sin transacción, tx_id va en None"
     local.assert_not_awaited()
     journal.begin_transaction.assert_not_awaited()
     assert sorted(p.as_posix() for p in tmp_path.rglob("*") if "locks.db" not in p.name) == antes

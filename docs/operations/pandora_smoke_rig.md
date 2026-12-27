@@ -154,14 +154,17 @@ prueba de MO2 con al menos un mod de animación que sólo exista en `mods` (no e
 de Pandora aparte. La barrera `_CONTENCION_PANDORA_VERIFICADA` se cambia a `True` sólo en la copia de trabajo
 del rig; en el repo sigue en `False` hasta que estos casos estén aprobados.
 
+Sky-Claw decide cómo lanzar Pandora **al arrancar**: después de cambiar `pandora_backend` o la barrera hay que
+cerrarlo y volver a abrirlo. Sin eso, M0 correría Pandora suelta y M1 seguiría bloqueado.
+
 | Caso | Qué se hace | Qué tiene que pasar |
 |---|---|---|
-| M0 | Con el código del repo sin tocar, `pandora_backend = "brokered"` y correr Pandora desde la GUI y desde el agente | No se lanza nada y el mensaje dice cómo volver a `standalone`. `Pandora_Output` y `Settings.json` sin cambios |
-| M1 | Barrera levantada en la copia del rig; correr Pandora | `Engine.log` nombra el mod que sólo está en `mods`, y no sólo «Pandora Base». La salida queda en `<juego>/Pandora_Output`; `Data`, `mods` y `overwrite` sin archivos nuevos |
+| M0 | Con el código del repo sin tocar, poner `pandora_backend = "brokered"`, reiniciar Sky-Claw y correr Pandora desde la GUI y desde el agente | No se lanza nada y el mensaje dice cómo volver a `standalone`. `Pandora_Output` y `Settings.json` sin cambios |
+| M1 | Levantar la barrera en la copia del rig, reiniciar Sky-Claw y correr Pandora | `Engine.log` nombra el mod que sólo está en `mods`, y no sólo «Pandora Base». La salida queda en `<juego>/Pandora_Output`; `Data`, `mods` y `overwrite` sin archivos nuevos |
 | M2 | Archivo de animación inválido en un mod del perfil | `success = false` por `Engine.log`; `Pandora_Output` idéntica a la anterior y `Settings.json` como estaba |
 | M3 | Poner otra copia de `Settings.json` en `overwrite`, tapando la de Pandora (sólo si Pandora está dentro de `Data`) | No se lanza y el mensaje nombra el archivo. Si Pandora está fuera de `Data`, anotar «no aplica» |
-| M4 | Cerrar Sky-Claw con Pandora corriendo | No queda ningún proceso de Pandora. Salida y `Settings.json` como antes; si no se pudo confirmar el final, la transacción queda pendiente y hay una copia `Settings.json.antes-de-sky-claw` |
-| M5 | Cerrar MO2 con Pandora corriendo | Igual que M4. Nunca `success = true` |
+| M4 | Cerrar Sky-Claw con Pandora corriendo | No queda ningún proceso de Pandora. **Final confirmado:** salida y `Settings.json` como antes, transacción `ROLLED_BACK`. **Final sin confirmar:** no se restaura nada; siguen en su lugar la salida parcial y el `Settings.json` preparado, quedan las copias `Pandora_Output.rollback-*` y `Settings.json.antes-de-sky-claw`, y la transacción queda `PENDING`. Se recupera a mano recién cuando no haya ningún proceso de Pandora vivo. Anotar cuál de los dos se dio |
+| M5 | Cerrar MO2 con Pandora corriendo | Igual que M4, con sus dos finales posibles. Nunca `success = true` |
 
 ## Cierre
 

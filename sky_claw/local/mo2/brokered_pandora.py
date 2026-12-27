@@ -125,6 +125,7 @@ class BrokeredPandoraLanzador:
         except VfsJobTimeoutError as exc:
             # Encadenada: si el broker no pudo probar el final, el veto de rollback viaja en la causa.
             raise TimeoutError(str(exc)) from exc
+        # Sin veto a propósito: ``submit`` solo entrega un resultado con el Job del worker ya vacío.
         if resultado.tool_result.get("pandora_failure_kind") == "timeout":
             raise TimeoutError(resultado.message)
         if resultado.exit_code is None:
