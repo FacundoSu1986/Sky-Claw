@@ -136,8 +136,9 @@ La política clean-room, `docs/design/research/native-parallax/` y
   entrada la enumera `provider.py` (`cli.descubrir_normales_de_carpeta` es un adaptador delgado); el exportador real se ata al `texconv` verificado con `crear_exportador_texconv` y
   `cli.py`/`lote.py` están en el censo de `tests/test_texconv_invariant.py` (nombran `texconv` como dato o como argumento; no lanzan procesos).
   Se reserva también el nombre del informe entre sus dos escrituras. Se coteja la normal con la huella de la enumeración y se
-  vuelve a comprobar la selección antes de abrir la sesión. Un fallo de cálculo cancela el retiro. El informe toma las huellas
-  de salida del manifiesto final. Las anclas en `test_native_parallax_cli_generar_perfil.py`, `test_native_parallax_lote.py` y
+  vuelve a comprobar la selección antes de abrir la sesión. Para retirar se exigen **cero omisiones** en ambas lecturas.
+  Un fallo de cálculo cancela el retiro. El informe toma las huellas del manifiesto final y distingue la `salida_anterior`
+  conservada de la medición que no se escribió. Las anclas en `test_native_parallax_cli.py`, `test_native_parallax_cli_generar_perfil.py`, `test_native_parallax_lote.py` y
   `test_parallax_unattended_corrida.py` cubren cambios de prioridad, caché y sustitución de archivos.
   DXT5/BC3 exige canales explícitos. Solo las normales de ese formato incorporan la opción a su clave de caché
   (`test_dxt5_explicito_cambia_solo_la_procedencia_y_la_cache_de_las_normales_bc3`).

@@ -79,6 +79,10 @@ veredicto y sale con `codigo_de_salida`. **No recompongas la secuencia a mano**:
   con los mismos bytes leídos para medir el relieve. Si difieren, el resultado es `FAIL`. Si faltan huellas o la identidad
   del codificador difiere de la fijada, el informe no puede superar `REVIEW`. El test de paridad del pin vive en
   `tests/test_parallax_unattended_veredicto.py` y la sustitución de un DDS se prueba en `tests/test_parallax_unattended_corrida.py`.
+- Si una entrada `EN_REVISION` o `NO_PROCESADA` conserva una salida anterior confirmada, `salida_anterior` identifica
+  el DDS de esa misma ruta con efecto `OMITIDA` y huella obligatoria. Ambos lectores validan esa asociación.
+  El auditor relee el DDS anterior sin aplicar la amplitud de la medición nueva. Las anclas de lote y corrida cubren
+  la caché de esa entrada, la ausencia, el reemplazo y los informes contradictorios.
 - `otras_rutas` con efecto `RETIRADA`: el auditor exige **ausencia** en disco
   (`RETIRADA_PRESENTE` es falla dura). Una `_p.dds` obsoleta que el juego sigue cargando con el
   log en verde es exactamente el falso verde de esta capa.

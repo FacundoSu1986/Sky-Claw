@@ -27,8 +27,8 @@ tiene un ``*_p.dds`` autoral con la misma ruta de salida. Acá solo se traducen 
 El informe es de la corrida desde que empieza. Antes de la primera textura ``generar`` y ``autoprueba`` lo escriben con
 ``corrida.estado`` en ``EN_CURSO``, y al terminar lo reemplazan por el definitivo (``TERMINADA``) con el mismo ``corrida.id``. Si el
 proceso muere a mitad (sin memoria, la ventana cerrada, un corte de luz) lo que queda en disco dice que esa corrida no terminó,
-y no el resultado de la anterior. Lo que se rechaza antes de empezar (una carpeta mal puesta) no lo toca. Dos corridas a la vez
-con el mismo ``--informe`` se pisan: queda la última que escribió. Su clave ``perfil`` guarda lo que se avisó de la salida al mirar
+y no el resultado de la anterior. Lo que se rechaza antes de empezar (incluido pedir un retiro con omisiones) no lo toca.
+La corrida reserva ``--informe`` hasta la escritura final. Su clave ``perfil`` guarda lo que se avisó de la salida al mirar
 el perfil de MO2; ``null`` es que no se miró ninguno, que no es lo mismo que «sin avisos».
 
 Códigos de salida: 0 todo bien; 1 alguna textura falló; 2 uso o configuración incorrectos (también si el informe no se puede
@@ -436,7 +436,7 @@ def construir_parser() -> argparse.ArgumentParser:
     gen.add_argument(
         "--retirar-no-incluidas",
         action="store_true",
-        help="retira solo salidas propias cuya entrada ya no está, con enumeración y cálculo completos y sin perfil de MO2",
+        help="retira solo salidas propias cuya entrada ya no está, sin omisiones ni fallos de cálculo y sin perfil de MO2",
     )
     gen.add_argument(
         "--data-root",
@@ -917,6 +917,13 @@ def _seleccionar_entrada(
     normales, omitidas = descubrir_normales_de_carpeta(
         pathlib.Path(args.carpeta), exigir_completa=args.retirar_no_incluidas or con_perfil
     )
+    # Una enumeración completa puede omitir entradas presentes (por ejemplo, una normal vacía).
+    # Ninguna omisión autoriza a tratar su salida como huérfana, tampoco en la segunda lectura.
+    if args.retirar_no_incluidas and omitidas:
+        raise UsoIncorrectoError(
+            f"no se puede retirar con {len(omitidas)} omisiones. Primera omisión: {omitidas[0]}. "
+            "Corregí la entrada o generá sin --retirar-no-incluidas"
+        )
     if not normales:
         raise UsoIncorrectoError(f"no encontré ningún *{_SUFIJO_DE_ENTRADA} procesable bajo {args.carpeta}/textures")
     if con_perfil:

@@ -159,6 +159,7 @@ Por último, el informe describe cada textura con los siguientes campos.
 | `estado` | `ESCRITA` incluye la caché vigente. `EN_REVISION` indica que se retuvo la textura. `NO_PROCESADA` indica un fallo de cálculo o exportación. `NO_ESCRITA` indica que no se publicó. `SIN_CONFIRMAR` indica que la escritura empezó y se desconoce cómo terminó. |
 | `efecto` | qué hizo el escritor con esa ruta: `PUBLICADA`, `REEMPLAZADA`, `OMITIDA` (la caché estaba vigente), `PRESERVADA`, `CONFLICTO`, `FALLIDA`… |
 | `sha256_salida` | Huella del manifiesto confirmado para cada DDS publicado, reemplazado o reutilizado, también en `otras_rutas`. |
+| `salida_anterior` | Si se retuvo la entrada nueva y el escritor confirmó que sigue la anterior, esta sección conserva su ruta, el efecto `OMITIDA` y su propia `sha256_salida`. El verificador comprueba ese DDS sin aplicarle la amplitud del cálculo descartado. |
 
 Por eso una textura puede tener `veredicto: REVIEW`, `estado: ESCRITA` y `efecto: OMITIDA` sin que nada se contradiga, y `conteos` se calcula de la misma lista de archivos.
 
@@ -245,7 +246,8 @@ esta verificación no prueba autoría. Revisá de nuevo los ganadores en MO2 ant
 | Prueba A/B de la altura (**experimental**) | `--centrado media` | lleva la **media** de la altura exportada a 0,5 (hoy queda donde caiga) sin recortar nada; la amplitud baja entre 0,5 y 1 veces. Apagado (por defecto) la salida no cambia ni un byte. Evidencia: en la celda de prueba el operador prefirió el centrado en 2 de 3 pares (2026-11-06) y en el juego real (2026-11-08) el relieve se notó en 2 de 6 lugares, uno con una textura centrada; es una persona y no es una regla (ver [native_parallax_beta.md](native_parallax_beta.md)). Compará contra la salida sin centrar, en el mismo lugar y con la misma luz |
 
 El retiro afecta a las salidas propias de entradas que faltan en la carpeta elegida. No lo uses sobre una muestra.
-Se rechaza con perfil o enumeración incompleta (código 2). Si falla el cálculo de cualquier textura, se cancela el retiro
+Se rechaza con perfil, enumeración incompleta o cualquier omisión (código 2). Incluso una normal vacía o con un mapa
+del autor sigue presente. Generá sin retiro si necesitás procesar las demás. Si falla el cálculo de cualquier textura, se cancela el retiro
 y las entradas válidas aún pueden publicarse (código 1).
 
 ## Límites conocidos

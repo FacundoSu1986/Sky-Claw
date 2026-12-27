@@ -1059,10 +1059,19 @@ async def test_una_salida_previa_ausente_no_se_intenta_reconstruir_sin_fuente(es
 async def test_la_salida_previa_de_una_entrada_retenida_no_duplica_la_ruta_en_el_informe(
     escenario: Escenario, problema: str
 ) -> None:
-    from sky_claw.local.parallax_unattended import VeredictoDelLote, dictar
+    from sky_claw.local.parallax_unattended import VeredictoDelLote, decidir_corrida, dictar
+    from sky_claw.local.parallax_unattended.auditor import auditar
+    from tests.test_native_parallax_export import _dds
+
+    async def exportar(altura: Any) -> _ResultadoDelExportador:
+        # Un BC4 con relieve en todos los bloques y cadena completa. El doble de Escenario solo escribe una huella.
+        lado = altura.shape[0]
+        plantilla = _dds(lado, lado, lado.bit_length())
+        bloque = bytes.fromhex("ff 00 88 c6 fa 88 c6 fa")
+        return _ResultadoDelExportador(plantilla[:128] + bloque * ((len(plantilla) - 128) // 8))
 
     previa = escenario.normal("muro")
-    await escenario.lote([previa])
+    await escenario.lote([previa], exportador=exportar)
     anterior = escenario.disco(previa.ruta_de_salida).read_bytes()
     if problema == "sin_contenido":
         _escribir_normal_casi_plana(previa.ruta_absoluta)
@@ -1072,20 +1081,37 @@ async def test_la_salida_previa_de_una_entrada_retenida_no_duplica_la_ruta_en_el
     informe = await escenario.lote(
         [previa, escenario.normal("otra")],
         parametros=ParametrosDelLote(escribir_revision=problema != "revision", retirar_no_incluidas=True),
+        exportador=exportar,
     )
 
     assert escenario.disco(previa.ruta_de_salida).read_bytes() == anterior
     assert not informe.otras_rutas
     assert "anterior" in informe.archivos[0].detalle
-    decision = dictar(
-        {
-            **informe.a_diccionario(),
-            "corrida": {"id": "a" * 32, "inicio": "ayer", "fin": "hoy", "estado": "TERMINADA"},
-            "omitidas_al_enumerar": [],
-            "perfil": None,
-        }
-    )
+    datos = {
+        **informe.a_diccionario(),
+        "corrida": {"id": "a" * 32, "inicio": "ayer", "fin": "hoy", "estado": "TERMINADA"},
+        "omitidas_al_enumerar": [],
+        "perfil": None,
+    }
+    decision = dictar(datos)
     assert decision.veredicto is (VeredictoDelLote.FAIL if problema == "ilegible" else VeredictoDelLote.REVIEW)
+    ruta = escenario.base / "informe.json"
+    ruta.write_text(json.dumps(datos), encoding="utf-8")
+    assert decidir_corrida(ruta, escenario.raiz).veredicto is decision.veredicto
+    auditoria = auditar(datos, escenario.raiz)
+    # La amplitud de la medición nueva no describe el DDS que se conservó.
+    assert previa.ruta_de_salida in auditoria.verificados and not auditoria.hallazgos
+    assert informe.conservadas == (previa.ruta_de_salida,)
+    entrada = datos["archivos"][0]
+    assert entrada["efecto"] is None and entrada["sha256_salida"] is None
+    assert entrada["salida_anterior"] == {
+        "ruta": previa.ruta_de_salida,
+        "efecto": "OMITIDA",
+        "sha256_salida": hashlib.sha256(anterior).hexdigest(),
+    }
+    escenario.disco(previa.ruta_de_salida).write_bytes(anterior[:-1] + bytes([anterior[-1] ^ 1]))
+    alterada = decidir_corrida(ruta, escenario.raiz)
+    assert alterada.veredicto is VeredictoDelLote.FAIL and "huella_divergente" in alterada.detalle
 
 
 async def test_las_salidas_de_corridas_anteriores_se_conservan_por_defecto(escenario: Escenario) -> None:

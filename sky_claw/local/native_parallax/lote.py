@@ -359,11 +359,12 @@ class ResultadoDeArchivo:
     # La de la altura que se calculó para exportar (se escriba o no); ``None`` si no se llegó a calcular.
     amplitud: Amplitud | None = None
     sha256_salida: str | None = None  # del manifiesto final, también cuando el escritor reutilizó la salida
+    salida_anterior: ResultadoDeRuta | None = None  # DDS conservado si la medición nueva no llegó al escritor
 
 
 @dataclass(frozen=True, slots=True)
 class ResultadoDeRuta:
-    """Qué hizo el escritor con una ruta que NO es de la entrada (una salida anterior conservada, retirada, etc.)."""
+    """Qué hizo el escritor con una salida anterior, sea o no una ruta de la entrada actual."""
 
     ruta: str
     efecto: EfectoDeSalida
@@ -406,7 +407,9 @@ class InformeDelLote:
     @property
     def conservadas(self) -> tuple[str, ...]:
         """Salidas anteriores que esta corrida dejó como estaban. Vacía si no se abrió la sesión (nada que escribir)."""
-        return tuple(sorted(r.ruta for r in self.otras_rutas if r.efecto is EfectoDeSalida.OMITIDA))
+        previas = [r.ruta for r in self.otras_rutas if r.efecto is EfectoDeSalida.OMITIDA]
+        previas.extend(a.salida_anterior.ruta for a in self.archivos if a.salida_anterior is not None)
+        return tuple(sorted(previas))
 
     @property
     def retiradas(self) -> tuple[str, ...]:
@@ -438,6 +441,17 @@ class InformeDelLote:
                 "desviacion": _numero_seguro(a.desviacion),
             }
 
+        def anterior(previa: ResultadoDeRuta | None) -> dict[str, Any]:
+            if previa is None:
+                return {}
+            return {
+                "salida_anterior": {
+                    "ruta": previa.ruta,
+                    "efecto": previa.efecto.name,
+                    "sha256_salida": previa.sha256_salida,
+                }
+            }
+
         return {
             "version_del_lote": VERSION_DEL_LOTE,
             "parametros": self.parametros.a_diccionario(),
@@ -450,6 +464,7 @@ class InformeDelLote:
                     "ruta_de_origen": a.ruta_de_origen,
                     "ruta_de_salida": a.ruta_de_salida,
                     "sha256_salida": a.sha256_salida,
+                    **anterior(a.salida_anterior),
                     "estado": a.estado.name,
                     "efecto": None if a.efecto is None else a.efecto.name,
                     "veredicto": None if a.veredicto is None else a.veredicto.name,
@@ -610,6 +625,7 @@ class _Parcial:
     fuente: FuenteDeSalida | None = None
     efecto: EfectoDeSalida | None = None
     sha256_salida: str | None = None
+    salida_anterior: ResultadoDeRuta | None = None
 
 
 def _exigir_entradas(normales: Sequence[NormalAProcesar]) -> None:
@@ -762,6 +778,8 @@ async def _fase_de_escritura(
         if parcial.fuente is None:
             # Una entrada retenida o fallida conserva SU estado y nunca reaparece en otras_rutas.
             # El efecto describe lo anterior, no una publicación de la textura que acabamos de medir.
+            if ruta.efecto is EfectoDeSalida.OMITIDA:
+                parcial.salida_anterior = ResultadoDeRuta(ruta.ruta, ruta.efecto, ruta.detalle, huella)
             parcial.detalle += f" (salida anterior: {ruta.efecto.name})"
             continue
         parcial.efecto = ruta.efecto
@@ -878,6 +896,7 @@ async def procesar_lote(
             detalle=p.detalle,
             amplitud=p.amplitud,
             sha256_salida=p.sha256_salida,
+            salida_anterior=p.salida_anterior,
         )
         for p in parciales
     )

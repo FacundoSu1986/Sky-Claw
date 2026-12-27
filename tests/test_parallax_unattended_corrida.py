@@ -209,6 +209,42 @@ def test_otro_dds_valido_con_el_mismo_relieve_pero_huella_distinta_es_falla(corr
     assert ruta in decision.rutas and "huella_divergente" in decision.detalle
 
 
+@pytest.mark.parametrize(
+    "problema", ["ausente", "modificada", "ruta", "efecto", "sin_huella", "huella", "actual", "tipo"]
+)
+def test_una_salida_anterior_solo_puede_ser_la_conservada_de_esa_misma_entrada(
+    corrida: _Corrida, problema: str
+) -> None:
+    informe = _informe_pass()
+    archivos = informe["archivos"]
+    assert isinstance(archivos, list)
+    previa = {"ruta": _RUTA, "efecto": "OMITIDA", "sha256_salida": hashlib.sha256(_RELIEVE).hexdigest()}
+    archivos[0]["salida_anterior"] = previa
+    if problema != "actual":
+        archivos[0].update(estado="EN_REVISION", efecto=None, veredicto="REVIEW", sha256_salida=None)
+        informe["conteos"] = {"EN_REVISION": 1, "ESCRITA": 0, "NO_ESCRITA": 0, "NO_PROCESADA": 0, "SIN_CONFIRMAR": 0}
+    if problema == "ruta":
+        previa["ruta"] = "textures/otra_p.dds"
+    elif problema == "efecto":
+        previa["efecto"] = "PUBLICADA"
+    elif problema == "sin_huella":
+        previa.pop("sha256_salida")
+    elif problema == "huella":
+        previa["sha256_salida"] = "x" * 64
+    elif problema == "tipo":
+        archivos[0]["salida_anterior"] = True
+    corrida.escribir_informe(informe)
+    if problema != "ausente":
+        corrida.escribir_artefacto(_RUTA, _PLANO if problema == "modificada" else _RELIEVE)
+
+    decision = decidir_corrida(corrida.informe, corrida.raiz)
+    if problema in ("ausente", "modificada"):
+        assert decision.veredicto is VeredictoDelLote.FAIL
+        assert _RUTA in decision.rutas
+    else:
+        assert decision.veredicto is VeredictoDelLote.INCONSISTENTE
+
+
 @pytest.mark.parametrize("caso", ["previa", "actual", "version", "binario"])
 def test_sin_huella_de_salida_o_sin_el_codificador_fijado_no_hay_pass(corrida: _Corrida, caso: str) -> None:
     informe = _informe_pass()

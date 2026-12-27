@@ -63,6 +63,7 @@ from .veredicto import (
     VERSIONES_DEL_LOTE_CONOCIDAS,
     InformeInvalidoError,
     _huella_de_salida,
+    _leer_salida_anterior,
 )
 
 #: Desviación estándar mínima del campo de altura, sobre 255. Ver el docstring del módulo.
@@ -448,6 +449,10 @@ def _objetivos_declarados(informe: Mapping[str, object]) -> tuple[_ObjetivoDeAud
         vistas.add(clave)
         desviacion = _desviacion_de_entrada(entrada, posicion)
         huella = _huella_de_salida(entrada, efecto)
+        previa = _leer_salida_anterior(entrada, ruta, estado, efecto)
+        if previa is not None:
+            # La amplitud nueva corresponde al cálculo retenido. Del DDS anterior solo consta su identidad.
+            objetivos.append(_ObjetivoDeAuditoria(ruta=previa.ruta, sha256_salida=previa.sha256_salida))
 
         if estado == "ESCRITA":
             if efecto not in EFECTOS_QUE_DEJAN_ARCHIVO:

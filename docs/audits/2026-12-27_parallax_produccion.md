@@ -16,8 +16,10 @@ incluye los comandos y los códigos de salida.
 | Verificación independiente | Se alteró el último byte de una copia de un DDS. El auditor devolvió `FAIL` con `huella_divergente`. El conjunto intacto obtuvo `REVIEW`. Un informe antiguo sin huellas también requiere revisión. | Una huella prueba correspondencia con el informe local. No sustituye una firma de origen ni la inspección visual. |
 
 La generación usa un único escritor y una única reserva del informe por destino. El perfil y las entradas se vuelven a leer
-antes de abrir la sesión. Si un cálculo falla se cancela el retiro solicitado. El comando `verificar` coteja los bytes de cada
-salida declarada, incluidas las anteriores en caché. La GUI y el agente mantienen los diagnósticos de solo lectura.
+antes de abrir la sesión. Para retirar se exige una enumeración sin omisiones, incluso si el proveedor pudo ver todos
+los archivos. Si un cálculo falla se cancela el retiro solicitado. El comando `verificar` coteja los bytes de cada
+salida declarada, incluidas las anteriores en caché. Una medición descartada lleva la identidad del DDS que el escritor
+confirmó como conservado en `salida_anterior`. La GUI y el agente mantienen los diagnósticos de solo lectura.
 
 ## Licencias y alcance de la distribución
 

@@ -267,6 +267,24 @@ def _huella_de_salida(entrada: Mapping[str, object], efecto: str | None) -> str 
     return huella
 
 
+def _leer_salida_anterior(
+    entrada: Mapping[str, object], ruta: str, estado: str, efecto: str | None
+) -> _OtraRuta | None:
+    """La salida anterior solo puede ser la caché de esa misma ruta cuando no se publicó la medición nueva."""
+    if "salida_anterior" not in entrada:
+        return None
+    previa = entrada["salida_anterior"]
+    if estado not in ("EN_REVISION", "NO_PROCESADA") or efecto is not None or not isinstance(previa, Mapping):
+        raise InformeInvalidoError("salida_anterior incompatible con el estado o el efecto de la entrada")
+    anterior = _texto(previa.get("ruta"), "salida_anterior.ruta")
+    if anterior.casefold() != ruta.casefold() or previa.get("efecto") != "OMITIDA":
+        raise InformeInvalidoError("salida_anterior debe ser una salida OMITIDA de la misma ruta")
+    huella = _huella_de_salida(previa, "OMITIDA")
+    if huella is None:
+        raise InformeInvalidoError("salida_anterior sin sha256_salida")
+    return _OtraRuta(ruta=anterior, efecto="OMITIDA", sha256_salida=huella)
+
+
 def _leer_archivos(informe: Mapping[str, object], vistas: set[str]) -> tuple[_Archivo, ...]:
     crudo = informe.get("archivos")
     if not isinstance(crudo, list):
@@ -299,6 +317,8 @@ def _leer_archivos(informe: Mapping[str, object], vistas: set[str]) -> tuple[_Ar
         if veredicto == "AUTO_ACCEPT" and entrada.get("motivos") != []:
             raise InformeInvalidoError(f"archivos[{posicion}] declara AUTO_ACCEPT sin una lista vacía de motivos")
         _validar_amplitud(entrada.get("amplitud"), f"archivos[{posicion}].amplitud")
+        # Se comprueba la identidad de la caché retenida por separado. No implica una exportación en esta corrida.
+        _leer_salida_anterior(entrada, ruta, estado, efecto)
         archivos.append(
             _Archivo(
                 ruta=ruta,

@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from sky_claw.local.native_parallax import cli, provider
+from sky_claw.local.native_parallax import cli, diagnostico_perfil, provider
 from sky_claw.local.native_parallax.cli import (
     CODIGO_CON_FALLOS,
     CODIGO_DE_USO,
@@ -641,6 +641,49 @@ def test_exigir_completa_no_aborta_por_omisiones_deliberadas(tmp_path: pathlib.P
 
     assert [n.ruta_de_origen for n in normales] == ["textures/a/beta_n.dds"]
     assert len(omitidas) == 1 and "alfa_n.dds" in omitidas[0]
+
+
+@pytest.mark.parametrize("causa", ["vacia", "autoral"])
+def test_con_retirar_una_normal_presente_pero_omitida_no_pierde_su_salida(mundo: pathlib.Path, causa: str) -> None:
+    assert _generar(mundo, "--incluir-revision")[0] == CODIGO_OK
+    raiz = mundo / "mods" / NOMBRE_DEL_MOD_DE_SALIDA
+    informe = mundo / "informe.json"
+    manifiesto = raiz / ".skyclaw-output/manifest.json"
+    anteriores = {p: p.read_bytes() for p in (informe, manifiesto, *raiz.rglob("*_p.dds"))}
+    assert len(anteriores) == 4
+    carpeta = mundo / "entrada" / _CARPETA
+    if causa == "vacia":
+        (carpeta / "muro01_n.dds").write_bytes(b"")
+    else:
+        _tocar(carpeta / "muro01_p.dds")
+
+    codigo, texto = _generar(mundo, "--incluir-revision", "--retirar-no-incluidas")
+
+    assert {p: p.read_bytes() for p in anteriores if p.is_file()} == anteriores
+    assert codigo == CODIGO_DE_USO and "retirar" in texto and "muro01_n.dds" in texto
+    # Sin retiro la otra entrada se sigue procesando.
+    assert _generar(mundo, "--incluir-revision")[0] == CODIGO_OK
+    assert (raiz / _CARPETA / "muro01_p.dds").is_file()
+
+
+@pytest.mark.parametrize("motivo", list(provider.MotivoDeOmision), ids=lambda m: m.name)
+def test_ninguna_omision_del_proveedor_autoriza_retirar(
+    mundo: pathlib.Path, monkeypatch: pytest.MonkeyPatch, motivo: provider.MotivoDeOmision
+) -> None:
+    # Incluye los casos que Windows no puede reproducir sin privilegios o sin distinguir mayúsculas.
+    a, b = descubrir_normales_de_carpeta(mundo / "entrada")[0]
+    vista = provider.Descubrimiento(
+        normales=(b,),
+        omitidas=(provider.Omitida(a.ruta_de_origen, motivo, "se omitió la primera"),),
+        completo=motivo not in provider.MOTIVOS_QUE_DEJAN_LO_NO_OBSERVADO,
+    )
+    monkeypatch.setattr(diagnostico_perfil, "descubrir_normales", lambda *_args, **_kwargs: vista)
+
+    codigo, texto = _generar(mundo, "--incluir-revision", "--retirar-no-incluidas")
+
+    assert codigo == CODIGO_DE_USO and a.ruta_de_origen in texto
+    assert not (mundo / "informe.json").exists()
+    assert not (mundo / "mods" / NOMBRE_DEL_MOD_DE_SALIDA).exists()
 
 
 def test_con_retirar_una_enumeracion_incompleta_aborta_y_no_borra_las_salidas_anteriores(
