@@ -326,7 +326,7 @@ class PreparedWryeBackend:
                     return {
                         "success": False,
                         "reason": "Stage6ConstruccionSustituida",
-                        "message": "Hay un cálculo posterior. Verificá el parche desde la pestaña que lo creó.",
+                        "message": "Hay un cálculo posterior. Verificá el parche desde la ventana que lo creó.",
                         "terminal_state": "not_started",
                         "confirmed_terminal": False,
                         "terminality_unknown": False,

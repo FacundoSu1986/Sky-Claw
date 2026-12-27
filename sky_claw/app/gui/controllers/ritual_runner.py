@@ -1120,7 +1120,7 @@ async def run_ritual(
         resultado = {
             "success": False,
             "reason": "Stage6VerificacionAjena",
-            "message": "La respuesta no acredita el parche de esta pestaña. No se pudo verificar.",
+            "message": "La respuesta corresponde a otro cálculo o no lo identifica. No se verificó el parche solicitado.",
         }
     # F-001: el panel consume el dict ESTRUCTURAL — needs_deployment + path —
     # para ofrecer la acción de Resume. R-004/R-005: se publica en ENVELOPE
