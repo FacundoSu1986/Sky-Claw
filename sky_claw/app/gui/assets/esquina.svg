@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="plata" x2=".5" y2=".5">
+      <stop stop-color="#e1ebf3"/><stop offset=".48" stop-color="#3c4957"/><stop offset=".74" stop-color="#141b23"/>
+      <stop offset=".96" stop-color="#8293a5"/><stop offset="1" stop-color="#15212e"/>
+    </linearGradient>
+    <linearGradient id="oro" x2=".82" y2=".24">
+      <stop stop-color="#ac814b"/><stop offset=".3" stop-color="#fff0bc"/><stop offset=".68" stop-color="#835c36"/><stop offset="1" stop-color="#e8be79"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#plata)" stroke="#05080b" stroke-width="2" d="M1 1H98L53 46H46V53L1 98Z"/>
+  <path fill="#0c121b" stroke="#526176" d="M6 6H83L49 40H40V49L6 83Z"/>
+  <path fill="none" stroke="url(#oro)" stroke-width="2" d="M12 68V12H68L49 31H31V49L12 68M12 12 36 36M12 36 36 12M12 52 23 41 12 30M52 12 41 23 30 12M18 60V41L41 18H60"/>
+  <path fill="none" stroke="#b1bcc5" d="M3 91 44 51V44H51L91 3M4 94 49 49 94 4"/>
+  <path fill="#a7dcfb" d="M15 15H24L20 20 15 24Z"/>
+</svg>

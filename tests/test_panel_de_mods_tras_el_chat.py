@@ -275,10 +275,10 @@ async def test_completar_con_nexus_no_devuelve_un_mod_a_como_estaba(sesion: _Ses
     await sesion.motor.importar_lista(PERFIL)
     consultando, responder = asyncio.Event(), asyncio.Event()
 
-    async def _nexus(mod_id: int, _session: object) -> dict[str, Any]:
+    async def _nexus(mod_id: int, _session: object, **_kwargs: object) -> dict[str, Any]:
         consultando.set()
         await responder.wait()
-        return {"mod_id": mod_id, "name": "SkyUI", "version": "5.2"}
+        return {"mod_id": mod_id, "name": "SkyUI", "version": "5.2", "author": "Equipo SkyUI"}
 
     masterlist = MasterlistClient(gateway=NetworkGateway(), api_key="fake")
     motor = SyncEngine(mo2=sesion.mo2, masterlist=masterlist, registry=sesion.registro)
@@ -290,7 +290,10 @@ async def test_completar_con_nexus_no_devuelve_un_mod_a_como_estaba(sesion: _Ses
         await completando
 
     skyui = next(m for m in await sesion.registro.search_mods("") if m["name"] == "SkyUI")
-    assert (skyui["enabled_in_vfs"], skyui["version"]) == (False, "5.2")
+    # ``author`` lo pone Nexus: confirma que la completación corrió.
+    async with sesion.registro._conn.execute("SELECT author FROM mods WHERE name = ?", ("SkyUI",)) as cur:
+        autor = (await cur.fetchone())[0]
+    assert (skyui["enabled_in_vfs"], autor) == (False, "Equipo SkyUI")
 
 
 # ── Anclas: la lista de tools que cambian mods se enumera, no se recuerda ────────────────────────────────

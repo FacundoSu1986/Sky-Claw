@@ -29,7 +29,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from nicegui import Client, app, ui
 
@@ -40,6 +40,7 @@ from sky_claw.app.gui.controllers import (
     ModController,
     NavigationController,
 )
+from sky_claw.app.gui.controllers.apariencia import CLAVE_TEMA, guardar_tema, tema_vigente
 from sky_claw.app.gui.controllers.arranque_controller import STORE_KEY_ARRANQUE
 from sky_claw.app.gui.controllers.bodyslide_traba_controller import (
     STORE_KEY_BODYSLIDE_TRABA,
@@ -111,6 +112,7 @@ from sky_claw.app.gui.views.forge_dashboard import (
     _ritual_loot_result_panel,
     _ritual_preflight_panel,
     _rituales,
+    _selector_de_tema,
     current_tab_id,
     descargas_auto_enabled,
     modo_de_interaccion_del_cliente,
@@ -118,6 +120,10 @@ from sky_claw.app.gui.views.forge_dashboard import (
 )
 from sky_claw.app.gui.views.sections.arranque import aviso_del_cierre, contenido_del_arranque, pantalla_de_arranque
 from sky_claw.config import Config
+from sky_claw.local.mo2.version_de_mod import MOTIVO_SIN_COMPARAR
+
+if TYPE_CHECKING:
+    from sky_claw.app.orchestrator.sync_engine import UpdateScanResult
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +152,7 @@ RUTA_ICONO = _ASSETS_PATH / "sky_claw.ico"
 # sirve el emblema y las fuentes como application/octet-stream donde el sistema no los
 # registra (registro de Windows del .exe congelado, contenedores sin /etc/mime.types).
 _MIME_DE_ASSETS: dict[str, str] = {
+    ".svg": "image/svg+xml",
     ".webp": "image/webp",
     ".woff2": "font/woff2",
 }
@@ -571,7 +578,7 @@ _IDENTITY_LOADED_KEY = "identity_loaded"
 
 
 def _ensure_identity_loaded(config_path: Path) -> None:
-    """Carga nombre/rol del usuario desde el TOML a AppState (una sola vez).
+    """Carga el tema y la identidad del usuario desde el TOML una sola vez.
 
     Cierra A3 de punta a punta: el header es data-driven desde AppState y acá
     AppState se puebla desde la config persistida (editable en Ajustes).
@@ -584,6 +591,7 @@ def _ensure_identity_loaded(config_path: Path) -> None:
         state = get_app_state_instance()
         state.user_display_name = str(cfg._data.get("user_display_name") or state.user_display_name)
         state.user_role = str(cfg._data.get("user_role") or state.user_role)
+        store.set(CLAVE_TEMA, tema_vigente(cfg._data.get(CLAVE_TEMA)))
     except Exception:
         logger.exception("No se pudo cargar la identidad desde %s; se usan los defaults", config_path)
     store.set(_IDENTITY_LOADED_KEY, True)
@@ -741,6 +749,25 @@ def _llm_reload_feedback(ok: bool, provider: str) -> dict[str, str]:
         "text": f"Ajustes guardados, pero no se pudo recargar {nombre} en caliente — aplicará al reiniciar Sky-Claw.",
         "type": "warning",
     }
+
+
+def _updates_feedback(result: UpdateScanResult) -> dict[str, str]:
+    """Seam puro: texto/tipo del aviso de «Buscar actualizaciones»."""
+    tipo = "warning"
+    if result.updates:
+        texto = f"{len(result.updates)} mod(s) con actualización disponible."
+    elif result.failed:
+        # Distingue "todo al día" de "no pude consultar" (típicamente falta la Nexus API key o Nexus está caído).
+        texto = f"No se pudieron consultar {len(result.failed)} mod(s) — revisá la Nexus API key en Ajustes."
+    elif result.unknown and not result.up_to_date:
+        texto = "No se pudo comparar ningún mod con Nexus."
+    elif result.unknown:
+        texto, tipo = f"{result.up_to_date} mod(s) al día.", "positive"
+    else:
+        texto, tipo = f"Todos los mods están al día ({result.checked} consultados).", "positive"
+    if result.unknown:
+        texto = f"{texto} Sin comparar: {len(result.unknown)}. {MOTIVO_SIN_COMPARAR}."
+    return {"text": texto, "type": tipo}
 
 
 def _build_settings_data(config_path: Path) -> dict[str, Any]:
@@ -1320,17 +1347,7 @@ def main_page() -> None:
                 return
             finally:
                 store.set(_updates_in_flight, False)
-            n = len(result.updates)
-            if n:
-                texto, tipo = f"{n} mod(s) con actualización disponible.", "warning"
-            elif result.failed:
-                # Distingue "todo al día" de "no pude consultar" (típicamente falta
-                # la Nexus API key o Nexus está caído).
-                texto = f"No se pudieron consultar {len(result.failed)} mod(s) — revisá la Nexus API key en Ajustes."
-                tipo = "warning"
-            else:
-                texto, tipo = f"Todos los mods están al día ({result.checked} consultados).", "positive"
-            store.set(STORE_KEY_RITUAL_FEEDBACK, {"text": texto, "type": tipo})
+            store.set(STORE_KEY_RITUAL_FEEDBACK, _updates_feedback(result))
 
         ui.notify("Buscando actualizaciones en Nexus…", type="info")
         create_tracked_task(_scan(), name="gui-check-updates")
@@ -1370,6 +1387,7 @@ def main_page() -> None:
             )
 
     callbacks["on_settings_save"] = _on_settings_save
+    callbacks["on_tema"] = lambda tema: guardar_tema(runtime.config_path, tema, get_store())
 
     # A3: identidad del header data-driven desde el estado, sembrado desde el
     # TOML la primera vez (editable en Ajustes).
@@ -1469,6 +1487,8 @@ def setup_app() -> None:
     store.subscribe("mods_list", main_page.refresh)
     # Parte 5: re-render al navegar (el sidebar pinta la sección activa).
     store.subscribe("active_section", main_page.refresh)
+    # En otra ventana de Ajustes también cambia la opción marcada, sin perder lo escrito.
+    store.subscribe(CLAVE_TEMA, _selector_de_tema.refresh)
     # A1: re-render cuando cambia el término de búsqueda del header, aun si la
     # sección activa no cambia (buscar estando ya en "Mods").
     store.subscribe("mods_search_query", main_page.refresh)
