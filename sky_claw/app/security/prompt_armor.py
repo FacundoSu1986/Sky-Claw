@@ -213,8 +213,13 @@ class PromptArmor:
         for msg in messages:
             role = msg.get("role", "")
             content = msg.get("content", "")
+            contenido_a_validar: Any = content
+            # Solo la directiva confiable de build_system_header() en role="system"
+            # (una única ocurrencia exacta) puede mencionar literal <external_data>.
+            if role == "system" and self._config.enable_system_header and isinstance(content, str):
+                contenido_a_validar = content.replace(_SYSTEM_HEADER, "", 1)
             # Only user messages may contain <external_data> tags (incl. bloques lista/dict).
-            if role in ("system", "assistant") and _contiene_external_data(content):
+            if role in ("system", "assistant") and _contiene_external_data(contenido_a_validar):
                 logger.error(
                     "PromptArmor INTEGRITY VIOLATION: <external_data> tag found in %s message. Content preview: %.200s",
                     role,

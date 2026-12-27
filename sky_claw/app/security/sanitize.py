@@ -252,6 +252,30 @@ def sanitize_for_prompt(
     return text
 
 
+def sanear_preservando_identidad(
+    text: str,
+    *,
+    max_length: int = DEFAULT_MAX_LENGTH,
+    strip_control: bool = True,
+) -> str:
+    """Sanea delimitadores/controles/homoglifos sin alterar identificadores válidos por NFKC.
+
+    Si ``sanitize_for_prompt`` no quitó controles, invisibles, homoglifos ni delimitadores
+    (ni siquiera tras NFKC) y *text* entra en *max_length*, devuelve *text* exacto para
+    preservar nombres de carpeta distinguibles en MO2 (p. ej. ``Mod ①`` vs ``Mod 1``,
+    ``Water Ⅱ`` vs ``Water II``). Si detecta cualquier cambio de seguridad, devuelve la
+    salida estricta de :func:`sanitize_for_prompt`.
+    """
+    saneado = sanitize_for_prompt(text, max_length=max_length, strip_control=strip_control)
+    if (
+        len(text) <= max_length
+        and _canonicalize_homoglyphs(text) == text
+        and saneado == unicodedata.normalize("NFKC", text)
+    ):
+        return text
+    return saneado
+
+
 def safe_json_loads(raw: str) -> dict[str, Any] | list[Any] | None:
     """Attempt to parse *raw* as JSON, returning ``None`` on failure.
 

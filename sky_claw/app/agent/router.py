@@ -52,7 +52,7 @@ from sky_claw.app.core.models import CircuitBreakerTrippedError
 from sky_claw.app.core.schemas import RouteClassification
 from sky_claw.app.security.agent_guardrail import detectar_inyeccion_de_prompt
 from sky_claw.app.security.loop_guardrail import AgenticLoopGuardrail
-from sky_claw.app.security.sanitize import sanitize_for_prompt
+from sky_claw.app.security.sanitize import sanear_preservando_identidad, sanitize_for_prompt
 from sky_claw.app.security.text_inspector import TextInspector
 
 # S5: detectores stateless (max_chars=16384 -> prefijo de 8192 alineado con
@@ -147,13 +147,14 @@ def _sanear_e_inspeccionar_valor_json(
     if isinstance(valor, str):
         if detectar_inyeccion_de_prompt(valor, inspector=inspector, filename=f"{prefijo}_raw") is not None:
             return "", True
-        limpio = sanitize_for_prompt(valor)
+        saneado_estricto = sanitize_for_prompt(valor)
         if (
-            limpio != valor
-            and detectar_inyeccion_de_prompt(limpio, inspector=inspector, filename=f"{prefijo}_sanitized") is not None
+            saneado_estricto != valor
+            and detectar_inyeccion_de_prompt(saneado_estricto, inspector=inspector, filename=f"{prefijo}_sanitized")
+            is not None
         ):
             return "", True
-        return limpio, False
+        return sanear_preservando_identidad(valor), False
     if isinstance(valor, list):
         salida_lista: list[Any] = []
         for item in valor:
@@ -1038,24 +1039,16 @@ class LLMRouter:
                 # system_prompt. El circuit-breaker cuenta ambos para evitar bypass de presupuesto.
                 effective_system = self._system_prompt
                 request_messages = _inyectar_contexto_rag_en_mensajes(messages, injected_context)
-                system_tokens = self._token_budget.estimate_tokens(effective_system)
-                pre_call_tokens = self._token_budget._estimate_messages_tokens(request_messages) + system_tokens
-
-                # ── FASE 1.5.3: Circuit breaker pre-check ──────────────────
-                if not self._circuit_breaker.check_request(pre_call_tokens):
-                    logger.warning(
-                        "TokenCircuitBreaker: request rejected (state=%s, est=%d tokens incl. system)",
-                        self._circuit_breaker.state,
-                        pre_call_tokens,
-                    )
-                    return (
-                        "\u26a0\ufe0f Circuit breaker activado \u2014 consumo de tokens excesivo. Espera y reintenta."
-                    )
                 effective_tools = tool_schemas
                 if self._xml_tool_calling and self._tools:
                     effective_system = effective_system + _XML_TOOL_INSTRUCTIONS + self._tools.xml_tool_prompt_block()
                     effective_tools = []
 
+                system_tokens = self._token_budget.estimate_tokens(effective_system)
+                pre_call_tokens = self._token_budget._estimate_messages_tokens(request_messages) + system_tokens
+
+                # Validar integridad y tomar snapshot del provider ANTES de check_request:
+                # así ni un rechazo de integridad ni provider=None consumen la sonda HALF_OPEN.
                 if self._guardrail:
                     try:
                         await self._guardrail.validate_messages_integrity(
@@ -1064,16 +1057,6 @@ class LLMRouter:
                     except SecurityViolationError as exc:
                         logger.warning("Guardrail blocked prompt integrity violation: %s", exc)
                         return "\u26a0\ufe0f La solicitud fue bloqueada por una pol\u00edtica de seguridad."
-
-                chat_kwargs = {
-                    "messages": request_messages,
-                    "tools": effective_tools,
-                    "session": session,
-                    "gateway": self._gateway,
-                    "system_prompt": effective_system,
-                }
-                if self._model:
-                    chat_kwargs["model"] = self._model
 
                 # C1: snapshot del provider bajo lock (hot-swap seguro) + llamada
                 # HTTP FUERA del lock. Retener el lock durante los 120s de la
@@ -1090,6 +1073,27 @@ class LLMRouter:
                     provider_snapshot = self._provider
                 if provider_snapshot is None:
                     raise RuntimeError("SISTEMA: LLM Provider nulo. Iniciar Hot-Swap o configurar API Key primaria.")
+
+                # ── FASE 1.5.3: Circuit breaker pre-check ──────────────────
+                if not self._circuit_breaker.check_request(pre_call_tokens):
+                    logger.warning(
+                        "TokenCircuitBreaker: request rejected (state=%s, est=%d tokens incl. system)",
+                        self._circuit_breaker.state,
+                        pre_call_tokens,
+                    )
+                    return (
+                        "\u26a0\ufe0f Circuit breaker activado \u2014 consumo de tokens excesivo. Espera y reintenta."
+                    )
+
+                chat_kwargs = {
+                    "messages": request_messages,
+                    "tools": effective_tools,
+                    "session": session,
+                    "gateway": self._gateway,
+                    "system_prompt": effective_system,
+                }
+                if self._model:
+                    chat_kwargs["model"] = self._model
                 try:
                     response_data = await asyncio.wait_for(
                         provider_snapshot.chat(**chat_kwargs),
