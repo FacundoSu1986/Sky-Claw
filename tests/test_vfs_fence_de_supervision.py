@@ -765,7 +765,18 @@ def test_la_familia_de_herramientas_no_cambio_sin_revisar_el_fence() -> None:
     # Arrange / Act / Assert: igualdad literal (enumerar, no muestrear).
     assert (
         frozenset(
-            {"health", "loot_sort", "texgen", "dyndolod", "synthesis", "bodyslide", "ngio", "wrye_bash", "xedit_grass"}
+            {
+                "health",
+                "loot_sort",
+                "texgen",
+                "dyndolod",
+                "synthesis",
+                "bodyslide",
+                "pandora",
+                "ngio",
+                "wrye_bash",
+                "xedit_grass",
+            }
         )
         == ALLOWED_VFS_TOOL_IDS
     )

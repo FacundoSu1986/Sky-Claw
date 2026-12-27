@@ -127,12 +127,26 @@ async def test_las_dos_superficies_devuelven_el_mismo_checklist_ante_el_mismo_bl
     assert de_la_gui["guia"] == del_agente["guia"]
 
 
+async def _corrida_aprobada() -> None:
+    """Aprobador de la corrida de la etapa 9 que dice que sí.
+
+    Desde SEC-01 la etapa 9 **asistida** exige la autorización del operador antes de lanzar; este
+    archivo mide la superficie, no la compuerta (esa vive en ``tests/test_etapa9_pide_aprobacion.py``),
+    así que aprueba para poder llegar a lo suyo.
+    """
+    return None
+
+
 async def test_el_agente_lanza_con_avisos_y_se_los_cuenta_en_criollo() -> None:
     servicio = _servicio_falso(_con_aviso())
     gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: servicio)
 
     respuesta = await gestor.iniciar(
-        preset="Medium", run_texgen=True, create_snapshot=True, interaction_mode="asistido"
+        preset="Medium",
+        run_texgen=True,
+        create_snapshot=True,
+        interaction_mode="asistido",
+        aprobar=_corrida_aprobada,
     )
     assert gestor.actual is not None
     await gestor.actual.tarea  # type: ignore[misc]

@@ -30,9 +30,9 @@ distinto:
   escriben en el filesystem **físico**, no en el árbol virtual que ves en la
   interfaz de MO2. El único proceso que Sky-Claw lanza a través del proxy
   `ModOrganizer.exe` es **el juego** (`sky_claw/local/mo2/vfs.py`).
-- **Backend brokered MO2/USVFS (PR-586):** TexGen/DynDOLOD pueden lanzarse como
-  jobs del broker (`sky_claw/local/mo2/vfs_broker.py` + bridge
-  `skyclaw_bridge`), y entonces el proceso y sus descendientes **sí** ven el
+- **Backend brokered MO2/USVFS (PR-586):** algunas herramientas (la lista está en
+  [El broker VFS](#el-broker-vfs)) pueden lanzarse como jobs del broker
+  (`sky_claw/local/mo2/vfs_broker.py` + bridge `skyclaw_bridge`), y entonces el proceso y sus descendientes **sí** ven el
   overlay virtual del perfil activo. La atestación (worker + proceso nieto)
   prueba esa visibilidad antes de ejecutar nada.
 
@@ -285,16 +285,23 @@ reconoce los backups de su destino exacto. Sigue pendiente un smoke en un rig
 real que confirme que Pandora respeta `--output` y determine la forma exacta de
 sus artefactos; los tests no sustituyen esa evidencia.
 
-## La única excepción: el broker VFS
+## El broker VFS
 
 Sky-Claw tiene **un** camino que sí corre bajo la USVFS: el broker
-(`sky_claw/local/mo2/brokered_loot.py`), que despacha trabajos a un worker
-lanzado dentro del entorno de MO2.
+(`sky_claw/local/mo2/vfs_broker.py`), que despacha trabajos a un worker lanzado
+dentro del entorno de MO2. Lo que no pasa por él corre standalone, con las
+implicancias de arriba.
 
-Su cobertura productiva es acotada y conviene no sobreestimarla: el worker acepta
-exactamente **dos tipos de trabajo**, `health` (atestación) y `loot_sort`
-(`sky_claw/local/mo2/vfs_worker.py`). Todo lo demás del pipeline corre standalone,
-con las implicancias de arriba.
+Los trabajos admitidos son una lista cerrada, `ALLOWED_VFS_TOOL_IDS`
+(`sky_claw/local/mo2/vfs_contracts.py`): esa es la fuente, no esta página. Que un
+trabajo esté en la lista no significa que se use: TexGen/DynDOLOD, Synthesis y
+Pandora corren standalone salvo que `config.toml` pida `dyndolod_backend`,
+`synthesis_backend` o `pandora_backend` = `"brokered"`.
+
+El de **Pandora** está cableado pero apagado hasta su corrida real
+(`_CONTENCION_PANDORA_VERIFICADA`): pedirlo hoy no lanza nada y lo dice. Su salida
+no cambia, sigue siendo `<juego resuelto>/Pandora_Output`, que está fuera de `Data`
+y por eso MO2 no la redirige.
 
 ## Ver también
 

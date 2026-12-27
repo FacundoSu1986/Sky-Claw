@@ -37,13 +37,24 @@ uv sync --locked --extra dev
 construye `dist\SkyClawApp.exe`. No es un instalador de release firmado.
 
 El `.exe` lleva su propio SQLite, sin la falla «WAL-reset» (SQLite 3.51.2 o anterior; muy rara, puede
-dañar una base). Desde fuente se usa el de su Python: el 3.11.9 de python.org la tiene, y el de `uv`
-también hasta mayo de 2026. Para evitarla, con Sky-Claw cerrado:
+dañar una base). Desde fuente se usa el de su Python. Para ver qué versión es:
 
 ```powershell
+.\.venv\Scripts\python.exe -c "import sqlite3; print(sqlite3.sqlite_version)"
+```
+
+Si muestra 3.51.3 o superior, no hay nada que hacer. Si muestra una anterior (el Python 3.11.9 de
+python.org la trae, y el de `uv` también hasta mayo de 2026), con Sky-Claw cerrado:
+
+```powershell
+pip install --upgrade uv
 uv python install --reinstall 3.11.15
 uv sync --locked --extra dev --python 3.11.15
 ```
+
+Si instaló `uv` con su propio instalador y no con `pip`, la primera línea es `uv self update`. No la
+saltee: un `uv` viejo reinstala el mismo Python con la falla y no avisa. Al terminar, repita la
+comprobación.
 
 ## Configuración inicial
 

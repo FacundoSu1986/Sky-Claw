@@ -30,6 +30,18 @@ dedicado concentra todo I/O. Cada evento incluye `correlation_id`, `trace_id`,
 PID, hilo, rol del proceso y task. Permisos, `ENOSPC` o fallos de rotación
 degradan el logging sin derribar la aplicación.
 
+La redacción actúa sobre el texto final y no sobre el tipo del argumento:
+`SecurityRedactionFilter` arma el mensaje, lo tacha y vacía `args`, y convierte
+cada `extra` a tipos nativos de JSON antes de revisarlo. Así una excepción, una
+URL, `bytes` o un número no se convierten en texto después del filtro. Un `%`
+mal armado no se puede armar: sale tachado por partes y el sink lo descarta.
+
+Un secreto sin forma reconocible se tacha por el **nombre de su campo**
+(`client_secret`, `bot_token`, `api_key`, `password`…, también con
+prefijo: `nexus_api_key`), sea la clave de un mapeo, el campo de un
+dataclass o de una `namedtuple`, o un texto como `client_secret='…'`. En un texto
+el valor tiene que estar entre comillas: `client_secret=abc` suelto no se tacha.
+
 La degradación admite pérdida finita: cuando la cola principal está llena, los
 eventos `WARNING` y menores pueden perderse. Un deque de emergencia conserva
 como máximo 256 eventos `ERROR/CRITICAL`; al llenarse también, expulsa la

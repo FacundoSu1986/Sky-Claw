@@ -1737,3 +1737,35 @@ rechazaría texturas que entran. Un archivo de marca aparte del informe: serían
 
 **No verificado.** Quedarse sin memoria en Windows: se midió en Linux, limitando el proceso. Si el sistema lo mata en vez de negarle la memoria, queda la marca `EN_CURSO` (probado matando el proceso, sin el
 sistema real sin memoria). Nada de esto se corrió en el rig con el `texconv` real.
+
+### Actualización: el informe dice si la salida tapa el parallax de otro mod (2026-12-24)
+
+**Contexto.** La misma auditoría encontró abierto el requisito del límite 3 de «Actualización de NP-A0b». **Medido con la CLI** (Linux, doble solo de `texconv`): con otro mod que ya trae `muro01_p.dds` y la
+salida con más prioridad, que es donde la guía manda ponerla, `perfil` decía «Sin texturas tapadas» y salía con 0, y `generar` no nombraba al otro mod. Los avisos que sí existían iban solo a la consola: el
+informe decía `ESCRITA` y quien lo lee después no podía saber que el juego no iba a usar esos archivos. Y la marca `EN_CURSO` no resistía un corte de luz al principio: **simulado en ext4** (copiando el
+disco sin sincronizar), 6 segundos después de escribirla todavía reaparecía el informe de la corrida anterior, `TERMINADA`; a los 8 ya no.
+
+**Decisión.**
+
+- **`TAPA EL PARALLAX DE OTRO MOD`** es un hallazgo más de `hallazgos_del_perfil`, así que la CLI, la GUI y el agente lo dicen igual. `GanadoresDelPerfil.capa_tapada` contesta a quién tapa cada ganador; sin eso,
+  una salida ya publicada escondía al otro mod. Se avisa si la salida ya está o si se va a publicar, y con el mod de salida sin habilitar el texto es condicional. Va al final de la lista: puede haber
+  cientos, y las superficies que recortan no deben perder por ellos lo que impide medir.
+- **También si el parallax lo trae ahora el propio mod de texturas** (una versión nueva): esa normal ya no se mide, pero lo que publicó una corrida anterior le sigue ganando. Se encontró revisando este mismo cambio,
+  con el diagnóstico diciendo que no se tapaba a nadie. Lo que la salida tapa en texturas de otros mods se dice al diagnosticar esos: el mod de salida junta lo de todas las corridas.
+- **`overwrite` se avisa aunque el mod de salida no esté habilitado**: le gana a todo mod, también a ese cuando se lo habilite.
+- **El informe lleva `perfil`** (`nombre`, `mod`, `avisos`), igual en la marca del principio y en el final. `null` es que no se miró ninguno, y la consola lo dice.
+- **La capa desatendida lo exige**: con avisos es `REVIEW` (`AVISOS_DEL_PERFIL`), con `null` también (`PERFIL_SIN_MIRAR`) y sin la clave es `INCONSISTENTE`.
+- **El informe se pide al disco**: contenido, reemplazo, y después el archivo ya con su nombre y la carpeta. Lo primero, si falla, es no poder escribirlo; lo último es un refuerzo que no corta nada.
+
+**Consecuencias.** (1) **Cambia un comportamiento:** `perfil` sale con 4 donde antes salía con 0 (o con 2, si el mod ya trae el suyo para todas sus texturas). (2) `generar` avisa pero no bloquea ni cambia su código: la textura se escribió bien, y cuál de los dos mapas usar lo
+decide el operador con el orden de MO2. (3) Un informe de una versión anterior es `INCONSISTENTE` hasta volver a correr el lote; no se subió `VERSION_DEL_LOTE`. (4) Una corrida con `--retirar-no-incluidas`, que no se
+combina con el perfil, no puede ser `PASS`. (5) El índice guarda un nombre por ruta tapada: con 100.000 rutas, todas en conflicto, pasó de 65 a 80 MB.
+
+**Descartado.** Omitir las texturas que otro mod ya trae: el operador puede querer reemplazar un mapa malo. Bloquear la corrida: la primera siempre tiene algo que avisar. Poner el aviso en cada entrada de
+`archivos`: es algo que se sabe de la corrida antes de empezar, y ahí se perdería si se corta. Guardar también el archivo tapado en el índice: duplicaba su memoria (131 MB en el mismo caso) y nadie lo usa.
+
+**Ancla.** `test_lo_tapado_es_la_capa_que_ganaria_si_la_ganadora_no_estuviera` (las 16 combinaciones de capas contra el propio resolutor), `test_si_el_mod_ahora_trae_su_propio_parallax_se_dice_que_la_salida_vieja_lo_tapa`, `test_todo_lo_que_se_avisa_del_perfil_queda_en_el_informe_una_sola_vez` (todos los
+tipos a la vez), `test_los_avisos_conocidos_son_los_de_la_salida_que_emite_el_generador` (paridad por AST con la capa desatendida) y `test_la_marca_ya_esta_en_el_disco_al_empezar_la_primera_textura` (qué se pide al disco y en qué orden).
+
+**No verificado.** El parallax que otro mod trae dentro de un `.bsa` no se ve: lo aclaran el resultado sin avisos de la CLI y la leyenda que acompaña a las tools. El corte de luz se simuló solo en ext4: Windows no deja abrir una carpeta y Microsoft no documenta que vaciar un
+archivo asiente también su cambio de nombre. Nada de esto se corrió en el rig.

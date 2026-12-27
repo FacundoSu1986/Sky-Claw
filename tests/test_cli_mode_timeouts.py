@@ -14,7 +14,7 @@ Contracts:
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -162,4 +162,22 @@ async def test_run_oneshot_completes_on_fast_response() -> None:
     with patch.object(cli_mode, "_CHAT_TIMEOUT_SECONDS", 5.0):
         await cli_mode._run_oneshot(ctx, "hello")
 
-    ctx.router.chat.assert_awaited_once_with("hello", ctx.session, chat_id="oneshot")
+    ctx.router.chat.assert_awaited_once_with("hello", ctx.session, chat_id=ANY)
+
+
+@pytest.mark.asyncio
+async def test_run_oneshot_no_arrastra_la_corrida_anterior() -> None:
+    """Cada ``oneshot`` es una charla aparte: con un id fijo, el modelo recibía lo preguntado la vez pasada (#1271)."""
+    from sky_claw.app.modes import cli_mode
+
+    ctx = MagicMock()
+    ctx.session = MagicMock()
+    ctx.router = MagicMock()
+    ctx.router.chat = AsyncMock(return_value="ok")
+
+    await cli_mode._run_oneshot(ctx, "uno")
+    await cli_mode._run_oneshot(ctx, "dos")
+
+    charlas = [llamada.kwargs["chat_id"] for llamada in ctx.router.chat.await_args_list]
+    assert len(set(charlas)) == 2
+    assert all(charla.startswith("oneshot-") for charla in charlas)
