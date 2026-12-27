@@ -33,6 +33,14 @@ local» prendido. El atajo vive acá y no en el bridge de la GUI: cubre estas to
 siempre, y nada más (la instalación de mods y el resto de ``tool_execution`` del agente siguen pidiendo aprobación). Sin
 ``HITLGuard`` tampoco corre: el atajo no reemplaza el fail-closed.
 
+**La etapa 9 (``generate_lods``) pregunta sólo en modo asistido.** En ``asistido`` nadie aprueba nada
+aguas abajo y la corrida mueve los mods de salida y snapshotea el perfil; el pedido lo hace el gestor
+del trabajo (``sky_claw/app/agent/tools/lod_tools.py``) antes de ocupar el lugar, con la misma
+categoría y el mismo plazo del round que las de arriba. En ``desatendido`` la pregunta la hace el
+pipeline con la configuración exacta (``dyndolod_desatendido``) y esta capa no la repite. Lo que se
+aprobó el 2026-12-25 (SEC-01) fue justamente la paridad con la GUI, que ya preguntaba por su
+``HitlGateMiddleware``.
+
 **Las que preguntan siempre** (:data:`HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE`). «Modo local» elige no confirmar
 corridas que se rehacen solas; sacar, activar o desactivar un mod cambia lo que el operador armó a mano, y el modelo pudo leer el
 pedido en una página o en un archivo. Igual que instalar un mod, pregunta también con «Modo local».
@@ -68,6 +76,9 @@ HERRAMIENTAS_CON_APROBACION_DE_CORRIDA: frozenset[str] = frozenset(
         "generate_bashed_patch",
         "toggle_mod",
         "uninstall_mod",
+        # Pregunta sólo en modo ``asistido`` (SEC-01): en ``desatendido`` la configuración exacta la pide
+        # el propio pipeline con la categoría ``dyndolod_desatendido``, y no se le pregunta dos veces.
+        "generate_lods",
     }
 )
 
