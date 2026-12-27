@@ -834,7 +834,8 @@ async def test_cancelacion_despues_del_resultado_preserva_confirmacion_terminal(
         await asyncio.sleep(0.1)
         assert not pending.done()
 
-        await _reportar_salida_bridge(writer, secret, broker=broker, job_id=job.job_id)
+        # El bridge atendió ese cancel cerrando el Job: informa el código del cierre, no un 0.
+        await _reportar_salida_bridge(writer, secret, broker=broker, job_id=job.job_id, exit_code=1)
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(pending, timeout=1)
     finally:
