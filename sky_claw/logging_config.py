@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import dataclasses
 import getpass
 import hashlib
 import logging
@@ -14,6 +15,7 @@ from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Protocol, TextIO, cast
 
 from pythonjsonlogger import json
+from pythonjsonlogger.defaults import unknown_default
 
 if TYPE_CHECKING:
     from opentelemetry.context import Context as _OtelContext
@@ -141,6 +143,18 @@ def _resolve_current_user() -> str:
 
 _CURRENT_USER = _resolve_current_user()
 
+# Keys whose *values* must be redacted unconditionally regardless of value shape.
+# Used by _redact_container to handle structured log extras such as
+# {"aws_secret_access_key": "<value>"} where the value has no recognisable prefix.
+# Each alternative is a WHOLE secret key name. A prefix is fine (nexus_client_secret), a longer word is not
+# (robot_token), and neither is a suffix: bot_token_count is telemetry. A bare 'token' is deliberately excluded
+# so token-budget telemetry keys (token_count, max_tokens, prompt_tokens, token_budget) keep their values.
+_SENSITIVE_KEY_NAME = (
+    r"(?<![A-Za-z0-9])(?:aws[_-]secret[_-]access[_-]key|client[_-]secret|(?:bot|access|refresh)[_-]token"
+    r"|api[_-]?key|password)(?!\w)"
+)
+_SENSITIVE_KEY_RE: re.Pattern[str] = re.compile(rf"(?i){_SENSITIVE_KEY_NAME}")
+
 _REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     # Token de bot de Telegram. Sin \b: la API lo lleva pegado a ``bot`` (``/bot123:AA…/getUpdates``) y ahí no hay
     # límite de palabra, así que la URL entera salía cruda al registro.
@@ -184,16 +198,21 @@ _REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         re.compile(r"(?i)\b(api[_-]?key|apikey|x-api-key|token|secret|password)([\"'\s:=]+)([^\s\"',;}{]{8,})"),
         r"\1\2[REDACTED]",
     ),
-)
-
-# Keys whose *values* must be redacted unconditionally regardless of value shape.
-# Used by _redact_container to handle structured log extras such as
-# {"aws_secret_access_key": "<value>"} where the value has no recognisable prefix.
-# Each alternative is a WHOLE secret key name (anchored by \b on both sides): a
-# bare 'token' is deliberately excluded so token-budget telemetry keys
-# (token_count, max_tokens, prompt_tokens, token_budget) keep their values.
-_SENSITIVE_KEY_RE: re.Pattern[str] = re.compile(
-    r"(?i)\b(?:aws[_-]secret[_-]access[_-]key|client[_-]secret|(?:bot|access|refresh)[_-]token)\b"
+    # A credential field once its object is already text: Cfg(client_secret='…'), {'client_secret': '…'}. Only a QUOTED
+    # value counts (what repr and JSON write), so prose like "bot_token: falta configurarlo" keeps its meaning. Text cut
+    # before the closing quote is redacted up to the line end.
+    (
+        re.compile(
+            rf"""(?imx)( {_SENSITIVE_KEY_NAME} [\\"')\]]* \s*[:=]\s* b? )
+            (\\*)(["'])         # the quote, with the N backslashes of the text it is nested in
+            (?: (?:\2\\){{2}}     # an escaped backslash: a quote right after it does close the value
+              | \2\\\2\3        # an escaped quote
+              | (?!\2\3).
+            )*
+            (?: \2\3 | $ )"""
+        ),
+        r"\1\2\3[REDACTED]\2\3",
+    ),
 )
 
 _LOG_RECORD_RESERVED_ATTRS = frozenset(
@@ -209,8 +228,39 @@ _LOG_RECORD_RESERVED_ATTRS = frozenset(
 ) | {"asctime", "correlation_id", "message"}
 
 
+#: El codificador que usa ``_json_formatter()``. El filtro convierte los extras con él para que lo que revisa sea lo mismo
+#: que se escribiría: ``str(obj)`` no alcanza, porque el JSON vuelca los ``bytes`` en base64 y los campos ``repr=False``.
+_JSON_ENCODER = json.JsonEncoder()
+
+
+def _nombra_un_secreto(key: object) -> bool:
+    """Si ``key`` identifica una credencial. Puede no ser texto: una ruta, un ``bytes`` o un enum también son claves."""
+    if isinstance(key, str):
+        return _SENSITIVE_KEY_RE.search(key) is not None
+    textos = [unknown_default(key)]
+    with contextlib.suppress(Exception):
+        textos.append(repr(key))  # el de un enum muestra también su valor
+    return any(_SENSITIVE_KEY_RE.search(texto) for texto in textos)
+
+
+def _campos_del_dataclass(value: object) -> dict[str, Any]:
+    """Los campos de un dataclass sin copiarlos, que es lo que hace fallar a ``dataclasses.asdict``."""
+    campos: dict[str, Any] = {}
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        for campo in dataclasses.fields(value):
+            with contextlib.suppress(Exception):
+                campos[campo.name] = getattr(value, campo.name)
+    return campos
+
+
 class SecurityRedactionFilter(logging.Filter):
-    """Filter that redacts sensitive credentials and PII from log messages."""
+    """Filter that redacts sensitive credentials and PII from log messages.
+
+    La propiedad que sostiene al filtro: *cuando termina, no queda en el registro ningún objeto por convertir a texto*.
+    Una excepción, una URL o un número que sigan siendo objetos los convierte después el formateador, y ese texto ya
+    nadie lo revisa. Por eso no hay una lista de tipos peligrosos: el mensaje sale armado y los extras, volcados.
+    Ancla: ``tests/test_log_redaccion_tipos_de_argumento.py``.
+    """
 
     _MAX_DEPTH: int = 64  # Guard against pathologically deep (non-cyclic) structures.
 
@@ -234,7 +284,8 @@ class SecurityRedactionFilter(logging.Filter):
             text = text.replace(chat_id, "[REDACTED]")
 
         # Mask Windows User Paths (C:\Users\Admin -> C:\Users\***)
-        text = re.sub(rf"(?i)(Users[\\/]){re.escape(_CURRENT_USER)}", r"\1***", text)
+        # Con ``+``: el texto de un OSError lleva la ruta con repr, o sea con las barras dobles.
+        text = re.sub(rf"(?i)(Users[\\/]+){re.escape(_CURRENT_USER)}", r"\1***", text)
 
         # Mask API Keys and Tokens
         for pattern, replacement in _REDACTION_PATTERNS:
@@ -242,12 +293,26 @@ class SecurityRedactionFilter(logging.Filter):
 
         return text
 
-    def _redact_value(self, value: Any, seen: set[int] | None = None, depth: int = 0) -> Any:
+    def _redact_value(
+        self,
+        value: Any,
+        seen: set[int] | None = None,
+        depth: int = 0,
+        *,
+        volcar: bool = False,
+    ) -> Any:
+        """Tacha ``value`` recorriendo sus contenedores.
+
+        Con ``volcar`` también convierte lo que no sea texto ni contenedor, y el resultado solo tiene tipos nativos de
+        JSON. Sin él esas hojas quedan crudas: sirve únicamente si después se tacha el texto armado con ellas.
+        """
         if depth >= self._MAX_DEPTH:
             return "[REDACTED:DEPTH]"
         if isinstance(value, str):
             return self._redact(value)
-        if not isinstance(value, (Mapping, tuple, list, set)):
+        # Un set se vuelca entero: el formateador lo escribe como texto y sus elementos volcados pueden no ser hasheables.
+        es_contenedor = isinstance(value, (Mapping, tuple, list)) or (isinstance(value, set) and not volcar)
+        if not es_contenedor and not volcar:
             return value
         if seen is None:
             seen = set()
@@ -258,38 +323,99 @@ class SecurityRedactionFilter(logging.Filter):
 
         seen.add(value_id)
         try:
-            return self._redact_container(value, seen, depth + 1)
+            if not es_contenedor:
+                return self._volcar_hoja(value, seen, depth)
+            return self._redact_container(value, seen, depth + 1, volcar=volcar)
         finally:
             seen.remove(value_id)
 
-    def _redact_container(self, value: Any, seen: set[int], depth: int) -> Any:
+    def _redact_container(self, value: Any, seen: set[int], depth: int, *, volcar: bool) -> Any:
         if isinstance(value, Mapping):
             result = {}
             for key, item in value.items():
-                redacted_key = self._redact(key) if isinstance(key, str) else key
+                redacted_key = self._redact_key(key, volcar=volcar)
                 # Key-aware redaction: when the key identifies a credential type
                 # whose value has no recognisable prefix (e.g. AWS Secret Access Key),
                 # redact the value directly instead of relying on pattern matching.
-                if isinstance(key, str) and _SENSITIVE_KEY_RE.search(key):
+                if _nombra_un_secreto(key):
                     result[redacted_key] = "[REDACTED]"
                 else:
-                    result[redacted_key] = self._redact_value(item, seen, depth)
+                    result[redacted_key] = self._redact_value(item, seen, depth, volcar=volcar)
             return result
         if isinstance(value, tuple):
-            return tuple(self._redact_value(item, seen, depth) for item in value)
+            # Una namedtuple se escribe como lista: acá es donde todavía se sabe cómo se llamaba cada valor.
+            nombres = dict(enumerate(getattr(value, "_fields", ())))
+            return tuple(
+                "[REDACTED]"
+                if _nombra_un_secreto(nombres.get(i, ""))
+                else self._redact_value(item, seen, depth, volcar=volcar)
+                for i, item in enumerate(value)
+            )
         if isinstance(value, list):
-            return [self._redact_value(item, seen, depth) for item in value]
+            return [self._redact_value(item, seen, depth, volcar=volcar) for item in value]
         if isinstance(value, set):
-            return {self._redact_value(item, seen, depth) for item in value}
+            return {self._redact_value(item, seen, depth, volcar=volcar) for item in value}
         return value
 
-    def filter(self, record: logging.LogRecord) -> bool:
-        # Redact the main message
-        record.msg = self._redact_value(record.msg)
+    def _redact_key(self, key: Any, *, volcar: bool) -> Any:
+        """Una clave volcada tiene que ser de un tipo que JSON acepte como clave; si no, se perdía el registro entero."""
+        if isinstance(key, str):
+            return self._redact(key)
+        if not volcar:
+            return key
+        if key is None or isinstance(key, (int, float)):
+            return self._redact_number(key)
+        return self._redact(unknown_default(key))
 
-        # Redact any string arguments passed to the logger
-        if record.args:
-            record.args = self._redact_value(record.args)
+    def _redact_number(self, value: Any) -> Any:
+        """Conserva el número (o ``None``) salvo que escrito revele algo: el chat id se configura como texto."""
+        text = repr(value)
+        redacted = self._redact(text)
+        return value if redacted == text else redacted
+
+    def _volcar_hoja(self, value: Any, seen: set[int], depth: int) -> Any:
+        """Convierte un valor suelto en lo que el formateador JSON escribiría por él, ya tachado."""
+        if value is None or isinstance(value, (int, float)):
+            return self._redact_number(value)
+        if isinstance(value, (bytes, bytearray)):
+            # El formateador los escribe en base64, donde ningún patrón reconoce un secreto que igual se puede leer.
+            text = value.decode("utf-8", errors="backslashreplace")
+            redacted = self._redact(text)
+            if redacted != text:
+                return redacted
+        try:
+            volcado = _JSON_ENCODER.default(value)
+        except Exception:
+            # Por ejemplo, un dataclass con un campo que no se puede copiar o una excepción cuyo __str__ falla. El
+            # dataclass se recorre campo por campo: ya hecho texto, tachar por nombre de campo depende de cómo se escribió.
+            volcado = _campos_del_dataclass(value) or unknown_default(value)
+        return self._redact_value(volcado, seen, depth + 1, volcar=True)
+
+    def _redact_message(self, record: logging.LogRecord) -> None:
+        """Arma el mensaje final, lo tacha y vacía ``args``: tachar los argumentos por separado depende de su tipo."""
+        # El formateador JSON escribe un ``msg`` dict como campos, no como texto: se trata igual que un extra.
+        if not isinstance(record.msg, Mapping):
+            # Primero la estructura: en el texto ya no se distingue qué era la clave de un secreto sin forma. La
+            # plantilla de texto no se toca acá, porque un patrón puede comerse un ``%(nombre)s`` y perder el dato.
+            if not isinstance(record.msg, str):
+                record.msg = self._redact_value(record.msg)
+            if record.args:
+                record.args = self._redact_value(record.args)
+            message: str | None = None
+            with contextlib.suppress(Exception):
+                message = record.getMessage()
+            if message is not None:
+                record.msg = self._redact(message)
+                record.args = ()
+                return
+
+        # Sin texto final (un ``%`` mal armado, un __str__ que falla) no puede quedar nada crudo para que lo reintente
+        # el formateador. Un formato mal armado sigue fallando ahí, que es donde se cuenta como registro suprimido.
+        record.msg = self._redact_value(record.msg, volcar=True)
+        record.args = self._redact_value(record.args, volcar=True)
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        self._redact_message(record)
 
         for key, value in list(record.__dict__.items()):
             if key in _LOG_RECORD_RESERVED_ATTRS:
@@ -300,7 +426,7 @@ class SecurityRedactionFilter(logging.Filter):
             if isinstance(key, str) and _SENSITIVE_KEY_RE.search(key):
                 setattr(record, key, "[REDACTED]")
             else:
-                setattr(record, key, self._redact_value(value))
+                setattr(record, key, self._redact_value(value, volcar=True))
 
         # Redact secrets that may surface in exception tracebacks. Render the
         # traceback to text once and scrub it, so each handler's formatter reuses
