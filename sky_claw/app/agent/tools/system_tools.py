@@ -59,12 +59,30 @@ async def check_load_order(mo2: Any, *, profile: str) -> str:
     ``profile`` es keyword-only y sin default, como toda la familia — ver
     :func:`toggle_mod`. La tool ya no lo expone al LLM.
     """
+    from sky_claw.app.agent.router import MAX_TOOL_RESULT_CHARS
+
     entries: list[dict[str, Any]] = []
     idx = 0
     async for mod_name, enabled in mo2.read_modlist(profile):
-        entries.append({"index": idx, "name": mod_name, "enabled": enabled})
+        entries.append({"index": idx, "name": sanitize_for_prompt(mod_name, max_length=256), "enabled": enabled})
         idx += 1
-    return json.dumps({"profile": profile, "load_order": entries})
+    payload: dict[str, Any] = {"profile": profile, "load_order": entries}
+    serializado = json.dumps(payload, ensure_ascii=False)
+    if len(serializado) <= MAX_TOOL_RESULT_CHARS:
+        return serializado
+    # SEC-10: recortar por elementos conservando JSON válido <= MAX_TOOL_RESULT_CHARS.
+    total = len(entries)
+    lo, hi = 0, total
+    mejor: dict[str, Any] = {"profile": profile, "truncated": True, "total_mods": total, "load_order": []}
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        candidato = {"profile": profile, "truncated": True, "total_mods": total, "load_order": entries[:mid]}
+        if len(json.dumps(candidato, ensure_ascii=False)) <= MAX_TOOL_RESULT_CHARS:
+            mejor = candidato
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return json.dumps(mejor, ensure_ascii=False)
 
 
 async def detect_conflicts(registry: Any, mo2: Any, *, profile: str) -> str:
@@ -140,6 +158,10 @@ async def run_loot_sort(loot_service: Any | None, *, profile: str, aprobar: Apro
         # abajo vuelve a escribir la misma clave y no la mueve de lugar.
         **({"aviso_historial": aviso} if (aviso := aviso_de_historial(res)) is not None else {}),
         "return_code": res.get("return_code", -1),
+        # SEC-10: el veredicto verificado va antes de ``sorted_plugins`` para que
+        # ningún recorte o lectura parcial lo pierda.
+        **({"outcome": res["outcome"]} if "outcome" in res else {}),
+        **({"outcome_detail": res["outcome_detail"]} if "outcome_detail" in res else {}),
         "sorted_plugins": res.get("sorted_plugins", []),
         "warnings": res.get("warnings", []),
         "errors": res.get("errors", []),

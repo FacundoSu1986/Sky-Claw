@@ -93,6 +93,17 @@ _SYSTEM_HEADER = (
 )
 
 
+def _contiene_external_data(value: Any) -> bool:
+    """Detecta ``<external_data`` en strings o bloques anidados (listas/dicts)."""
+    if isinstance(value, str):
+        return _EXTERNAL_DATA_OPEN_RE.search(value) is not None
+    if isinstance(value, (list, tuple)):
+        return any(_contiene_external_data(item) for item in value)
+    if isinstance(value, dict):
+        return any(_contiene_external_data(k) or _contiene_external_data(v) for k, v in value.items())
+    return False
+
+
 # ---------------------------------------------------------------------------
 # PromptArmor — stateless, injectable security layer
 # ---------------------------------------------------------------------------
@@ -202,14 +213,12 @@ class PromptArmor:
         for msg in messages:
             role = msg.get("role", "")
             content = msg.get("content", "")
-            if not isinstance(content, str):
-                continue
-            # Only user messages may contain <external_data> tags
-            if role in ("system", "assistant") and _EXTERNAL_DATA_OPEN_RE.search(content):
+            # Only user messages may contain <external_data> tags (incl. bloques lista/dict).
+            if role in ("system", "assistant") and _contiene_external_data(content):
                 logger.error(
                     "PromptArmor INTEGRITY VIOLATION: <external_data> tag found in %s message. Content preview: %.200s",
                     role,
-                    content,
+                    str(content),
                 )
                 return False
         return True
