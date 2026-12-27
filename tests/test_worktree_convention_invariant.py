@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import HOGAR
+
 RAIZ = Path(__file__).resolve().parents[1]
 AGENTS_MD = RAIZ / "AGENTS.md"
 GITIGNORE = RAIZ / ".gitignore"
@@ -123,7 +125,8 @@ def test_los_worktrees_no_principales_viven_bajo_la_convencion() -> None:
     registros = listar_worktrees()
     ausentes = [ruta for ruta, _ in registros if not Path(ruta).is_dir()]
     assert not ausentes, f"Worktrees registrados sin directorio; revisar y podar: {ausentes}"
-    raiz_codex = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))) / "worktrees"
+    # Del hogar REAL: ahí registra Codex los suyos, y ``Path.home()`` es el aislado de la sesión.
+    raiz_codex = Path(os.environ.get("CODEX_HOME", str(HOGAR.real / ".codex"))) / "worktrees"
     rol = "ci" if os.environ.get("GITHUB_ACTIONS") == "true" else os.environ.get("SKYCLAW_WORKTREE_ROLE", "agente")
     legados = {_normalizar(r): b for r, b in LEGADOS.items()}
     legados.update(LEGADOS_REDACTADOS)

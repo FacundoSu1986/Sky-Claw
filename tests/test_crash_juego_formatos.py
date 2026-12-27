@@ -8,6 +8,7 @@ no ensucia lo que sí conoce*.
 from __future__ import annotations
 
 import pathlib
+from collections.abc import Mapping
 from datetime import datetime
 
 import pytest
@@ -24,6 +25,7 @@ from sky_claw.local.crash_juego.modelos import (
     OrigenDeObjeto,
     PluginDelJuego,
     RutaDeArchivo,
+    ScriptNombrado,
     Sistema,
     TextoDeLog,
 )
@@ -34,6 +36,14 @@ _CL_20 = "crash_logger_1_20"
 _TW = "trainwreck_1_4"
 _NSF = "net_script_framework_15"
 _TODOS = (_CL_15, _CL_20, _TW, _NSF)
+_CON_PLUGINS = (_CL_15, _CL_20, _NSF)
+
+#: Lo último que escribe cada logger, y por eso lo que prueba que el log está entero. Uno nuevo tiene que decir qué es en el suyo.
+_LO_ULTIMO = {
+    Logger.CRASH_LOGGER: "PLUGINS",
+    Logger.TRAINWRECK: "DLLS",
+    Logger.NET_SCRIPT_FRAMEWORK: "PLUGINS",
+}
 
 
 def _fixture(nombre: str) -> str:
@@ -54,11 +64,48 @@ def _crash(contenido: str, nombre: str = "renombrado.log") -> CrashLog:
     return lectura.crash
 
 
+def _plugins(crash: CrashLog) -> tuple[PluginDelJuego, ...]:
+    assert crash.plugins is not None
+    return crash.plugins
+
+
 def _linea_de(contenido: str, fragmento: str) -> int:
     return next(n for n, linea in enumerate(contenido.split("\n"), start=1) if fragmento in linea)
 
 
+def en_la_pila(fixture: str, *valores: str) -> Mapping[str, str]:
+    """El cambio que pone *valores* al principio de la pila de esa fixture, escritos como los escribe su logger."""
+    empieza, renglon = {
+        _NSF: ("\nStack\n{\n", "  [SP+{:X}]     0x1E5A0900000        {}\n"),
+        _TW: ("\nSTACK:\n", "    [RSP+{:<4X}] 0x1E5A0900000      {}\n"),
+    }.get(fixture, ("\nSTACK:\n", "\t[RSP+{:<4X}] 0x1E5A0900000      {}\n"))
+    return {empieza: empieza + "".join(renglon.format(n * 8, valor) for n, valor in enumerate(valores))}
+
+
+def _con(fixture: str, *valores: str) -> str:
+    contenido = _fixture(fixture)
+    [(viejo, nuevo)] = en_la_pila(fixture, *valores).items()
+    assert contenido.count(viejo) == 1
+    return contenido.replace(viejo, nuevo)
+
+
 # --- Reconocer el formato --------------------------------------------------------------------------------------------
+
+
+def test_cada_formato_dice_que_prueba_que_el_log_esta_entero() -> None:
+    """Enumera los formatos: uno sin su prueba, o sin una fixture que lo haga pasar por los tests de cortes, rompe acá."""
+    assert {formato.logger: formato.lo_ultimo.name for formato in formatos._FORMATOS} == _LO_ULTIMO
+    assert set(_LO_ULTIMO) == set(Logger)
+    assert {_crash(_fixture(fixture)).logger for fixture in _TODOS} == set(Logger)
+    assert {ruta.stem for ruta in _FIXTURES.glob("*.txt") if not ruta.stem.startswith("skse64")} == set(_TODOS)
+
+
+@pytest.mark.parametrize("fixture", _TODOS)
+def test_solo_trainwreck_no_dice_que_plugins_habia(fixture: str) -> None:
+    """``None`` es «este log no lo dice»; vacío, «el juego no había cargado ninguno»."""
+    crash = _crash(_fixture(fixture))
+
+    assert (crash.plugins is None) is (crash.logger is Logger.TRAINWRECK) is (fixture not in _CON_PLUGINS)
 
 
 @pytest.mark.parametrize(
@@ -174,7 +221,7 @@ def test_la_pila_probable_se_queda_con_los_diez_primeros_marcos() -> None:
     ("fixture", "modulos", "detalle"),
     [
         (_CL_20, ["SkyrimSE.exe", "OtroMod.dll"], "-> 32101+0x13 cmp qword ptr [rcx+0x10], 0x00"),
-        (_TW, ["SkyrimSE.exe", "EjemploIconos.dll"], "mov rax, [rcx]"),
+        (_TW, ["SkyrimSE.exe", "EjemploIconos.dll", *["SkyrimSE.exe"] * 8], ""),
         (
             _NSF,
             ["SkyrimSE.exe", "SkyrimSE.exe", "KERNEL32.DLL"],
@@ -680,6 +727,95 @@ def test_una_ruta_repetida_se_cuenta_una_vez() -> None:
     assert [(r.ruta, r.repeticiones) for r in casco] == [("meshes/armor/ejemplo/casco_0.nif", 2)]
 
 
+# --- Scripts ---------------------------------------------------------------------------------------------------------
+
+_CARGADOR = "(BSScript::CompiledScriptLoader*)"
+
+
+@pytest.mark.parametrize("clase", ["BSScript::CompiledScriptLoader", "BSScript::LinkerProcessor"])
+@pytest.mark.parametrize("fixture", _TODOS)
+def test_si_skyrim_cargaba_un_script_se_queda_con_los_nombres(fixture: str, clase: str) -> None:
+    """Los dos objetos con los que lo hace. El nombre está suelto o es el del archivo del que salió."""
+    contenido = _con(fixture, '(char*) "ejemplo_luz"', f"({clase}*)", '(char*) "Ejemplo_Faro.psc"')
+
+    assert _crash(contenido).scripts == (
+        ScriptNombrado(linea=_linea_de(contenido, "ejemplo_luz"), nombre="ejemplo_luz", es_seguro=False),
+        ScriptNombrado(linea=_linea_de(contenido, "Ejemplo_Faro"), nombre="Ejemplo_Faro", es_seguro=True),
+    )
+
+
+def test_el_cargador_puede_figurar_solo_entre_los_objetos_relevantes() -> None:
+    contenido = _con(_CL_20, '(char*) "ejemplo_luz"').replace(
+        "POSSIBLE RELEVANT OBJECTS:\n", "POSSIBLE RELEVANT OBJECTS:\n\tRSP+60: (BSScript::CompiledScriptLoader*)\n"
+    )
+
+    assert [script.nombre for script in _crash(contenido).scripts or ()] == ["ejemplo_luz"]
+
+
+@pytest.mark.parametrize("fixture", _TODOS)
+def test_si_no_cargaba_ninguno_un_nombre_no_dice_nada(fixture: str) -> None:
+    """La máquina de scripts está en la pila de muchos crashes, y un texto puede decir cualquier cosa."""
+    contenido = _con(
+        fixture, "(BSScript::Internal::VirtualMachine*)", '(char*) "Ejemplo_Faro.psc"', f'(char*) "{_CARGADOR}"'
+    )
+
+    assert _crash(contenido).scripts is None
+
+
+@pytest.mark.parametrize(
+    ("texto", "nombre", "es_seguro"),
+    [
+        ("ejemplo_faro", "ejemplo_faro", False),
+        ("_Ejemplo2", "_Ejemplo2", False),
+        ("EJEMPLO.PEX", "EJEMPLO", True),
+        ("Scripts\\\\Ejemplo.pex", "Ejemplo", True),
+        # Quien lo compiló dejó su carpeta, que lleva su usuario de Windows: no se guarda.
+        ("C:\\Users\\Alguien\\Mis Mods\\Scripts\\Source\\Ejemplo.psc", "Ejemplo", True),
+        ("Data/Scripts/Source/Ejemplo.psc", "Ejemplo", True),
+    ],
+)
+def test_de_un_texto_sale_el_nombre_del_script_y_nada_mas(texto: str, nombre: str, es_seguro: bool) -> None:
+    [script] = _crash(_con(_TW, _CARGADOR, f'(char*) "{texto}"')).scripts or ()
+
+    assert (script.nombre, script.es_seguro) == (nombre, es_seguro)
+
+
+@pytest.mark.parametrize(
+    "texto",
+    [
+        "",
+        "un texto cualquiera",
+        "2veces",
+        "Scripts\\ejemplo",
+        "\\x07",
+        "ejemplo.dll",
+        "ejemplo.psc.bak",
+        ".psc",
+        "../ejemplo",
+        "Ejemplo\u00f1.psc",
+        "a" * 201,
+    ],
+)
+def test_lo_que_no_puede_ser_un_script_no_se_busca(texto: str) -> None:
+    assert _crash(_con(_TW, _CARGADOR, f'(char*) "{texto}"')).scripts == ()
+
+
+@pytest.mark.parametrize("valor", ['(char*) "ejemplo', "(char*) ejemplo", '(wchar_t*) "ejemplo"', '(char*) "eje"mplo"'])
+def test_un_texto_que_no_se_cierra_puede_estar_cortado(valor: str) -> None:
+    """Un nombre a medias podría ser el de otro script."""
+    assert _crash(_con(_TW, _CARGADOR, valor)).scripts == ()
+
+
+def test_un_script_nombrado_varias_veces_es_uno_solo() -> None:
+    """Skyrim no distingue mayúsculas. Alcanza con que una vez diga la extensión para saber que es un script."""
+    contenido = _con(_TW, '(char*) "ejemplo_faro"', '(char*) "Ejemplo_Faro.psc"', _CARGADOR)
+
+    [script] = _crash(contenido).scripts or ()
+
+    assert (script.nombre, script.es_seguro) == ("ejemplo_faro", True)
+    assert script.linea == _linea_de(contenido, "ejemplo_faro")
+
+
 # --- DLL, plugins, sistema y fecha -----------------------------------------------------------------------------------
 
 
@@ -732,7 +868,21 @@ def test_si_no_se_entiende_la_version_de_una_dll_queda_el_nombre_y_se_avisa(
     assert crash.recortado is recortado
 
 
-@pytest.mark.parametrize("fixture", [_CL_15, _CL_20, _TW])
+def test_skse_no_es_un_plugin_de_skse() -> None:
+    """Trainwreck lo pone en la misma lista. Suele estar en la pila sin tener la culpa: contarlo como mod lo haría sospechoso."""
+    dlls = _crash(_fixture(_TW)).dlls_de_skse
+
+    assert dlls is not None
+    assert [(dll.nombre, dll.version) for dll in dlls] == [
+        ("EjemploConNombreLargo.dll", None),
+        ("EjemploIconos.dll", "3.1.0"),
+        ("trainwreck.dll", "1.4.0"),
+        ("ViajeEjemplo.dll", "1.0.2"),
+        ("ZonasEjemplo.dll", "2.0.0"),
+    ]
+
+
+@pytest.mark.parametrize("fixture", [_CL_15, _CL_20])
 def test_una_dll_que_no_se_entiende_no_desaparece_sin_aviso(fixture: str) -> None:
     contenido = _fixture(fixture)
     una = _crash(contenido).dlls_de_skse[0]  # type: ignore[index]
@@ -748,11 +898,11 @@ def test_los_plugins_de_net_script_framework_no_se_hacen_pasar_por_los_de_skse()
     crash = _crash(_fixture(_NSF))
 
     assert crash.dlls_de_skse is None
-    assert crash.plugins[0].nombre == "Skyrim.esm"
+    assert _plugins(crash)[0].nombre == "Skyrim.esm"
 
 
 def test_lista_los_plugins_con_el_indice_que_usa_un_form_id() -> None:
-    plugins = _crash(_fixture(_CL_15)).plugins
+    plugins = _plugins(_crash(_fixture(_CL_15)))
 
     assert plugins[10:] == (
         PluginDelJuego("Diez - con espacios.esp", 10, light=False),
@@ -760,11 +910,12 @@ def test_lista_los_plugins_con_el_indice_que_usa_un_form_id() -> None:
         PluginDelJuego("ccejemplo001-pesca.esl", 0, light=True),
         PluginDelJuego("EjemploParche.esp", 1, light=True),
     )
-    assert _crash(_fixture(_NSF)).plugins[-1] == PluginDelJuego("EjemploParche.esp", 1, light=True)
+    assert _plugins(_crash(_fixture(_NSF)))[-1] == PluginDelJuego("EjemploParche.esp", 1, light=True)
 
 
 def test_lee_la_memoria_y_la_placa_de_video() -> None:
     assert _crash(_fixture(_CL_15)).sistema == Sistema(13.6, 15.9, "Nvidia GA104 [GeForce RTX 3060 Ti]")
+    assert _crash(_fixture(_TW)).sistema == Sistema(18.89, 31.91, "AMD Radeon RX 7900 XT")
     assert _crash(_fixture(_NSF)).sistema == Sistema(None, None, None)
 
 
@@ -805,8 +956,16 @@ def test_una_fecha_que_no_se_entiende_no_impide_leer_el_resto(fecha: str) -> Non
 # --- Cuándo no alcanza -----------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("fixture", "seccion"), [(_CL_15, "PLUGINS:"), (_TW, "PLUGINS:"), (_NSF, "Game plugins (7)")])
-def test_un_log_sin_lista_de_plugins_es_truncado(fixture: str, seccion: str) -> None:
+@pytest.mark.parametrize(
+    ("fixture", "seccion"),
+    [
+        (_CL_15, "PLUGINS:"),
+        (_CL_20, "PLUGINS:"),
+        (_TW, "SCRIPT EXTENDER PLUGINS:"),
+        (_NSF, "Game plugins (7)"),
+    ],
+)
+def test_un_log_sin_lo_ultimo_que_se_escribe_es_truncado(fixture: str, seccion: str) -> None:
     lineas = _fixture(fixture).split("\n")
 
     lectura = _leer("\n".join(lineas[: lineas.index(seccion)]))
@@ -817,15 +976,112 @@ def test_un_log_sin_lista_de_plugins_es_truncado(fixture: str, seccion: str) -> 
     assert lectura.crash.excepcion.modulo
 
 
+#: Los renglones donde un corte deja un log igual a uno entero. Trainwreck no dice cuántas DLL lista, pero lista la suya y van en
+#: orden: no se ve solo el corte justo al final de un renglón de ahí para abajo. Ese lo nota la comparación con el perfil:
+#: ``test_lo_que_le_falta_al_final_de_un_log_de_trainwreck_lo_delata_el_perfil``.
+CORTES_QUE_NO_SE_VEN = {_TW: ["trainwreck.dll            v1.4.0", "ViajeEjemplo.dll          v1.0.2"]}
+
+
 @pytest.mark.parametrize("fixture", _TODOS)
 def test_cortado_en_cualquier_punto_nunca_se_da_por_bueno(fixture: str) -> None:
-    contenido = _fixture(fixture).rstrip("}\n")
-    lineas = contenido.split("\n")
-    # Línea por línea en todo el archivo, y letra por letra en el final de la lista de plugins.
-    cortes = ["\n".join(lineas[:n]) for n in range(len(lineas))] + [contenido[:-n] for n in range(1, 60)]
+    contenido = _fixture(fixture)
+    fin = len(contenido.rstrip("}\n"))
+    # En todo el archivo, al final de cada línea con y sin su salto. Y letra por letra en lo último, que es la prueba.
+    saltos = [n for n in range(fin) if contenido[n] == "\n"]
+    cortes = {*saltos, *(n + 1 for n in saltos), *range(fin - 320, fin)}
 
-    assert _leer(contenido).motivo is None
-    assert [corte[-40:] for corte in cortes if _leer(corte).motivo is None] == []
+    assert _leer(contenido[:fin]).motivo is None
+    pasan = [contenido[:corte].rstrip("\n") for corte in sorted(cortes) if _leer(contenido[:corte]).motivo is None]
+    renglones = dict.fromkeys(corte.rpartition("\n")[2].strip() for corte in pasan)
+    assert list(renglones) == CORTES_QUE_NO_SE_VEN.get(fixture, [])
+
+
+@pytest.mark.parametrize(
+    ("sano", "roto"),
+    [
+        ("SCRIPT EXTENDER PLUGINS:\n    EjemploConNombreLargo.dll ", "SCRIPT EXTENDER PLUGINS:o.dll "),
+        ("trainwreck.dll            v1.4.0\n", "\n"),
+        ("trainwreck.dll            v1.4.0\n", "trainwreck.dll            v1.\n"),
+        ("ZonasEjemplo.dll          v2.0.0\n", "ZonasEjemplo.dll          v2.0"),
+        ("ZonasEjemplo.dll          v2.0.0\n", "ZonasEjemplo.dll"),
+        ("trainwreck.dll            v1.4.0\n", "trainwreck.dll            v1.4.0\n    Ejemplo.d\n"),
+        ("    EjemploConNombreLargo.dll \n", ""),
+        ("Iconos.dll         v3.1.0\n    skse64_1_6_1170.dll       v", "Iconos.dll  v"),
+        ("ConNombreLargo.dll \n    EjemploIconos.dll ", "ConNombrIconos.dll "),
+        ("ViajeEjemplo.dll          v1.0.2", "ViajeEjemplo.dll          \0\0\0\0\0\0"),
+    ],
+    ids=[
+        "encabezado_pegado",
+        "sin_la_del_logger",
+        "version_cortada",
+        "version_mas_corta",
+        "sin_llegar_a_la_version",
+        "renglon_de_mas",
+        "sin_el_nombre_mas_largo",
+        "dos_renglones_en_uno",
+        "un_nombre_que_no_estaba_cargado",
+        "corte_de_luz",
+    ],
+)
+def test_en_trainwreck_la_lista_de_dll_tiene_que_cerrar(sano: str, roto: str) -> None:
+    contenido = _fixture(_TW)
+    antes, encabezado, lista = contenido.rpartition("SCRIPT EXTENDER PLUGINS:")
+    assert sano in encabezado + lista
+
+    lectura = _leer(antes + (encabezado + lista).replace(sano, roto))
+
+    assert lectura.motivo is MotivoInconcluso.TRUNCADO
+    assert "Trainwreck" in lectura.detalle
+    assert lectura.crash is not None
+
+
+def test_si_falta_un_pedazo_de_la_lista_de_dll_no_aparece_ninguna_que_no_estaba() -> None:
+    """Sin un total no se nota que falten renglones enteros del medio. Pero dos pedazos nunca forman una DLL que no existe."""
+    contenido = _fixture(_TW)
+    contenido = contenido[: contenido.index("SYSTEM SPECS:")] + contenido[contenido.index("MODULES:") :]
+    inicio = contenido.rindex("SCRIPT EXTENDER PLUGINS:")
+    leidas = {
+        dll
+        for desde in range(inicio, len(contenido))
+        for hasta in range(desde + 1, len(contenido))
+        if (lectura := _leer(contenido[:desde] + contenido[hasta:])).motivo is None and lectura.crash is not None
+        for dll in lectura.crash.dlls_de_skse or ()
+    }
+
+    assert leidas == set(_crash(contenido).dlls_de_skse or ())
+
+
+def test_en_trainwreck_los_nombres_sin_ascii_no_corren_la_columna() -> None:
+    """Se guardan según el idioma de Windows: acá no se sabe cuántas letras contó el logger, así que por eso no se rechaza."""
+    contenido = _fixture(_TW).replace("EjemploConNombreLargo.dll", "\ufffdjemploConNombreLar\ufffd\ufffdo.dll")
+
+    assert len(_crash(contenido).dlls_de_skse or ()) == 5
+
+
+@pytest.mark.parametrize("version", ["", "        Version: \n"], ids=["sin_el_dato", "vacia"])
+def test_una_dll_sin_version_puede_no_decirlo_o_dejarla_en_blanco(version: str) -> None:
+    sha = f"        SHA: {0:040}\n"
+
+    assert _crash(_fixture(_TW).replace(sha, sha + version)).dlls_de_skse == _crash(_fixture(_TW)).dlls_de_skse
+
+
+@pytest.mark.parametrize("despues", [" ", "\0\0\0", "\0\0\0\n", "x\n", "\nALGO NUEVO:\n    un dato\n"])
+def test_despues_de_la_lista_de_dll_no_puede_haber_nada(despues: str) -> None:
+    """El principio de otro renglón, lo que deja un corte de luz o una versión que no conozco: así no se sabe si terminó."""
+    contenido = _fixture(_TW)
+
+    assert _leer(f"{contenido}{despues}").motivo is MotivoInconcluso.TRUNCADO
+    assert [_leer(contenido.rstrip("\n") + saltos).motivo for saltos in ("", "\n\n")] == [None, None]
+
+
+def test_lo_que_iria_despues_de_la_ultima_dll_queda_a_la_vista() -> None:
+    """Con el log solo, no se sabe si alguna es de un mod. ``ZumoEjemplo.DLL`` no cuenta: las que terminan así no se listan nunca."""
+    contenido = _fixture(_TW).replace("\nSCRIPT", "    ZumoEjemplo.DLL\n        Address: 0x7FFB30B00000\n\nSCRIPT")
+    cortado = contenido[: contenido.rindex("    ViajeEjemplo.dll")]
+
+    assert _crash(contenido).sin_anotar == ()
+    assert _crash(cortado).sin_anotar == ("USER32.dll", "VCRUNTIME140.dll", "ViajeEjemplo.dll", "ZonasEjemplo.dll")
+    assert {_crash(_fixture(fixture)).sin_anotar for fixture in _CON_PLUGINS} == {()}
 
 
 @pytest.mark.parametrize("primero", _TODOS)
@@ -921,7 +1177,7 @@ def test_acepta_la_lista_de_plugins_sin_cuenta_y_con_ceros() -> None:
     for espacios, ceros in (("[ A]", "[0A]"), ("[ B]", "[0B]"), ("[FE:  0]", "[FE:000]"), ("[FE:  1]", "[FE:001]")):
         contenido = contenido.replace(espacios, ceros)
 
-    assert len(_crash(contenido).plugins) == 14
+    assert len(_plugins(_crash(contenido))) == 14
     assert _leer(contenido.rstrip("\n")[:-2]).motivo is MotivoInconcluso.TRUNCADO
 
 
@@ -944,7 +1200,7 @@ def test_acepta_otras_formas_de_numerar_los_plugins(diez: str, once: str) -> Non
     """De los plugins comunes solo vi los primeros diez, que se escriben igual en todas."""
     contenido = _fixture(_CL_15).replace("[ A]", f"[{diez}]").replace("[ B]", f"[{once}]")
 
-    assert [p.indice for p in _crash(contenido).plugins[10:12]] == [10, 11]
+    assert [p.indice for p in _plugins(_crash(contenido))[10:12]] == [10, 11]
 
 
 @pytest.mark.parametrize("prefijo", ["", "FE:"], ids=["comunes", "light"])
@@ -962,7 +1218,7 @@ def test_si_faltan_plugins_en_el_medio_lo_delata_la_numeracion(base: str, prefij
         if _leer(hasta_la_lista + "".join(renglones[:desde] + renglones[hasta:])).motivo is None
     ]
 
-    assert len(_crash(hasta_la_lista + "".join(renglones)).plugins) == 26 + bool(prefijo)
+    assert len(_plugins(_crash(hasta_la_lista + "".join(renglones)))) == 26 + bool(prefijo)
     # Sin los de ``[A]`` a ``[F]``, una lista en hexadecimal es igual, letra por letra, a una en decimal.
     assert pasan == ([(10, 16)] if base == "X" else [])
 
@@ -973,16 +1229,16 @@ def test_los_plugins_comunes_y_los_light_se_numeran_aparte() -> None:
     contenido = contenido.replace("Total: 14", "Total: 23")
     contenido += "".join(f"\t[FE:{n:03X}] Light {n}.esl\n" for n in range(2, 11))
 
-    assert _crash(contenido).plugins[-1] == PluginDelJuego("Light 10.esl", 10, light=True)
+    assert _plugins(_crash(contenido))[-1] == PluginDelJuego("Light 10.esl", 10, light=True)
 
 
-@pytest.mark.parametrize("fixture", _TODOS)
+@pytest.mark.parametrize("fixture", _CON_PLUGINS)
 def test_un_nombre_cortado_que_ya_tenia_otra_extension_no_pasa_por_entero(fixture: str) -> None:
     """``Parche.esp - Otro.e`` no es ``Parche.esp``: sería otro mod."""
     contenido = _fixture(fixture).rstrip("}\n")
     contenido = contenido[: contenido.rindex("]") + 1] + " Parche.esp - Otro.esp"
 
-    assert _crash(contenido).plugins[-1].nombre == "Parche.esp - Otro.esp"
+    assert _plugins(_crash(contenido))[-1].nombre == "Parche.esp - Otro.esp"
     assert [_leer(contenido[:-n]).motivo for n in range(1, len(" - Otro.esp") - 1)] == [MotivoInconcluso.TRUNCADO] * 9
 
 
@@ -994,7 +1250,7 @@ def test_un_renglon_que_no_termina_en_un_plugin_no_se_adivina(renglon: str) -> N
 
 
 def test_un_crash_antes_de_cargar_los_plugins_es_un_log_completo() -> None:
-    contenido = _fixture(_TW)
+    contenido = _fixture(_CL_15)
     vacia = contenido[: contenido.index("PLUGINS:\n\tLight")] + "PLUGINS:\n\tLight: 0\tRegular: 0\tTotal: 0\n"
 
     assert _crash(vacia).plugins == ()
@@ -1010,7 +1266,7 @@ def test_la_llave_que_cierra_termina_la_seccion_y_no_es_un_renglon() -> None:
     assert _crash(con_sangria).plugins == _crash(contenido).plugins
 
 
-@pytest.mark.parametrize("fixture", _TODOS)
+@pytest.mark.parametrize("fixture", _CON_PLUGINS)
 def test_si_falta_un_pedazo_de_la_lista_no_pasa_por_una_mas_corta(fixture: str) -> None:
     """Empiece donde empiece: el total está en las primeras dos líneas, y sin él parece una versión que no lo declara."""
     contenido = _fixture(fixture)
@@ -1036,7 +1292,7 @@ def test_si_falta_un_pedazo_de_la_lista_no_pasa_por_una_mas_corta(fixture: str) 
     [
         (_CL_15, "PLUGINS:\n\tLight: 2", "PLUGINS:\tLight: 2"),
         (_CL_20, "Total: 6\n", "Total: 6)\n"),
-        (_TW, "PLUGINS:\n\tLight", "PLUGINS:ight"),
+        (_CL_15, "PLUGINS:\n\tLight", "PLUGINS:ight"),
         (_NSF, "Game plugins (7)", "Game plugins (7x)"),
         (_NSF, "Game plugins (7)", "Game plugins ()"),
     ],
@@ -1050,7 +1306,7 @@ def test_el_encabezado_y_el_total_tambien_tienen_que_entenderse(fixture: str, sa
     assert lectura.motivo is MotivoInconcluso.TRUNCADO
 
 
-@pytest.mark.parametrize("fixture", _TODOS)
+@pytest.mark.parametrize("fixture", _CON_PLUGINS)
 def test_un_renglon_roto_no_se_tapa_con_una_cuenta_que_coincide(fixture: str) -> None:
     contenido = _fixture(fixture).rstrip("}\n")
 
@@ -1058,6 +1314,9 @@ def test_un_renglon_roto_no_se_tapa_con_una_cuenta_que_coincide(fixture: str) ->
 
     assert lectura.motivo is MotivoInconcluso.TRUNCADO
     assert "declara" not in lectura.detalle, "las cantidades coinciden: decir que no, confunde"
+
+
+_LAS_ULTIMAS = ("\nSCRIPT EXTENDER PLUGINS:", "\nPLUGINS:", "\nStack\n", "\nGame plugins")
 
 
 @pytest.mark.parametrize(
@@ -1076,12 +1335,12 @@ def test_una_seccion_desconocida_no_ensucia_a_las_conocidas(fixture: str, encabe
     esperado = _crash(contenido)
 
     primera = "\nPossible relevant objects" if fixture == _NSF else "\nSYSTEM SPECS:"
-    for seccion in (primera, "\nREGISTERS:", "\nSTACK:", "\nMODULES:", "\nPLUGINS:", "\nStack\n", "\nGame plugins"):
+    for seccion in (primera, "\nREGISTERS:", "\nSTACK:", "\nMODULES:", *_LAS_ULTIMAS):
         if seccion in contenido:
             crash = _crash(contenido.replace(seccion, nueva + seccion.lstrip("\n"), 1))
             assert [(o.tipo, o.form_id) for o in crash.objetos] == [(o.tipo, o.form_id) for o in esperado.objetos]
             assert [r.ruta for r in crash.rutas] == [r.ruta for r in esperado.rutas]
-            assert crash.plugins == esperado.plugins
+            assert (crash.plugins, crash.dlls_de_skse) == (esperado.plugins, esperado.dlls_de_skse)
 
 
 @pytest.mark.parametrize("fixture", _TODOS)
@@ -1153,7 +1412,12 @@ def test_avisa_cuando_deja_evidencia_afuera(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.undo()
     monkeypatch.setattr(formatos, "TOPE_DE_RUTAS", 1)
     con_menos_rutas = _crash(contenido)
+    monkeypatch.undo()
+    monkeypatch.setattr(formatos, "TOPE_DE_SCRIPTS", 1)
+    con_menos_scripts = _crash(_con(_CL_15, _CARGADOR, '(char*) "uno"', '(char*) "UNO"', '(char*) "dos"'))
 
+    assert [script.nombre for script in con_menos_scripts.scripts or ()] == ["uno"]
+    assert con_menos_scripts.recortado
     assert (len(con_menos_objetos.objetos), con_menos_objetos.recortado) == (2, True)
     assert (len(con_menos_rutas.rutas), con_menos_rutas.recortado) == (1, True)
 
