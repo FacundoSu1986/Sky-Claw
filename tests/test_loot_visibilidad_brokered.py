@@ -315,6 +315,8 @@ _CONSTRUCTORES = {
     ("local/mo2/wb315_stock.py", "_consultar", "health"),
     # PR 2c-2b: BodySlide brokered (dormido); lleva expected_plugins como todo job mutante.
     ("local/mo2/brokered_bodyslide.py", "lanzar", "bodyslide"),
+    # T-27: Pandora brokered (barrera baja hasta el rig); lleva expected_plugins.
+    ("local/mo2/brokered_pandora.py", "lanzar", "pandora"),
     # NGIO brokered: sonda health de sincronización + lanzamiento ngio con expected_plugins.
     ("local/tools/grass_cache_runner.py", "_lanzar_ngio_brokered", "health"),
     ("local/tools/grass_cache_runner.py", "_lanzar_ngio_brokered", "ngio"),

@@ -3,7 +3,7 @@
 El generador nativo de parallax lee ``textures/.../x_n.dds`` y escribe ``x_p.dds``. Medir sobre el archivo de un mod que otro tapa
 produce un mapa para una textura que el juego no va a ver; y no saber que el mod de control está por encima de nuestra salida
 fue lo que enmascaró el producto en el rig real (#792 H12). Este módulo contesta **una sola vez** la pregunta de la que dependen
-las dos: *dada una ruta virtual, ¿qué capa del perfil la provee?*
+las dos: *dada una ruta virtual, ¿qué capa del perfil la provee?*, y su reverso, *¿a cuál tapa?* (``capa_tapada``, ``tapadas_por``).
 
 Reusa, sin reescribirlo, lo que el repo ya tiene para esto:
 
@@ -80,10 +80,12 @@ def _clave(ruta: str) -> tuple[str, str]:
 
 
 class GanadoresDelPerfil:
-    """El índice resuelto: para cada ruta virtual, la capa de mayor prioridad que la provee."""
+    """El índice resuelto: para cada ruta virtual, la capa de mayor prioridad que la provee, y a cuál tapa."""
 
-    def __init__(self, ganadores: dict[str, GanadorDeRuta]) -> None:
+    def __init__(self, ganadores: dict[str, GanadorDeRuta], capas_tapadas: dict[str, str] | None = None) -> None:
+        """``capas_tapadas=None`` es un índice armado sin saber a quién tapa cada ganador; no es lo mismo que «a nadie»."""
         self._ganadores = ganadores
+        self._capas_tapadas = capas_tapadas
 
     def __len__(self) -> int:
         return len(self._ganadores)
@@ -92,6 +94,32 @@ class GanadoresDelPerfil:
         """El ganador de *ruta_virtual*, o ``None`` si ninguna capa la provee."""
         clave, _ = _clave(ruta_virtual)
         return self._ganadores.get(clave)
+
+    def capa_tapada(self, ruta_virtual: str) -> str | None:
+        """La capa que proveería *ruta_virtual* si la ganadora no estuviera, o ``None`` si nadie más la provee.
+
+        Raises:
+            GanadoresError: ruta mal formada, o un índice armado sin ese dato (contestar «nadie» sería inventarlo).
+        """
+        clave, _ = _clave(ruta_virtual)
+        return self._exigir_capas_tapadas().get(clave)
+
+    def tapadas_por(self, capa: str) -> tuple[tuple[str, str], ...]:
+        """Cada ruta que *capa* le gana a otra (sin distinguir mayúsculas), con el nombre de la que tapa; ordenadas por ruta.
+
+        Raises:
+            GanadoresError: un índice armado sin ese dato, como en ``capa_tapada``.
+        """
+        return tuple(
+            (self._ganadores[clave].ruta_virtual, tapada)
+            for clave, tapada in sorted(self._exigir_capas_tapadas().items())
+            if self._ganadores[clave].capa.lower() == capa.lower()
+        )
+
+    def _exigir_capas_tapadas(self) -> dict[str, str]:
+        if self._capas_tapadas is None:
+            raise GanadoresError("este índice se armó sin guardar a quién tapa cada ganador")
+        return self._capas_tapadas
 
     def bajo(self, carpeta: str) -> tuple[GanadorDeRuta, ...]:
         """Los ganadores que cuelgan de *carpeta* (sin distinguir mayúsculas), ordenados por ruta.
@@ -236,6 +264,7 @@ def indexar_ganadores(
         capas.append((CAPA_OVERWRITE, overwrite))
 
     ganadores: dict[str, GanadorDeRuta] = {}
+    capas_tapadas: dict[str, str] = {}  # solo el nombre: guardar también el archivo duplicaría la memoria del índice
     visitados = 0
     try:
         for capa, raiz in capas:  # de menor a mayor prioridad: la capa siguiente pisa a la anterior
@@ -250,7 +279,11 @@ def indexar_ganadores(
                 if any(parte.lower().endswith(_SUFIJO_OCULTO) for parte in partes):
                     continue  # un archivo o una carpeta ocultos: nada de lo que cuelga de ahí está en el overlay
                 relativa = "/".join((*partes_del_prefijo, *partes))
-                ganadores[relativa.lower()] = GanadorDeRuta(ruta_virtual=relativa, capa=capa, archivo=archivo)
+                clave = relativa.lower()
+                anterior = ganadores.get(clave)
+                if anterior is not None and anterior.capa != capa:  # dos grafías en la MISMA capa no son un conflicto
+                    capas_tapadas[clave] = anterior.capa
+                ganadores[clave] = GanadorDeRuta(ruta_virtual=relativa, capa=capa, archivo=archivo)
     except OSError as exc:
         raise GanadoresError(f"no se pudo recorrer el perfil: {exc}") from exc
-    return GanadoresDelPerfil(ganadores)
+    return GanadoresDelPerfil(ganadores, capas_tapadas)

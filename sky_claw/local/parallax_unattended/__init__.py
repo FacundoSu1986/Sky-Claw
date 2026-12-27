@@ -37,6 +37,7 @@ from .auditor import (
 from .composicion import combinar
 from .corrida import decidir_corrida
 from .veredicto import (
+    AVISOS_DEL_PERFIL_CONOCIDOS,
     CODIGOS_DE_SALIDA,
     EFECTOS_CONOCIDOS,
     EFECTOS_FALLIDOS,
@@ -57,6 +58,7 @@ from .veredicto import (
 )
 
 __all__ = [
+    "AVISOS_DEL_PERFIL_CONOCIDOS",
     "CODIGOS_DE_SALIDA",
     "EFECTOS_CONOCIDOS",
     "EFECTOS_FALLIDOS",

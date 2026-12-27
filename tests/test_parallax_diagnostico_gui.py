@@ -33,6 +33,7 @@ from sky_claw.app.gui.controllers.ritual_runner import (
 from sky_claw.app.gui.state.reactive_store import ReactiveStore
 from sky_claw.app.orchestrator.tool_dispatcher import build_orchestration_dispatcher
 from sky_claw.app.orchestrator.tool_strategies.diagnosticar_perfil_parallax import DiagnosticarPerfilParallaxStrategy
+from sky_claw.local.native_parallax.diagnostico_perfil import TIPO_TAPA_PARALLAX_AJENO
 from sky_claw.local.native_parallax.output import NOMBRE_DEL_MOD_DE_SALIDA
 from tests._orchestration_dispatcher_dependencies import crear_dependencias_dispatcher
 
@@ -147,7 +148,8 @@ def test_las_lineas_de_un_resultado_limpio_resumen_y_dicen_el_alcance() -> None:
     lineas = lineas_del_diagnostico_parallax(_OK_SIN_HALLAZGOS)
 
     assert any("Texturas" in linea and "4" in linea for linea in lineas)
-    assert any("ningún" in linea.lower() or "sin hallazgos" in linea.lower() for linea in lineas)
+    limpio = next(linea for linea in lineas if "sin hallazgos" in linea.lower())
+    assert "parallax" in limpio  # «limpio» incluye que la salida no le tapa el parallax a otro mod
     assert lineas[-1] == "Vista estructural del modlist.txt."
 
 
@@ -330,8 +332,8 @@ def test_un_hallazgo_que_no_es_un_dict_se_ignora_sin_romper_el_resto() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _instancia_en_disco(raiz: pathlib.Path) -> RaicesDeInstanciaMO2:
-    """Una instancia MO2 mínima donde un mod de control tapa la salida del generador (el caso H12 de #792)."""
+def _instancia_en_disco(raiz: pathlib.Path, *, gana_la_salida: bool = False) -> RaicesDeInstanciaMO2:
+    """Una instancia MO2 mínima donde un mod de control tapa la salida del generador (el caso H12 de #792), o al revés."""
     carpeta = "textures/architecture/whiterun"
 
     def archivo(mod: str, ruta: str) -> None:
@@ -344,7 +346,8 @@ def _instancia_en_disco(raiz: pathlib.Path) -> RaicesDeInstanciaMO2:
     archivo("Control", f"{carpeta}/muro01_p.dds")
     modlist = raiz / "profiles" / "Default" / "modlist.txt"
     modlist.parent.mkdir(parents=True)
-    modlist.write_text(f"+Control\n+{NOMBRE_DEL_MOD_DE_SALIDA}\n+Texturas\n", encoding="utf-8")
+    orden = [NOMBRE_DEL_MOD_DE_SALIDA, "Control"] if gana_la_salida else ["Control", NOMBRE_DEL_MOD_DE_SALIDA]
+    modlist.write_text("".join(f"+{mod}\n" for mod in (*orden, "Texturas")), encoding="utf-8")
     return RaicesDeInstanciaMO2(install_root=raiz, data_root=raiz, mods_dir=raiz / "mods")
 
 
@@ -368,6 +371,21 @@ async def test_de_punta_a_punta_el_boton_publica_lo_que_el_dispatcher_real_conte
     assert [(h["tipo"]) for h in entrada["resultado"]["hallazgos"]] == ["SALIDA TAPADA"]
     lineas = lineas_del_diagnostico_parallax(entrada["resultado"])
     assert any("SALIDA TAPADA" in linea and "Control" in linea for linea in lineas)
+
+
+async def test_de_punta_a_punta_el_panel_dice_a_que_mod_le_taparia_el_parallax(
+    store: ReactiveStore, tmp_path: pathlib.Path
+) -> None:
+    raices = _instancia_en_disco(tmp_path, gana_la_salida=True)
+    supervisor = _supervisor_con_el_dispatcher_real(lambda: raices)
+
+    await run_diagnostico_parallax("Texturas", supervisor=supervisor, store=store, tab_id="t1")
+
+    entrada = diagnostico_parallax_de(store, "t1")
+    assert entrada is not None
+    lineas = lineas_del_diagnostico_parallax(entrada["resultado"])
+    assert any(TIPO_TAPA_PARALLAX_AJENO in linea and "Control" in linea for linea in lineas)
+    assert not any("sin hallazgos" in linea.lower() for linea in lineas)
 
 
 async def test_de_punta_a_punta_un_fallo_inesperado_llega_al_panel_con_su_detalle(store: ReactiveStore) -> None:

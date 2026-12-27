@@ -326,7 +326,11 @@ def test_el_guard_declara_solo_junto_al_exe(tmp_path: pathlib.Path) -> None:
 
 
 def _lanzadores_de_produccion() -> dict[str, set[str]]:
-    """Clases de ``sky_claw/`` que definen ``async def lanzar(self, pedido)`` y sus métodos."""
+    """Clases de ``sky_claw/`` que definen ``async def lanzar(self, pedido)`` y sus métodos.
+
+    Afuera queda solo el contrato de Pandora (``PedidoDePandora``): su registro cae en la carpeta de salida, que
+    MO2 no redirige (ancla: ``tests/test_brokered_pandora.py``). Cualquier otro lanzador entra al censo.
+    """
     encontradas: dict[str, set[str]] = {}
     for archivo in sorted((RAIZ / "sky_claw").rglob("*.py")):
         arbol = ast.parse(archivo.read_text(encoding="utf-8"))
@@ -338,6 +342,7 @@ def _lanzadores_de_produccion() -> dict[str, set[str]]:
                 isinstance(m, ast.AsyncFunctionDef)
                 and m.name == "lanzar"
                 and [a.arg for a in m.args.args][1:] == ["pedido"]
+                and not (m.args.args[1].annotation and ast.unparse(m.args.args[1].annotation) == "PedidoDePandora")
                 for m in nodo.body
             )
             if lanza:

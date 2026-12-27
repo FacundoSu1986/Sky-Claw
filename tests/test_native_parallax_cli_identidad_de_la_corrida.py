@@ -8,6 +8,8 @@ La propiedad, y con qué se verifica:
 
 - **Desde que una corrida empieza, el informe en disco es el suyo.** Se lee desde ADENTRO de la corrida, en los dos comandos que
   escriben informe, y con cada forma de cortarla (incluida la muerte del proceso, que no deja excepción que atrapar).
+- **También ante un corte de luz**: antes de la primera textura la marca ya está pedida al disco, y no solo en la memoria del
+  sistema. Se anota qué se manda y en qué orden; que un disco dado lo cumpla no se puede probar acá (en ext4 se simuló aparte).
 - **Mientras no dice ``TERMINADA`` no describe ningún resultado**, y el consumidor desatendido lo juzga así.
 - **Lo que se rechaza antes de empezar no toca el informe anterior**: no hubo corrida nueva que contar.
 - **Si el informe no se puede escribir se dice al principio**, no después de horas de cálculo.
@@ -219,6 +221,117 @@ def test_la_muerte_del_proceso_tampoco_deja_el_informe_de_la_corrida_anterior(mu
     assert proceso.returncode == 9, proceso.stderr
     assert len(list(temporal.iterdir())) == 1  # murió de verdad a mitad: ni siquiera pudo limpiar lo suyo
     _exigir_que_el_informe_sea_de_una_corrida_sin_terminar(mundo, anterior)
+
+
+def _espiar_el_disco(monkeypatch: pytest.MonkeyPatch, informe: pathlib.Path, *, no_confirma: str = "") -> list[str]:
+    """Anota lo que se manda al disco del informe, en orden. ``no_confirma`` es el paso en el que el disco falla.
+
+    ``os`` es uno solo para todo el proceso y el escritor de la salida también lo usa: se anota solo lo de la carpeta del informe.
+    """
+    pasos: list[str] = []
+    fsync, replace = os.fsync, os.replace
+
+    def anotar(paso: str) -> None:
+        if paso == no_confirma:
+            raise OSError("el disco no confirma (simulado)")
+        pasos.append(paso)
+
+    def fsync_espiado(descriptor: int) -> None:
+        fsync(descriptor)  # primero el de verdad: lo que el sistema rechaza no se anota como mandado al disco
+        for ruta in (informe.parent, *informe.parent.iterdir()):
+            if os.path.samestat(os.fstat(descriptor), ruta.stat()):
+                anotar({informe.parent: "carpeta", informe: "informe"}.get(ruta, "temporal"))
+
+    def replace_espiado(origen: Any, destino: Any) -> None:
+        replace(origen, destino)
+        if pathlib.Path(destino) == informe:
+            anotar("reemplazo")
+
+    monkeypatch.setattr(os, "fsync", fsync_espiado)
+    monkeypatch.setattr(os, "replace", replace_espiado)
+    return pasos
+
+
+@pytest.mark.parametrize("comando", _COMANDOS)
+def test_la_marca_ya_esta_en_el_disco_al_empezar_la_primera_textura(
+    mundo: pathlib.Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    comando: str,
+) -> None:
+    """Un reemplazo queda en memoria unos segundos: si la luz se cortaba ahí, al volver reaparecía el informe de la corrida anterior."""
+    pasos = _espiar_el_disco(monkeypatch, mundo / "informe.json")
+    al_empezar: list[list[str]] = []
+
+    async def exportador(altura: Any) -> Any:
+        al_empezar.append(list(pasos))
+        return await _exportador_falso(altura)
+
+    assert _correr(mundo, comando, exportador)[0] == CODIGO_OK
+
+    # Primero el contenido: al revés, tras el corte el nombre podría apuntar a un archivo vacío. Windows no deja abrir una carpeta.
+    una_escritura = ["temporal", "reemplazo", "informe", *([] if os.name == "nt" else ["carpeta"])]
+    assert al_empezar[0] == una_escritura
+    assert pasos == una_escritura * 2  # y el definitivo, igual
+
+
+def test_el_informe_se_abre_para_escribir_y_no_queda_abierto(
+    mundo: pathlib.Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Las dos cosas las pide Windows: solo manda al disco lo que se abrió para escribir, y no deja reemplazar lo que sigue abierto."""
+    informe = mundo / "informe.json"
+    abrir, cerrar = os.open, os.close
+    abiertos: dict[int, str] = {}
+    modos: list[tuple[str, int]] = []
+
+    def abrir_espiado(ruta: Any, modo: int, *args: Any, **kwargs: Any) -> int:
+        descriptor = abrir(ruta, modo, *args, **kwargs)
+        if os.fspath(ruta) in (str(informe), str(informe.parent)):
+            abiertos[descriptor] = os.fspath(ruta)
+            modos.append((os.fspath(ruta), modo))
+        return descriptor
+
+    def cerrar_espiado(descriptor: int) -> None:
+        cerrar(descriptor)
+        abiertos.pop(descriptor, None)
+
+    monkeypatch.setattr(os, "open", abrir_espiado)
+    monkeypatch.setattr(os, "close", cerrar_espiado)
+
+    assert _correr(mundo, "generar")[0] == CODIGO_OK
+
+    assert [modo for ruta, modo in modos if ruta == str(informe)] == [os.O_RDWR] * 2  # la marca y el definitivo
+    assert abiertos == {}
+
+
+def test_si_el_disco_no_confirma_el_contenido_no_se_reemplaza_el_informe_anterior(
+    mundo: pathlib.Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Un disco lleno puede decirlo recién acá: reemplazar igual sería cambiar un informe bueno por uno que quizá no está."""
+    informe = mundo / "informe.json"
+    informe.write_text('{"anterior": true}\n', encoding="utf-8")
+    assert _espiar_el_disco(monkeypatch, informe, no_confirma="temporal") == []
+
+    codigo, texto = _correr(mundo, "generar")
+
+    assert codigo == CODIGO_DE_USO and "No se procesó ninguna textura" in texto
+    assert json.loads(informe.read_text(encoding="utf-8")) == {"anterior": True}
+    assert sorted(p.name for p in mundo.glob("*informe*")) == ["informe.json"]
+
+
+@pytest.mark.parametrize("paso", ["informe", "carpeta"])
+def test_que_el_disco_no_confirme_el_reemplazo_no_corta_la_corrida(
+    mundo: pathlib.Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    paso: str,
+) -> None:
+    """El informe ya está en su lugar: es lo que pasa en discos de red que no aceptan ese pedido, y ahí hay que poder generar."""
+    _espiar_el_disco(monkeypatch, mundo / "informe.json", no_confirma=paso)
+
+    codigo, _ = _correr(mundo, "generar")
+
+    assert codigo == CODIGO_OK and _informe(mundo)["corrida"]["estado"] == "TERMINADA"
 
 
 @pytest.mark.parametrize(
