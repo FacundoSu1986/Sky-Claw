@@ -4,7 +4,8 @@
 > si Sky-Claw se reabre antes de que venza el candado del proceso muerto, que dura 10 minutos, no recupera nada y no lo dice.
 > Pasado ese plazo cumplió todo. No se perdió ningún archivo en ningún caso.
 >
-> Quedan **abiertos** dos defectos importantes y uno menor. No se corrigió nada: la tarea era probar.
+> Los dos defectos importantes que mostró ya están corregidos (#1315 y #1316) y se [volvieron a probar](#repetición-con-los-arreglos-2026-12-27)
+> en el rig el mismo día: **PASS**, C5 incluido. Queda **abierto** uno menor (hallazgo 3).
 
 Se probaron con MO2, BodySlide y el programa real tres arreglos que hasta ahora solo tenían tests: el comando
 `restore-original` (#1296), el rescate de una publicación cortada (#1299) y el botón «Volver a la configuración anterior» (#1302).
@@ -44,9 +45,32 @@ En C4 la copia tiene dos archivos y no tres: `BuildSelection.xml` ya era el orig
 | 17:40:54 | Vence el candado | Sin reabrir, el panel recién ahora avisa y pide cerrar Sky-Claw, MO2 y el juego |
 | 17:42:18 | Se cierra todo y se reabre | Recupera y avisa |
 
+## Repetición con los arreglos (2026-12-27)
+
+El mismo día se corrigieron los hallazgos 1 (#1316) y 2 (#1315), y se probaron **juntos** en el mismo rig. Los cuatro casos dieron **PASS**.
+
+| Dato | Valor |
+|---|---|
+| Programa | `SkyClawApp.exe` `420fefe949d84d001cff0d23ea80bbf514b89c71fc2a3cc3e4776a03a3dfe3d9`, construido con `build_controlado.py --profile base` |
+| Código | Árbol `82ad721cf8ab7785fa19615f6c287ccef80aa029`: `main` `e5398ac53` + #1315 (`8900a8708`) + #1316 (`5fc931417`) |
+| Criterios | Escritos antes de correr |
+
+| Caso | Resultado | Qué pasó |
+|---|---|---|
+| **D1** el C5 que había fallado: publicación cortada y reabrir a los 2 s | **PASS** | El arranque reconoció el candado de un Sky-Claw que ya no existe. Volvió el mod anterior (22 de 22 archivos iguales), lo que se estaba poniendo quedó entero en `rescate` (22 de 22) y el panel lo avisó con la ruta. Después de liberar la cuarentena de MO2 desde la ventana, una construcción nueva terminó 2 minutos después del corte |
+| **D2** corte con BodySlide corriendo y reabrir enseguida | **PASS** | El arranque no salteó el journal (`LANZADO`), no tocó la configuración y el panel dio los dos comandos en vez de quedar vacío. Con ellos y otra reapertura, los tres XML volvieron a O y la construcción nueva dio la salida de la base |
+| **D3** cierre lento, dos veces | **PASS** | A los 5,08 y 5,09 s Sky-Claw pidió el cierre, el código fue 1 y la construcción quedó como buena, con la salida de la base |
+| **D4** cuatro construcciones seguidas | **PASS** | Las cuatro bien, con cierres de 0,52, 2,48, 0,57 y 0,63 s |
+
+- **La demora de D3 fue provocada:** se congeló el lanzador mientras BodySlide corría. En las 8 construcciones sin demorar, el cierre más
+  lento tardó 2,48 s, así que en esta serie no volvió a aparecer sola.
+- **No se probó:** dos Sky-Claw abiertos a la vez, Grass Cache, un corte de luz, ni el cierre lento en las demás herramientas del broker.
+- El rig quedó otra vez como antes (390 de 390). Evidencia en `G:\Tests_Agentes\claude\bodyslide-rig-arreglos\evidencia`; índice
+  `SHA256SUMS.txt`: `9ca0b66a0cbea6aa4b3b0361649ed52370fbfcb973952bfd9926b9865d38e58d`.
+
 ## Hallazgos
 
-Ninguno se corrigió en esta tarea.
+El 1 y el 2 están **corregidos** (#1316 y #1315). El 3 sigue abierto. Lo que sigue es lo que se vio en la primera serie, antes de los arreglos.
 
 ### 1. Una construcción buena se descarta si el lanzador tarda en cerrar
 
