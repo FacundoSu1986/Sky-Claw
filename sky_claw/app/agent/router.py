@@ -13,6 +13,7 @@ import json
 import logging
 import time
 import uuid
+from collections import Counter
 from typing import TYPE_CHECKING, Any
 
 import aiosqlite
@@ -106,6 +107,10 @@ MAX_HERMES_RETRIES = MAX_XML_TOOL_RETRIES
 #: Cuánto se guarda lo hablado. Al modelo solo van los últimos ``MAX_CONTEXT_MESSAGES``; el resto no lo lee
 #: nadie, así que pasado este plazo se borra solo al abrir la base.
 DIAS_DE_HISTORIAL = 30
+
+#: ``turno`` de un mensaje que no se guardó porque el usuario ya empezó otra charla. Los ids arrancan en 1, así que
+#: con este no se guarda nada (ver ``_save_message``).
+_TURNO_SIN_GUARDAR = 0
 
 # FASE 1.5.3: Default tool round timeout
 DEFAULT_TOOL_ROUND_TIMEOUT = 120.0
@@ -372,6 +377,8 @@ class LLMRouter:
         # desaparecen silenciosamente — mismo patron del bug T1-01 en
         # ws_daemon que arreglamos.
         self._pending_telemetry: set[asyncio.Task[None]] = set()
+        #: Cuántas veces se empezó de nuevo cada charla. Un mensaje que ve cambiar el número es de la anterior.
+        self._charlas_nuevas: Counter[str] = Counter()
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -673,6 +680,7 @@ class LLMRouter:
                 logger.exception("No se pudo borrar la charla anterior")
                 return AVISO_NO_SE_PUDO_BORRAR
             return RESPUESTA_NUEVA_CHARLA
+        charla = self._charlas_nuevas[chat_id]
 
         # Sin proveedor (falta la API key) no hay nada que hacer: avisar claro y
         # NO guardar el mensaje, para que el historial no quede con turnos sin
@@ -727,8 +735,16 @@ class LLMRouter:
         else:
             user_message = sanitize_for_prompt(user_message)
 
-        turno = await self._save_message(chat_id, "user", user_message)
-        messages = await self._load_context(chat_id)
+        turno = _TURNO_SIN_GUARDAR
+        messages: list[dict[str, Any]] = []
+        if self._charlas_nuevas[chat_id] == charla:
+            turno = await self._save_message(chat_id, "user", user_message)
+            messages = await self._load_context(chat_id)
+        # El usuario empezó otra charla mientras este mensaje se preparaba, se guardaba o se leía el contexto: se le
+        # contesta solo por lo que preguntó y no se guarda nada en la nueva.
+        if self._charlas_nuevas[chat_id] != charla:
+            turno = _TURNO_SIN_GUARDAR
+            messages = self._a_mensajes([("user", user_message)], chat_id)
 
         tool_schemas = self._tools.tool_schemas() if self._tools else []
         # F1a: el historial pertenece a ESTA ejecución de chat. Mantenerlo local
@@ -1124,6 +1140,9 @@ class LLMRouter:
         No corta un turno en curso, porque puede estar corriendo una herramienta: ese turno termina y le
         contesta al usuario, pero deja de guardarse (ver ``turno`` en ``_save_message``).
         """
+        # Antes de esperar el lock, que atiende por orden de llegada: un mensaje que ya lo espera se guarda y lo
+        # borra este DELETE, y uno que llega después ve el número nuevo y no se guarda.
+        self._charlas_nuevas[chat_id] += 1
         await self._escribir_historial("DELETE FROM chat_history WHERE chat_id = ?", (chat_id,))
         logger.info("Charla nueva: se borró el historial guardado de la anterior")
 
@@ -1160,9 +1179,13 @@ class LLMRouter:
                     (chat_id, self._max_context),
                 ) as cur:
                     rows = await cur.fetchall()
+        return self._a_mensajes([(row[0], row[1]) for row in reversed(list(rows))], chat_id)
 
+    @staticmethod
+    def _a_mensajes(filas: list[tuple[Any, Any]], chat_id: str) -> list[dict[str, Any]]:
+        """Filas ``(role, content)`` del historial, de la más vieja a la más nueva, listas para el modelo."""
         messages: list[dict[str, Any]] = []
-        for row in reversed(rows):
+        for row in filas:
             role = str(row[0])
             raw_content = str(row[1])
             try:

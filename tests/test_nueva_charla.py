@@ -232,6 +232,87 @@ async def test_la_respuesta_en_curso_no_entra_en_la_charla_nueva(abrir: Any) -> 
     assert await _filas(abrir.base) == []
 
 
+@pytest.mark.parametrize("espera", ["build_prompt_context", "before_model_callback", "_load_context"])
+async def test_un_mensaje_que_se_estaba_preparando_tampoco_entra(
+    abrir: Any, monkeypatch: pytest.MonkeyPatch, espera: str
+) -> None:
+    """La charla nueva llega en cada espera de ``chat`` anterior al modelo, con el mensaje guardado o sin guardar."""
+    proveedor = _Proveedor()
+    router = await abrir(proveedor)
+    router._guardrail = MagicMock(limitar_salida=lambda texto: texto)
+    router._guardrail.before_model_callback = AsyncMock(side_effect=lambda texto: texto)
+    router._guardrail.after_model_callback = AsyncMock(side_effect=lambda respuesta: respuesta)
+    monkeypatch.setattr(router._semantic_router, "route", lambda _: {"intent": "CONSULTA_MODDING"})
+    await router._save_message("a", "user", "lo anterior")
+
+    duenio = {
+        "build_prompt_context": router._context_manager,
+        "before_model_callback": router._guardrail,
+    }.get(espera, router)
+    original = getattr(duenio, espera)
+
+    async def _con_charla_nueva_antes(*args: Any, **kwargs: Any) -> Any:
+        monkeypatch.setattr(duenio, espera, original)
+        assert await router.chat("/nueva", MagicMock(), chat_id="a") == RESPUESTA_NUEVA_CHARLA
+        await router._save_message("a", "user", "ya es la nueva")
+        return "" if espera == "build_prompt_context" else await original(*args, **kwargs)
+
+    monkeypatch.setattr(duenio, espera, _con_charla_nueva_antes)
+
+    # Le contesta al usuario por lo que preguntó, sin ver ni tocar la charla nueva.
+    assert await router.chat("qué mod es SkyUI", MagicMock(), chat_id="a") == "respuesta 1"
+    assert await _filas(abrir.base) == [("a", "user", "ya es la nueva")]
+    assert [m["content"] for m in proveedor.recibidos[0]] == ["qué mod es SkyUI"]
+
+
+@pytest.mark.parametrize("primero", ["el mensaje", "el comando"])
+async def test_mensaje_y_comando_esperando_la_base_a_la_vez(abrir: Any, primero: str) -> None:
+    """En cualquier orden de llegada al lock, el mensaje de la charla anterior no queda guardado."""
+    proveedor = _Proveedor()
+    router = await abrir(proveedor)
+    await router._save_message("a", "user", "lo anterior")
+
+    textos = ["qué mod es SkyUI", "/nueva"] if primero == "el mensaje" else ["/nueva", "qué mod es SkyUI"]
+    async with router._conn_lock:
+        turnos = []
+        for texto in textos:
+            turnos.append(asyncio.create_task(router.chat(texto, MagicMock(), chat_id="a")))
+            await asyncio.sleep(0.01)
+    respuestas = dict(zip(textos, await asyncio.gather(*turnos), strict=True))
+
+    assert respuestas == {"qué mod es SkyUI": "respuesta 1", "/nueva": RESPUESTA_NUEVA_CHARLA}
+    assert [m["content"] for m in proveedor.recibidos[0]][-1] == "qué mod es SkyUI"
+    if primero == "el mensaje":
+        assert await _filas(abrir.base) == []
+    else:  # Se mandó después de pedir la charla nueva: es su primer mensaje.
+        assert [rol for _, rol, _ in await _filas(abrir.base)] == ["user", "assistant"]
+
+
+async def test_el_comando_espera_la_base_mientras_el_mensaje_se_prepara(
+    abrir: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """El mensaje es anterior al comando pero llega al lock después: el borrado ya no lo alcanzaría."""
+    router = await abrir()
+    monkeypatch.setattr(router._semantic_router, "route", lambda _: {"intent": "CONSULTA_MODDING"})
+    preparado = asyncio.Event()
+
+    async def _preparar(_: str) -> str:
+        await preparado.wait()
+        return ""
+
+    monkeypatch.setattr(router._context_manager, "build_prompt_context", _preparar)
+    async with router._conn_lock:
+        mensaje = asyncio.create_task(router.chat("qué mod es SkyUI", MagicMock(), chat_id="a"))
+        await asyncio.sleep(0.01)
+        comando = asyncio.create_task(router.chat("/nueva", MagicMock(), chat_id="a"))
+        await asyncio.sleep(0.01)
+        preparado.set()
+        await asyncio.sleep(0.01)
+
+    assert await asyncio.gather(mensaje, comando) == ["respuesta 1", RESPUESTA_NUEVA_CHARLA]
+    assert await _filas(abrir.base) == []
+
+
 async def test_un_turno_vigente_guarda_todo(abrir: Any) -> None:
     router = await abrir()
     await router.chat("hola", MagicMock(), chat_id="a")
