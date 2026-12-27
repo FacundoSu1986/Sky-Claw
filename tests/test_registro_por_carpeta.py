@@ -17,7 +17,7 @@ import pytest
 
 from sky_claw.app.agent.context_manager import ContextManager
 from sky_claw.app.core.db_lifecycle import DatabaseLifecycleConfig, DatabaseLifecycleManager
-from sky_claw.app.db.async_registry import AsyncModRegistry, migrar_identidad_por_carpeta
+from sky_claw.app.db.async_registry import AsyncModRegistry, ModDeMO2, migrar_identidad_por_carpeta
 from sky_claw.app.db.registry import ModRegistry
 
 #: Esquema con el que se publicaron las bases anteriores: el ID de Nexus era obligatorio y único.
@@ -222,10 +222,10 @@ class TestLaListaEsLaDeMO2:
     ) -> None:
         await registro.sincronizar_con_mo2(
             [
-                ("SkyUI", 12604, True),
-                ("SkyUI - parche", 12604, True),
-                ("Mis texturas", None, True),
-                ("SMIM", 659, False),
+                ModDeMO2("SkyUI", 12604, True),
+                ModDeMO2("SkyUI - parche", 12604, True),
+                ModDeMO2("Mis texturas", None, True),
+                ModDeMO2("SMIM", 659, False),
             ]
         )
 
@@ -246,7 +246,9 @@ class TestLaListaEsLaDeMO2:
             ]
         )
 
-        await registro.sincronizar_con_mo2([("SkyUI", 12604, True), ("SMIM", 659, False), ("Nuevo", 200, True)])
+        await registro.sincronizar_con_mo2(
+            [ModDeMO2("SkyUI", 12604, True), ModDeMO2("SMIM", 659, False), ModDeMO2("Nuevo", 200, True)]
+        )
 
         assert await _mods(registro) == {
             "SkyUI": (12604, "5.2", True, True),
@@ -261,10 +263,10 @@ class TestLaListaEsLaDeMO2:
         mod_id = await registro.upsert_mod(nexus_id=12604, name="SkyUI", version="5.2")
         await registro.log_tasks_batch([(mod_id, "install_mod", "registered", "v5.2")])
 
-        await registro.sincronizar_con_mo2([("SkyUI", 12604, True)])
+        await registro.sincronizar_con_mo2([ModDeMO2("SkyUI", 12604, True)])
         await registro.sincronizar_con_mo2([])
         assert await _mods(registro) == {"SkyUI": (12604, "5.2", False, False)}
-        await registro.sincronizar_con_mo2([("SkyUI", 12604, True)])
+        await registro.sincronizar_con_mo2([ModDeMO2("SkyUI", 12604, True)])
 
         assert await _mods(registro) == {"SkyUI": (12604, "5.2", True, True)}
         assert [fila["mod_name"] for fila in await registro.get_task_log()] == ["SkyUI"]
@@ -275,7 +277,7 @@ class TestLaListaEsLaDeMO2:
     ) -> None:
         mod_id = await registro.upsert_mod(nexus_id=12604, name=nombre_en_la_base, version="5.2")
 
-        await registro.sincronizar_con_mo2([("SkyUI", 12604, True), ("SkyUI - parche", 12604, True)])
+        await registro.sincronizar_con_mo2([ModDeMO2("SkyUI", 12604, True), ModDeMO2("SkyUI - parche", 12604, True)])
 
         assert await _mods(registro) == {"SkyUI": (12604, "5.2", True, True), "SkyUI - parche": (12604, "", True, True)}
         assert dict(await registro.get_mod(12604))["mod_id"] == mod_id
@@ -283,7 +285,7 @@ class TestLaListaEsLaDeMO2:
     async def test_otro_mod_en_la_misma_carpeta_no_hereda_los_datos(self, registro: AsyncModRegistry) -> None:
         await registro.upsert_mods_batch([(100, "Texturas", "9.0", "alguien", "1", "https://x", True, True)])
 
-        await registro.sincronizar_con_mo2([("Texturas", 200, True)])
+        await registro.sincronizar_con_mo2([ModDeMO2("Texturas", 200, True)])
 
         assert await _mods(registro) == {"Texturas": (200, "", True, True)}
         fila = dict(await registro.get_mod(200))
@@ -292,27 +294,64 @@ class TestLaListaEsLaDeMO2:
     async def test_si_no_se_pudo_leer_el_id_no_se_pierde_el_que_habia(self, registro: AsyncModRegistry) -> None:
         await registro.upsert_mods_batch([(12604, "SkyUI", "5.2", "", "", "", True, True)])
 
-        await registro.sincronizar_con_mo2([("SkyUI", None, False)])
+        await registro.sincronizar_con_mo2([ModDeMO2("SkyUI", None, False)])
 
         assert await _mods(registro) == {"SkyUI": (12604, "5.2", True, False)}
 
+    async def test_la_version_es_la_que_dice_mo2_y_si_no_dice_nada_queda_la_que_habia(
+        self, registro: AsyncModRegistry
+    ) -> None:
+        await registro.upsert_mods_batch(
+            [(12604, "SkyUI", "9.9", "", "", "", True, True), (659, "SMIM", "2.08", "", "", "", True, True)]
+        )
+
+        await registro.sincronizar_con_mo2(
+            [
+                ModDeMO2("SkyUI", 12604, True, "5.2"),
+                ModDeMO2("SMIM", 659, True),
+                ModDeMO2("Nuevo", 200, True, "1.4"),
+            ]
+        )
+
+        assert {nombre: fila[1] for nombre, fila in (await _mods(registro)).items()} == {
+            "SkyUI": "5.2",
+            "SMIM": "2.08",
+            "Nuevo": "1.4",
+        }
+
     async def test_un_nombre_repetido_en_la_lista_no_corta(self, registro: AsyncModRegistry) -> None:
-        await registro.sincronizar_con_mo2([("SkyUI", 12604, True), ("SkyUI", 12604, False)])
+        await registro.sincronizar_con_mo2([ModDeMO2("SkyUI", 12604, True), ModDeMO2("SkyUI", 12604, False)])
 
         assert await _mods(registro) == {"SkyUI": (12604, "", True, True)}
 
     async def test_lo_que_no_cambio_no_se_toca(self, registro: AsyncModRegistry) -> None:
         """``updated_at`` le dice al agente cuáles son los últimos mods que cambiaron."""
-        lista = [("SkyUI", 12604, True), ("Mis texturas", None, False)]
+        lista = [ModDeMO2("SkyUI", 12604, True, "5.2"), ModDeMO2("Mis texturas", None, False)]
         await registro.sincronizar_con_mo2(lista)
         assert registro._conn is not None
         await registro._conn.execute("UPDATE mods SET updated_at = 'antes'")
         await registro._conn.commit()
 
-        await registro.sincronizar_con_mo2([*lista, ("Nuevo", None, True)])
+        await registro.sincronizar_con_mo2([*lista, ModDeMO2("Nuevo", None, True)])
 
         async with registro._conn.execute("SELECT name FROM mods WHERE updated_at = 'antes' ORDER BY name") as cur:
             assert [fila[0] for fila in await cur.fetchall()] == ["Mis texturas", "SkyUI"]
+
+
+async def test_faltan_los_datos_de_nexus_de_los_instalados_que_no_los_tienen(registro: AsyncModRegistry) -> None:
+    """Que MO2 diga la versión no significa que Nexus ya haya completado el resto."""
+    await registro.upsert_mods_batch(
+        [(12604, "SkyUI", "5.2", "schlangster", "42", "", True, True), (3, "Quitado", "", "", "", "", True, True)]
+    )
+    await registro.sincronizar_con_mo2(
+        [
+            ModDeMO2("SkyUI", 12604, True),
+            ModDeMO2("SMIM", 659, True, "2.08"),
+            ModDeMO2("Mis texturas", None, True, "1.0"),
+        ]
+    )
+
+    assert await registro.ids_sin_datos_de_nexus() == {659}
 
 
 async def test_get_mod_prefiere_la_carpeta_instalada(registro: AsyncModRegistry) -> None:
@@ -327,12 +366,12 @@ async def test_get_mod_prefiere_la_carpeta_instalada(registro: AsyncModRegistry)
 
 
 async def test_un_mod_quitado_no_cubre_una_dependencia(registro: AsyncModRegistry) -> None:
-    await registro.sincronizar_con_mo2([("Parche", 1, True), ("Base", 2, True)])
+    await registro.sincronizar_con_mo2([ModDeMO2("Parche", 1, True), ModDeMO2("Base", 2, True)])
     parche = dict(await registro.get_mod(1))["mod_id"]
     await registro.insert_deps_batch([(parche, 2, "Base")])
     assert await registro.find_missing_masters_for_mods(["Parche"]) == []
 
-    await registro.sincronizar_con_mo2([("Parche", 1, True)])
+    await registro.sincronizar_con_mo2([ModDeMO2("Parche", 1, True)])
 
     assert [f["missing_master_nexus_id"] for f in await registro.find_missing_masters_for_mods(["Parche"])] == [2]
 
@@ -340,8 +379,8 @@ async def test_un_mod_quitado_no_cubre_una_dependencia(registro: AsyncModRegistr
 async def test_al_agente_se_le_dice_que_el_mod_ya_no_esta(tmp_path: pathlib.Path) -> None:
     """Lee la base por su cuenta: «inactivo» lo mandaría a activar una carpeta que no existe."""
     async with _con_ciclo_de_vida(tmp_path / "mods.db") as registro:
-        await registro.sincronizar_con_mo2([("Quitado", 100, True)])
-        await registro.sincronizar_con_mo2([("Mis texturas", None, True), ("SMIM", 659, False)])
+        await registro.sincronizar_con_mo2([ModDeMO2("Quitado", 100, True)])
+        await registro.sincronizar_con_mo2([ModDeMO2("Mis texturas", None, True), ModDeMO2("SMIM", 659, False)])
 
         contexto = await ContextManager(str(tmp_path / "mods.db"), str(tmp_path)).build_prompt_context(
             "", ["Quitado", "Mis texturas", "SMIM"]

@@ -115,6 +115,20 @@ class TestMasterlistClient:
         await client.fetch_mod_info(1, AsyncMock(spec=aiohttp.ClientSession))
         assert captured["headers"] == {"apikey": "clave-nueva"}
 
+    @pytest.mark.parametrize(
+        ("extra", "pagina"), [({}, "skyrimspecialedition"), ({"game_domain": "skyrim"}, "skyrim")], ids=["se", "le"]
+    )
+    async def test_pregunta_en_la_pagina_del_juego(
+        self, client: MasterlistClient, extra: dict[str, str], pagina: str
+    ) -> None:
+        resp = MagicMock(status=200, json=AsyncMock(return_value={"mod_id": 1}))
+        client._gw.request = AsyncMock(return_value=resp)  # type: ignore[method-assign]
+
+        await client.fetch_mod_info(1, AsyncMock(spec=aiohttp.ClientSession), **extra)
+
+        url = client._gw.request.await_args.args[1]
+        assert url == f"https://api.nexusmods.com/v1/games/{pagina}/mods/1.json"
+
 
 class TestNetworkGatewayRequest:
     @pytest.mark.asyncio
