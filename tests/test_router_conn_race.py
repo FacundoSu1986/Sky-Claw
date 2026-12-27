@@ -45,9 +45,10 @@ class TestRaceConexionHistorial:
         dentro_de_execute = asyncio.Event()
         liberar = asyncio.Event()
 
-        async def _execute_lento(*_a: object, **_k: object) -> None:
+        async def _execute_lento(*_a: object, **_k: object) -> MagicMock:
             dentro_de_execute.set()
             await liberar.wait()  # el save queda suspendido dentro de execute()
+            return MagicMock(lastrowid=1)
 
         mock_conn = MagicMock()
         mock_conn.execute = AsyncMock(side_effect=_execute_lento)
