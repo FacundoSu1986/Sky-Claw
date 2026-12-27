@@ -49,6 +49,7 @@ _VARIABLES = (
     "XDG_DATA_HOME",
     "XDG_CACHE_HOME",
     "XDG_STATE_HOME",
+    "GIT_CONFIG_GLOBAL",  # con ella, git ignora ``HOME`` y usa la configuración real del usuario
 )
 
 #: Las que la guarda compara tal cual; ``HOMEDRIVE`` y ``HOMEPATH`` solo dicen algo juntas.

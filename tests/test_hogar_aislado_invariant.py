@@ -273,7 +273,8 @@ def test_git_autoriza_este_checkout_y_ningun_otro() -> None:
     assert [pathlib.Path(linea) for linea in salida.splitlines()] == [RAIZ]
 
 
-#: Las cuatro formas en que la suite escribía en el hogar real, con las mismas API que usaban los tests que lo hacían.
+#: Las cuatro formas en que la suite escribía en el hogar real, con las mismas API que usaban los tests que lo hacían, y
+#: la de git, que con ``GIT_CONFIG_GLOBAL`` en el entorno ignora ``HOME`` y escribe donde diga esa variable.
 _ESCRITORES = """
 import os
 import pathlib
@@ -307,6 +308,10 @@ def test_el_hogar_por_fuera_de_system_paths():
 def test_una_ruta_congelada_al_importar():
     _dejar_huella(Config.DEFAULT_CONFIG_DIR)
     pathlib.Path("hogar.txt").write_text(str(pathlib.Path.home()), encoding="utf-8")
+
+
+def test_la_configuracion_global_de_git():
+    subprocess.run(["git", "config", "--global", "skyclaw.huella", "1"], check=True)
 """
 
 
@@ -320,6 +325,7 @@ def test_una_sesion_entera_no_toca_el_hogar_que_recibe_ni_deja_el_suyo(tmp_path:
         **os.environ,
         **dict.fromkeys(("USERPROFILE", "HOME", "LOCALAPPDATA", "APPDATA"), str(canario)),
         **dict.fromkeys(("TEMP", "TMP", "TMPDIR"), str(temporal)),
+        "GIT_CONFIG_GLOBAL": str(canario / "gitconfig-del-usuario"),
         "PYTHONPATH": os.pathsep.join(filter(None, (str(RAIZ), os.environ.get("PYTHONPATH")))),
     }
 
@@ -336,6 +342,6 @@ def test_una_sesion_entera_no_toca_el_hogar_que_recibe_ni_deja_el_suyo(tmp_path:
     )
 
     # El código además del texto: el guard de hilos del conftest sale con 3 DESPUÉS de imprimir el resumen.
-    assert (corrida.returncode, "4 passed" in corrida.stdout) == (0, True), corrida.stdout + corrida.stderr
+    assert (corrida.returncode, "5 passed" in corrida.stdout) == (0, True), corrida.stdout + corrida.stderr
     assert list(canario.iterdir()) == []
     assert not pathlib.Path((sesion / "hogar.txt").read_text(encoding="utf-8")).exists()
