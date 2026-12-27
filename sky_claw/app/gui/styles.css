@@ -2121,6 +2121,8 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
     .sc-hielo .sc-hero h1 { margin: 0 0 17px; text-align: center; }
     .sc-hielo .sc-cta-forja { grid-area: 2 / 1; justify-self: center; }
     .sc-hielo .sc-fragua { grid-area: 1 / 3 / 3; }
+    /* El cartel es más angosto: mientras corre algo, la fila entera es para decir qué. */
+    .sc-hielo .sc-fragua--trabajando .sc-fragua-cifras > :not(.sc-fragua-tarea) { display: none; }
 }
 @container sc-tablero (max-width: 859px) {
     .sc-hielo .sc-hero-fondo {
@@ -2205,7 +2207,8 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
 .sc-hielo .sc-ritual-btn:hover:not(:disabled) { filter: brightness(1.26); }
 .sc-hielo .sc-panel-cab { background: #0a131e82; }
 .sc-hielo .sc-dos { gap: 16px; margin-top: 20px; }
-@media (max-height: 850px) {
+/* El menú completo necesita unos 930 px de alto útil. Con menos va el compacto, o «Ajustes» queda cortado. */
+@media (max-height: 940px) {
     .sc-hielo .sc-shell header { height: 78px !important; }
     .sc-hielo .sc-cabecera::before { font-size: 27px; }
     .sc-hielo .sc-marca img { width: 102px !important; }

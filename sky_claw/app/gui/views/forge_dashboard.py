@@ -115,6 +115,9 @@ def _dialogo_fuera_de_paneles(titulo: str) -> ui.dialog:
     with ui.context.client.layout:
         dialog = ui.dialog()
     dialog.props["aria-label"] = titulo
+    # Quasar lleva el modal a <body>: no hereda la clase del contenedor.
+    if get_store().get(CLAVE_TEMA) == HIELO:
+        dialog.classes("sc-hielo")
     dialog.on("hide", lambda _=None: dialog.delete())
     return dialog
 
