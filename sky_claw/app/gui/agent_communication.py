@@ -138,6 +138,10 @@ class AgentCommunicationClient:
         """
         return await self.send_command("chat", {"text": text, "modo_local": modo_local is True})
 
+    async def send_new_chat(self) -> bool:
+        """Pide borrar la charla de la ventana. El daemon confirma con un frame ``chat_reset``."""
+        return await self.send_command("new_chat")
+
     # ── Connection Loop ───────────────────────────────────────────────
 
     async def _connection_loop(self) -> None:

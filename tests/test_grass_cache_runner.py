@@ -390,13 +390,16 @@ async def test_disco_lleno_antes_de_arrancar_no_crea_flag_ni_lanza(
 
 
 async def test_crea_el_flag_durante_el_run_y_lo_limpia_al_salir(config: GrassCacheConfig, mo2: AsyncMock) -> None:
-    # Path de timeout: el juego es inmortal y max_runtime diminuto — el flag
-    # debe existir DURANTE el run y desaparecer en el finally.
-    cfg = dataclasses.replace(config, max_runtime_s=0.5)
-    flag = cfg.game_path / "PrecacheGrass.txt"
-    tarea = asyncio.create_task(_runner(cfg, mo2).run())
+    # Path de timeout: el juego es inmortal — el flag debe existir DURANTE el run
+    # y desaparecer en el finally. El plazo se vence a mano, recién cuando se vio
+    # el flag: con un max_runtime de décimas, una máquina lenta lo gastaba en la
+    # preparación y el run creaba y borraba el flag entre dos miradas.
+    flag = config.game_path / "PrecacheGrass.txt"
+    runner = _runner(config, mo2)
+    tarea = asyncio.create_task(runner.run())
 
-    await poll_until(flag.exists, timeout=5.0, msg="el flag nunca se creó")
+    await poll_until(flag.exists, timeout=20.0, msg="el flag nunca se creó")
+    runner._start_mono = time.monotonic() - config.max_runtime_s - 1.0
     resultado = await asyncio.wait_for(tarea, timeout=10)
 
     assert resultado.outcome == "timeout"
