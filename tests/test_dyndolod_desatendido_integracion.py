@@ -968,7 +968,9 @@ async def test_la_aprobacion_desatendida_precede_al_lock_y_viaja_al_runner(servi
 
     assert resultado["success"] is True
     assert orden[:2] == ["aprobacion", "lock"]
-    runner.preparar_interaccion_desatendida.assert_awaited_once_with(run_texgen=True, preset="Medium")
+    runner.preparar_interaccion_desatendida.assert_awaited_once_with(
+        run_texgen=True, preset="Medium", create_snapshot=False
+    )
     assert runner.run_full_pipeline.await_args.kwargs["interaccion"] is preparada
 
 

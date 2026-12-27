@@ -820,8 +820,10 @@ _ASK_DESPUES_DEL_SPAWN = {
 #: Preguntas que no están en el camino de ``generate_lods`` (otras tools, instaladores, sincronización de mods).
 _ASK_FUERA_DE_LA_ETAPA_9 = {
     ("sky_claw/app/agent/tools/nexus_tools.py", "download_mod"),
-    # Aprobación de las corridas del agente LLM (LOOT, Pandora, BodySlide): ninguna es la etapa 9. El censo
-    # cuenta la función que arma el aprobador y la que pregunta.
+    # Aprobación de las corridas del agente LLM. El censo cuenta la función que arma el aprobador y la que
+    # pregunta. Desde SEC-01 la etapa 9 también lo usa, pero ese sitio no pregunta nada por su cuenta: el
+    # preflight lo corre su caller (``GestorDeTrabajosDeLods._rechazo_antes_de_lanzar``) y el orden queda
+    # anclado en ``tests/test_etapa9_pide_aprobacion.py``, que es donde vive la etapa 9.
     ("sky_claw/app/agent/tools/aprobacion_corridas.py", "crear_aprobador"),
     ("sky_claw/app/agent/tools/aprobacion_corridas.py", "crear_aprobador._aprobar"),
     # Build headless de la etapa 6 (ADR 0020): Wrye Bash, no DynDOLOD.
