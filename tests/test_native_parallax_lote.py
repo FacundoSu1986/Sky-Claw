@@ -676,6 +676,30 @@ async def test_quedarse_sin_memoria_con_una_textura_falla_esa_ruta_y_el_lote_sig
     assert not informe.completo
 
 
+async def test_la_confianza_del_decodificador_se_libera_antes_de_integrar(
+    escenario: Escenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # El lote solo usa la normal y el formato. Retener la confianza suma 512 MiB durante el cálculo de una 8K.
+    decodificar = NormalDecoder.decode
+    integrar = lote.integrar
+    referencias: list[weakref.ref[Any]] = []
+    retenida: list[bool] = []
+
+    def observar_decodificacion(self: NormalDecoder, ruta: pathlib.Path) -> Any:
+        resultado = decodificar(self, ruta)
+        referencias.append(weakref.ref(resultado.confidence))
+        return resultado
+
+    def observar_integracion(normal: Any, **kwargs: Any) -> Any:
+        retenida.append(referencias[-1]() is not None)
+        return integrar(normal, **kwargs)
+
+    monkeypatch.setattr(NormalDecoder, "decode", observar_decodificacion)
+    monkeypatch.setattr(lote, "integrar", observar_integracion)
+    informe = await escenario.lote([escenario.normal("muro01")])
+    assert informe.completo and retenida == [False]
+
+
 async def test_la_memoria_de_la_textura_que_no_entro_se_suelta_antes_de_seguir(
     escenario: Escenario, monkeypatch: pytest.MonkeyPatch
 ) -> None:

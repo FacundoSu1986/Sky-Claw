@@ -516,6 +516,8 @@ def _medir(ruta: pathlib.Path, parametros: ParametrosDelLote, decisor: Decisor) 
     if _huella_acotada(ruta) != antes:
         raise OrigenInvalidoError("el origen cambió mientras se procesaba: no se sabe qué bytes se decodificaron")
     normal = decodificada.normal
+    es_dxt5 = decodificada.dds_pixel_format in {"DXT5", "BC3"}
+    del decodificada  # La confianza por píxel no participa en la integración ni en las métricas.
     # Ponderada: un píxel con nz ~ 0 (un borde que BC7 cuantizó bajo el horizonte) no decide la altura de toda la textura.
     integrada = integrar(
         normal,
@@ -551,7 +553,7 @@ def _medir(ruta: pathlib.Path, parametros: ParametrosDelLote, decisor: Decisor) 
         metricas,
         decisor(metricas),
         descripcion,
-        decodificada.dds_pixel_format in {"DXT5", "BC3"},
+        es_dxt5,
     )
 
 
