@@ -122,7 +122,9 @@ ON CONFLICT(name) DO UPDATE SET
 RETURNING mod_id
 """
 
-# El lote es de la importación: completa la versión si falta, pero no pisa la que el agente registró mientras tanto.
+# El lote es de la importación: completa la versión si falta, pero no pisa la que el agente registró mientras tanto,
+# ni si está instalado o activo: eso lo dice MO2 (``sincronizar_con_mo2``) y el lote trae la lista leída antes de
+# consultar a Nexus.
 _UPSERT_MOD_SQL_BATCH = """\
 INSERT INTO mods (nexus_id, name, version, author, category, download_url, installed, enabled_in_vfs)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -133,8 +135,6 @@ ON CONFLICT(name) DO UPDATE SET
     author       = excluded.author,
     category     = excluded.category,
     download_url = excluded.download_url,
-    installed    = excluded.installed,
-    enabled_in_vfs = excluded.enabled_in_vfs,
     updated_at   = datetime('now')
 """
 

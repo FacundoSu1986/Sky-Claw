@@ -1201,6 +1201,23 @@ class SyncEngine:
             record_sync_success(batch_success_count)
 
 
+async def releer_mods_de_mo2(sync_engine: SyncEngine | None, profile: str) -> None:
+    """Vuelve a leer la lista de MO2 tras un cambio: el panel, el contador y el agente miran la base.
+
+    Si no se puede releer, el cambio que ya se hizo en MO2 sigue valiendo: queda un aviso en el log
+    y no se pisa el resultado de quien llama.
+    """
+    if sync_engine is None:
+        return
+    try:
+        await sync_engine.importar_lista(profile)
+    except Exception:
+        logger.warning(
+            "No se pudo releer la lista de mods de MO2; el panel puede mostrar datos viejos.",
+            exc_info=True,
+        )
+
+
 def _ids_de_nexus(mod_names: list[str], mods_dir: pathlib.Path) -> list[int | None]:
     return [_extract_nexus_id(mod_name, mods_dir) for mod_name in mod_names]
 
