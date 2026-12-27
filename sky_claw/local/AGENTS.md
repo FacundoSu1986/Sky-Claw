@@ -182,6 +182,16 @@ PENDING. `Engine.log` lands in the effective output folder, so neither it nor
 run if a previous `ActiveMods.json` exists but cannot be copied: without it
 Pandora would enable mods the user turned off.
 
+**Under MO2 (T-27):** launched standalone, Pandora reads the physical `Data` and
+does not see the mods of the profile. `pandora_backend = "brokered"` runs it
+inside MO2; only the launch changes (`sky_claw/local/tools/pandora_lanzador.py`),
+the output, lock, journal and rollback stay the same. The worker refuses to run
+if another copy of `Settings.json` shadows the pinned one, and nothing is
+restored while Pandora may still be alive. It is off until the real rig run
+(`_CONTENCION_PANDORA_VERIFICADA` in `sky_claw/local/mo2/brokered_pandora.py`):
+asking for it today fails closed, it never falls back to standalone. Anchor:
+`tests/test_brokered_pandora.py`.
+
 Which exact severity Pandora uses for a node reversion is
 **not verified against a real rig**:
 `ERROR`'s own definition ("prevented [this] work from completing") reads as the

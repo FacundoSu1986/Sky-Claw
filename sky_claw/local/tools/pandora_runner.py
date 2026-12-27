@@ -15,9 +15,11 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from sky_claw.app.db.rollback_veto import exception_forbids_rollback
 from sky_claw.local.tools._dir_rollback import mutar_hasta_terminal
 from sky_claw.local.tools._process import run_capture
 from sky_claw.local.tools.output_targets import pandora_output_target
+from sky_claw.local.tools.pandora_lanzador import PedidoDePandora, argv_de_pandora
 from sky_claw.local.tools.pandora_settings import (
     NOMBRE_DE_SETTINGS,
     PandoraSettingsError,
@@ -31,6 +33,7 @@ if TYPE_CHECKING:
     import pathlib
     from typing import IO
 
+    from sky_claw.local.tools.pandora_lanzador import LanzadorDePandora
     from sky_claw.local.tools.pandora_settings import SettingsPrevios
 
 logger = logging.getLogger(__name__)
@@ -173,6 +176,8 @@ class PandoraConfig:
     pandora_exe: pathlib.Path
     game_path: pathlib.Path
     timeout_seconds: float = 300.0
+    #: Quién la lanza. ``None`` = suelta, contra el ``Data`` físico; si no, dentro de MO2 (T-27).
+    lanzador: LanzadorDePandora | None = None
 
 
 @dataclass
@@ -511,7 +516,8 @@ class PandoraRunner:
         """Ejecuta Pandora en modo automático para Skyrim Special Edition.
 
         Al final consulta ``VETO_DE_RESTAURAR_SETTINGS``: si el servicio lo fijó y
-        devuelve False (lease perdida), ``Settings.json`` no se restaura.
+        devuelve False (lease perdida), ``Settings.json`` no se restaura. Tampoco si no
+        hay prueba de que Pandora terminó: puede seguir leyéndolo (T-27).
         """
         logger.info("[M-02] Executing Pandora Behavior Engine...")
         self.aviso_de_settings = None
@@ -551,15 +557,7 @@ class PandoraRunner:
         # se fija antes de spawnear, se verifica después y se restaura siempre
         # (ver `pandora_settings`).
         output_path = self.output_path
-        args = [
-            str(self.config.pandora_exe),
-            "--auto_run",
-            "--auto_close",
-            "--tesv",
-            str(game_path),
-            "--output",
-            str(output_path),
-        ]
+        args = argv_de_pandora(self.config.pandora_exe, game_path, output_path)
 
         # Síncrono a propósito: con un `await` en el medio, una cancelación podía
         # caer después de escribir el archivo y antes de tener con qué restaurarlo.
@@ -571,6 +569,7 @@ class PandoraRunner:
             logger.error("[M-02] No se pudo preparar el Settings.json de Pandora: %s", exc)
             raise PandoraExecutionError(f"No se pudo preparar el Settings.json de Pandora: {exc}") from exc
 
+        puede_seguir_viva = False
         try:
             # Pandora 5 sólo respeta `outputPath` si la carpeta YA existe; el
             # move-aside del servicio la acaba de apartar.
@@ -587,11 +586,21 @@ class PandoraRunner:
             marcas = await asyncio.to_thread(_marcas_del_log, rutas_de_log)
 
             try:
-                stdout, stderr, return_code = await run_capture(
-                    args,
-                    timeout=self.config.timeout_seconds,
-                    cwd=str(game_path),
-                )
+                if self.config.lanzador is None:
+                    stdout, stderr, return_code = await run_capture(
+                        args,
+                        timeout=self.config.timeout_seconds,
+                        cwd=str(game_path),
+                    )
+                else:
+                    stdout, stderr, return_code = await self.config.lanzador.lanzar(
+                        PedidoDePandora(
+                            exe=self.config.pandora_exe,
+                            game_path=game_path,
+                            salida=output_path,
+                            timeout=self.config.timeout_seconds,
+                        )
+                    )
             except TimeoutError as exc:
                 logger.error("Pandora execution timed out.")
                 raise PandoraTimeoutError(self.config.timeout_seconds) from exc
@@ -602,8 +611,17 @@ class PandoraRunner:
             # Si Pandora no encontró la salida, ya escribió en otro lado y dejó
             # asentado dónde: esa carpeta queda FUERA del rollback del servicio.
             salida_usada = salida_que_usara_pandora(self.config.pandora_exe)
+        except BaseException as exc:
+            # También una cancelación: el broker la marca si no pudo confirmar el final del proceso.
+            puede_seguir_viva = exception_forbids_rollback(exc)
+            raise
         finally:
-            aviso_de_settings = self._devolver_settings(settings_previos, output_path, VETO_DE_RESTAURAR_SETTINGS.get())
+            aviso_de_settings = self._devolver_settings(
+                settings_previos,
+                output_path,
+                VETO_DE_RESTAURAR_SETTINGS.get(),
+                puede_seguir_viva=puede_seguir_viva,
+            )
             self.aviso_de_settings = aviso_de_settings
 
         # El exit code NO reporta el resultado del parcheo: el motor es
@@ -650,14 +668,22 @@ class PandoraRunner:
         previos: SettingsPrevios,
         output_path: pathlib.Path,
         debe_restaurar: Callable[[], bool] | None,
+        *,
+        puede_seguir_viva: bool = False,
     ) -> str | None:
         """Devuelve ``Settings.json`` a su estado previo; el aviso para el resultado si no pudo.
 
         Con el veto (el servicio perdió la lease del lock) NO restaura: otra corrida
         puede ser dueña del archivo ahora, y escribir los bytes de antes la pisaría.
-        Es el mismo criterio que aplica el move-aside de la salida.
+        Con ``puede_seguir_viva`` tampoco: Pandora lo relee y lo reescribe mientras corre.
+        Son los mismos dos criterios que aplica el move-aside de la salida.
         """
-        if debe_restaurar is not None and not debe_restaurar():
+        if puede_seguir_viva:
+            aviso = (
+                f"No se pudo confirmar que Pandora haya terminado: {previos.ruta} no se restauró y sigue "
+                f"apuntando a '{output_path}'."
+            )
+        elif debe_restaurar is not None and not debe_restaurar():
             aviso = (
                 f"Se perdió el lock de la corrida: {previos.ruta} no se restauró para no pisar a otra "
                 f"corrida, y puede seguir apuntando a '{output_path}'."

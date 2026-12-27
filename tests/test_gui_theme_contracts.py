@@ -1201,6 +1201,8 @@ _CONSUMIDORES_C2: dict[str, str] = {
     "_ritual_feedback_panel:r": "gold",
     "_ritual_card:fase2": "gold",
     "_hero:btn": "gold",
+    # «Nueva charla», en la cabecera del chat.
+    "_asistente:nueva": "ghost",
     "_mods_screen:upd_btn": "gold",
     "_conflicts_screen:scan_btn": "gold",
     "_conflict_row:btn": "gold",
@@ -1220,6 +1222,11 @@ _CONSUMIDORES_C2: dict[str, str] = {
     # D-N7: un botón por outfit en conflicto; dorado el ganador guardado, fantasma el resto.
     "_bodyslide_choques:ganador": "gold",
     "_bodyslide_choques:candidato": "ghost",
+    # «Volver a la configuración anterior» de BodySlide, cerrar su aviso y el modal de confirmación.
+    "_bodyslide_traba:restaurar": "gold",
+    "_bodyslide_traba:entendido": "ghost",
+    "_open_restaurar_bodyslide_dialog:cancel": "ghost",
+    "_open_restaurar_bodyslide_dialog:ok": "gold",
     # P11 (rig MVP 2026-12-07): «Habilitar orden de carga» del resultado de LOOT y su modal de confirmación.
     "_ritual_loot_result_panel:habilitar": "gold",
     "_open_habilitar_orden_dialog:cancel": "ghost",
@@ -1746,6 +1753,8 @@ _CONSUMIDORES_FRAGMENTO = frozenset(
         "_fragua_panel",
         # P-3c-2: el panel de progreso/cuarentena de la etapa 9.
         "_etapa9_estado_panel",
+        # La cabecera del chat: emblema, título y «Nueva charla» en la misma fila.
+        "_asistente",
     }
 )
 

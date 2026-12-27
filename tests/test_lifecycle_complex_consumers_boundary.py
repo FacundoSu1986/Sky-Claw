@@ -379,7 +379,7 @@ def _qualname_envolvente(padres: dict[ast.AST, ast.AST], objetivo: ast.AST) -> s
 
 _ROUTER_PY = _PAQUETE / "app" / "agent" / "router.py"
 
-_ORDER_ESPERADO = {"open": 1, "_save_message": 1, "_load_context": 1}
+_ORDER_ESPERADO = {"open": 1, "_escribir_historial": 1, "_load_context": 1}
 
 #: Boundaries del lifecycle que ESTABLECEN el orden ``_conn_lock → boundary``.
 #:

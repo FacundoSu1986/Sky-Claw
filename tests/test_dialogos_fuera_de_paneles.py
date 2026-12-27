@@ -76,6 +76,7 @@ def test_los_modales_usan_el_constructor_y_le_dan_su_titulo() -> None:
         "_open_cerrar_dialog": [["'Cerrar Sky-Claw'"]],
         "_open_documento_legal_dialog": [["DOCUMENTOS_VISIBLES[documento]"]],
         "_open_resolve_dialog": [["'Resolver disputa'"]],
+        "_open_restaurar_bodyslide_dialog": [["TEXTO_DEL_BOTON"]],
     }
 
 

@@ -41,7 +41,14 @@ from sky_claw.app.gui.controllers import (
     NavigationController,
 )
 from sky_claw.app.gui.controllers.arranque_controller import STORE_KEY_ARRANQUE
+from sky_claw.app.gui.controllers.bodyslide_traba_controller import (
+    STORE_KEY_BODYSLIDE_TRABA,
+    descartar_avisos,
+    mirar_traba,
+    volver_a_la_config_anterior,
+)
 from sky_claw.app.gui.controllers.cierre_controller import pedir_cierre
+from sky_claw.app.gui.controllers.copia_wb import Preparacion, copia_wb_disponible
 from sky_claw.app.gui.controllers.cuarentena_controller import liberar_cuarentena
 from sky_claw.app.gui.controllers.cutover_controller import (
     habilitar_orden_de_carga,
@@ -504,6 +511,8 @@ def _handle_daemon_message(data: dict[str, Any]) -> None:
                 source="daemon",
             )
         )
+    elif msg_type == "chat_reset":
+        event_bus.publish(SkyClawEvent(type=EventType.CHAT_RESET, data={}, source="daemon"))
     elif msg_type == "broadcast":
         event_bus.publish(
             SkyClawEvent(
@@ -836,17 +845,30 @@ def _revisar_checklist_de_la_etapa9() -> None:
     )
 
 
-def _cerrar_sky_claw() -> None:
+def _loot_local_only_en_config(config_path: Path) -> bool:
+    """Lee ``loot_local_only`` del TOML de esta sesión (fail-closed: ``False``)."""
+    try:
+        return Config(config_path)._data.get("loot_local_only") is True
+    except Exception:
+        logger.warning("No se pudo leer loot_local_only desde %s", config_path)
+        return False
+
+
+def _operacion_externa_en_curso() -> str | None:
+    consulta = getattr(get_store().get(_APP_CONTEXT_KEY), "operacion_externa_en_curso", None)
+    return consulta() if callable(consulta) else None
+
+
+def _cerrar_sky_claw() -> bool:
     """P21 (rig MVP 11/12): «Cerrar Sky-Claw», en el sidebar y en la pantalla de arranque que falló.
 
     Pide el MISMO apagado que el ExitWatchdog, pero nunca a mitad de un ritual ni de una corrida del agente
     (``pedir_cierre`` se niega y dice por qué).
     """
-    consulta = getattr(get_store().get(_APP_CONTEXT_KEY), "operacion_externa_en_curso", None)
-    pedir_cierre(
+    return pedir_cierre(
         store=get_store(),
         apagar=app.shutdown,
-        operacion_en_curso=consulta if callable(consulta) else (lambda: None),
+        operacion_en_curso=_operacion_externa_en_curso,
     )
 
 
@@ -915,6 +937,7 @@ def main_page() -> None:
         callbacks["on_send_message"] = lambda msg: create_tracked_task(
             _chat_controller.handle_send_message(msg, modo_local=modo_local_enabled()), name="gui-send-message"
         )
+        callbacks["on_new_chat"] = lambda: create_tracked_task(_chat_controller.handle_new_chat(), name="gui-new-chat")
     if _mod_controller is not None:
         callbacks["on_view_all_mods"] = _mod_controller.handle_view_all_mods
         callbacks["on_mod_click"] = _mod_controller.handle_mod_click
@@ -951,7 +974,9 @@ def main_page() -> None:
             payload=payload_de_generar(
                 tool_key,
                 modo_de_interaccion_del_cliente(),
-                solo_masterlist_local=os.environ.get("SKY_CLAW_GUI_LOOT_LOCAL") == "1",
+                solo_masterlist_local=(
+                    os.environ.get("SKY_CLAW_GUI_LOOT_LOCAL") == "1" or _loot_local_only_en_config(runtime.config_path)
+                ),
             ),
         ),
         name="gui-ritual-run",
@@ -1047,9 +1072,21 @@ def main_page() -> None:
     # BodySlide PR 4b2b: la tarjeta abre la elección (grupos), el select lee la elección del grupo y «Guardar» /
     # «Guardar y forjar» confirman el preset. Todo por ``ritual_runner`` (único llamador de ``dispatch_tool`` de la
     # GUI); la corrida es ``run_ritual`` con grupo y preset explícitos, así que lleva el Modo local de ESTE cliente.
-    callbacks["on_bodyslide_abrir"] = lambda: create_tracked_task(
-        run_eleccion_bodyslide(supervisor=runtime.supervisor, store=get_store(), tab_id=current_tab_id()),
-        name="gui-bodyslide-abrir",
+    def _abrir_bodyslide() -> None:
+        # Con la elección se mira si BodySlide quedó trabado: el panel lo dice antes de que el usuario elija.
+        create_tracked_task(mirar_traba(store=get_store(), app_context=runtime.app_context), name="gui-bodyslide-traba")
+        create_tracked_task(
+            run_eleccion_bodyslide(supervisor=runtime.supervisor, store=get_store(), tab_id=current_tab_id()),
+            name="gui-bodyslide-abrir",
+        )
+
+    callbacks["on_bodyslide_abrir"] = _abrir_bodyslide
+    callbacks["on_bodyslide_restaurar"] = lambda: create_tracked_task(
+        volver_a_la_config_anterior(store=get_store(), app_context=runtime.app_context),
+        name="gui-bodyslide-restaurar",
+    )
+    callbacks["on_bodyslide_descartar_avisos"] = lambda: descartar_avisos(
+        store=get_store(), app_context=runtime.app_context
     )
     callbacks["on_bodyslide_grupo"] = lambda grupo: create_tracked_task(
         run_eleccion_bodyslide(supervisor=runtime.supervisor, store=get_store(), tab_id=current_tab_id(), group=grupo),
@@ -1106,6 +1143,14 @@ def main_page() -> None:
         recuperar_orden_de_carga(evidencia, token, store=get_store(), tab_id=current_tab_id()),
         name="gui-reserva-recuperar",
     )
+
+    if copia_wb_disponible():
+        callbacks["on_copia_wb"] = lambda: Preparacion(
+            current_tab_id(),
+            get_store(),
+            cerrar=_cerrar_sky_claw,
+            puede_cerrar=_operacion_externa_en_curso,
+        )
 
     callbacks["on_cerrar"] = _cerrar_sky_claw
 
@@ -1479,6 +1524,7 @@ def setup_app() -> None:
     store.subscribe(STORE_KEY_DIAGNOSTICO_CRASH, _informe_de_crash.refresh)
     # BodySlide PR 4b2b: la elección de grupo y preset va por su propio @ui.refreshable (no resetea el chat).
     store.subscribe(STORE_KEY_BODYSLIDE_ELECCION, _bodyslide_eleccion_panel.refresh)
+    store.subscribe(STORE_KEY_BODYSLIDE_TRABA, _bodyslide_eleccion_panel.refresh)
 
     # Descargas: la carga del historial se dispara al navegar a la sección (no
     # en el render — review Copilot #224), y todos los refresh de esta pantalla

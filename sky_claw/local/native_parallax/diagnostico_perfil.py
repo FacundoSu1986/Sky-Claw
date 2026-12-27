@@ -2,8 +2,9 @@
 
 El generador nativo mide ``textures/.../x_n.dds`` y publica ``x_p.dds``. Medir una normal que otro mod tapa produce un mapa para una
 textura que el juego no va a ver, y publicar una salida que un mod de control tapa fue lo que enmascaró el producto en el rig real
-(#792 H12). Este módulo compara lo que el generador mediría y publicaría con lo que el overlay del perfil entrega de verdad, y lo
-dice: el resolutor de ganadores (``mo2/ganadores.py``) contesta quién provee cada ruta; acá se decide qué de eso es un problema.
+(#792 H12). El reverso tampoco se ve solo: si otro mod ya trae su ``x_p.dds``, publicar el nuestro con más prioridad reemplaza en el
+juego el mapa de su autor. Este módulo compara lo que el generador mediría y publicaría con lo que el overlay del perfil entrega de
+verdad, y lo dice: el resolutor de ganadores (``mo2/ganadores.py``) contesta quién provee cada ruta; acá se decide qué de eso es un problema.
 
 Lo comparten TODAS las superficies que lo muestran (la línea de comandos ``perfil`` y ``generar``, el agente LLM y el dispatcher de la
 GUI): ninguna resuelve el perfil ni el veredicto por su cuenta, porque cada una contestaría distinto. Por eso no importa ``cli.py``
@@ -46,6 +47,7 @@ __all__ = [
     "TIPOS_QUE_IMPIDEN_MEDIR",
     "TIPO_SALIDA_NO_HABILITADA",
     "TIPO_SALIDA_TAPADA",
+    "TIPO_TAPA_PARALLAX_AJENO",
     "Hallazgo",
     "InformeDelPerfil",
     "PerfilError",
@@ -64,6 +66,7 @@ __all__ = [
 #: Tope de archivos de entrada de la herramienta (más bajo que el del proveedor: es una herramienta experimental para un rig).
 MAXIMO_DE_ARCHIVOS_DE_ENTRADA: Final = 10_000
 SUFIJO_DE_ENTRADA: Final = "_n.dds"
+_SUFIJO_DE_SALIDA: Final = "_p.dds"
 
 #: Tope de hallazgos que un resultado de tool lleva por dentro: el agente LLM lo lee en su contexto y la GUI lo muestra. El total real
 #: viaja siempre en ``n_hallazgos``.
@@ -71,17 +74,19 @@ MAXIMO_DE_HALLAZGOS_EN_EL_RESULTADO: Final = 50
 
 #: Lo que el diagnóstico prueba y lo que no: viaja en cada resultado para que ninguna superficie lo presente como una prueba in-game.
 ALCANCE_DEL_DIAGNOSTICO: Final = (
-    "Vista estructural del modlist.txt del perfil (prioridad de MO2 + archivos de cada mod). No prueba que USVFS mapee lo resuelto "
-    "ni considera el game data físico, ni lo que se ve en el juego."
+    "Vista estructural del modlist.txt del perfil (prioridad de MO2 + archivos sueltos de cada mod: no mira dentro de los .bsa). No "
+    "prueba que USVFS mapee lo resuelto ni considera el game data físico, ni lo que se ve en el juego."
 )
 
 #: Hallazgos de la ENTRADA: la textura no se mide (otro mod la tapa, o el overlay no la entrega).
 TIPOS_QUE_IMPIDEN_MEDIR: Final = frozenset({"ENTRADA TAPADA", "ENTRADA FUERA DEL OVERLAY"})
 
-#: Hallazgos de la SALIDA: se publicaría, pero el juego no cargaría lo publicado (otra capa de mayor prioridad gana la ruta, o el mod de
-#: salida no está habilitado). Los dueños del texto son estas constantes, para que quien decide con ellos no dependa de un literal.
+#: Hallazgos de la SALIDA. En los dos primeros se publicaría, pero el juego no cargaría lo publicado (otra capa de mayor prioridad gana
+#: la ruta, o el mod de salida no está habilitado). El tercero es el reverso: se cargaría, en lugar del ``*_p.dds`` que ya trae otro mod.
+#: Los dueños del texto son estas constantes, para que quien decide con ellos no dependa de un literal.
 TIPO_SALIDA_NO_HABILITADA: Final = "SALIDA NO HABILITADA"
 TIPO_SALIDA_TAPADA: Final = "SALIDA TAPADA"
+TIPO_TAPA_PARALLAX_AJENO: Final = "TAPA EL PARALLAX DE OTRO MOD"
 
 
 class PerfilError(Exception):
@@ -90,7 +95,7 @@ class PerfilError(Exception):
 
 @dataclasses.dataclass(frozen=True)
 class Hallazgo:
-    """Una ruta que el overlay del perfil no entrega como el generador supone."""
+    """Una ruta que el overlay del perfil no entrega como el generador supone, o que la salida le tapa a otro mod."""
 
     tipo: str
     ruta: str
@@ -167,6 +172,15 @@ def _prioridades(enabled: Sequence[str]) -> dict[str, int]:
     return prioridades
 
 
+def _tapa_el_parallax_de(otra: str, ruta: str, *, habilitada: bool) -> Hallazgo:
+    detalle = (
+        f"{otra!r} ya trae el suyo y la salida tiene más prioridad: el juego usaría el de Sky-Claw"
+        if habilitada
+        else f"{otra!r} ya trae el suyo: si la salida queda con más prioridad, el juego usaría el de Sky-Claw"
+    )
+    return Hallazgo(TIPO_TAPA_PARALLAX_AJENO, ruta, detalle)
+
+
 def hallazgos_del_perfil(
     indice: GanadoresDelPerfil, enabled: Sequence[str], mod: str, normales: Sequence[NormalDescubierta]
 ) -> list[Hallazgo]:
@@ -174,13 +188,20 @@ def hallazgos_del_perfil(
 
     - Entrada: la ruta ``*_n.dds`` debe resolverse a ``mod``; si la gana otra capa (o ninguna: está oculta), medir ese archivo
       produciría un mapa para una textura que el juego no va a ver.
-    - Salida: la ruta ``*_p.dds`` debe resolverse al mod de salida (o a nadie, si todavía no se publicó). Una capa de MAYOR
-      prioridad que el mod de salida la tapa (#792 H12); una de menor prioridad no, porque la salida la reemplazaría.
+    - Salida: si otra capa ya trae ese ``*_p.dds``, una de las dos se pierde. Si es de MAYOR prioridad que el mod de salida, la nuestra
+      (#792 H12). Si es de menor, la SUYA: el juego usaría el mapa automático en lugar del que hizo otro autor, y eso también se dice.
+      El otro autor puede ser el del propio ``mod``: si una versión nueva trae su ``*_p.dds``, esa normal ya no figura en ``normales``,
+      pero lo que publicó una corrida anterior le sigue ganando.
+
+    Los avisos de lo que tapa la salida van al final: pueden ser cientos, y quien recorta la lista no debe perder por ellos lo que
+    impide medir o publicar.
     """
     prioridades = _prioridades(enabled)
     salida = NOMBRE_DEL_MOD_DE_SALIDA.lower()
+    habilitada = salida in prioridades
     hallazgos: list[Hallazgo] = []
-    if salida not in prioridades:
+    tapa_a_otros: list[Hallazgo] = []
+    if not habilitada:
         hallazgos.append(
             Hallazgo(
                 TIPO_SALIDA_NO_HABILITADA,
@@ -190,6 +211,7 @@ def hallazgos_del_perfil(
         )
     for normal in normales:
         ganador_n = indice.ganador(normal.ruta_de_origen)
+        se_mide = ganador_n is not None and ganador_n.capa.lower() == mod.lower()
         if ganador_n is None:
             hallazgos.append(
                 Hallazgo(
@@ -198,22 +220,38 @@ def hallazgos_del_perfil(
                     "ninguna capa la entrega (¿oculta con .mohidden?): el juego no la ve",
                 )
             )
-        elif ganador_n.capa.lower() != mod.lower():
+        elif not se_mide:
             hallazgos.append(
                 Hallazgo("ENTRADA TAPADA", normal.ruta_de_origen, f"la gana {ganador_n.capa!r}, no {mod!r}")
             )
         ganador_p = indice.ganador(normal.ruta_de_salida)
-        if ganador_p is None or ganador_p.capa.lower() == salida or salida not in prioridades:
+        if ganador_p is None:
             continue
-        if prioridades[ganador_p.capa.lower()] > prioridades[salida]:
+        ya_gana_la_nuestra = ganador_p.capa.lower() == salida
+        otra = indice.capa_tapada(normal.ruta_de_salida) if ya_gana_la_nuestra else ganador_p.capa
+        if otra is None:
+            continue
+        # ``overwrite`` le gana a todo mod: también al de salida cuando se lo habilite.
+        if otra.lower() == CAPA_OVERWRITE or (habilitada and prioridades[otra.lower()] > prioridades[salida]):
             hallazgos.append(
                 Hallazgo(
                     TIPO_SALIDA_TAPADA,
                     normal.ruta_de_salida,
-                    f"la gana {ganador_p.capa!r}, que está por encima de {NOMBRE_DEL_MOD_DE_SALIDA!r}",
+                    f"la gana {otra!r}, que tiene más prioridad que {NOMBRE_DEL_MOD_DE_SALIDA!r}",
                 )
             )
-    return hallazgos
+        # Lo que no se mide no se publica; pero lo que publicó una corrida anterior sigue tapando.
+        elif se_mide or ya_gana_la_nuestra:
+            tapa_a_otros.append(_tapa_el_parallax_de(otra, normal.ruta_de_salida, habilitada=habilitada))
+    # Lo ya publicado para las texturas de este mod que no están en ``normales``. Las de otros mods se dicen al revisar esos.
+    revisadas = {normal.ruta_de_salida.lower() for normal in normales}
+    for ruta, otra in indice.tapadas_por(salida):
+        if ruta.lower() in revisadas or not ruta.lower().endswith(_SUFIJO_DE_SALIDA):
+            continue
+        ganador_n = indice.ganador(ruta[: -len(_SUFIJO_DE_SALIDA)] + SUFIJO_DE_ENTRADA)
+        if mod.lower() in (otra.lower(), None if ganador_n is None else ganador_n.capa.lower()):
+            tapa_a_otros.append(_tapa_el_parallax_de(otra, ruta, habilitada=True))
+    return [*hallazgos, *tapa_a_otros]
 
 
 def cargar_perfil(*, mods_dir: pathlib.Path, data_root: pathlib.Path, perfil: str, mod: str) -> PerfilResuelto:
@@ -297,17 +335,18 @@ def diagnosticar_perfil(
 
     Síncrono y de solo lectura: quien lo llame desde código async lo corre en un hilo (``asyncio.to_thread``): enumera y hashea las
     normales del mod y recorre el overlay entero. Completa o nada: una textura que no se pudo leer no se puede dar por «no tapada»,
-    y revisar cero texturas no es «nada tapado» (es el hermano de ``generar``, que lo rechaza).
+    y revisar cero texturas no es «nada tapado» (es el hermano de ``generar``, que lo rechaza). Con cero texturas solo contesta si
+    encontró algo que decir: que la salida tapa el parallax que el mod ahora trae para todas las suyas.
     """
     resuelto = cargar_perfil(mods_dir=mods_dir, data_root=data_root, perfil=perfil, mod=mod)
     normales, _omitidas = descubrir_normales_del_mod(
         resuelto.carpeta_del_mod, exigir_completa=True, maximo_de_archivos=maximo_de_archivos
     )
-    if not normales:
+    hallazgos = hallazgos_del_perfil(resuelto.indice, resuelto.enabled, resuelto.mod, normales)
+    if not normales and not any(h.tipo == TIPO_TAPA_PARALLAX_AJENO for h in hallazgos):
         raise PerfilError(
             f"no encontré ningún *{SUFIJO_DE_ENTRADA} procesable bajo {resuelto.carpeta_del_mod}/textures"
         )
-    hallazgos = hallazgos_del_perfil(resuelto.indice, resuelto.enabled, resuelto.mod, normales)
     return InformeDelPerfil(
         perfil=perfil,
         mod=resuelto.mod,

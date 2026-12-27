@@ -933,7 +933,30 @@ class WryeBashPipelineService:
                     "reason": "Stage6HandlerNoDisponible",
                     "message": "El backend experimental no está disponible para esta sesión.",
                 }
+            backend = self._headless_backend
             if fase == FASE_PREPARAR:
+                # El backend de perfiles vincula los datos antes de pedir permiso y los
+                # contrasta bajo la reserva de LOOT. Los backends anteriores conservan su contrato.
+                preparar = getattr(type(backend), "para_aprobacion", None)
+                if preparar is not None and aprobar_construccion is not None:
+                    try:
+                        backend = await preparar(backend, profile)
+                        if not callable(backend):
+                            raise ValueError("falta el backend de la selección")
+                    except (ValueError, OSError, RuntimeError, TypeError) as exc:
+                        logger.warning("No se pudo validar el perfil de WB315 (%s)", type(exc).__name__)
+                        return {
+                            "success": False,
+                            "reason": "Stage6PerfilNoPreparado",
+                            "message": (
+                                "No se inició la construcción. Revisá el perfil elegido en MO2, "
+                                "el orden de LOOT y la referencia de la copia de WB315."
+                            ),
+                            "terminal_state": "not_started",
+                            "confirmed_terminal": False,
+                            "terminality_unknown": False,
+                            "rollback_forbidden": True,
+                        }
                 # Construir muta: escribe el parche y lanza MO2. Se pregunta después de las precondiciones (no se
                 # aprueba lo que se va a rechazar) y sin canal no se construye. Verificar sólo lee.
                 rechazo = (
@@ -956,7 +979,7 @@ class WryeBashPipelineService:
                 "terminality_unknown": True,
             }
             try:
-                result = await self._headless_backend(profile=profile, fase=fase)
+                result = await backend(profile=profile, fase=fase)
             except Exception:
                 # T11: el fallo conserva un resultado serializable; CancelledError
                 # atraviesa este límite y la supervisión sigue siendo del backend.

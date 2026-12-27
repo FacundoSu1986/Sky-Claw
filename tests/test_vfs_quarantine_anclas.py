@@ -146,10 +146,14 @@ def _sitios_con_ruta_del_estado() -> dict[str, int]:
 
 def test_los_sitios_que_arman_la_ruta_del_estado_del_broker_estan_congelados() -> None:
     """Quien arme ``<config>/vfs_bridge/<instancia>`` por su cuenta puede apuntar a otro directorio que el broker."""
-    assert _sitios_con_ruta_del_estado() == {
-        "sky_claw/__main__.py": 3,  # install-vfs-bridge, vfs-health y vfs-quarantine
-        "sky_claw/app_context.py": 1,  # el broker de producción
-    }
+    assert (
+        _sitios_con_ruta_del_estado()
+        == {
+            "sky_claw/__main__.py": 3,  # install-vfs-bridge, vfs-health y vfs-quarantine
+            "sky_claw/app_context.py": 1,  # el broker de producción
+            "sky_claw/local/mo2/wb315_preparacion.py": 1,  # instala el bridge en controller/home/.sky_claw de la copia aislada
+        }
+    )
 
 
 def test_todo_modo_de_la_cli_esta_documentado_en_cli_ref() -> None:
