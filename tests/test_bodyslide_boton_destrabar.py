@@ -42,6 +42,7 @@ from tests.test_bodyslide_restaurar_original import (  # noqa: F401 - fixtures c
     duenio_muerto,
     exe_dir,
 )
+from tests.test_candado_de_proceso_muerto import _morir_con_el_candado
 
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
 _E = EstadoDelJournal
@@ -193,6 +194,31 @@ async def test_una_corrida_en_curso_no_se_cuenta_como_traba(
     assert (await contexto.estado_de_bodyslide()).mensajes
     assert await lock_manager.acquire_lock(BODYSLIDE_MESHES_RESOURCE_ID, "bodyslide-tool", ttl=30.0)
     assert await contexto.estado_de_bodyslide() == bo.EstadoParaLaVentana()
+
+
+async def test_el_candado_de_un_sky_claw_muerto_no_esconde_ni_frena_el_boton(
+    contexto: Any,
+    almacen: bj.AlmacenDeJournal,  # noqa: F811
+    exe_dir: pathlib.Path,  # noqa: F811
+    duenio_muerto: IdentidadDeProceso,  # noqa: F811
+    tmp_path: pathlib.Path,
+) -> None:
+    """Hermano del arranque: el otro Sky-Claw murió con éste abierto. No es una corrida en curso."""
+    _trabado(almacen, exe_dir, duenio_muerto)
+    _morir_con_el_candado(tmp_path / "locks.db")
+    assert (await contexto.estado_de_bodyslide()).restaurable is True
+    assert "Listo" in await contexto.restaurar_config_de_bodyslide(EVIDENCIA)
+    assert (exe_dir / "Config.xml").read_bytes() == ORIGINAL
+
+
+def test_el_aviso_de_lo_salteado_tambien_mira_la_configuracion(
+    almacen: bj.AlmacenDeJournal,  # noqa: F811
+    exe_dir: pathlib.Path,  # noqa: F811
+    duenio_muerto: IdentidadDeProceso,  # noqa: F811
+) -> None:
+    assert bo.avisos_de_recuperacion_salteada(almacen, True) == ()
+    _pendiente(almacen, exe_dir, duenio_muerto)
+    assert len(bo.avisos_de_recuperacion_salteada(almacen, True)) == 1
 
 
 async def test_una_corrida_que_empieza_mientras_se_mira_tampoco(
