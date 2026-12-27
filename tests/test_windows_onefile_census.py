@@ -157,7 +157,7 @@ def test_el_audit_hook_atribuye_el_proceso_al_import_que_lo_creo(tmp_path: Path)
     resultado = subprocess.run(  # noqa: S603 - argv fijo del test
         [sys.executable, str(Path(origen.__file__)), "--fase", "modulo_que_lanza", "--json", str(salida)],
         cwd=tmp_path,
-        env={"PYTHONPATH": str(tmp_path), "SYSTEMROOT": "C:\\Windows"} if ES_WINDOWS else {"PYTHONPATH": str(tmp_path)},
+        env={"PYTHONPATH": str(tmp_path), **({"SYSTEMROOT": "C:\\Windows"} if ES_WINDOWS else {"HOME": str(tmp_path)})},
         capture_output=True,
         text=True,
         timeout=60,
