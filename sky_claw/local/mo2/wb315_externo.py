@@ -236,6 +236,7 @@ class InventarioPerfil:
     entradas: dict[str, vista.Entrada]
     respuesta: dict[str, Any]
     testigos: tuple[Path, ...]
+    mods_dir: Path
 
     def comprobar_seleccion(self, juego: Path) -> None:
         if self.seleccion != primarios.capturar(self.testigos[0].parent, juego):
@@ -257,7 +258,7 @@ def inventario_perfil(mo: Path, juego: Path, perfil: str) -> InventarioPerfil:
     for archivo, esperado in puente.ORIGINALES.items():
         if lab.digest(_path(mo / archivo)) != esperado:
             raise DiagnosticoIncompletoError("Los componentes de MO2 no coinciden con la versión original admitida.")
-    lab.exigir_ini_instancia(mo, juego, perfil, desde_perfil=True)
+    mods_dir = lab.exigir_ini_instancia(mo, juego, perfil, desde_perfil=True)
     carpeta = perfiles.carpeta(mo, perfil)
     lista = _path(carpeta / "modlist.txt")
     if lista.stat().st_size > 1024**2:
@@ -282,7 +283,7 @@ def inventario_perfil(mo: Path, juego: Path, perfil: str) -> InventarioPerfil:
         "archivos": {k: str(e.archivo) for k, e in entradas.items()},
     }
     testigos = (lista, mo / "ModOrganizer.ini", *_inis(carpeta))
-    return InventarioPerfil(seleccion, orden, mods, entradas, respuesta, testigos)
+    return InventarioPerfil(seleccion, orden, mods, entradas, respuesta, testigos, mods_dir)
 
 
 def _capturar(mo: Path, juego: Path, perfil: str) -> _Muestra:

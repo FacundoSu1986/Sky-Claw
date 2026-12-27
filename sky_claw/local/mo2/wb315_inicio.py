@@ -28,7 +28,7 @@ from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.protocol import bundle_dige
 from sky_claw.local.mo2.vfs_broker import vfs_instance_id
 from sky_claw.local.mo2.vfs_contracts import VFS_PROTOCOL_VERSION
 from sky_claw.local.mo2.wb315_candidate_lab import digest
-from sky_claw.local.mo2.wb315_preparacion import _directorio_usuario, _nuevo
+from sky_claw.local.mo2.wb315_preparacion import _directorio_usuario, _nuevo, estado_puente_copia
 from sky_claw.local.mo2.wrye_bash_contract import _path
 
 _JUEGO = "Skyrim Special Edition"
@@ -71,7 +71,7 @@ class _Plan:
 
     @property
     def broker(self) -> Path:
-        return self.config.parent / "vfs_bridge" / self.datos.ident
+        return estado_puente_copia(self.datos.controller, self.datos.mo2_root, self.datos.ident)
 
     def lanzamiento(self, *cmd: str, organizador: bool = False, manual: bool = False) -> Lanzamiento:
         base = self.privado / "organizador" if organizador else self.datos.controller
@@ -100,7 +100,7 @@ def _copia_fisica(carpeta: Path) -> None:
         raise ValueError("Se necesita una copia física sin archivos compartidos por enlaces duros.")
 
 
-def _perfil(d: sesion.DatosCopiaLanzable) -> Path:
+def _perfil(d: sesion.DatosCopiaLanzable) -> externo.InventarioPerfil:
     mo = d.mo2_root
     carpeta = perfiles.carpeta(mo, d.perfil)
     config = configparser.ConfigParser(interpolation=None)
@@ -116,7 +116,7 @@ def _perfil(d: sesion.DatosCopiaLanzable) -> Path:
     externo.tablas_verificables(vista.orden.orden, vista.entradas)
     if "bashed patch, 0.esp" in vista.entradas:
         raise ValueError("La vista de esta copia ya contiene un Bashed Patch.")
-    return carpeta
+    return vista
 
 
 def _plan(s: Solicitud, *, nueva: bool) -> _Plan:
@@ -155,7 +155,7 @@ def _plan(s: Solicitud, *, nueva: bool) -> _Plan:
         admin / "tools",
         ejecutable,
     )
-    _perfil(d)
+    inventario = _perfil(d)
     base = _path(d.controller / "home/.sky_claw/state/loot")
     esperado = _path(base / d.ident / d.perfil)
     listas = resolve_loot_data_path(
@@ -164,7 +164,7 @@ def _plan(s: Solicitud, *, nueva: bool) -> _Plan:
         base_dir=base,
         game_path=juego,
         loot_exe=ejecutable,
-        mods_dir=mo / "mods",
+        mods_dir=inventario.mods_dir,
         data_root=mo,
     )
     if listas != esperado:

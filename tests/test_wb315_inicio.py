@@ -289,3 +289,84 @@ def test_lectura_fallida_no_abre_mo2_ni_admite_preparacion_parcial(ingreso, monk
     monkeypatch.setattr(inicio, "read_loot_binary_version", lectura_denegada)
     assert invocar() != 0 and "lectura simulada" in capsys.readouterr().err
     assert not acciones and not (raiz / "WB315").exists()
+
+
+def test_los_comandos_de_la_guia_usan_un_interprete_que_sobrevive_al_build():
+    import re
+
+    from scripts.wb315_panel import _opciones
+
+    texto = (Path(__file__).parents[1] / "docs/user/wb315.md").read_text(encoding="utf8")
+    bloques = "\n".join(re.findall(r"\x60{3}powershell\n(.*?)\x60{3}", texto, re.S))
+    [temporal] = re.findall(r'--build-dir "([^"]+)"', bloques)
+    [interprete] = re.findall(r'^\$py = "([^"]+)"', bloques, re.M)
+    assert not interprete.lower().startswith(temporal.lower() + "\\"), "El build retira su propio entorno temporal"
+    [persistente] = re.findall(r'--prepare-venv "([^"]+)"', bloques)
+    assert interprete == persistente + r"\Scripts\python.exe"
+    [opciones] = re.findall(r"\$opciones = @\((.*?)\n\)", bloques, re.S)
+    comunes = re.findall(r'"([^"]+)"', opciones)
+    lineas = re.findall(r"^& \$py -B -X utf8 -m scripts.wb315_panel (.+)$", bloques, re.M)
+    assert [linea.split()[0] for linea in lineas] == ["preparar", "panel", "mo2"]
+    for linea in lineas:
+        accion, variable, *extras = linea.split()
+        assert variable == "@opciones"
+        args = _opciones([accion, *comunes, *extras])
+        assert args.sky_claw.endswith(r"\dist\SkyClawApp.exe")
+        assert args.auxiliar.endswith(r"\build\dist\SkyClawWB315LL")
+        if accion == "preparar":
+            assert args.confirmo_copia and args.descargar_listas and not args.listas
+
+
+def test_rechaza_identidad_de_otra_instancia_antes_de_crear_el_estado(tmp_path):
+    from sky_claw.local.mo2 import wb315_preparacion as prep
+
+    mo = tmp_path / "MO2"
+    mo.mkdir()
+    raiz = tmp_path / "copia"
+    raiz.mkdir()
+    ajena = prep.vfs_instance_id(tmp_path / "otro")
+    with pytest.raises(ValueError, match="instancia"):
+        prep._configurar(raiz, mo, tmp_path / "run", "Perfil", ajena)
+    assert not list(raiz.iterdir())
+
+
+def test_orden_e_inventario_comparten_la_carpeta_de_mods_admitida(ingreso, monkeypatch):
+    invocar, acciones, raiz, _, _, _, inicio = ingreso
+    resolver = inicio.resolve_loot_data_path
+    leer = inicio.externo.inventario_perfil
+    inventarios, ordenes = [], []
+
+    def inventario(*args, **kwargs):
+        vista = leer(*args, **kwargs)
+        inventarios.append(vista)
+        return vista
+
+    def resolver_observado(**kwargs):
+        ordenes.append(kwargs["mods_dir"])
+        return resolver(**kwargs)
+
+    monkeypatch.setattr(inicio.externo, "inventario_perfil", inventario)
+    monkeypatch.setattr(inicio, "resolve_loot_data_path", resolver_observado)
+    assert invocar() == 0 and acciones
+    assert ordenes and inventarios
+    assert all(vista.mods_dir == raiz / "MO2" / "mods" for vista in inventarios)
+    assert ordenes == [vista.mods_dir for vista in inventarios]
+
+
+def test_mod_directory_ajeno_impide_preparar_o_instalar(ingreso, tmp_path):
+    invocar, acciones, raiz, _, _, _, _ = ingreso
+    otra = tmp_path / "Biblioteca ajena"
+    otra.mkdir()
+    ini = raiz / "MO2" / "ModOrganizer.ini"
+    import configparser
+
+    cfg = configparser.ConfigParser(interpolation=None)
+    cfg.read(ini, encoding="utf-8-sig")
+    if not cfg.has_section("Settings"):
+        cfg.add_section("Settings")
+    cfg["Settings"]["mod_directory"] = otra.as_posix()
+    with ini.open("w", encoding="utf8") as f:
+        cfg.write(f)
+    assert invocar() != 0
+    assert not acciones and not (raiz / "WB315").exists()
+    assert not list(otra.iterdir())
