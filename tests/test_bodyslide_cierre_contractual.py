@@ -196,7 +196,7 @@ async def test_fallo_de_asignacion_del_job_falla_cerrado_y_restaura_config(
     config = runner.config.bodyslide_exe.parent / "Config.xml"
     original = config.read_bytes()
     monkeypatch.setattr(proceso_mod.sys, "platform", "win32")
-    monkeypatch.setattr(proceso_mod, "assign_kill_on_close_job", lambda _pid: None)
+    monkeypatch.setattr(proceso_mod, "assign_kill_on_close_job", lambda _pid, **_opciones: None)
 
     async def _run_capture_real_con_python(args, **kwargs):
         return await proceso_mod.run_capture([sys.executable, *args[1:]], **kwargs)

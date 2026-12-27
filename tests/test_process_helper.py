@@ -68,8 +68,8 @@ def _proc(*, communicate=None, returncode=None, wait_rc=-9) -> AsyncMock:
 def _no_ejecutar_taskkill_del_host(monkeypatch, request):
     """Ningún PID ficticio de esta suite puede llegar a un comando del host.
 
-    Excepción explícita: un test que pide ``kernel32_real`` hace sólo consultas reales de lectura (OpenProcess /
-    GetExitCodeProcess) y necesita el kernel32 verdadero; ``subprocess.run`` sigue bloqueado igual.
+    Excepción explícita: un test que pide ``kernel32_real`` trabaja con un hijo que lanzó él mismo y necesita el
+    kernel32 verdadero; ``subprocess.run`` sigue bloqueado igual.
     """
     import ctypes
 
@@ -90,7 +90,11 @@ def _no_ejecutar_taskkill_del_host(monkeypatch, request):
 
 @pytest.fixture
 def kernel32_real():
-    """Marca: este test consulta kernel32 de verdad (sólo lectura); el autouse no lo reemplaza."""
+    """Marca: este test usa kernel32 de verdad, solo sobre un hijo suyo; el autouse no lo reemplaza.
+
+    Lo necesita todo ``run_capture(require_job=True)`` con un proceso real: con el doble, el hijo no entra en ningún
+    Job, nadie lo reanuda y ``_pid_vivo_windows`` da por muerto a cualquiera.
+    """
 
 
 @pytest.mark.parametrize("plataforma", ["win32", "linux"])
@@ -456,7 +460,7 @@ async def test_run_capture_asigna_job_object_y_lo_cierra_en_exito():
     ):
         await run_capture(["tool.exe"], timeout=5.0)
 
-    assign_spy.assert_called_once_with(4242)
+    assign_spy.assert_called_once_with(4242, reanudar=False)
     close_spy.assert_called_once_with(99)
     kill_tree_spy.assert_not_called()
 
@@ -696,6 +700,87 @@ async def test_run_capture_require_job_true_mata_y_falla_cerrado_si_job_es_none(
     kill_tree_spy.assert_called_once_with(4242)
 
 
+@pytest.mark.parametrize("exige_el_job", [True, False])
+async def test_run_capture_solo_crea_en_pausa_al_hijo_que_despues_reanuda(monkeypatch, exige_el_job: bool):
+    """Las dos cosas van juntas: en pausa y sin reanudar, el hijo se cuelga hasta el timeout."""
+    import sky_claw.local.tools._process as _process
+
+    monkeypatch.setattr(_process.sys, "platform", "win32")
+    proc = _proc(returncode=0)
+    proc.pid = 4242
+    asignar = MagicMock(return_value=99)
+    with (
+        patch("asyncio.create_subprocess_exec", return_value=proc) as crear,
+        patch.object(_process, "assign_kill_on_close_job", asignar),
+        patch.object(_process, "close_job", MagicMock()),
+        patch.object(_process, "_kill_tree_windows", MagicMock()),
+    ):
+        await run_capture(["tool.exe"], timeout=5.0, require_job=exige_el_job)
+
+    en_pausa = bool(crear.call_args.kwargs["creationflags"] & 0x00000004)  # CREATE_SUSPENDED
+    assert en_pausa is exige_el_job
+    asignar.assert_called_once_with(4242, reanudar=exige_el_job)
+
+
+@pytest.mark.parametrize(
+    ("asigna", "estado_al_reanudar", "queda_en_un_job"),
+    [(1, 0, True), (0, 0, False), (1, -1073741790, False)],  # el último: STATUS_ACCESS_DENIED
+    ids=["las_dos_salen_bien", "no_se_pudo_atar", "no_se_pudo_reanudar"],
+)
+def test_atar_y_reanudar_es_todo_o_nada(
+    monkeypatch, asigna: int, estado_al_reanudar: int, queda_en_un_job: bool
+) -> None:
+    """Sin atarlo no se reanuda. Si quedó en pausa, el Job se cierra, que lo mata, y ``run_capture`` falla cerrado."""
+    import ctypes
+
+    import sky_claw.local.tools._process as _process
+
+    monkeypatch.setattr(_process.sys, "platform", "win32")
+    win32 = MagicMock()
+    win32.CreateJobObjectW.return_value = 99
+    win32.AssignProcessToJobObject.return_value = asigna
+    win32.NtResumeProcess.return_value = estado_al_reanudar
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *_a, **_k: win32, raising=False)
+    monkeypatch.setattr(ctypes, "get_last_error", lambda: 5, raising=False)
+
+    job = _process.assign_kill_on_close_job(4242, reanudar=True)
+
+    assert job == (99 if queda_en_un_job else None)
+    assert win32.NtResumeProcess.called is bool(asigna)
+    cerrados = [llamada.args[0] for llamada in win32.CloseHandle.call_args_list]
+    assert (99 in cerrados) is not queda_en_un_job
+
+
+async def test_run_capture_require_job_ata_a_un_hijo_que_dura_menos_que_la_demora(monkeypatch, kernel32_real):
+    """Regresión: el hijo terminaba antes de que Windows lo atara y una corrida sana fallaba.
+
+    Con ``AssignProcessToJobObject`` sobre un proceso terminado Windows contesta «acceso denegado». Pasó en CI con el
+    xEdit Bridge y le puede pasar a un ``git`` corto en una máquina cargada: acá la demora se fabrica.
+    """
+    if sys.platform != "win32":
+        pytest.skip("Job Objects solo existen en Windows")
+    import psutil
+
+    import sky_claw.local.tools._process as _process
+
+    asignar = _process.assign_kill_on_close_job
+    seguian_ahi: list[bool] = []
+
+    def _con_demora(pid: int, **opciones: bool) -> int | None:
+        _, vivos = psutil.wait_procs([psutil.Process(pid)], timeout=2.0)
+        seguian_ahi.append(bool(vivos))
+        return asignar(pid, **opciones)
+
+    monkeypatch.setattr(_process, "assign_kill_on_close_job", _con_demora)
+
+    salida, _err, rc = await run_capture(
+        [sys.executable, "-I", "-S", "-c", "print('hola')"], timeout=15.0, require_job=True
+    )
+
+    assert (salida.strip(), rc) == (b"hola", 0)
+    assert seguian_ahi == [True]
+
+
 async def test_run_capture_require_job_true_no_falla_fuera_de_windows(monkeypatch):
     import sky_claw.local.tools._process as _process
 
@@ -714,7 +799,9 @@ async def test_run_capture_rechaza_max_output_bytes_invalido(bad_limit):
 
 
 @pytest.mark.parametrize("canal", ["stdout", "stderr", "combinado"])
-async def test_run_capture_max_output_bytes_mata_proceso_real_sin_retornar_json_truncado(tmp_path: Path, canal: str):
+async def test_run_capture_max_output_bytes_mata_proceso_real_sin_retornar_json_truncado(
+    tmp_path: Path, canal: str, kernel32_real
+):
     """XB-SC-05: ante exceso en stdout, stderr o la suma de ambos, mata+reap el hijo real
     y eleva OSError sin entregar salida parcial."""
     pid_file = tmp_path / "child.pid"
@@ -753,7 +840,7 @@ async def test_run_capture_max_output_bytes_mata_proceso_real_sin_retornar_json_
         assert not _pid_vivo_windows(pid)
 
 
-async def test_run_capture_acotado_con_stdin_y_salida_valida_sobre_proceso_real():
+async def test_run_capture_acotado_con_stdin_y_salida_valida_sobre_proceso_real(kernel32_real):
     """Con ``input_bytes`` + ``max_output_bytes`` dentro de rango, conserva entrada/salida intactas."""
     codigo = (
         "import sys; data = sys.stdin.buffer.read(); "
@@ -769,7 +856,7 @@ async def test_run_capture_acotado_con_stdin_y_salida_valida_sobre_proceso_real(
     assert (stdout, stderr, rc) == (b'{"ID": 1}\n', b"ok", 0)
 
 
-async def test_run_capture_require_job_termina_nieto_huerfano_en_windows(tmp_path: Path):
+async def test_run_capture_require_job_termina_nieto_huerfano_en_windows(tmp_path: Path, kernel32_real):
     """XB-SC-04: en Windows, al terminar por límite o cancelación un hijo que lanzó un nieto
     sin heredar pipes, ``close_job`` + ``kill_and_reap`` matan también al nieto."""
     if sys.platform != "win32":
@@ -805,7 +892,7 @@ async def test_run_capture_require_job_termina_nieto_huerfano_en_windows(tmp_pat
     assert not _pid_vivo_windows(nieto_pid), f"el nieto {nieto_pid} quedó vivo tras cerrar el Job"
 
 
-async def test_run_capture_require_job_termina_nieto_en_salida_normal_y_cancelacion(tmp_path: Path):
+async def test_run_capture_require_job_termina_nieto_en_salida_normal_y_cancelacion(tmp_path: Path, kernel32_real):
     """XB-SC-04: incluso ante salida normal (rc=0) o cancelación, ``close_job`` y ``kill_and_reap``
     aniquilan descendientes reparentados en Windows."""
     if sys.platform != "win32":
@@ -892,7 +979,7 @@ async def test_run_capture_on_process_started_recibe_el_pid_antes_de_esperar():
         assert eventos == [("job", 4242), ("hook", 4242)], "el hook corre con el hijo ya en su Job y antes de esperar"
         return (b"out", b"")
 
-    def _asignar_job(pid: int) -> int:
+    def _asignar_job(pid: int, *, reanudar: bool) -> int:
         eventos.append(("job", pid))
         return 99
 
