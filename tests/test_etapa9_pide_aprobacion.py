@@ -23,6 +23,7 @@ import ast
 import asyncio
 import inspect
 import json
+import logging
 import pathlib
 import textwrap
 from typing import Any
@@ -40,9 +41,12 @@ from sky_claw.app.agent.tools.lod_tools import (
     GestorDeTrabajosDeLods,
     detalle_de_la_corrida,
 )
+from sky_claw.app.orchestrator.dyndolod_desatendido_hitl import texto_de_configuracion
 from sky_claw.app.security.hitl import Decision
 from sky_claw.app.security.modo_local_del_pedido import modo_local_del_pedido
+from sky_claw.local.tools.dyndolod_guia import efecto_sobre_los_mods_de_lod
 from sky_claw.local.tools.dyndolod_runner import PreflightDeBackend
+from sky_claw.local.tools.dyndolod_uia_driver import SolicitudAprobacionDesatendida
 from sky_claw.local.validators.etapas_previas_lods import EvidenciaDeEtapasPrevias
 
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
@@ -119,12 +123,15 @@ async def _correr(
 # =============================================================================
 
 
-async def test_sin_aprobador_la_corrida_asistida_no_lanza_nada() -> None:
-    """Fail-closed: sin canal humano la etapa 9 no muta el perfil."""
+async def test_sin_aprobador_la_corrida_asistida_no_lanza_nada(caplog: pytest.LogCaptureFixture) -> None:
+    """Fail-closed: sin canal humano la etapa 9 no muta el perfil, y el rechazo se registra UNA vez."""
     servicio = _Servicio()
     gestor = _gestor(servicio)
 
-    respuesta = await _correr(gestor, None)
+    with caplog.at_level(logging.WARNING, logger="sky_claw.app.agent.tools.lod_tools"):
+        respuesta = await _correr(gestor, None)
+
+    assert [r.getMessage() for r in caplog.records] == [f"la etapa 9 remota no se lanza: {MOTIVO_SIN_APROBACION}"]
 
     assert respuesta["success"] is False
     assert respuesta["status"] == "denied"
@@ -260,7 +267,7 @@ async def test_el_modo_desatendido_no_se_pregunta_dos_veces() -> None:
 
 
 async def test_sin_snapshot_la_aprobacion_lo_dice_y_sigue_siendo_obligatoria() -> None:
-    """`create_snapshot=False` lo elige el modelo: el operador tiene que ver que no hay vuelta atrás."""
+    """`create_snapshot=False` lo elige el modelo: el operador tiene que ver qué pierde si la corrida falla."""
     servicio = _Servicio()
     gestor = _gestor(servicio)
     guard = _Guard(Decision.APPROVED)
@@ -284,8 +291,34 @@ async def test_sin_snapshot_la_aprobacion_lo_dice_y_sigue_siendo_obligatoria() -
 
     assert respuesta["success"] is True
     [pedido] = guard.pedidos
-    assert "no se puede revertir" in pedido["detail"]
+    assert efecto_sobre_los_mods_de_lod(create_snapshot=False) in pedido["detail"]
     assert "TexGen: no" in pedido["detail"]
+
+
+@pytest.mark.parametrize("create_snapshot", [True, False], ids=["con_snapshot", "sin_snapshot"])
+def test_los_dos_pedidos_dicen_lo_mismo_y_no_prometen_deshacer_una_corrida_exitosa(create_snapshot: bool) -> None:
+    """El asistido y el desatendido describen el MISMO efecto, y es el que el servicio cumple.
+
+    Tras un éxito ``_commit_directory_rollbacks`` descarta los backups, con o sin snapshot: prometer que «se
+    puede revertir» le sacaba al operador un sí sobre algo falso. Lo que cambia es qué pasa si la corrida FALLA.
+    """
+    efecto = efecto_sobre_los_mods_de_lod(create_snapshot=create_snapshot)
+    _, desatendido = texto_de_configuracion(
+        SolicitudAprobacionDesatendida(
+            herramientas=(),
+            preset_pedido="Medium",
+            run_texgen=True,
+            timeout_seconds=60.0,
+            create_snapshot=create_snapshot,
+        )
+    )
+    asistido = detalle_de_la_corrida(preset="Medium", run_texgen=True, create_snapshot=create_snapshot)
+
+    for pedido in (asistido, desatendido):
+        assert efecto in pedido
+        assert "revertir" not in pedido
+    assert "no queda copia para volver atrás" in efecto
+    assert ("SIN snapshot" in efecto) is (not create_snapshot)
 
 
 async def test_sin_servicio_no_se_le_pregunta_al_operador() -> None:
@@ -522,7 +555,7 @@ async def test_registro_e2e_propaga_parametros_no_default_al_detalle_y_al_servic
     [pedido] = guard.pedidos
     assert "High" in pedido["detail"]
     assert "TexGen: no" in pedido["detail"]
-    assert "no se puede revertir" in pedido["detail"]
+    assert efecto_sobre_los_mods_de_lod(create_snapshot=False) in pedido["detail"]
 
 
 # =============================================================================

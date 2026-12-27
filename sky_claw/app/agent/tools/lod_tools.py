@@ -72,6 +72,7 @@ from sky_claw.app.agent.tools.job_ids import nuevo_id_de_trabajo
 from sky_claw.local.tools.dyndolod_guia import (
     FaseEnCurso,
     checklist_temprano,
+    efecto_sobre_los_mods_de_lod,
     rechazo_temprano_por_corrida_en_curso,
 )
 from sky_claw.local.tools.dyndolod_progreso import progreso_en_hechos
@@ -122,15 +123,11 @@ def detalle_de_la_corrida(*, preset: str, run_texgen: bool, create_snapshot: boo
     """Lo que el operador necesita para decidir, armado con los argumentos ya validados.
 
     Texto fijo + parámetros: el modelo NO aporta prosa acá. Lo que el operador tiene que ver es
-    qué va a pasar con el perfil si dice que sí, incluida la reversibilidad.
+    qué va a pasar con el perfil si dice que sí, incluido qué queda de los mods anteriores.
     """
-    snapshot = (
-        "se apartan los mods de LOD previos (se puede revertir)"
-        if create_snapshot
-        else "SIN snapshot: los mods de LOD previos no se apartan y la corrida no se puede revertir"
-    )
+    efecto = efecto_sobre_los_mods_de_lod(create_snapshot=create_snapshot)
     return (
-        f"Preset: {preset!r}  |  TexGen: {'sí' if run_texgen else 'no'}  |  Snapshot: {snapshot}. "
+        f"Preset: {preset!r}  |  TexGen: {'sí' if run_texgen else 'no'}  |  Mods de LOD: {efecto}. "
         "La corrida escribe los mods de salida en el perfil y opera TexGen/DynDOLOD; en modo "
         "asistido alguien tiene que estar en la PC para operar la ventana."
     )
@@ -291,7 +288,7 @@ def _rechazo_por_cierre() -> dict[str, Any]:
 def _resultado_por_backend_no_listo(motivo: str, trabajo: TrabajoDeLods) -> dict[str, Any]:
     """Resultado del trabajo cuando el backend no puede servir la corrida y por eso NO se le preguntó al operador."""
     mensaje = (
-        f"{CodigoDesatendido.BACKEND_NOT_READY.value}: la etapa 9 no se lanzó y no se te preguntó nada al "
+        f"{CodigoDesatendido.BACKEND_NOT_READY.value}: la etapa 9 no se lanzó y no se le preguntó nada al "
         f"operador porque el backend no está listo: {motivo}"
     )
     return {
@@ -547,7 +544,6 @@ class GestorDeTrabajosDeLods:
         if not backend.listo:
             return _resultado_por_backend_no_listo(backend.motivo, trabajo)
         if aprobar is None:
-            logger.warning("la etapa 9 remota no se lanza: %s", MOTIVO_SIN_APROBACION, extra=_EXTRA_DE_LA_ETAPA)
             return {"success": False, "status": "denied", "message": MOTIVO_SIN_APROBACION}
         crudo = await aprobar()
         if self._cerrado:

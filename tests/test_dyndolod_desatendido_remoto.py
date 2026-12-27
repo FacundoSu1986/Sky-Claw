@@ -853,7 +853,7 @@ def test_el_prompt_de_configuracion_muestra_lo_que_se_aprueba():
     assert r"E:\Work\DynDOLOD\DynDOLOD" in detail
 
 
-def test_texto_de_configuracion_declara_irreversibilidad_sin_snapshot():
+def test_texto_de_configuracion_dice_que_pasa_si_falla_con_y_sin_snapshot():
     base = _solicitud_configuracion()
     sin_snapshot = SolicitudAprobacionDesatendida(
         herramientas=base.herramientas,
@@ -863,12 +863,10 @@ def test_texto_de_configuracion_declara_irreversibilidad_sin_snapshot():
         create_snapshot=False,
     )
     _, detail_sin = texto_de_configuracion(sin_snapshot)
-    assert "SIN snapshot" in detail_sin
-    assert "no se puede revertir" in detail_sin
+    assert guia.efecto_sobre_los_mods_de_lod(create_snapshot=False) in detail_sin
 
     _, detail_con = texto_de_configuracion(base)
-    assert "snapshot: sí" in detail_con
-    assert "poder revertir" in detail_con
+    assert guia.efecto_sobre_los_mods_de_lod(create_snapshot=True) in detail_con
 
 
 def test_el_servicio_propaga_create_snapshot_a_la_aprobacion_desatendida():

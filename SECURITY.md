@@ -82,7 +82,7 @@ Sky-Claw invoca (SSEEdit, LOOT, DynDOLOD, MO2, etc.): reportalas a sus proyectos
   trabajo. Sin canal, con un rechazo, sin respuesta a tiempo o con un error del canal, no
   corre (falla cerrado). La etapa 9 muta el perfil (snapshot, move-aside de los mods de
   salida, publicación), así que su pedido va antes de ocupar el lugar del trabajo y su
-  detalle dice qué pasa con el perfil, incluida la reversibilidad. En modo `desatendido` la
+  detalle dice qué pasa con los mods de LOD anteriores si falla y si termina bien. En modo `desatendido` la
   etapa 9 **no** se pregunta en esa capa: la configuración exacta la pide el propio pipeline
   (categoría `dyndolod_desatendido`, nunca auto-aprobada) y no se le pregunta dos veces lo
   mismo al operador. «Modo local» solo vale en la PC: si el pedido sale del chat de la GUI

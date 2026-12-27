@@ -2,8 +2,9 @@
 
 > **Estado:** auditoría ejecutada sobre el foco §1 del
 > [brief de alcance](2026-12-25_alcance_auditoria_seguridad.md). Evidencia estática
-> (lectura de código + censo por AST). **No** se corrió la suite de tests: el entorno de
-> auditoría no tiene las dependencias del proyecto (ver §5).
+> (lectura de código + censo por AST). **La auditoría no corrió tests**: su entorno no tenía
+> las dependencias del proyecto (ver §5). Los tests y mutantes que cita SEC-01 son de la
+> **remediación**, posterior y en otro entorno (PR #1290).
 >
 > **Base:** `main` `4050df8` (2026-12-25). Cada línea citada vale contra ese commit.
 >
@@ -154,7 +155,8 @@ gestor existe. La compuerta se puso entonces donde está el recurso:
   (`dyndolod_desatendido`) y no se pregunta dos veces lo mismo. La condición vive en el
   gestor, no en el cableado, para que un segundo caller de `iniciar` no la saltee.
 - `detalle_de_la_corrida()` arma el texto del pedido con los argumentos **ya validados** por
-  el schema (preset, TexGen, snapshot) y dice explícitamente si la corrida se puede revertir.
+  el schema (preset, TexGen, snapshot) y dice qué pasa con los mods de LOD anteriores si la
+  corrida falla y si termina bien.
 - `sky_claw/app/agent/tools/__init__.py` pasa `aprobar=self._aprobador_de_corrida(
   "generate_lods", …)` con `PLAZO_APROBACION_EN_ROUND_S`, y `generate_lods` se sumó a
   `HERRAMIENTAS_CON_APROBACION_DE_CORRIDA` y a
@@ -188,12 +190,19 @@ Correcciones menores del mismo review: el test de la corrida aprobada usa el MIS
 pedido y en la ejecución (antes «High» se aprobaba y «Medium» corría), y el CHANGELOG nombra la
 excepción de «Modo local».
 
-Verificación de esta remediación: `tests/test_etapa9_pide_aprobacion.py` (26),
-`tests/test_aprobacion_corridas_agente.py` (130) y
-`tests/test_dyndolod_desatendido_remoto.py` (58) en verde en el entorno de auditoría; el CI
-de Windows es la verificación canónica.
+**Tercera vuelta, sobre la misma revisión.** El pedido decía «se puede revertir» con snapshot y
+«no se apartan» sin él, y ninguna de las dos era cierta: tras un éxito el servicio descarta los
+backups (`_commit_directory_rollbacks`), y sin snapshot el empaquetado igual aparta cada mod
+mientras lo reemplaza. Lo que el snapshot cubre es una corrida que **falla**. El texto sale ahora
+de un solo lugar (`efecto_sobre_los_mods_de_lod`, `sky_claw/local/tools/dyndolod_guia.py`) para el
+pedido asistido y el desatendido.
 
-**Mutantes ejecutados sobre el árbol corregido** (criterio del brief: un hallazgo no se cierra
+Verificación de esta remediación, en el entorno de desarrollo del PR #1290 (no en el de la
+auditoría): `tests/test_etapa9_pide_aprobacion.py`, `tests/test_aprobacion_corridas_agente.py` y
+`tests/test_dyndolod_desatendido_remoto.py` en verde sobre la rama del PR; el CI de Windows es la
+verificación canónica.
+
+**Mutantes ejecutados durante la remediación, sobre el árbol corregido** (criterio del brief: un hallazgo no se cierra
 porque el control exista, sino porque hay un test que falla cuando se lo saca del caller de
 producción). Cada mutante se aplicó, se corrió el ancla y se revirtió:
 
@@ -305,10 +314,12 @@ prosa, y quedan registradas para que no se re-investiguen:
   `supervisor.dispatch_tool("execute_synthesis_pipeline", …)` (`app_context.py:1204-1219`),
   con la misma strategy, middleware, sandbox y HITL post-run que la GUI. El
   `MOTIVO_SIN_HITL` de `synthesis_tools.py:541` es una segunda barrera, no la única.
-- **R-03 — `download_mod` / `install_mod` / `install_mod_from_archive` degradan sin guard.**
-  *Falso.* Los tres cortan sin `HITLGuard` (`nexus_tools.py:68`,
+- **R-03 — `download_mod` / `install_mod_from_archive` degradan sin guard.**
+  *Falso.* Los dos cortan sin `HITLGuard` (`nexus_tools.py:68`,
   `system_tools.py:309`) y `download_mod` corta además sin `NetworkGateway`
   (`nexus_tools.py:79-86`, con el comentario de que ni una sesión inyectada lo saltea).
+  `install_mod` no entra acá: no recibe guard ni pregunta, porque solo registra en SQLite
+  (`db_tools.py:86-117`, fila 2 de la matriz).
 - **R-04 — `run_xedit_script` ejecuta scripts arbitrarios.** *Falso, y el límite conocido
   sigue siendo el único:* allowlist de nombres en schema **y** runtime
   (`xedit_readonly_tool.py:178`, `:181-183` bloquea si el runner no puede stagear). La
@@ -329,9 +340,8 @@ prosa, y quedan registradas para que no se re-investiguen:
 
 ## 4. Orden recomendado de trabajo
 
-1. **SEC-01** (Alta): PR chico, enrutar `generate_lods` por `dispatch_tool` o agregarla al
-   conjunto gateado. Con el mutante de §2. Es el único hallazgo que un modelo inyectado
-   puede convertir en mutación no autorizada del perfil.
+1. **SEC-01** (Alta): **remediado** en el PR #1290 (§2). Queda por verificar en un rig Windows
+   con MO2 que el pedido llega por cada canal y que la corrida aprobada arranca.
 2. **SEC-02** (Media): censo AST registro↔gate. Barato, y es el que evita que SEC-01 se
    repita con otra tool.
 3. **SEC-03 / SEC-04** (Baja): decidir y **escribir** la decisión donde se lee
@@ -344,9 +354,9 @@ prosa, y quedan registradas para que no se re-investiguen:
 
 ## 5. Límites de esta corrida
 
-- **No se ejecutó la suite** (`pytest` y las dependencias no están en el entorno de
-  auditoría; el proyecto apunta a Windows con MO2). Toda la severidad es estática. El
-  mutante propuesto en SEC-01 es precisamente lo que convierte esto en evidencia ejecutable.
+- **La auditoría no ejecutó la suite** (`pytest` y las dependencias no están en el entorno de
+  auditoría; el proyecto apunta a Windows con MO2). Toda la severidad es estática. Lo único con
+  evidencia ejecutable es SEC-01, por los tests y mutantes de su remediación (§2).
 - La clasificación de la matriz sale de leer cada `fn=` y su wiring; los gates que viven en
   closures (`_aprobador_de_corrida`) **no se ven** escaneando el handler. Eso es parte del
   hallazgo SEC-02: un revisor que lea solo `system_tools.py` va a creer que `run_loot_sort`
