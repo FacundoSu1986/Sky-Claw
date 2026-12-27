@@ -37,7 +37,8 @@ URL, `bytes` o un número no se convierten en texto después del filtro. Un `%`
 mal armado no se puede armar: sale tachado por partes y el sink lo descarta.
 
 Un secreto sin forma reconocible se tacha por el **nombre de su campo**
-(`client_secret`, `bot_token`…), sea la clave de un mapeo, el campo de un
+(`client_secret`, `bot_token`, `api_key`, `password`…, también con
+prefijo: `nexus_api_key`), sea la clave de un mapeo, el campo de un
 dataclass o de una `namedtuple`, o un texto como `client_secret='…'`. En un texto
 el valor tiene que estar entre comillas: `client_secret=abc` suelto no se tacha.
 

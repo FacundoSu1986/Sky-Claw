@@ -146,10 +146,13 @@ _CURRENT_USER = _resolve_current_user()
 # Keys whose *values* must be redacted unconditionally regardless of value shape.
 # Used by _redact_container to handle structured log extras such as
 # {"aws_secret_access_key": "<value>"} where the value has no recognisable prefix.
-# Each alternative is a WHOLE secret key name (anchored by \b on both sides): a
-# bare 'token' is deliberately excluded so token-budget telemetry keys
-# (token_count, max_tokens, prompt_tokens, token_budget) keep their values.
-_SENSITIVE_KEY_NAME = r"\b(?:aws[_-]secret[_-]access[_-]key|client[_-]secret|(?:bot|access|refresh)[_-]token)\b"
+# Each alternative is a WHOLE secret key name. A prefix is fine (nexus_client_secret), a longer word is not
+# (robot_token), and neither is a suffix: bot_token_count is telemetry. A bare 'token' is deliberately excluded
+# so token-budget telemetry keys (token_count, max_tokens, prompt_tokens, token_budget) keep their values.
+_SENSITIVE_KEY_NAME = (
+    r"(?<![A-Za-z0-9])(?:aws[_-]secret[_-]access[_-]key|client[_-]secret|(?:bot|access|refresh)[_-]token"
+    r"|api[_-]?key|password)(?!\w)"
+)
 _SENSITIVE_KEY_RE: re.Pattern[str] = re.compile(rf"(?i){_SENSITIVE_KEY_NAME}")
 
 _REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (

@@ -349,6 +349,55 @@ def test_el_nombre_del_campo_tambien_cuenta_en_un_texto_ya_armado(texto: str, es
     assert _filtrar(_record("%s", (texto,))).getMessage() == esperado
 
 
+@pytest.mark.parametrize("prefijo", ["", "nexus_", "telegram-", "X-", "cfg."])
+@pytest.mark.parametrize(
+    "nombre",
+    [
+        "client_secret",
+        "bot_token",
+        "access_token",
+        "refresh-token",
+        "aws_secret_access_key",
+        "api_key",
+        "apikey",
+        "password",
+    ],
+)
+@pytest.mark.parametrize("via", ["arg_%s", "arg_anidado", "msg", "extra", "extra_anidado"])
+def test_el_nombre_de_una_credencial_cuenta_aunque_lleve_prefijo(via: str, nombre: str, prefijo: str) -> None:
+    escrito = _escrito(_filtrar(_VIAS[via]({prefijo + nombre: "a1b2"})))  # corto: no llega a los patrones de texto
+
+    assert "a1b2" not in escrito
+    assert "[REDACTED]" in escrito
+
+
+def test_una_credencial_con_prefijo_como_campo_directo_del_extra() -> None:
+    campos = json.loads(
+        _escrito(_filtrar(_record("dato", nexus_api_key=_SIN_FORMA, db_password="a1b2"))).splitlines()[0]
+    )
+
+    assert (campos["nexus_api_key"], campos["db_password"]) == ("[REDACTED]", "[REDACTED]")
+
+
+@pytest.mark.parametrize(
+    "nombre",
+    [
+        "bot_token_count",
+        "max_access_tokens",
+        "token_count",
+        "api_key_configurada",
+        "password_largo",
+        "robot_token",
+        "token",
+        "secretos_pendientes",
+    ],
+)
+def test_un_nombre_que_solo_se_parece_conserva_su_valor(nombre: str) -> None:
+    campos = json.loads(_escrito(_filtrar(_record("dato", dato={nombre: "medición"}))).splitlines()[0])
+
+    assert campos["dato"] == {nombre: "medición"}
+
+
 @pytest.mark.parametrize("final", ["", "\\", "\\\\", "'", '"', "'\"", "'\"\\", "\\'\""], ids=repr)
 @pytest.mark.parametrize("vueltas", [0, 1, 2])
 def test_lo_que_cierra_un_valor_no_deja_a_la_vista_el_siguiente(final: str, vueltas: int) -> None:
