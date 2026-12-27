@@ -196,13 +196,19 @@ _REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         r"\1\2[REDACTED]",
     ),
     # A credential field once its object is already text: Cfg(client_secret='…'), {'client_secret': '…'}. Only a QUOTED
-    # value counts (what repr and JSON write), so prose like "bot_token: falta configurarlo" keeps its meaning. The
-    # closing quote carries as many backslashes as the opening one; text cut before it is redacted up to the line end.
+    # value counts (what repr and JSON write), so prose like "bot_token: falta configurarlo" keeps its meaning. Text cut
+    # before the closing quote is redacted up to the line end.
     (
         re.compile(
-            rf"""(?im)({_SENSITIVE_KEY_NAME}[\\"')\]]*\s*[:=]\s*b?)(\\*["'])(?:(?!(?<!\\)\2).)*(?:(?<!\\)\2|$)"""
+            rf"""(?imx)( {_SENSITIVE_KEY_NAME} [\\"')\]]* \s*[:=]\s* b? )
+            (\\*)(["'])         # the quote, with the N backslashes of the text it is nested in
+            (?: (?:\2\\){{2}}     # an escaped backslash: a quote right after it does close the value
+              | \2\\\2\3        # an escaped quote
+              | (?!\2\3).
+            )*
+            (?: \2\3 | $ )"""
         ),
-        r"\1\2[REDACTED]\2",
+        r"\1\2\3[REDACTED]\2\3",
     ),
 )
 

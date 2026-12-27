@@ -349,6 +349,21 @@ def test_el_nombre_del_campo_tambien_cuenta_en_un_texto_ya_armado(texto: str, es
     assert _filtrar(_record("%s", (texto,))).getMessage() == esperado
 
 
+@pytest.mark.parametrize("final", ["", "\\", "\\\\", "'", '"', "'\"", "'\"\\", "\\'\""], ids=repr)
+@pytest.mark.parametrize("vueltas", [0, 1, 2])
+def test_lo_que_cierra_un_valor_no_deja_a_la_vista_el_siguiente(final: str, vueltas: int) -> None:
+    """Un valor puede terminar en barra o en comilla, y cada ``repr`` de un texto que lo contiene agrega escapes."""
+    texto = f"{_Credencial(_SIN_FORMA + final)!r} y {_Credencial(_SIN_FORMA)!r}, paso 'siguiente'"
+    for _ in range(vueltas):
+        texto = repr(texto)
+
+    mensaje = _filtrar(_record("%s", (texto,))).getMessage()
+
+    assert _SIN_FORMA not in mensaje
+    assert mensaje.count("[REDACTED]") == 2
+    assert "siguiente" in mensaje
+
+
 @pytest.mark.parametrize("clase", [_Credencial, _CredencialQueNoSeCopia, _CredencialCiclica])
 def test_tachar_un_campo_de_un_dataclass_conserva_los_demas(clase: Callable[[str], Any]) -> None:
     campos = json.loads(_escrito(_filtrar(_record("dato", dato=clase(_SIN_FORMA)))).splitlines()[0])
