@@ -84,8 +84,10 @@ class ChatController:
             _logger.error("Error pidiendo una charla nueva al daemon: %s", exc)
             enviado = False
         if not enviado:
+            # Lo que el usuario haya escrito mientras esperaba sigue en camino: «Pensando…» es de ese mensaje.
+            sigue = self.app_state.falta_responder(self._mensajes_a_limpiar)
             self.app_state.add_chat_message("assistant", AVISO_NO_SE_PUDO_BORRAR)
-            self._set_thinking(False)
+            self._set_thinking(sigue)
 
     def prepare_messages_for_view(self, messages: list[dict[str, str]]) -> list[dict[str, Any]]:
         """Convierte formato interno de AppState al formato esperado por la vista."""
@@ -130,7 +132,8 @@ class ChatController:
         """El daemon borró la charla: recién ahora se limpia lo que se ve."""
         self.app_state.clear_chat_messages(self._mensajes_a_limpiar)
         self._mensajes_a_limpiar = None
-        self._set_thinking(False)
+        # Si quedó algo, se escribió mientras se esperaba esto y puede estar sin contestar.
+        self._set_thinking(self.app_state.falta_responder())
 
     # ── Helpers ────────────────────────────────────────────────────────────────
 

@@ -77,6 +77,46 @@ async def test_lo_escrito_despues_de_pedirla_queda_en_la_charla_nueva(ventana) -
     assert [m["content"] for m in estado._chat_messages] == ["hola"]
 
 
+@pytest.mark.parametrize("llega", ["la confirmación", "el error de envío"])
+async def test_sigue_respondiendo_lo_escrito_mientras_se_esperaba(ventana, llega: str) -> None:
+    """«Pensando…» es del mensaje nuevo: si se apagara, otra charla nueva dejaría su respuesta suelta."""
+    controlador, estado, cliente, _ = ventana
+
+    async def _con_un_mensaje_en_el_medio() -> bool:
+        await controlador.handle_send_message("hola")
+        return llega == "la confirmación"
+
+    cliente.send_new_chat = _con_un_mensaje_en_el_medio
+    await controlador.handle_new_chat()
+    if llega == "la confirmación":
+        _confirmar(controlador)
+        assert [m["content"] for m in estado._chat_messages] == ["hola"]
+    assert estado.is_thinking is True
+
+    controlador.handle_llm_response(SkyClawEvent(type=EventType.LLM_RESPONSE, data={"response": "¡Hola!"}))
+    assert estado.is_thinking is False
+
+
+async def test_lo_que_ya_se_contesto_no_deja_la_ventana_pensando(ventana) -> None:
+    """El mensaje del medio no salió y ya mostró su aviso: nadie va a apagar «Pensando…» después."""
+    controlador, estado, cliente, _ = ventana
+    cliente.send_chat_message = AsyncMock(return_value=False)
+    await controlador.handle_new_chat()
+    await controlador.handle_send_message("hola")
+    estado.add_chat_message("assistant", "⚠️ Daemon offline")
+    _confirmar(controlador)
+    assert estado.is_thinking is False
+
+
+async def test_un_mensaje_viejo_sin_contestar_no_deja_la_ventana_pensando(ventana) -> None:
+    """Solo cuenta lo escrito mientras se esperaba: lo anterior que quedó sin respuesta ya no la va a tener."""
+    controlador, estado, cliente, _ = ventana
+    estado.add_chat_message("user", "esto no llegó a salir")
+    cliente.send_new_chat = AsyncMock(return_value=False)
+    await controlador.handle_new_chat()
+    assert estado.is_thinking is False
+
+
 async def test_con_una_respuesta_en_camino_no_se_borra_nada(ventana) -> None:
     controlador, estado, cliente, _ = ventana
     estado.is_thinking = True

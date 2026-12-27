@@ -377,8 +377,10 @@ class LLMRouter:
         # desaparecen silenciosamente — mismo patron del bug T1-01 en
         # ws_daemon que arreglamos.
         self._pending_telemetry: set[asyncio.Task[None]] = set()
-        #: Cuántas veces se empezó de nuevo cada charla. Un mensaje que ve cambiar el número es de la anterior.
-        self._charlas_nuevas: Counter[str] = Counter()
+        #: Pedidos de charla nueva, numerados por charla, y el último que de verdad borró. Un mensaje es de la
+        #: charla anterior si se borró por un pedido posterior a él; un borrado que falló no cambia nada.
+        self._charlas_pedidas: Counter[str] = Counter()
+        self._charlas_borradas: Counter[str] = Counter()
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -680,7 +682,7 @@ class LLMRouter:
                 logger.exception("No se pudo borrar la charla anterior")
                 return AVISO_NO_SE_PUDO_BORRAR
             return RESPUESTA_NUEVA_CHARLA
-        charla = self._charlas_nuevas[chat_id]
+        charla = self._charlas_pedidas[chat_id]
 
         # Sin proveedor (falta la API key) no hay nada que hacer: avisar claro y
         # NO guardar el mensaje, para que el historial no quede con turnos sin
@@ -735,14 +737,11 @@ class LLMRouter:
         else:
             user_message = sanitize_for_prompt(user_message)
 
-        turno = _TURNO_SIN_GUARDAR
-        messages: list[dict[str, Any]] = []
-        if self._charlas_nuevas[chat_id] == charla:
-            turno = await self._save_message(chat_id, "user", user_message)
-            messages = await self._load_context(chat_id)
+        turno = await self._save_message(chat_id, "user", user_message, charla=charla)
+        messages = await self._load_context(chat_id)
         # El usuario empezó otra charla mientras este mensaje se preparaba, se guardaba o se leía el contexto: se le
         # contesta solo por lo que preguntó y no se guarda nada en la nueva.
-        if self._charlas_nuevas[chat_id] != charla:
+        if self._charlas_borradas[chat_id] > charla:
             turno = _TURNO_SIN_GUARDAR
             messages = self._a_mensajes([("user", user_message)], chat_id)
 
@@ -1095,8 +1094,14 @@ class LLMRouter:
         visible = ocultar_razonamiento(texto_crudo)
         return self._guardrail.limitar_salida(visible) if self._guardrail else visible
 
-    async def _escribir_historial(self, sql: str, parametros: tuple[Any, ...]) -> int:
-        """Única puerta de escritura de ``chat_history``. Devuelve el id de la última fila insertada."""
+    async def _escribir_historial(
+        self, sql: str, parametros: tuple[Any, ...], *, charla: tuple[str, int] | None = None
+    ) -> int:
+        """Única puerta de escritura de ``chat_history``. Devuelve el id de la última fila insertada.
+
+        Con ``charla`` (el chat y el número que tenía al llegar el mensaje) no escribe si ya se borró por un pedido
+        posterior. Se mira con el lock tomado: antes, un borrado que lo espera todavía no se sabe si va a andar.
+        """
         # R-2: bajo el lock, para que un close() concurrente no nule self._conn
         # entre el execute() y el commit().
         #
@@ -1107,6 +1112,8 @@ class LLMRouter:
         async with self._conn_lock:
             if self._conn is None:
                 raise RuntimeError("Router database is not open")
+            if charla is not None and self._charlas_borradas[charla[0]] > charla[1]:
+                return _TURNO_SIN_GUARDAR
             if self._lifecycle is not None:
                 async with self._lifecycle.transaction(self._db_path) as conn:
                     cursor = await conn.execute(sql, parametros)
@@ -1115,18 +1122,24 @@ class LLMRouter:
             await self._conn.commit()
             return int(cursor.lastrowid or 0)
 
-    async def _save_message(self, chat_id: str, role: str, content: str, *, turno: int | None = None) -> int:
+    async def _save_message(
+        self, chat_id: str, role: str, content: str, *, turno: int | None = None, charla: int | None = None
+    ) -> int:
         """Persist a message to the history database immediately.
 
         ``turno`` es el id del mensaje del usuario que abrió el turno (lo que devuelve esta misma función al
         guardarlo). Con él, la fila entra solo si ese mensaje sigue guardado: si el usuario empezó una charla
         nueva a mitad de la respuesta, lo que falta de la anterior ya no se guarda. ``AUTOINCREMENT`` no
         reutiliza ids, así que un turno borrado nunca coincide con uno nuevo.
+
+        ``charla`` es para el mensaje que abre el turno, que todavía no tiene id (ver ``_escribir_historial``).
         """
         fila = (chat_id, role, content, time.time())
         if turno is None:
             return await self._escribir_historial(
-                "INSERT INTO chat_history (chat_id, role, content, timestamp) VALUES (?, ?, ?, ?)", fila
+                "INSERT INTO chat_history (chat_id, role, content, timestamp) VALUES (?, ?, ?, ?)",
+                fila,
+                charla=None if charla is None else (chat_id, charla),
             )
         return await self._escribir_historial(
             "INSERT INTO chat_history (chat_id, role, content, timestamp) "
@@ -1140,10 +1153,13 @@ class LLMRouter:
         No corta un turno en curso, porque puede estar corriendo una herramienta: ese turno termina y le
         contesta al usuario, pero deja de guardarse (ver ``turno`` en ``_save_message``).
         """
-        # Antes de esperar el lock, que atiende por orden de llegada: un mensaje que ya lo espera se guarda y lo
-        # borra este DELETE, y uno que llega después ve el número nuevo y no se guarda.
-        self._charlas_nuevas[chat_id] += 1
+        # El número se toma antes de esperar: lo que el usuario mande desde acá ya es de la charla nueva. Se anota
+        # como borrada recién si el DELETE anduvo, y sin ningún ``await`` después de soltar el lock, así que el
+        # próximo que lo tome ya lo ve.
+        self._charlas_pedidas[chat_id] += 1
+        pedido = self._charlas_pedidas[chat_id]
         await self._escribir_historial("DELETE FROM chat_history WHERE chat_id = ?", (chat_id,))
+        self._charlas_borradas[chat_id] = pedido
         logger.info("Charla nueva: se borró el historial guardado de la anterior")
 
     async def _borrar_historial_vencido(self) -> None:

@@ -313,6 +313,33 @@ async def test_el_comando_espera_la_base_mientras_el_mensaje_se_prepara(
     assert await _filas(abrir.base) == []
 
 
+@pytest.mark.parametrize("primero", ["el mensaje", "el comando"])
+async def test_si_el_borrado_falla_el_mensaje_en_camino_sigue_en_la_charla(
+    abrir: Any, monkeypatch: pytest.MonkeyPatch, primero: str
+) -> None:
+    """El aviso dice que la charla anterior sigue como estaba: el mensaje la ve completa y queda guardado."""
+    proveedor = _Proveedor()
+    router = await abrir(proveedor)
+    await router._save_message("a", "user", "lo anterior")
+    escribir = router._escribir_historial
+
+    async def _sin_poder_borrar(sql: str, *args: Any, **kwargs: Any) -> int:
+        return await escribir(sql.replace("DELETE FROM chat_history", "DELETE FROM no_existe"), *args, **kwargs)
+
+    monkeypatch.setattr(router, "_escribir_historial", _sin_poder_borrar)
+    textos = ["qué mod es SkyUI", "/nueva"] if primero == "el mensaje" else ["/nueva", "qué mod es SkyUI"]
+    async with router._conn_lock:
+        turnos = []
+        for texto in textos:
+            turnos.append(asyncio.create_task(router.chat(texto, MagicMock(), chat_id="a")))
+            await asyncio.sleep(0.01)
+    respuestas = dict(zip(textos, await asyncio.gather(*turnos), strict=True))
+
+    assert respuestas == {"qué mod es SkyUI": "respuesta 1", "/nueva": AVISO_NO_SE_PUDO_BORRAR}
+    assert [m["content"] for m in proveedor.recibidos[0]] == ["lo anterior", "qué mod es SkyUI"]
+    assert [rol for _, rol, _ in await _filas(abrir.base)] == ["user", "user", "assistant"]
+
+
 async def test_un_turno_vigente_guarda_todo(abrir: Any) -> None:
     router = await abrir()
     await router.chat("hola", MagicMock(), chat_id="a")
