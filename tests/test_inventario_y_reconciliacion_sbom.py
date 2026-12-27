@@ -2208,8 +2208,8 @@ def test_lic05_emblema_draconato_declarado_por_el_propietario_pasa_gate_sbom(tmp
 def test_todo_activo_grafico_del_gui_tiene_origen_declarado() -> None:
     """La declaración de origen sólo protege la redistribución si TODOS los activos gráficos participan.
 
-    Enumera el directorio real (no una lista a mano): una imagen nueva en ``gui/assets`` sin su entrada en
-    ``_ACTIVOS_IA_DECLARADOS_PROPIETARIO`` y en THIRD_PARTY_NOTICES.md rompe acá, antes que en el gate del .exe.
+    Se enumeran el directorio real, las declaraciones del propietario y los SVG propios del tema.
+    Una imagen sin su origen y su entrada en THIRD_PARTY_NOTICES.md rompe antes del gate del .exe.
     Las fuentes OFL viven en ``assets/fonts`` con su propia receta y quedan fuera.
     """
     # Arrange
@@ -2221,12 +2221,24 @@ def test_todo_activo_grafico_del_gui_tiene_origen_declarado() -> None:
     graficos = {f"sky_claw/app/gui/assets/{p.name}" for p in assets_dir.iterdir() if p.is_file()}
 
     # Assert
-    assert graficos == {
+    declarados_por_el_propietario = {
         "sky_claw/app/gui/assets/dragon_hero_bg.jpg",
         "sky_claw/app/gui/assets/emblema_draconato.webp",
         "sky_claw/app/gui/assets/sky_claw.ico",
     }
-    assert graficos == set(inv._ACTIVOS_IA_DECLARADOS_PROPIETARIO)
+    dibujos_del_tema = {
+        "sky_claw/app/gui/assets/dragon_hielo.svg",
+        "sky_claw/app/gui/assets/esquina.svg",
+        "sky_claw/app/gui/assets/medallas.svg",
+    }
+    assert declarados_por_el_propietario == inv._ACTIVOS_IA_DECLARADOS_PROPIETARIO
+    assert graficos == declarados_por_el_propietario | dibujos_del_tema
+    for ruta in dibujos_del_tema:
+        assert inv._clasificar_entrada_base(ruta, "x", "CArchive") == (
+            "FIRST_PARTY_ASSET",
+            "REPO_PROPIO",
+            "PROPIO_GPL3",
+        )
     for ruta in graficos:
         assert f"`{ruta}`" in avisos, f"{ruta} sin su decisión registrada en THIRD_PARTY_NOTICES.md"
 
