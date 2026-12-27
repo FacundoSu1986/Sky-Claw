@@ -166,6 +166,19 @@ nunca `<MO2>/overwrite` como path.
   real midió 0,23–0,75 s entre `job_result` y `worker_exit` en lo normal y colas de ~22 s
   y ~43 s por la salida lenta del bootloader (1 de 24 corridas terminó en cuarentena
   con el resultado ya recibido; medición de otra sesión, no reproducida aquí).
+- **El código de un cierre pedido no contradice al resultado (2026-12-27):** un `success=True` con salida distinta de 0
+  se rechaza (`VfsResultValidationError`), pero el bridge cierra el Job con `TerminateJobObject(…, 1)`, así que el
+  pedido del punto anterior volvía como código 1 y descartaba una corrida buena. Pasó en el rig (medición de otra
+  sesión): BodySlide avisó que terminó bien y su proceso tardó 8,91 s en salir. Ese código se acepta solo si se cumplen
+  las tres cosas: este broker pidió el cierre con el resultado ya recibido (`_send_bridge` lo anota al escribir el
+  `cancel`, así que vale para la demora, para `close()` y para `cancel()` de una sesión), el código es el del cierre
+  (1) y el bridge informa
+  `job_empty_without_termination=False`. Todo lo demás se sigue rechazando: otro código, un worker que salió solo,
+  un Job que cerró MO2, un cierre pedido antes del resultado o un `job_unknown`. No cambian el bridge ni el protocolo:
+  el dato ya viajaba, y cambiar el bundle obligaría a reinstalar el plugin. *Límites:* el código original del worker no
+  se conoce si el cierre lo tapó, y un worker que salga solo con 1 en el instante en que el bridge atiende el pedido
+  no se distingue. En los dos casos el resultado ya se había recibido y validado. Anclas:
+  `tests/test_vfs_teardown_deadline.py`.
 - **Principio de terminalidad demostrada:** La ausencia de evidencia terminal
   (`timeout`, `bridge_error`, `job_unknown`) **no** equivale a terminalidad.
   El broker jamás asume que un worker está muerto (`set_result(None)`): ni con el

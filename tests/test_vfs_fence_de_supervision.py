@@ -300,7 +300,8 @@ class _Arnes:
             }
         )
 
-    async def worker_exit(self, *, exit_code: int = 0) -> None:
+    async def worker_exit(self, *, exit_code: int = 0, cierre_pedido: bool = False) -> None:
+        """``cierre_pedido``: el broker ya mandó ``cancel`` y el bridge real cerró el Job, así que informa código 1."""
         await self.enviar_bridge(
             {
                 "protocol_version": VFS_PROTOCOL_VERSION,
@@ -310,7 +311,8 @@ class _Arnes:
                 "wait_ok": True,
                 "job_empty": True,
                 "job_object": self.job_object,
-                "exit_code": exit_code,
+                "exit_code": 1 if cierre_pedido else exit_code,
+                "job_empty_without_termination": not cierre_pedido,
             }
         )
 
@@ -640,7 +642,7 @@ async def test_una_confirmacion_tardia_durante_la_cancelacion_no_autoriza_al_wor
         cancelacion = await arnes.siguiente_del_bridge()
         await arnes.launch_ack()
         resultado_del_worker = await asyncio.wait_for(worker, timeout=5)
-        await arnes.worker_exit()
+        await arnes.worker_exit(cierre_pedido=True)
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(arnes.tarea, timeout=6)  # type: ignore[arg-type]
 
@@ -665,7 +667,7 @@ async def test_un_worker_que_conecta_tarde_tras_la_cancelacion_no_es_autorizado(
         tardio = await arnes.worker_crudo()
         hello_ack = await tardio.leer(timeout=5)
         recibido = await tardio.leer()
-        await arnes.worker_exit()
+        await arnes.worker_exit(cierre_pedido=True)
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(arnes.tarea, timeout=6)  # type: ignore[arg-type]
 
