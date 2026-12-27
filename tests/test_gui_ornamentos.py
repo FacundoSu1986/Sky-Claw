@@ -20,8 +20,8 @@ _STYLES = (_GUI_DIR / "styles.css").read_text(encoding="utf-8")
 _FORGE = (_GUI_DIR / "views" / "forge_dashboard.py").read_text(encoding="utf-8")
 _ARBOL = ast.parse(_FORGE)
 
-#: Toda tarjeta de modal del shell: las 5 confirmaciones nacidas de
-#: ``_dialogo_fuera_de_paneles`` + el overlay HITL. Congelado por igualdad.
+#: Toda tarjeta de modal del shell: las nacidas de ``_dialogo_fuera_de_paneles`` + el overlay HITL.
+#: Congelado por igualdad.
 _MODALES = frozenset(
     {
         "_open_cerrar_dialog",
@@ -30,6 +30,7 @@ _MODALES = frozenset(
         "_open_habilitar_orden_dialog",
         "_open_recuperar_orden_dialog",
         "_open_resolve_dialog",
+        "_open_restaurar_bodyslide_dialog",
         "_hitl_modal_panel",
     }
 )

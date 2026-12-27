@@ -104,6 +104,32 @@ Marcar cada ítem **antes** de publicar un tag `v*` o subir ejecutables:
 
 ---
 
+## Entrega independiente de las fuentes de WB315
+
+La receta de `auxiliares/wb315/` reconstruye la edición 315.0.61.2 con el
+[commit fijado de Wrye Bash](https://github.com/wrye-bash/wrye-bash/tree/9b3e1c57a28f60580a6f15a7c0f5650a91781c89).
+Se distribuye separada de la aplicación. Las indicaciones de este apartado son
+para ofrecer **sólo la receta en código fuente**.
+
+- [ ] Identificar el SHA revisado del repositorio y ejecutar
+  `tests/test_wb315_fuentes_publicas.py` y `tests/test_packaging.py`.
+  Revisar los 17 archivos de adaptación, las fechas, atribuciones, el texto
+  de GPL y el inventario de dependencias. No mezclar con el código de la
+  aplicación ni con los adjuntos generados por el flujo de Release.
+- [ ] Desde la raíz del repositorio, usar
+  `git -c core.autocrlf=false archive --format=zip -o <salida-nueva> <SHA> -- auxiliares/wb315`
+  con un SHA completo y una ubicación externa nueva. Comprobar el comentario
+  del ZIP, los 22 archivos contra los blobs revisados y el SHA-256 del ZIP.
+  No comprimir el directorio de trabajo o la salida de la compilación.
+- [ ] Extraer esa receta en un directorio limpio. Desde la carpeta
+  `auxiliares` extraída, seguir su guía. Contrastar las huellas del ZIP
+  reconstruido, del ejecutable y del árbol completo con las publicadas en la
+  guía. Los resultados de una compilación local quedan en la máquina del
+  usuario. El ZIP de la receta no reemplaza el código correspondiente de un
+  ejecutable ni el análisis de sus dependencias.
+- [ ] Revisar las condiciones de uso locales del juego y los mods por separado.
+  La receta no habilita el controlador ni requiere una copia del juego.
+
 ## Impedimentos concretos que permanecen abiertos al distribuir
 
 - **Distribución del auxiliar `SkyClawWB315LL.exe` (`GPL-3.0-or-later` §6(d)):**

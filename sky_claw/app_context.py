@@ -168,6 +168,7 @@ _LOCK_STAGING_DIR = _BaseDeCoordinacionDurable()
 _SNAPSHOT_STAGING_DIR = pathlib.Path(".skyclaw_backups") / "snapshots"
 
 if TYPE_CHECKING:
+    from sky_claw.local.tools.bodyslide_operador import EstadoParaLaVentana
     from sky_claw.local.tools.loot_service import LootSortingService
 
 logger = logging.getLogger("sky_claw")
@@ -784,6 +785,9 @@ class AppContext:
         #: Gestores de BodySlide y de admisiones al xEdit Bridge del agente (los consulta el cierre de la GUI, P21).
         self.bodyslide_jobs = None
         self.admisiones_nativas = None
+        #: Lo que el arranque resolvió solo en BodySlide, hasta que el usuario lo cierra en «Forjar Cuerpos». No es un
+        #: recurso de la sesión: ``_sanitize_full_references`` no lo toca, así un reintento de arranque no lo pierde.
+        self.avisos_de_bodyslide: tuple[str, ...] = ()
 
         # ARC-02: AsyncExitStack para compensación atómica ante fallos
         self._exit_stack = AsyncExitStack()
@@ -2659,6 +2663,7 @@ class AppContext:
             # aunque la herramienta ya no esté configurada. Sin journals es un no-op.
             try:
                 from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal, identidad_de_maquina
+                from sky_claw.local.tools.bodyslide_operador import avisos_de_publicaciones_recuperadas
                 from sky_claw.local.tools.rollback_reconciler import reconcile_bodyslide_publicaciones
 
                 resultado_publicacion = await self._await_startup(
@@ -2669,6 +2674,7 @@ class AppContext:
                         lock_manager=lock_manager,
                     )
                 )
+                self.avisos_de_bodyslide += avisos_de_publicaciones_recuperadas(resultado_publicacion.informes)
                 for informe in resultado_publicacion.informes:
                     logger.info(
                         "Publicación de BodySlide '%s': %s %s",
@@ -3207,6 +3213,57 @@ class AppContext:
         if not broker.cuarentena_liberable_por_el_operador:
             raise VfsBrokerError(f"esta cuarentena no se libera desde la GUI: {como_liberar(self.mo2_install_dir)}")
         await broker.release_quarantine(evidence=evidencia.strip())
+
+    def _exe_de_bodyslide(self) -> pathlib.Path | None:
+        """El ``BodySlide.exe`` que usan las corridas de esta sesión. Puede tocar el disco: llamar en un hilo."""
+        runner = None if self.bodyslide_cableado is None else self.bodyslide_cableado.runner()
+        return None if runner is None else runner.config.bodyslide_exe
+
+    async def estado_de_bodyslide(self) -> EstadoParaLaVentana:
+        """Qué dejó pendiente BodySlide y si el botón de «Forjar Cuerpos» puede resolverlo ahora. No escribe.
+
+        Una corrida en curso también tiene su journal abierto, y no es una traba. Por eso se mira el lock del recurso
+        antes y después de leer: con el recurso tomado no hay nada que decir.
+        """
+        from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
+        from sky_claw.local.tools.bodyslide_operador import EstadoParaLaVentana, estado_para_la_ventana
+        from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID
+
+        lock_manager, mo2 = self.lock_manager, self.mo2
+        if lock_manager is None:
+            return EstadoParaLaVentana()
+
+        async def _en_uso() -> bool:
+            info = await lock_manager.get_lock_info(BODYSLIDE_MESHES_RESOURCE_ID)
+            return info is not None and not info.is_expired
+
+        def _leer() -> EstadoParaLaVentana:
+            mods_dir = None if mo2 is None else mo2.mods_dir
+            return estado_para_la_ventana(AlmacenDeJournal(), exe=self._exe_de_bodyslide(), mods_dir=mods_dir)
+
+        if await _en_uso():
+            return EstadoParaLaVentana()
+        estado = await asyncio.to_thread(_leer)
+        return EstadoParaLaVentana() if await _en_uso() else estado
+
+    async def restaurar_config_de_bodyslide(self, evidencia: str) -> str:
+        """Vuelve BodySlide a la configuración de antes de construir y dice dónde quedó la copia. Fail-closed.
+
+        Hermano de ``--mode bodyslide-recovery --bodyslide-recovery-action restore-original``: las mismas pruebas y el
+        mismo registro ``CRITICAL``, pero restaura en el acto en vez de esperar al próximo arranque.
+        """
+        from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
+        from sky_claw.local.tools.bodyslide_operador import AccionDelOperadorRechazadaError
+        from sky_claw.local.tools.rollback_reconciler import restaurar_config_de_bodyslide_por_operador
+
+        exe = await asyncio.to_thread(self._exe_de_bodyslide)
+        if exe is None or self.lock_manager is None:
+            raise AccionDelOperadorRechazadaError("BodySlide no está configurado, o Sky-Claw no terminó de arrancar")
+        autorizada = await restaurar_config_de_bodyslide_por_operador(
+            almacen=AlmacenDeJournal(), exe=exe, lock_manager=self.lock_manager, evidencia=evidencia
+        )
+        copia = "" if autorizada.copia is None else f" La que había quedó copiada en '{autorizada.copia}'."
+        return f"Listo: BodySlide volvió a la configuración que tenía antes de construir.{copia}"
 
     async def _close_vfs_broker(self, broker: VfsExecutionBroker) -> None:
         """Cierra IPC VFS y retira referencias publicadas por esta generacion."""

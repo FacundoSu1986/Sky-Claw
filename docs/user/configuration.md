@@ -89,6 +89,10 @@ puede completar variables no secretas después de su escaneo.
 
 ### Auditoría nativa con el xEdit Bridge
 
+Para usar todas las funciones, seguí la [guía de xEdit Bridge 1.6](xedit_bridge.md).
+Apuntá la variable a la carpeta que contiene `config.json` y `codex-mcp.example.toml`.
+Las dos acciones originales también funcionan con las instalaciones anteriores descritas a continuación.
+
 `auditar_plugin_nativo` y `admitir_plugin_nativo` ([ADR 0018](../adr/0018-auditoria-nativa-xedit-bridge.md))
 necesitan una instalación del xEdit Bridge 1.x (1.1.0 o posterior). Hay que
 apuntar `XEDIT_BRIDGE_ROOT` a su carpeta `BridgeTrabajo`, por ejemplo

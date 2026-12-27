@@ -27,6 +27,9 @@ CONFIG.with_name("entorno_admit.json").write_text(
     ),
     encoding="utf-8",
 )
+if "--snapshot" in sys.argv:
+    print(json.dumps({"ok": True, "snapshot_id": "a" * 16, "count": 1, "load_order": ["Skyrim.esm"]}))
+    sys.exit(0)
 PLUGIN = sys.argv[sys.argv.index("--plugin") + 1]
 
 if ESCENARIO == "colgado":
