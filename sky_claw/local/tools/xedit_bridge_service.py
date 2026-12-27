@@ -16,6 +16,9 @@ Contrato de resultado (``success``/``message``, ver ``tool_result.py``):
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import json
 import logging
 import re
 import unicodedata
@@ -23,14 +26,19 @@ from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Any, Protocol, TypeGuard
 
+from sky_claw.app.core.bootstrap_lock import BootstrapLockError, async_bootstrap_lock
 from sky_claw.app.security.sanitize import sanitize_for_prompt
+from sky_claw.local.tools.xedit_bridge_catalogo import CATALOGO, CON_APROBACION
 from sky_claw.local.tools.xedit_bridge_client import (
     MARGEN_TIMEOUT_S,
     BridgeError,
     InstalacionBridge,
     RespuestaAuditoria,
     admitir_plugin,
+    admitir_snapshot,
     auditar_plugin,
+    llamar_mcp,
+    nombre_visible,
     validar_plugin,
 )
 
@@ -157,6 +165,103 @@ class ContextoAdmision:
         return f"perfil «{self.perfil}» de la instancia MO2 {instancia}"
 
 
+@dataclass(frozen=True)
+class PermisoBridge:
+    """Vincula la acción, el plan y su destino al pedido que vio el operador."""
+
+    nombre: str
+    plan: str
+    instalacion: InstalacionBridge
+    contexto: ContextoAdmision | None
+    snapshot: str | None
+    salida: str | None
+    detalle: str
+
+
+def _externo(valor: Any, nivel: int = 0) -> Any:
+    """Conservar la estructura sin inyectar texto de plugins en el prompt."""
+    if nivel > 32:
+        raise BridgeError("respuesta demasiado anidada")
+    if isinstance(valor, dict):
+        return {_texto(k, 1024): _externo(v, nivel + 1) for k, v in valor.items()}
+    if isinstance(valor, list):
+        return [_externo(v, nivel + 1) for v in valor]
+    return _texto(valor, 8192) if isinstance(valor, str) else valor
+
+
+def _datos(respuesta: RespuestaAuditoria) -> dict[str, Any]:
+    p = respuesta.payload
+    datos = p.get("untrusted_data")
+    if p.get("ok") is not True or not isinstance(datos, dict) or not datos or datos.get("ok", True) is not True:
+        problemas = p.get("errors") or (datos.get("errors") if isinstance(datos, dict) else None)
+        raise BridgeError(texto_una_linea(problemas or "el bridge no entregó datos válidos"))
+    if p.get("mcp_response_truncated", False) is not False or datos.get("mcp_response_truncated", False) is not False:
+        raise BridgeError("respuesta MCP recortada: reducí el alcance y revisá el informe antes de repetir")
+    return datos
+
+
+def _snapshot(valor: Any) -> str:
+    if not isinstance(valor, str) or not re.fullmatch("[0-9a-f]{16}", valor):
+        raise BridgeError("el bridge no confirmó un snapshot válido")
+    return valor
+
+
+def _validar_parche(datos: dict[str, Any], args: dict[str, Any], *, preview: bool) -> None:
+    etapas = datos.get("stages")
+    requeridas = ["inputs", "create", "verify", "native_check"]
+    if not preview:
+        requeridas.append("publish")
+    if (
+        datos.get("ok") is not True
+        or datos.get("preview") is not preview
+        or datos.get("name") != args["name"]
+        or datos.get("errors") != []
+        or not isinstance(datos.get("records"), list)
+        or len(datos["records"]) != len(args["records"])
+        or not isinstance(etapas, dict)
+        or any(not isinstance(etapas.get(k), dict) or etapas[k].get("ok") is not True for k in requeridas)
+    ):
+        raise BridgeError("el informe del parche no acredita todas las etapas")
+    _snapshot(datos.get("snapshot_id"))
+
+
+def _comprobar_esp(datos: dict[str, Any], destino: Path) -> None:
+    parche = datos.get("patch")
+    if (
+        not isinstance(parche, dict)
+        or parche.get("path") != str(destino)
+        or type(parche.get("bytes")) is not int
+        or parche["bytes"] <= 0
+        or destino.is_symlink()
+        or not destino.is_file()
+        or destino.stat().st_size != parche["bytes"]
+    ):
+        raise BridgeError("no se pudo verificar el ESP publicado, revisá la salida antes de reintentar")
+    with destino.open("rb") as archivo:
+        if hashlib.file_digest(archivo, "sha256").hexdigest() != parche.get("sha256"):
+            raise BridgeError("la huella del ESP no coincide con la del informe")
+
+
+def _plan(args: dict[str, Any]) -> str:
+    return json.dumps(args, sort_keys=True, allow_nan=False, ensure_ascii=False, separators=(",", ":"))
+
+
+async def _estado_escritura(inst: InstalacionBridge) -> tuple[str, str]:
+    datos = _datos(await llamar_mcp(inst, "xedit_status", {}, plazo=30))
+    permiso = datos.get("ai_writing")
+    if not isinstance(permiso, dict) or permiso.get("enabled") is not True:
+        raise BridgeError("escritura desactivada: solo el operador puede habilitar enable-ai localmente")
+    salida = permiso.get("output")
+    if not isinstance(salida, str) or not Path(salida).is_absolute() or _es_traversal(salida):
+        raise BridgeError("carpeta de publicación inválida")
+    return _snapshot(datos.get("last_snapshot")), salida
+
+
+def _plazo(args: dict[str, Any], *, parche: bool = False) -> float:
+    # El parche abre tres sesiones independientes: creación, reapertura y Check for Errors.
+    return float((args.get("timeout", 300) + MARGEN_TIMEOUT_S) * (3 if parche else 1))
+
+
 class XEditBridgeService:
     """Auditoría nativa (lectura) y admisión (copia al laboratorio del bridge) de un plugin."""
 
@@ -171,10 +276,131 @@ class XEditBridgeService:
         raiz = self._rutas.get_xedit_bridge_root()
         if raiz is None:
             raise BridgeError(
-                "xEdit Bridge no configurado: definí XEDIT_BRIDGE_ROOT con la carpeta BridgeTrabajo de la "
-                "instalación (p. ej. ...\\tools\\xedit-bridge-1.1.0\\Laboratorio\\BridgeTrabajo)"
+                "xEdit Bridge no configurado: definí XEDIT_BRIDGE_ROOT con la carpeta de la instalación "
+                "que contiene config.json y codex-mcp.example.toml"
             )
         return InstalacionBridge.desde_raiz(raiz)
+
+    async def preparar_operacion(self, nombre: str, args: dict[str, Any]) -> PermisoBridge:
+        """Preparar el pedido sin publicar ni cambiar el inventario de copias."""
+        inst = self._instalacion()
+        contexto = None
+        snapshot = salida = None
+        plan = _plan(args)
+        if nombre == "xedit_admit_snapshot":
+            contexto = self.contexto_de_admision()
+            if contexto.ini_dir is None:
+                raise BridgeError("falta el ModOrganizer.ini del perfil activo")
+            _datos(await llamar_mcp(inst, "xedit_status", {}, plazo=30))
+            detalle = (
+                f"Copiar el orden completo del {nombre_visible(contexto.resumen())} al laboratorio "
+                f"{nombre_visible(str(inst.raiz))}. Idioma: {args.get('language', 'del juego')}."
+            )
+        elif nombre in {"xedit_refresh", "xedit_patch_create"}:
+            snapshot, salida = await _estado_escritura(inst)
+            if nombre == "xedit_refresh":
+                inventario = _datos(await llamar_mcp(inst, "xedit_snapshot", {"snapshot_id": snapshot}, plazo=360))
+                origen = inventario.get("snapshot")
+                if (
+                    not isinstance(origen, dict)
+                    or origen.get("snapshot_id") != snapshot
+                    or origen.get("source") not in ("mo2", "data")
+                    or not isinstance(origen.get("instance"), str)
+                ):
+                    raise BridgeError("no se pudo determinar el origen de la captura")
+                if origen["source"] == "mo2":
+                    contexto = self.contexto_de_admision()
+                    if contexto.ini_dir != Path(origen["instance"]) or contexto.perfil != origen.get("profile"):
+                        raise BridgeError("la última captura corresponde a otro perfil, usá xedit_admit_snapshot")
+                desde = contexto.resumen() if contexto else origen["instance"]
+                detalle = (
+                    f"Actualizar la captura {snapshot} desde {nombre_visible(desde)} en {nombre_visible(str(inst.raiz))}. "
+                    "El bridge conserva las dos últimas capturas y elimina las más antiguas."
+                )
+            else:
+                previo = {k: v for k, v in args.items() if k != "replace"}
+                informe = _datos(await llamar_mcp(inst, "xedit_patch_preview", previo, plazo=_plazo(args, parche=True)))
+                _validar_parche(informe, args, preview=True)
+                if informe["snapshot_id"] != snapshot or not isinstance(informe.get("report_path"), str):
+                    raise BridgeError("la vista previa no corresponde a la captura o falta su informe")
+                accion = "Crear o REEMPLAZAR" if args.get("replace") else "Crear sin sobrescribir"
+                detalle = (
+                    f"{accion} {nombre_visible(str(Path(salida) / args['name']))} desde {snapshot}. "
+                    f"Registros: {len(args['records'])}. Avisos: {len(informe.get('warnings') or [])}. "
+                    f"Revisá antes de aprobar: {nombre_visible(informe['report_path'])}. "
+                    f"SHA-256 del plan: {hashlib.sha256(plan.encode()).hexdigest()}. No se activa en MO2."
+                )
+        else:
+            raise BridgeError("operación no autorizable")
+        return PermisoBridge(nombre, plan, inst, contexto, snapshot, salida, detalle)
+
+    async def operar(self, nombre: str, args: dict[str, Any], permiso: PermisoBridge | None = None) -> dict[str, Any]:
+        """Punto común de ejecución. Las escrituras exigen un contexto de aprobación vigente."""
+        try:
+            if nombre not in CATALOGO or nombre == "xedit_job":
+                raise BridgeError("operación fuera del catálogo")
+            inst = self._instalacion()
+            if nombre in CON_APROBACION:
+                async with async_bootstrap_lock(inst.config, timeout=5):
+                    if (
+                        permiso is None
+                        or permiso.nombre != nombre
+                        or permiso.instalacion != inst
+                        or permiso.plan != _plan(args)
+                        or (permiso.contexto is not None and permiso.contexto != self.contexto_de_admision())
+                    ):
+                        raise BridgeError("falta aprobación o cambió el contexto de xEdit Bridge")
+                    if nombre == "xedit_admit_snapshot":
+                        ctx = permiso.contexto
+                        if ctx is None or ctx.ini_dir is None:
+                            raise BridgeError("falta contexto de MO2")
+                        datos = await admitir_snapshot(inst, ctx.ini_dir, ctx.perfil, args.get("language"))
+                        if datos.get("ok") is not True:
+                            raise BridgeError(str(datos.get("error") or "no se pudo copiar el perfil"))
+                    else:
+                        if (permiso.snapshot, permiso.salida) != await _estado_escritura(inst):
+                            raise BridgeError("cambió la captura o el destino después de la vista previa")
+                        plazo = 1800 if nombre == "xedit_refresh" else _plazo(args, parche=True)
+                        datos = _datos(await llamar_mcp(inst, nombre, args, plazo=plazo))
+                    if nombre == "xedit_patch_create":
+                        _validar_parche(datos, args, preview=False)
+                        if datos["snapshot_id"] != permiso.snapshot or permiso.salida is None:
+                            raise BridgeError("la captura utilizada no coincide, revisá el ESP antes de activarlo")
+                        await asyncio.to_thread(_comprobar_esp, datos, Path(permiso.salida) / args["name"])
+                    else:
+                        _snapshot(datos.get("snapshot_id"))
+                        if (
+                            type(datos.get("count")) is not int
+                            or datos["count"] < 1
+                            or not isinstance(datos.get("load_order"), list)
+                            or len(datos["load_order"]) != datos["count"]
+                        ):
+                            raise BridgeError("la captura no acredita el inventario completo")
+            else:
+                previo = nombre == "xedit_patch_preview"
+                respuesta = await llamar_mcp(inst, nombre, args, plazo=_plazo(args, parche=previo))
+                if nombre == "xedit_check":
+                    crudo = respuesta.payload.get("untrusted_data")
+                    scope = crudo.get("scope") if isinstance(crudo, dict) else None
+                    objetivo = scope.get("target") if isinstance(scope, dict) else None
+                    if objetivo and args.get("plugin") and str(objetivo).casefold() != args["plugin"].casefold():
+                        raise BridgeError("el bridge auditó otro plugin")
+                    veredicto = self._veredicto(str(objetivo or args.get("plugin") or ""), respuesta)
+                    if veredicto["success"]:
+                        # La vista canónica resume 50 hallazgos. Las páginas permiten consultar
+                        # además el detalle completo solicitado (max_errors llega hasta 500).
+                        veredicto["untrusted_data"] = _externo(crudo)
+                    return veredicto
+                datos = _datos(respuesta)
+                if previo:
+                    _validar_parche(datos, args, preview=True)
+            return {"success": True, "message": "", "untrusted_data": _externo(datos)}
+        except (BootstrapLockError, BridgeError, ValueError, OSError, RecursionError) as exc:
+            return {
+                "success": False,
+                "message": texto_una_linea(exc),
+                **({"aprobado": False} if nombre == "xedit_check" else {}),
+            }
 
     async def auditar(
         self, plugin: str, timeout: int | None = None, *, margen_s: float = MARGEN_TIMEOUT_S
@@ -250,7 +476,11 @@ class XEditBridgeService:
         mcp_recortado = datos.get("mcp_response_truncated")
         if mcp_recortado is not None and not isinstance(mcp_recortado, bool):
             errores_esquema.append("mcp_response_truncated debe ser booleano")
-        recortado = (truncated_crudo is True) or (mcp_recortado is True)
+        recortado = (
+            (truncated_crudo is True)
+            or (mcp_recortado is True)
+            or payload.get("mcp_response_truncated", False) is not False
+        )
 
         integridad_cruda = datos.get("prospective_integrity")
         integridad_saneada: str | None
@@ -469,4 +699,4 @@ class XEditBridgeService:
         }
 
 
-__all__ = ["LIMITE_HALLAZGOS", "ContextoAdmision", "XEditBridgeService"]
+__all__ = ["LIMITE_HALLAZGOS", "PermisoBridge", "ContextoAdmision", "XEditBridgeService"]

@@ -94,10 +94,24 @@ async def _lanzar_desde_la_gui(servicio: DynDOLODPipelineService) -> dict[str, A
     return await GenerateLodsStrategy(servicio).execute({"interaction_mode": "asistido"})
 
 
+async def _corrida_aprobada() -> None:
+    """Aprobador de la corrida de la etapa 9 que dice que sí.
+
+    Desde SEC-01 la etapa 9 **asistida** exige la autorización del operador antes de lanzar; este
+    archivo mide la superficie, no la compuerta (esa vive en ``tests/test_etapa9_pide_aprobacion.py``),
+    así que aprueba para poder llegar a lo suyo.
+    """
+    return None
+
+
 async def _lanzar_desde_el_agente(servicio: DynDOLODPipelineService) -> dict[str, Any]:
     gestor = GestorDeTrabajosDeLods(proveedor_de_servicio=lambda: servicio)
     respuesta = await gestor.iniciar(
-        preset="Medium", run_texgen=True, create_snapshot=True, interaction_mode="asistido"
+        preset="Medium",
+        run_texgen=True,
+        create_snapshot=True,
+        interaction_mode="asistido",
+        aprobar=_corrida_aprobada,
     )
     if gestor.actual is not None and gestor.actual.tarea is not None:
         await gestor.actual.tarea

@@ -17,9 +17,14 @@ evidencia, quedan en el log como CRITICAL y fallan cerradas, sin tocar el estado
 cualquier prueba que falte. Ninguna restaura la config: eso lo hace el reconciliador en
 el próximo arranque, con sus propias pruebas.
 
-Corre con Sky-Claw cerrado: este módulo no construye ``AppContext`` (lo ancla
+La CLI corre con Sky-Claw cerrado: este módulo no construye ``AppContext`` (lo ancla
 ``tests/test_bodyslide_operador.py``). Arrancar el daemon tomaría el recurso que el
 operador está liberando.
+
+La ventana ofrece solo la tercera salida, con el botón de «Forjar Cuerpos». Usa la misma
+``autorizar_restauracion`` que la CLI, pero dentro del lock del recurso y restaurando en el acto
+(``rollback_reconciler.restaurar_config_de_bodyslide_por_operador``). Ancla:
+``tests/test_bodyslide_boton_destrabar.py``.
 """
 
 from __future__ import annotations
@@ -28,6 +33,7 @@ import dataclasses
 import enum
 import logging
 import pathlib
+from collections.abc import Iterable
 from typing import Final
 
 from sky_claw.local.tools import bodyslide_journal as bj
@@ -55,6 +61,12 @@ ACCIONES_DEL_OPERADOR: Final[tuple[str, ...]] = tuple(accion.value for accion in
 
 #: Estado que se muestra para un journal que no se pudo leer o validar.
 ESTADO_CORRUPTO: Final[str] = "CORRUPTO"
+
+#: Lo que dice la ventana cuando el botón puede funcionar: acá no hace falta cerrar Sky-Claw ni la terminal.
+_CON_BOTON: Final[str] = (
+    "La configuración de BodySlide cambió después de una construcción que se cortó, y Sky-Claw no la pisa sin tu "
+    f"permiso. Para volver a construir, cerrá BodySlide y Outfit Studio y tocá «{bj.TEXTO_DEL_BOTON_DE_RESTAURAR}»."
+)
 
 
 class AccionDelOperadorRechazadaError(Exception):
@@ -94,6 +106,15 @@ class PublicacionVista:
     #: La carpeta de mods de esa publicación: el arranque la resuelve solo con el MO2 que la usa.
     mods_dir: str | None
     que_hacer: str
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class EstadoParaLaVentana:
+    """Lo que BodySlide dejó pendiente, para el panel de «Forjar Cuerpos». Vacío: no hay nada que decir."""
+
+    mensajes: tuple[str, ...] = ()
+    #: ``True`` solo si el botón puede funcionar ahora; con ``False``, el mensaje dice qué hacer.
+    restaurable: bool = False
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -139,10 +160,14 @@ def _journals_vistos(
     return tuple(vistos)
 
 
-def _publicaciones_vistas(almacen: bj.AlmacenDeJournal) -> tuple[PublicacionVista, ...]:
+def _publicaciones_vistas(
+    almacen: bj.AlmacenDeJournal, mods_dir: pathlib.Path | None = None
+) -> tuple[PublicacionVista, ...]:
     vistas = []
     for ruta in listar_publicaciones(almacen):
-        que_hacer = diagnosticar_publicacion(ruta, almacen=almacen, maquina=bj.identidad_de_maquina()).que_hacer
+        que_hacer = diagnosticar_publicacion(
+            ruta, almacen=almacen, maquina=bj.identidad_de_maquina(), mods_dir=mods_dir
+        ).que_hacer
         try:
             documento = leer_publicacion(almacen, ruta)
         except (bj.JournalCorruptoError, OSError):
@@ -152,6 +177,41 @@ def _publicaciones_vistas(almacen: bj.AlmacenDeJournal) -> tuple[PublicacionVist
             PublicacionVista(ruta.name, documento.estado.value, documento.run_id, documento.mods_dir, que_hacer)
         )
     return tuple(vistas)
+
+
+def estado_para_la_ventana(
+    almacen: bj.AlmacenDeJournal, *, exe: pathlib.Path | None, mods_dir: pathlib.Path | None
+) -> EstadoParaLaVentana:
+    """Lo mismo que ``status``, en lo que frena a ESTA ventana: su BodySlide y las publicaciones a medias. No escribe.
+
+    No sabe si hay una corrida en curso, que también tiene su journal abierto: eso lo mira el llamador
+    (``AppContext.estado_de_bodyslide``). Bloqueante: llamar en un hilo.
+    """
+    exe_dir = None if exe is None else exe.parent
+    mensajes: list[str] = []
+    restaurable = False
+    for visto in _journals_vistos(almacen, exe_dir, exe):
+        if not visto.de_esta_instalacion or exe_dir is None:
+            continue
+        restaurable = bj.restauracion_disponible(
+            almacen.directorio / visto.archivo,
+            almacen=almacen,
+            identidad_actual=bj.identidad_actual(exe_dir),
+            exe_dir=exe_dir,
+        )
+        mensajes.append(_CON_BOTON if restaurable else f"Para volver a construir: {visto.que_hacer}")
+    mensajes += [f"Para volver a construir: {vista.que_hacer}" for vista in _publicaciones_vistas(almacen, mods_dir)]
+    return EstadoParaLaVentana(tuple(mensajes), restaurable)
+
+
+def avisos_de_publicaciones_recuperadas(informes: Iterable[bj.InformeDeRecuperacion]) -> tuple[str, ...]:
+    """Qué decirle al usuario de lo que el arranque resolvió solo. El resto de los veredictos no movió nada suyo."""
+    return tuple(
+        f"Una construcción de BodySlide se había cortado mientras se guardaba en su mod. Al abrirse, Sky-Claw dejó el "
+        f"mod como estaba antes, sin borrar nada tuyo. Detalle: {informe.detalle}."
+        for informe in informes
+        if informe.veredicto is bj.Veredicto.RESTAURADO
+    )
 
 
 def _exigir_evidencia(evidencia: str | None) -> str:
@@ -208,14 +268,23 @@ def _exigir_bodyslide_cerrado(exe: pathlib.Path) -> None:
         raise AccionDelOperadorRechazadaError(f"cerrá {describir(abiertos)} y volvé a intentar")
 
 
-def _restaurar_original(
-    almacen: bj.AlmacenDeJournal, exe_dir: pathlib.Path | None, exe: pathlib.Path | None, evidencia: str
-) -> tuple[bool, str]:
+def autorizar_restauracion(
+    almacen: bj.AlmacenDeJournal, *, exe_dir: pathlib.Path | None, exe: pathlib.Path | None, evidencia: str | None
+) -> bj.RestauracionAutorizada:
+    """La autorización de ``restore-original``, una sola para la CLI y la ventana. No restaura.
+
+    Sin ``ajenos`` en lo que devuelve, nadie había cambiado nada y no se escribió nada.
+
+    Raises:
+        AccionDelOperadorRechazadaError: falta una prueba; no se cambió nada.
+        AccionDelOperadorSinConfirmarError: el journal pudo cambiar y no se pudo releer.
+    """
+    evidencia = _exigir_evidencia(evidencia)
     exe_dir, identidad = _exigir_instalacion(exe_dir)
     _exigir_bodyslide_cerrado(exe if exe is not None else exe_dir / "BodySlide.exe")
     ruta = almacen.ruta_de(identidad.instancia)
     try:
-        autorizada = bj.autorizar_restauracion_por_operador(
+        return bj.autorizar_restauracion_por_operador(
             ruta, almacen=almacen, identidad_actual=identidad, exe_dir=exe_dir, evidencia=evidencia
         )
     except FileNotFoundError as exc:
@@ -232,6 +301,12 @@ def _restaurar_original(
         raise AccionDelOperadorRechazadaError(f"{exc}. Para seguir: {pendiente.que_hacer}") from exc
     except (bj.JournalError, OSError, ValueError) as exc:
         raise AccionDelOperadorRechazadaError(str(exc)) from exc
+
+
+def _restaurar_original(
+    almacen: bj.AlmacenDeJournal, exe_dir: pathlib.Path | None, exe: pathlib.Path | None, evidencia: str
+) -> tuple[bool, str]:
+    autorizada = autorizar_restauracion(almacen, exe_dir=exe_dir, exe=exe, evidencia=evidencia)
     if not autorizada.ajenos:
         return False, (
             f"Corrida {autorizada.run_id}: nadie cambió la configuración de BodySlide después de construir; no hace "
@@ -292,8 +367,12 @@ __all__ = [
     "AccionDelOperador",
     "AccionDelOperadorRechazadaError",
     "AccionDelOperadorSinConfirmarError",
+    "EstadoParaLaVentana",
     "InformeDelOperador",
     "JournalVisto",
     "PublicacionVista",
+    "autorizar_restauracion",
+    "avisos_de_publicaciones_recuperadas",
     "ejecutar_accion_del_operador",
+    "estado_para_la_ventana",
 ]

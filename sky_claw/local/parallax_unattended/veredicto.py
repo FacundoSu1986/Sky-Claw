@@ -25,14 +25,16 @@ significa "listo".
 Reglas, en orden de precedencia (la primera que aplica gana)
 -----------------------------------------------------------
 1. ``INCONSISTENTE`` — el informe no se puede creer: forma inválida (también si no dice de qué
-   ``corrida`` es), ``conteos`` que no cuadran con ``archivos``, archivo escrito sin veredicto, o
-   artefacto publicado sin registro del codificador. Un informe que se contradice no certifica
-   nada, ni siquiera un fallo: por eso va por encima de ``FAIL``.
+   ``corrida`` es ni si miró un ``perfil``), ``conteos`` que no cuadran con ``archivos``, archivo
+   escrito sin veredicto, o artefacto publicado sin registro del codificador. Un informe que se
+   contradice no certifica nada, ni siquiera un fallo: por eso va por encima de ``FAIL``.
 2. ``FAIL`` — hay trabajo perdido o en duda: ``NO_PROCESADA``, ``NO_ESCRITA``, ``SIN_CONFIRMAR`` (la escritura se cortó y no
    se sabe si quedó en el mod), una ``interrupcion`` declarada, lote vacío, o una corrida que no terminó (``EN_CURSO``: el
    generador marca el informe al empezar, y si muere a mitad eso es lo que queda).
-3. ``REVIEW`` — todo se escribió, pero algo quedó en revisión. **Aunque esté en disco.**
-4. ``PASS`` — sólo si ningún archivo quedó en revisión.
+3. ``REVIEW`` — todo se escribió, pero algo quedó en revisión. **Aunque esté en disco.** También si el
+   perfil de MO2 dice que el juego no va a usar la salida, o que la va a usar en lugar del parallax que
+   ya trae otro mod; y si no se miró ningún perfil, porque entonces no se sabe.
+4. ``PASS`` — sólo si nada de eso pasa.
 
 ``PASS`` es el único veredicto que devuelve 0. Los otros tres devuelven códigos distintos
 entre sí para que quien llama pueda distinguir "hay que mirar" de "está roto" sin parsear
@@ -50,6 +52,7 @@ from __future__ import annotations
 import enum
 import math
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -83,6 +86,8 @@ class MotivoDelLote(enum.StrEnum):
     CORRIDA_SIN_TERMINAR = "corrida_sin_terminar"
     ARCHIVO_EN_REVISION = "archivo_en_revision"
     RUTAS_OMITIDAS = "rutas_omitidas"
+    AVISOS_DEL_PERFIL = "avisos_del_perfil"
+    PERFIL_SIN_MIRAR = "perfil_sin_mirar"
 
 
 #: Motivos que hacen que el informe no se pueda creer (precedencia 1).
@@ -118,6 +123,8 @@ MOTIVOS_DE_REVISION: Final[frozenset[MotivoDelLote]] = frozenset(
         MotivoDelLote.ARCHIVO_EN_REVISION,
         MotivoDelLote.ARTEFACTO_NO_CONFIABLE,
         MotivoDelLote.RUTAS_OMITIDAS,
+        MotivoDelLote.AVISOS_DEL_PERFIL,
+        MotivoDelLote.PERFIL_SIN_MIRAR,
     }
 )
 
@@ -131,6 +138,11 @@ ESTADOS_CONOCIDOS: Final[frozenset[str]] = frozenset(
 
 #: Si la corrida que escribió el informe terminó. Vocabulario cerrado (``cli.EstadoDeLaCorrida``).
 ESTADOS_DE_CORRIDA_CONOCIDOS: Final[frozenset[str]] = frozenset({"EN_CURSO", "TERMINADA"})
+
+#: Lo que el generador avisa de la SALIDA en el perfil de MO2. Vocabulario cerrado (``diagnostico_perfil.TIPO_*``).
+AVISOS_DEL_PERFIL_CONOCIDOS: Final[frozenset[str]] = frozenset(
+    {"SALIDA NO HABILITADA", "SALIDA TAPADA", "TAPA EL PARALLAX DE OTRO MOD"}
+)
 
 #: Veredictos que declara el generador. Vocabulario cerrado (``gates.Veredicto``).
 VEREDICTOS_CONOCIDOS: Final[frozenset[str]] = frozenset({"AUTO_ACCEPT", "REVIEW"})
@@ -341,6 +353,39 @@ def _leer_corrida(informe: Mapping[str, object]) -> CorridaDelInforme:
     )
 
 
+def _leer_perfil(informe: Mapping[str, object]) -> tuple[str, ...] | None:
+    """El tipo de cada aviso del perfil de MO2, o ``None`` si no se miró ninguno. Obligatorio como ``corrida``: ausente no es ``null``."""
+
+    if "perfil" not in informe:
+        raise InformeInvalidoError(
+            "falta 'perfil' (null si no se miró ninguno): no se sabe si el juego va a usar la salida. Si el informe es de una versión "
+            "anterior del generador, volvé a correr el lote"
+        )
+    crudo = informe["perfil"]
+    if crudo is None:
+        return None
+    if not isinstance(crudo, Mapping):
+        raise InformeInvalidoError("'perfil' debe ser un objeto o null")
+    for campo in ("nombre", "mod"):
+        _texto(crudo.get(campo), f"perfil.{campo}")
+    avisos = crudo.get("avisos")
+    if not isinstance(avisos, list):
+        raise InformeInvalidoError("falta 'perfil.avisos' o no es una lista")
+    tipos: list[str] = []
+    for posicion, aviso in enumerate(avisos):
+        if not isinstance(aviso, Mapping):
+            raise InformeInvalidoError(f"perfil.avisos[{posicion}] no es un objeto")
+        for campo in ("ruta", "detalle"):
+            _texto(aviso.get(campo), f"perfil.avisos[{posicion}].{campo}")
+        tipo = _texto(aviso.get("tipo"), f"perfil.avisos[{posicion}].tipo")
+        if tipo not in AVISOS_DEL_PERFIL_CONOCIDOS:
+            raise InformeInvalidoError(
+                f"perfil.avisos[{posicion}].tipo = {tipo!r} no está en {sorted(AVISOS_DEL_PERFIL_CONOCIDOS)}"
+            )
+        tipos.append(tipo)
+    return tuple(tipos)
+
+
 def _leer_conteos(informe: Mapping[str, object]) -> Mapping[str, int]:
     crudo = informe.get("conteos")
     if not isinstance(crudo, Mapping):
@@ -409,6 +454,7 @@ def dictar(informe: Mapping[str, object]) -> DecisionDelLote:
         omitidas = _leer_omitidas(informe)
         interrupcion = _leer_interrupcion(informe)
         corrida = _leer_corrida(informe)
+        avisos_del_perfil = _leer_perfil(informe)
     except InformeInvalidoError as exc:
         return DecisionDelLote(
             veredicto=VeredictoDelLote.INCONSISTENTE,
@@ -486,6 +532,15 @@ def dictar(informe: Mapping[str, object]) -> DecisionDelLote:
 
     if omitidas:
         _agregar(motivos, MotivoDelLote.RUTAS_OMITIDAS)
+
+    if corrida.fin is not None:  # de una corrida sin terminar solo importa volver a correrla
+        if avisos_del_perfil is None:
+            _agregar(motivos, MotivoDelLote.PERFIL_SIN_MIRAR)
+            detalle = "la corrida no miró ningún perfil de MO2: no se sabe si el juego va a usar la salida ni si tapa el parallax de otro mod"
+        elif avisos_del_perfil:
+            _agregar(motivos, MotivoDelLote.AVISOS_DEL_PERFIL)
+            por_tipo = ", ".join(f"{n} {tipo}" for tipo, n in sorted(Counter(avisos_del_perfil).items()))
+            detalle = f"avisos del perfil de MO2: {por_tipo} (uno por uno, en 'perfil' del informe)"
 
     for otra in otras_rutas:
         if otra.efecto in EFECTOS_FALLIDOS:
