@@ -115,9 +115,9 @@ async def test_el_dueno_va_en_el_payload_no_en_la_clave() -> None:
     )
 
 
-@pytest.mark.parametrize("categoria", ["tool_execution", "sandbox_promotion", "download"])
+@pytest.mark.parametrize("categoria", ["tool_execution", "sandbox_promotion", "xedit_bridge_write", "download"])
 async def test_todas_las_categorias_del_modal_marcan_dueno(categoria: str) -> None:
-    """Las tres categorías que parkean modal deben marcarse, no solo una."""
+    """Todas las categorías con modal deben marcar el dueño."""
     store = ReactiveStore()
     notify, _ = _bridge_con_store(store, tab_id_getter=lambda: "tab-A")
 

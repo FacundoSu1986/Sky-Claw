@@ -8,10 +8,11 @@
 >
 > **Fuentes canónicas:** `sky_claw/local/tools/bodyslide_service.py`,
 > `sky_claw/local/tools/bodyslide_binarios.py`,
-> `sky_claw/local/tools/bodyslide_salida.py` y
-> `sky_claw/local/tools/bodyslide_cableado.py`.
+> `sky_claw/local/tools/bodyslide_salida.py`,
+> `sky_claw/local/tools/bodyslide_cableado.py` y
+> `sky_claw/app/gui/controllers/bodyslide_traba_controller.py`.
 >
-> **Última verificación:** 2026-12-26 sobre `origin/main` `5b8c6484` más este cambio.
+> **Última verificación:** 2026-12-26 sobre `origin/main` `33106170` más este cambio.
 
 ## Preparación, una sola vez
 
@@ -103,11 +104,58 @@ $que = "Cerre todo; el Administrador de tareas no muestra BodySlide"
 
 Después abrí Sky-Claw **antes que BodySlide**: al arrancar, restaura sola la
 configuración de BodySlide. Para comprobarlo, construí de nuevo: si te dice que hay
-una corrida anterior sin recuperar, no la restauró.
+una corrida anterior sin recuperar, no la restauró. El mensaje dice qué hacer.
 
-Eso pasa si alguien cambió las opciones de BodySlide (`Config.xml`) mientras tanto:
-Sky-Claw no pisa ese cambio y no vuelve a construir. Hoy no hay un comando que lo
-destrabe. El detalle está en la [referencia de CLI](../api/cli_ref.md).
+### Si dice que la configuración de BodySlide cambió
+
+Pasa si algo cambió la configuración de BodySlide después de una construcción cortada;
+puede alcanzar con abrirlo y cerrarlo. Sky-Claw no pisa ese cambio sin tu permiso y no
+vuelve a construir hasta que lo resuelvas:
+
+1. Cerrá BodySlide y Outfit Studio.
+2. En el Panel, entrá a **Forjar Cuerpos**. Arriba de todo te dice qué pasó.
+3. Tocá **Volver a la configuración anterior** y confirmá.
+
+Sky-Claw guarda una copia de la configuración actual, te dice en qué carpeta y repone la
+que tenías antes de construir. Ya podés volver a forjar.
+
+Si el aviso está pero el botón no, seguí lo que dice el mensaje. Lo más común es que la
+construcción se haya cortado sin que cerraras Sky-Claw: cerralo, volvé a abrirlo y
+entrá de nuevo a **Forjar Cuerpos**.
+
+Si querés recuperar algo de la copia, hacelo a mano desde BodySlide. No reemplaces
+`Config.xml` por el de la copia: puede tener carpetas temporales de Sky-Claw.
+
+También se puede sin la ventana. Cerrá Sky-Claw, BodySlide y Outfit Studio, corré esto y
+después abrí Sky-Claw **antes que BodySlide**:
+
+```powershell
+.\SkyClawApp.exe --mode bodyslide-recovery --bodyslide-recovery-action restore-original --bodyslide-evidence "Cerre BodySlide; quiero la configuracion de antes"
+```
+
+### Si dice que una construcción quedó a medias
+
+Pasa si Sky-Claw o la PC se cortan justo cuando está poniendo lo construido en el mod.
+Cerrá Sky-Claw, MO2 y el juego, y volvé a abrir Sky-Claw: lo resuelve solo al arrancar.
+Si vuelve a decirlo, seguí lo que dice el mensaje.
+
+`Sky-Claw BodySlide Output` vuelve a la versión de antes. Lo que se estaba poniendo no se
+borra: queda entero en `.skyclaw\bodyslide\rescate`, al lado de tu carpeta `mods`.
+
+**Si habías cambiado ese mod a mano, tus cambios también están ahí, pero ya no están
+activos.** Si probás construir antes de reabrir, el mensaje te da la ruta completa. Si
+Sky-Claw ya lo resolvió al abrirse, te lo dice arriba de **Forjar Cuerpos**, con la ruta,
+hasta que toques **Entendido** o cierres Sky-Claw. También queda en su registro.
+Copiá lo que quieras a un mod tuyo, no a `Sky-Claw BodySlide Output`.
+Sky-Claw no vuelve a usar esa carpeta: cuando no la necesites, borrala para liberar espacio.
+
+Para ver si quedó algo a medias, con Sky-Claw cerrado:
+
+```powershell
+.\SkyClawApp.exe --mode bodyslide-recovery
+```
+
+El detalle está en la [referencia de CLI](../api/cli_ref.md).
 
 ## Límites
 

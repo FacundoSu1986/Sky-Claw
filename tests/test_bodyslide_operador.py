@@ -36,6 +36,7 @@ from sky_claw.local.tools.bodyslide_operador import (
     AccionDelOperadorRechazadaError,
     ejecutar_accion_del_operador,
 )
+from sky_claw.local.tools.bodyslide_publicacion import NOMBRE_DEL_MOD_DE_SALIDA, abrir_publicacion
 
 ORIGINAL = b"<Config><TargetGame>4</TargetGame></Config>"
 SEMBRADO = b"<Config><TargetGame>4</TargetGame><GameDataPath>C:/juego/Data</GameDataPath></Config>"
@@ -94,7 +95,7 @@ def _lanzado(almacen: AlmacenDeJournal, exe_dir: pathlib.Path, duenio: Identidad
 
 
 def test_las_acciones_estan_congeladas() -> None:
-    assert ACCIONES_DEL_OPERADOR == ("status", "release-quarantine", "confirm-terminal")
+    assert ACCIONES_DEL_OPERADOR == ("status", "release-quarantine", "confirm-terminal", "restore-original")
     assert tuple(a.value for a in AccionDelOperador) == ACCIONES_DEL_OPERADOR
 
 
@@ -119,6 +120,7 @@ def test_status_sin_nada_pendiente(almacen: AlmacenDeJournal, exe_dir: pathlib.P
 
     assert informe.cuarentena_activa is False
     assert informe.journals == ()
+    assert informe.publicaciones == ()
     assert informe.cambio is False
 
 
@@ -145,6 +147,51 @@ def test_status_muestra_journals_y_cuarentena_sin_escribir(
     assert por_archivo[corrupto.name].de_esta_instalacion is False
     assert {ruta.name: ruta.read_bytes() for ruta in almacen.directorio.iterdir()} == antes
     assert informe.cambio is False
+
+
+def _publicacion_cortada(almacen: AlmacenDeJournal, mods: pathlib.Path, duenio: IdentidadDeProceso) -> pathlib.Path:
+    """La salida nueva ya está en ``mods/`` y la publicación no se llegó a confirmar."""
+    mod = mods / NOMBRE_DEL_MOD_DE_SALIDA
+    mod.mkdir(parents=True)
+    pub = abrir_publicacion(
+        almacen, mods_dir=mods, run_id="d" * 32, maquina=MAQUINA, duenio=duenio, endurecer=_sin_endurecer
+    )
+    mod.rename(pub.backup)
+    mod.mkdir()
+    (mod / "nuevo.nif").write_bytes(b"malla nueva")
+    return pub.ruta
+
+
+def test_status_muestra_la_publicacion_pendiente_y_donde_va_a_quedar_la_salida(
+    almacen: AlmacenDeJournal, tmp_path: pathlib.Path, duenio_muerto: IdentidadDeProceso, maquina_fija: None
+) -> None:
+    """Sin esto ``status`` decía «sin journals pendientes» con BodySlide trabado. No depende de ``bodyslide_exe``."""
+    mods = tmp_path / "MO2" / "mods"
+    ruta = _publicacion_cortada(almacen, mods, duenio_muerto)
+    antes = ruta.read_bytes()
+
+    informe = ejecutar_accion_del_operador(AccionDelOperador.STATUS, almacen=almacen, exe_dir=None, evidencia=None)
+
+    assert informe.journals == ()
+    (vista,) = informe.publicaciones
+    assert (vista.archivo, vista.estado, vista.run_id) == (ruta.name, "PUBLISHING_ASIDE", "d" * 32)
+    assert vista.mods_dir is not None and vista.mods_dir.casefold() == str(mods).casefold()
+    rescate = tmp_path / "MO2" / ".skyclaw" / "bodyslide" / "rescate" / ("d" * 32) / NOMBRE_DEL_MOD_DE_SALIDA
+    assert str(rescate).casefold() in vista.que_hacer.casefold()
+    assert ruta.read_bytes() == antes and not rescate.exists()
+
+
+def test_status_muestra_una_publicacion_corrupta(
+    almacen: AlmacenDeJournal, tmp_path: pathlib.Path, duenio_muerto: IdentidadDeProceso, maquina_fija: None
+) -> None:
+    ruta = _publicacion_cortada(almacen, tmp_path / "MO2" / "mods", duenio_muerto)
+    ruta.write_bytes(b"basura")
+
+    informe = ejecutar_accion_del_operador(AccionDelOperador.STATUS, almacen=almacen, exe_dir=None, evidencia=None)
+
+    (vista,) = informe.publicaciones
+    assert (vista.estado, vista.run_id, vista.mods_dir) == ("CORRUPTO", None, None)
+    assert "pedí ayuda" in vista.que_hacer
 
 
 def test_status_sin_carpeta_configurada_igual_lista(
@@ -188,7 +235,7 @@ def test_release_quarantine_sin_cuarentena_no_cambia_nada(almacen: AlmacenDeJour
 
 
 @pytest.mark.parametrize(
-    "accion", [AccionDelOperador.RELEASE_QUARANTINE, AccionDelOperador.CONFIRM_TERMINAL], ids=lambda a: a.value
+    "accion", [a for a in AccionDelOperador if a is not AccionDelOperador.STATUS], ids=lambda a: a.value
 )
 @pytest.mark.parametrize("evidencia", [None, "", "   "])
 def test_las_acciones_que_escriben_exigen_evidencia(
@@ -357,6 +404,28 @@ async def test_el_modo_no_arranca_el_contexto_de_la_app(tmp_path: pathlib.Path) 
 
     modo.assert_called_once()
     app_context.assert_not_called()
+
+
+async def test_status_por_la_cli_dice_que_hacer_con_la_publicacion(
+    almacen: AlmacenDeJournal,
+    tmp_path: pathlib.Path,
+    duenio_muerto: IdentidadDeProceso,
+    maquina_fija: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from sky_claw.__main__ import _main
+
+    monkeypatch.setattr(bj, "AlmacenDeJournal", lambda: almacen)
+    ruta = _publicacion_cortada(almacen, tmp_path / "MO2" / "mods", duenio_muerto)
+
+    with caplog.at_level(logging.INFO, logger="sky_claw"):
+        await _main(["--mode", "bodyslide-recovery"])
+
+    texto = "\n".join(r.getMessage() for r in caplog.records)
+    assert ruta.name in texto and "Sin journals" not in texto
+    assert "Para volver a construir: cerrá Sky-Claw, MO2 y el juego" in texto
+    assert "rescate" in texto and "deja de estar activo" in texto
 
 
 async def test_un_rechazo_sale_con_codigo_1_y_el_motivo(

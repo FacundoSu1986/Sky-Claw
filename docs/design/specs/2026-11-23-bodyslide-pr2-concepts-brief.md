@@ -690,6 +690,13 @@ si alguien lo editó, la restauración es `CONCURRENT_MODIFICATION` y no escribe
 manual de esos dos entre el cuelgue y la confirmación se pierde (riesgo aceptado). El runner no cambia:
 registra `TERMINAL` apenas termina el proceso.
 
+**Salida de `CONCURRENT_MODIFICATION`** (decisión del propietario, 2026-12-24): ese veredicto se repetía en cada
+arranque y ninguna acción cerraba el journal. `restore-original` exige las mismas pruebas que el reconciliador
+(`_prueba_que_falta`, una sola implementación), copia lo actual y recién entonces registra los bytes copiados como
+esperados; el reconciliador sigue siendo el único que restaura. Conservar la configuración actual se descartó:
+`Config.xml` puede tener rutas sembradas que apuntan a la carpeta de la corrida. `diagnosticar_pendiente` dice qué
+cierra cada journal y lo usan `status` y los mensajes del runner.
+
 **Límite:** el marcador de cuarentena no guarda el pid del proceso que lo escribió, así que
 `release-quarantine` no puede comprobar que Sky-Claw esté cerrado. El procedimiento lo exige (el hilo
 colgado muere con el proceso) y la evidencia del operador lo declara.
@@ -824,7 +831,8 @@ Decisiones del propietario para 2d-2:
      `PUBLISHED` en disco. Una cancelación o un fallo de `marcar_publicada` dejan el mod verificado,
      el backup y el journal (`PUBLISH_ROLLBACK_PENDING` si falló). El arranque resuelve los dos
      journals posibles sin perder nada: con `PUBLISHED` descarta el backup redundante y con
-     `PUBLISHING_ASIDE` hace HOLD y preserva ambos.
+     `PUBLISHING_ASIDE` mueve la salida sin confirmar a `rescate/` y restaura el backup (propietario,
+     2026-12-26; antes hacía HOLD con los dos y no había forma de cerrarlo).
   5. Cada paso del commit corre con `mutar_hasta_terminal`: cancelar un `to_thread` no detiene el
      hilo, y el rollback no puede restaurar mientras un rename todavía corre. La cancelación se
      propaga recién cuando el hilo terminó. Un ancla AST exige que todo `await` del commit pase por

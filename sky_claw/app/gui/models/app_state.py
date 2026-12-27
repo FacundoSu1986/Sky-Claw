@@ -75,8 +75,13 @@ class AppState:
     # Tareas asíncronas de fondo (mantenido por seguridad del event loop)
     _bg_tasks: set[Any] = field(default_factory=set)
 
-    def clear_chat_messages(self) -> None:
-        self._chat_messages.clear()
+    def clear_chat_messages(self, hasta: int | None = None) -> None:
+        """Vacía el chat; con ``hasta``, solo los primeros ``hasta`` mensajes."""
+        del self._chat_messages[:hasta]
+
+    def falta_responder(self, desde: int = 0) -> bool:
+        """Si lo último que hay desde el mensaje ``desde`` es del usuario, o sea que todavía no se le contestó."""
+        return bool(ultimos := self._chat_messages[desde:][-1:]) and ultimos[0]["role"] == "user"
 
     def add_chat_message(self, role: str, content: str) -> None:
         self._chat_messages.append({"role": role, "content": content})

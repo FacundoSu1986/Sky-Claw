@@ -7,7 +7,7 @@ preferencia persistida sólo cambia el DEFAULT de ese seam.* Por eso:
 - no hay un segundo camino de auto-aprobación: el ancla AST enumera TODOS los
   ``auto_approve=`` de ``sky_claw_gui.py`` y exige que sean ese seam;
 - «Modo local» no crece: descargas, promoción de sandbox y confirmación mid-run
-  de DynDOLOD no las auto-aprueba, y acá se enumeran las tres con su getter
+  de DynDOLOD y escrituras de xEdit quedan fuera de la auto-aprobación. Se prueban con el getter
   encendido;
 - las descargas tienen su PROPIA preferencia (egress = decisión aparte), armada
   por ContextVar sólo en la task de ``run_ritual_install``: una descarga pedida
@@ -50,6 +50,7 @@ from sky_claw.app.security.hitl import (
     CATEGORIA_DYNDOLOD_ETAPAS_PREVIAS_ASISTIDO,
 )
 from sky_claw.config import Config
+from sky_claw.local.tools.xedit_bridge_catalogo import CATEGORIA_ESCRITURA_XEDIT
 
 _GUI = pathlib.Path(__file__).resolve().parent.parent / "sky_claw" / "app" / "gui"
 
@@ -213,6 +214,7 @@ _POLITICA_POR_CATEGORIA: dict[str, str] = {
     "tool_execution": "modo_local",
     "download": "preferencia_de_descargas",
     "sandbox_promotion": "siempre_manual",
+    "CATEGORIA_ESCRITURA_XEDIT": "siempre_manual",
     "CATEGORIA_DYNDOLOD_CONFIGURACION_LISTA": "siempre_manual",
     "CATEGORIA_DYNDOLOD_ETAPAS_PREVIAS_ASISTIDO": "siempre_manual",
 }
@@ -243,6 +245,7 @@ def test_el_censo_de_categorias_del_puente_esta_completo() -> None:
     [
         "download",
         "sandbox_promotion",
+        CATEGORIA_ESCRITURA_XEDIT,
         CATEGORIA_DYNDOLOD_CONFIGURACION_LISTA,
         CATEGORIA_DYNDOLOD_ETAPAS_PREVIAS_ASISTIDO,
     ],

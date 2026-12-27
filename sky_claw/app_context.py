@@ -81,6 +81,12 @@ from sky_claw.local.mo2.brokered_loot import (
     build_vfs_loot_runner,
     loot_registrado_en_la_instancia_mo2,
 )
+from sky_claw.local.mo2.brokered_pandora import (
+    PANDORA_BACKEND_STANDALONE,
+    BrokeredPandoraLanzador,
+    VfsRequiredPandoraLanzador,
+    resolve_pandora_lanzador,
+)
 from sky_claw.local.mo2.vfs import MO2Controller
 from sky_claw.local.mo2.vfs_broker import VfsBrokerError, VfsExecutionBroker, vfs_instance_id
 from sky_claw.local.mo2.vfs_quarantine import como_liberar
@@ -168,6 +174,7 @@ _LOCK_STAGING_DIR = _BaseDeCoordinacionDurable()
 _SNAPSHOT_STAGING_DIR = pathlib.Path(".skyclaw_backups") / "snapshots"
 
 if TYPE_CHECKING:
+    from sky_claw.local.tools.bodyslide_operador import EstadoParaLaVentana
     from sky_claw.local.tools.loot_service import LootSortingService
 
 logger = logging.getLogger("sky_claw")
@@ -719,6 +726,9 @@ class AppContext:
         #: PR-4a (ADR 0019): cableado del backend de Synthesis de esta sesión (backend, broker,
         #: `instance_id`, Fase 1). Retiene el broker, así que vive y muere con él.
         self.synthesis_cableado: CableadoDeSynthesis | None = None
+        #: T-27: quién lanza a Pandora en esta sesión, para el agente y para la GUI. ``None`` = suelta;
+        #: la guardia = se pidió dentro de MO2 y no se puede. Retiene el broker: vive y muere con él.
+        self.pandora_lanzador: BrokeredPandoraLanzador | VfsRequiredPandoraLanzador | None = None
         #: PR 4b2a (D-L): el cableado de BodySlide que publica el registry del agente; el bootloader se lo
         #: entrega al supervisor de la GUI. ``None`` hasta que ``start_full`` arma el registry.
         self.bodyslide_cableado: CableadoDeBodySlide | None = None
@@ -784,6 +794,9 @@ class AppContext:
         #: Gestores de BodySlide y de admisiones al xEdit Bridge del agente (los consulta el cierre de la GUI, P21).
         self.bodyslide_jobs = None
         self.admisiones_nativas = None
+        #: Lo que el arranque resolvió solo en BodySlide, hasta que el usuario lo cierra en «Forjar Cuerpos». No es un
+        #: recurso de la sesión: ``_sanitize_full_references`` no lo toca, así un reintento de arranque no lo pierde.
+        self.avisos_de_bodyslide: tuple[str, ...] = ()
 
         # ARC-02: AsyncExitStack para compensación atómica ante fallos
         self._exit_stack = AsyncExitStack()
@@ -1149,6 +1162,7 @@ class AppContext:
         self.dyndolod_spawn_strategy = None
         self.wrye_bash_service = None
         self.synthesis_cableado = None
+        self.pandora_lanzador = None
         self.bodyslide_cableado = None
         self.tool_registry = None
         self.install_dir = None
@@ -1263,6 +1277,25 @@ class AppContext:
             git=getattr(local_cfg, "synthesis_git_path", ""),
             cache_raiz=raiz_de_cache_de_synthesis(),
             hitl=hitl,
+        )
+
+    @staticmethod
+    def _resolver_lanzador_de_pandora(*, local_cfg, broker, instance_id, active_profile, mo2, game):
+        """Resuelve quién lanza a Pandora en ESTE arranque (T-27).
+
+        Hermano de :meth:`_resolver_estrategia_de_dyndolod`: decide ``pandora_backend`` del
+        config, no la disponibilidad del broker, y una config sin la clave queda en
+        ``standalone`` (``None``). Todo el criterio vive en :func:`resolve_pandora_lanzador`.
+        """
+        return resolve_pandora_lanzador(
+            backend=getattr(local_cfg, "pandora_backend", PANDORA_BACKEND_STANDALONE),
+            broker=broker,
+            instance_id=instance_id,
+            profile=active_profile,
+            data_root=getattr(mo2, "data_root", None),
+            mods_dir=getattr(mo2, "mods_dir", None),
+            install_root=getattr(mo2, "install_root", None),
+            virtual_data_dir=(game / "Data") if game is not None else None,
         )
 
     @staticmethod
@@ -2659,6 +2692,7 @@ class AppContext:
             # aunque la herramienta ya no esté configurada. Sin journals es un no-op.
             try:
                 from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal, identidad_de_maquina
+                from sky_claw.local.tools.bodyslide_operador import avisos_de_publicaciones_recuperadas
                 from sky_claw.local.tools.rollback_reconciler import reconcile_bodyslide_publicaciones
 
                 resultado_publicacion = await self._await_startup(
@@ -2669,6 +2703,7 @@ class AppContext:
                         lock_manager=lock_manager,
                     )
                 )
+                self.avisos_de_bodyslide += avisos_de_publicaciones_recuperadas(resultado_publicacion.informes)
                 for informe in resultado_publicacion.informes:
                     logger.info(
                         "Publicación de BodySlide '%s': %s %s",
@@ -2810,6 +2845,17 @@ class AppContext:
                 hitl=hitl,
             )
 
+            # T-27 — quién lanza a Pandora. Mismo momento y mismas fuentes. Siempre se ASIGNA, y
+            # antes del registry del agente, que recibe el mismo objeto que la GUI.
+            self.pandora_lanzador = self._resolver_lanzador_de_pandora(
+                local_cfg=local_cfg,
+                broker=broker,
+                instance_id=instance_id,
+                active_profile=active_profile,
+                mo2=mo2,
+                game=configured_game,
+            )
+
             # Auditoría FOMOD: el motor (parser/resolver/installer) existía pero
             # nunca se cableó — las tools preview_mod_installer /
             # install_mod_from_archive / resolve_fomod respondían "not configured".
@@ -2944,6 +2990,7 @@ class AppContext:
                 mo2_profile=active_profile,
                 vfs_broker=broker,
                 vfs_instance_id=instance_id if broker is not None else None,
+                pandora_lanzador=self.pandora_lanzador,
                 lod_jobs=lod_jobs,
                 admisiones_nativas=admisiones_nativas,
                 bodyslide_jobs=bodyslide_jobs,
@@ -3208,6 +3255,57 @@ class AppContext:
             raise VfsBrokerError(f"esta cuarentena no se libera desde la GUI: {como_liberar(self.mo2_install_dir)}")
         await broker.release_quarantine(evidence=evidencia.strip())
 
+    def _exe_de_bodyslide(self) -> pathlib.Path | None:
+        """El ``BodySlide.exe`` que usan las corridas de esta sesión. Puede tocar el disco: llamar en un hilo."""
+        runner = None if self.bodyslide_cableado is None else self.bodyslide_cableado.runner()
+        return None if runner is None else runner.config.bodyslide_exe
+
+    async def estado_de_bodyslide(self) -> EstadoParaLaVentana:
+        """Qué dejó pendiente BodySlide y si el botón de «Forjar Cuerpos» puede resolverlo ahora. No escribe.
+
+        Una corrida en curso también tiene su journal abierto, y no es una traba. Por eso se mira el lock del recurso
+        antes y después de leer: con el recurso tomado no hay nada que decir.
+        """
+        from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
+        from sky_claw.local.tools.bodyslide_operador import EstadoParaLaVentana, estado_para_la_ventana
+        from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID
+
+        lock_manager, mo2 = self.lock_manager, self.mo2
+        if lock_manager is None:
+            return EstadoParaLaVentana()
+
+        async def _en_uso() -> bool:
+            info = await lock_manager.get_lock_info(BODYSLIDE_MESHES_RESOURCE_ID)
+            return info is not None and not info.is_expired
+
+        def _leer() -> EstadoParaLaVentana:
+            mods_dir = None if mo2 is None else mo2.mods_dir
+            return estado_para_la_ventana(AlmacenDeJournal(), exe=self._exe_de_bodyslide(), mods_dir=mods_dir)
+
+        if await _en_uso():
+            return EstadoParaLaVentana()
+        estado = await asyncio.to_thread(_leer)
+        return EstadoParaLaVentana() if await _en_uso() else estado
+
+    async def restaurar_config_de_bodyslide(self, evidencia: str) -> str:
+        """Vuelve BodySlide a la configuración de antes de construir y dice dónde quedó la copia. Fail-closed.
+
+        Hermano de ``--mode bodyslide-recovery --bodyslide-recovery-action restore-original``: las mismas pruebas y el
+        mismo registro ``CRITICAL``, pero restaura en el acto en vez de esperar al próximo arranque.
+        """
+        from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
+        from sky_claw.local.tools.bodyslide_operador import AccionDelOperadorRechazadaError
+        from sky_claw.local.tools.rollback_reconciler import restaurar_config_de_bodyslide_por_operador
+
+        exe = await asyncio.to_thread(self._exe_de_bodyslide)
+        if exe is None or self.lock_manager is None:
+            raise AccionDelOperadorRechazadaError("BodySlide no está configurado, o Sky-Claw no terminó de arrancar")
+        autorizada = await restaurar_config_de_bodyslide_por_operador(
+            almacen=AlmacenDeJournal(), exe=exe, lock_manager=self.lock_manager, evidencia=evidencia
+        )
+        copia = "" if autorizada.copia is None else f" La que había quedó copiada en '{autorizada.copia}'."
+        return f"Listo: BodySlide volvió a la configuración que tenía antes de construir.{copia}"
+
     async def _close_vfs_broker(self, broker: VfsExecutionBroker) -> None:
         """Cierra IPC VFS y retira referencias publicadas por esta generacion."""
         try:
@@ -3220,6 +3318,7 @@ class AppContext:
                 self.loot_service = None
                 self.dyndolod_spawn_strategy = None
                 self.synthesis_cableado = None
+                self.pandora_lanzador = None
 
     async def _close_router(self, router: LLMRouter) -> None:
         """Callback for AsyncExitStack: close LLM router."""

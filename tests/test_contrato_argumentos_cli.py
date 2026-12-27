@@ -295,7 +295,8 @@ PROCEDENCIA_DE_FLAGS = {
         "(tag v6.2.0 99103c3), descriptor g_cmdLineDesc"
     ),
     "sky_claw/local/tools/pandora_runner.py": (
-        "Monitor221hz/Pandora-Behaviour-Engine-Plus — README, sección 'Startup Arguments'"
+        "Monitor221hz/Pandora-Behaviour-Engine-Plus — README, sección 'Startup Arguments' "
+        "(el vector lo arma `pandora_lanzador.argv_de_pandora`, el mismo que usa el worker bajo MO2)"
     ),
     "sky_claw/local/tools/wrye_bash_runner.py": (
         "wrye-bash/wrye-bash — Mopy/bash/barg.py: no existe flag de build headless"
@@ -344,7 +345,9 @@ PROCEDENCIA_DE_FLAGS = {
         "Synthesis-Collective/FaceFixer por SHA; s5/evidence/PR3E_FUENTES_GIT_2026-11-23.md)"
     ),
     "sky_claw/local/tools/xedit_bridge_client.py": (
-        "xEdit Bridge 1.1.0 — run_admit.py (argparse: config posicional, --mo2 'MO2 instance folder (the "
+        "xEdit Bridge 1.6.0 (23cafcf) — consola del operador bridge.py y xedit_bridge/cli.py, "
+        "run_admit.py --snapshot --language, xedit_job sobre la misma sesión MCP. "
+        "Compatible con xEdit Bridge 1.1.0 — run_admit.py (argparse: config posicional, --mo2 'MO2 instance folder (the "
         "one with ModOrganizer.ini)', --profile, --plugin), xedit_bridge/mcp_server.py (initialize, "
         "tools/call xedit_check, _text_result: isError = not ok) y el arranque -I -S -B de su "
         "codex-mcp.example.toml; EJECUTADO contra la instalación (tests/test_xedit_bridge_smoke_real.py)"
