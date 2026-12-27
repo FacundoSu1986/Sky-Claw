@@ -214,6 +214,21 @@ def avisos_de_publicaciones_recuperadas(informes: Iterable[bj.InformeDeRecuperac
     )
 
 
+def avisos_de_recuperacion_salteada(almacen: bj.AlmacenDeJournal, omitida_por_lock: bool) -> tuple[str, ...]:
+    """Qué decirle al usuario si el arranque no pudo revisar lo pendiente porque BodySlide figura en uso.
+
+    Con el candado tomado el panel calla (una corrida en curso no es una traba) y la recuperación no se repite hasta el
+    próximo arranque: sin esto, nadie se entera. Puede tocar el disco: llamar en un hilo.
+    """
+    if not omitida_por_lock or not (almacen.listar() or listar_publicaciones(almacen)):
+        return ()
+    return (
+        "Hay una construcción de BodySlide sin cerrar y Sky-Claw no pudo revisarla, porque BodySlide figura en uso. Si "
+        "tenés otro Sky-Claw abierto, esperá a que termine y cerralo. Si no, esperá 10 minutos. Después volvé a abrir "
+        "Sky-Claw: al arrancar la revisa solo.",
+    )
+
+
 def _exigir_evidencia(evidencia: str | None) -> str:
     if evidencia is None or not evidencia.strip():
         raise AccionDelOperadorRechazadaError(
@@ -373,6 +388,7 @@ __all__ = [
     "PublicacionVista",
     "autorizar_restauracion",
     "avisos_de_publicaciones_recuperadas",
+    "avisos_de_recuperacion_salteada",
     "ejecutar_accion_del_operador",
     "estado_para_la_ventana",
 ]
