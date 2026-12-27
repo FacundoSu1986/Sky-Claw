@@ -8,7 +8,7 @@ el hilo lector de ``subprocess`` (Windows) muere con ``UnicodeDecodeError``,
 ``try`` → ``restrict_to_owner`` aborta y BodySlide termina en ``EXECUTION_ERROR``.
 
 La propiedad del mecanismo: *toda* llamada a una herramienta de consola de este
-módulo (``whoami``, ``powershell``, ``icacls``) decodifica con la página de
+módulo (``whoami``, ``icacls``) decodifica con la página de
 códigos del sistema —la misma que ``text=True`` usa sin modo UTF-8, que es como
 corre normalmente Windows— y con ``errors="replace"``, así que el modo UTF-8 del
 intérprete no cambia la decodificación y ningún byte puede dejar ``stdout`` en
@@ -50,7 +50,6 @@ _WHOAMI_CP850 = (
     "Todos                                   Grupo bien conocido   S-1-1-0\r\n"
     f"NT AUTHORITY\\LogonSessionId_0_12345     Id. de inicio de sesión {_LOGON_SID}\r\n"
 ).encode("cp850")
-_NOMBRE_CP850 = "PC-JOSÉ\\José\r\n".encode("cp850")
 _ICACLS_CP850 = (
     "C:\\datos\\secreto.db PC\\User:(F)\r\n\r\nSe procesó correctamente 1 archivos; error al procesar 0 archivos\r\n"
 ).encode("cp850")
@@ -79,24 +78,8 @@ def _emular_windows_utf8(salidas: dict[str, bytes]) -> tuple[Callable[..., Any],
 
 @pytest.fixture
 def consola_cp850(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
-    fake_run, llamadas = _emular_windows_utf8(
-        {
-            "whoami": _WHOAMI_CP850,
-            "icacls": _ICACLS_CP850,
-            # powershell responde según el comando pedido.
-        }
-    )
-
-    def con_powershell(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
-        if cmd[0] == "powershell":
-            salida = _USER_SID.encode("ascii") if cmd[-1].endswith(".User.Value") else _NOMBRE_CP850
-            fake_ps, registro = _emular_windows_utf8({"powershell": salida})
-            resultado = fake_ps(cmd, **kwargs)
-            llamadas.extend(registro)
-            return resultado
-        return fake_run(cmd, **kwargs)
-
-    monkeypatch.setattr(fp_mod.subprocess, "run", con_powershell)
+    fake_run, llamadas = _emular_windows_utf8({"whoami": _WHOAMI_CP850, "icacls": _ICACLS_CP850})
+    monkeypatch.setattr(fp_mod.subprocess, "run", fake_run)
     return llamadas
 
 
@@ -118,25 +101,6 @@ def test_logon_sid_sobrevive_a_bytes_cp850_en_modo_utf8(consola_cp850: list[dict
     sid = fp_mod._get_current_logon_sid()
     # Assert
     assert sid == _LOGON_SID
-    _contrato_de_decodificacion(consola_cp850)
-
-
-def test_sid_de_usuario_decodifica_con_el_contrato(consola_cp850: list[dict[str, Any]]) -> None:
-    assert fp_mod._get_current_user_sid() == _USER_SID
-    _contrato_de_decodificacion(consola_cp850)
-
-
-def test_nombre_de_usuario_no_ascii_no_rompe_en_modo_utf8(consola_cp850: list[dict[str, Any]]) -> None:
-    """Antes: ``stdout=None`` → ``AttributeError`` tragado. Ahora no lanza y respeta el contrato.
-
-    El valor depende de la página del host: legible → el nombre; con U+FFFD →
-    ``None`` (un nombre ilegible no sirve para un match exacto). Los casos con
-    página fija están en la sección "Windows en español (cp1252 sobre cp850)".
-    """
-    nombre = fp_mod._get_current_user_name()
-    decodificado = _NOMBRE_CP850.decode(locale.getencoding(), errors="replace").strip()
-    esperado = None if "\ufffd" in decodificado else decodificado
-    assert nombre == esperado
     _contrato_de_decodificacion(consola_cp850)
 
 
@@ -168,14 +132,15 @@ _ICACLS_PLANTILLA = (
 
 @pytest.fixture
 def windows_espanol(monkeypatch: pytest.MonkeyPatch) -> Callable[[str, str], None]:
-    """Fija la página ANSI de un Windows en español y monta whoami/powershell/icacls en cp850."""
+    """Página ANSI de un Windows en español, whoami/icacls en cp850 y el nombre propio en Unicode exacto (API)."""
     monkeypatch.setattr(fp_mod, "_DECODIFICACION_CONSOLA", {"encoding": "cp1252", "errors": "replace"})
 
     def montar(nombre_propio: str, icacls: str) -> None:
         salidas = {"whoami": _WHOAMI_CP850, "icacls": icacls.encode("cp850")}
+        monkeypatch.setattr(fp_mod.identidad_windows, "nombre_de_la_cuenta", lambda: nombre_propio)
 
         def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
-            crudo = nombre_propio.encode("cp850") if cmd[0] == "powershell" else salidas[cmd[0]]
+            crudo = salidas[cmd[0]]
             if "encoding" not in kwargs:  # llamada en bytes (endurecimiento): sin decodificar
                 return subprocess.CompletedProcess(cmd, 0, stdout=crudo, stderr=b"")
             return subprocess.CompletedProcess(cmd, 0, stdout=crudo.decode(**_kwargs_dec(kwargs)), stderr="")
@@ -189,16 +154,22 @@ def _kwargs_dec(kwargs: dict[str, Any]) -> dict[str, str]:
     return {"encoding": kwargs["encoding"], "errors": kwargs["errors"]}
 
 
-def test_nombre_con_caracter_sin_ansi_devuelve_none(windows_espanol: Callable[[str, str], None]) -> None:
-    """cp850 ``É`` (0x90) no existe en cp1252 → U+FFFD → el nombre no se usa para comparar."""
-    windows_espanol("PC\\JOSÉ", "")
-    assert fp_mod._get_current_user_name() is None
+@pytest.mark.parametrize("nombre", ["PC\\JOSÉ", "PC\\José", "PC-ÑANDÚ\\operador"])
+def test_nombre_no_ascii_llega_exacto_y_no_se_compara_con_la_consola(
+    windows_espanol: Callable[[str, str], None], monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, nombre: str
+) -> None:
+    """La API da el nombre en Unicode exacto; ``icacls`` llega con mojibake: solo se compara el SID."""
+    windows_espanol(nombre, "")
+    comparados: list[list[str]] = []
 
+    def registrar(_ruta: pathlib.Path, permitidos: list[str], **_kwargs: Any) -> bool:
+        comparados.append(permitidos)
+        return True
 
-def test_nombre_con_caracter_con_ansi_se_conserva(windows_espanol: Callable[[str, str], None]) -> None:
-    """cp850 ``é`` (0x82) es ``‚`` en cp1252: mojibake, pero el mismo que icacls (match consistente)."""
-    windows_espanol("PC\\José", "")
-    assert fp_mod._get_current_user_name() == "PC\\José".encode("cp850").decode("cp1252")
+    monkeypatch.setattr(fp_mod, "_effective_dacl_grants_inherited_owner_only", registrar)
+    assert fp_mod._get_current_user_name() == nombre
+    assert fp_mod._verificar_concesion_por_sid(tmp_path, _USER_SID)
+    assert comparados == [[_USER_SID]]
 
 
 def test_colision_por_reemplazo_no_acepta_una_ace_ajena_en_el_camino_degradado(
@@ -206,8 +177,8 @@ def test_colision_por_reemplazo_no_acepta_una_ace_ajena_en_el_camino_degradado(
 ) -> None:
     """``PC\\JOSÉ`` (dueño) y ``PC\\JOSÅ`` (otra cuenta) colapsan a ``PC\\JOS\ufffd``.
 
-    Sin la guarda, el verificador degradado comparaba texto reemplazado contra texto
-    reemplazado y aceptaba la ACE ajena (fail-open). Debe lanzar sin destruir.
+    Sin la guarda, comparar texto reemplazado contra texto reemplazado aceptaba la ACE
+    ajena (fail-open). Debe lanzar sin destruir.
     """
     archivo = tmp_path / "secreto.db"
     archivo.write_bytes(b"sal")
@@ -235,9 +206,8 @@ def test_colision_por_minusculas_no_acepta_una_ace_ajena_en_el_camino_degradado(
 ) -> None:
     """``PC\\JÜ`` (dueño) y ``PC\\Jè`` (otra cuenta) se leen ``PC\\Jš``/``PC\\JŠ``: sin U+FFFD.
 
-    Al pasar a minúsculas ambos son ``pc\\jš``. El verificador degradado compara el
-    nombre de la consola contra la consola: sin la guarda aceptaba la ACE ajena con
-    Control Total (fail-open). Debe lanzar sin destruir.
+    Al pasar a minúsculas ambos son ``pc\\jš``: comparar consola contra consola aceptaba la
+    ACE ajena con Control Total (fail-open). Debe lanzar sin destruir.
     """
     archivo = tmp_path / "secreto.db"
     archivo.write_bytes(b"sal")
@@ -327,7 +297,7 @@ def test_toda_llamada_de_consola_del_modulo_usa_el_contrato() -> None:
         else:
             assert desempaquetado is None, f"línea {llamada.lineno}: desempaquetado desconocido"
             en_bytes += 1
-    assert sorted(con_contrato) == ["icacls", "icacls", "powershell", "powershell", "whoami"]
+    assert sorted(con_contrato) == ["icacls", "icacls", "whoami"]
     assert en_bytes == 2
 
 
@@ -390,7 +360,7 @@ def test_todo_verificador_de_dacl_corre_la_guarda_de_legibilidad() -> None:
 
 
 def test_el_verificador_degradado_exige_principales_ascii() -> None:
-    """Solo el degradado compara consola contra consola: su guarda va con ``solo_ascii=True``.
+    """Solo el degradado exige una coincidencia exacta: su guarda va con ``solo_ascii=True``.
 
     Congelado por igualdad: quién pide ASCII y quién no.
     """

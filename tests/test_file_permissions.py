@@ -118,11 +118,6 @@ class TestRestrictWindows:
             # First call is username-based icacls hardening → fail with 1332
             if principal.startswith("testuser"):
                 raise subprocess.CalledProcessError(1332, "icacls")
-            # PowerShell SID resolution
-            if "powershell" in cmd[0].lower():
-                m = MagicMock()
-                m.stdout = sid + "\n"
-                return m
             # SID-based icacls hardening → succeed
             if principal.startswith(f"*{sid}"):
                 return MagicMock(returncode=0)
@@ -135,6 +130,7 @@ class TestRestrictWindows:
 
         with (
             patch("getpass.getuser", return_value="testuser"),
+            patch.object(fp_mod.identidad_windows, "sid_de_la_cuenta", return_value=sid),
             patch("subprocess.run", side_effect=fake_run),
             patch("os.chmod") as mock_chmod,
         ):
@@ -151,14 +147,11 @@ class TestRestrictWindows:
         sid = "S-1-5-21-123-456-789-1001"
 
         def fake_run(cmd, **kwargs):
-            if "powershell" in cmd[0].lower():
-                m = MagicMock()
-                m.stdout = sid + "\n"
-                return m
             # All icacls calls fail
             raise subprocess.CalledProcessError(1332, "icacls")
 
         with (
+            patch.object(fp_mod.identidad_windows, "sid_de_la_cuenta", return_value=sid),
             patch("subprocess.run", side_effect=fake_run),
             patch("os.chmod") as mock_chmod,
             caplog.at_level(logging.CRITICAL),
@@ -176,12 +169,11 @@ class TestRestrictWindows:
         target = _make_file(tmp_path)
 
         def fake_run(cmd, **kwargs):
-            if "powershell" in cmd[0].lower():
-                raise subprocess.CalledProcessError(1, "powershell")
             # First icacls (username-based) fails
             raise subprocess.CalledProcessError(1332, "icacls")
 
         with (
+            patch.object(fp_mod.identidad_windows, "sid_de_la_cuenta", side_effect=OSError("la API no contestó")),
             patch("subprocess.run", side_effect=fake_run),
             patch("os.chmod") as mock_chmod,
             caplog.at_level(logging.CRITICAL),
@@ -202,10 +194,6 @@ class TestRestrictWindows:
 
         def fake_run(cmd, **kwargs):
             run_calls.append(cmd)
-            if "powershell" in cmd[0].lower():
-                m = MagicMock()
-                m.stdout = sid + "\n"
-                return m
             # SID-based hardening
             if "icacls" in cmd[0] and "/grant:r" in cmd:
                 return MagicMock(returncode=0)
@@ -219,6 +207,7 @@ class TestRestrictWindows:
 
         with (
             patch("getpass.getuser", side_effect=Exception("no user")),
+            patch.object(fp_mod.identidad_windows, "sid_de_la_cuenta", return_value=sid),
             patch("subprocess.run", side_effect=fake_run),
             patch("os.chmod") as mock_chmod,
         ):
@@ -248,11 +237,10 @@ class TestRestrictWindows:
         target = _make_file(tmp_path)
 
         def fake_run(cmd, **kwargs):
-            if "powershell" in cmd[0].lower():
-                raise subprocess.CalledProcessError(1, "powershell")
             raise FileNotFoundError("icacls not found")
 
         with (
+            patch.object(fp_mod.identidad_windows, "sid_de_la_cuenta", side_effect=OSError("la API no contestó")),
             patch("subprocess.run", side_effect=fake_run),
             patch("os.chmod") as mock_chmod,
             caplog.at_level(logging.CRITICAL),
