@@ -40,6 +40,7 @@ from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, verify_vfs_a
 from sky_claw.local.mo2.vfs_contracts import (
     BODYSLIDE_EXECUTABLE_NAMES,
     NGIO_BROKERED_UNAVAILABLE,
+    PANDORA_EXECUTABLE_NAMES,
     SYNTHESIS_CLI_EXECUTABLE_NAMES,
     VFS_PROTOCOL_VERSION,
     VFS_TOOL_EXECUTABLE_NAMES,
@@ -1044,6 +1045,106 @@ async def _bodyslide_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
     )
 
 
+#: Payload CERRADO de ``tool_id="pandora"`` (T-27): igualdad exacta de claves. El argv no viaja: el worker lo arma
+#: con ``argv_de_pandora``, la misma función que el camino standalone.
+PANDORA_PAYLOAD_KEYS: frozenset[str] = frozenset(
+    {"pandora_exe", "exe_sha256", "settings_sha256", "output_path", "expected_plugins"}
+)
+
+
+async def _pandora_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
+    """Valida el contrato cerrado de ``tool_id='pandora'`` y la ejecuta dentro de la vista de MO2 (T-27).
+
+    - *la salida se deriva del manifiesto*: ``output_path`` solo se acepta si es ``<juego>/Pandora_Output``, la
+      única ``mutation_targets``, y ya existe (sin ella Pandora escribe en ``Data``, que acá son los mods);
+    - *Pandora lee el ``Settings.json`` que preparó Sky-Claw*: se compara desde acá, que es la vista que va a
+      tener ella. Si otra capa de MO2 lo tapa, no se lanza;
+    - *lo que se ejecuta es lo que se hasheó*, y hereda el Job de este worker.
+
+    No prepara ni restaura nada: ``Settings.json`` y la salida son del daemon.
+    """
+    from sky_claw.local.tools.exe_retenido import ExeNoCoincideError, retener_exe_verificado
+    from sky_claw.local.tools.output_targets import PANDORA_OUTPUT_DIR
+    from sky_claw.local.tools.pandora_lanzador import argv_de_pandora
+    from sky_claw.local.tools.pandora_settings import ruta_de_settings
+
+    if manifest.job.tool_id != "pandora":
+        raise ValueError("handler Pandora recibió otro tool_id")
+    payload = manifest.job.payload
+    if set(payload) != PANDORA_PAYLOAD_KEYS:
+        raise ValueError(f"payload de pandora fuera de contrato: {sorted(set(payload) ^ PANDORA_PAYLOAD_KEYS)}")
+    # El gate genérico de visibilidad trata un null como "sin lista"; acá la lista es obligatoria.
+    plugins = payload["expected_plugins"]
+    if not isinstance(plugins, list) or any(not isinstance(item, str) or not item for item in plugins):
+        raise ValueError("payload.expected_plugins debe ser una lista de nombres de plugin no vacíos")
+    exe = _validar_ruta_worker_sin_enlaces(pathlib.Path(_payload_string(payload, "pandora_exe")), field="pandora_exe")
+    if exe.name.casefold() not in PANDORA_EXECUTABLE_NAMES:
+        raise ValueError(f"ejecutable incompatible con pandora: {exe.name}")
+    exe_sha256 = _payload_string(payload, "exe_sha256")
+    settings_sha256 = _payload_string(payload, "settings_sha256")
+    game_path = manifest.virtual_data_dir.parent.resolve()
+    salida = _validar_ruta_worker_sin_enlaces(
+        pathlib.Path(_payload_string(payload, "output_path")), field="output_path"
+    )
+    if salida != game_path / PANDORA_OUTPUT_DIR:
+        raise ValueError(f"payload.output_path debe ser '{game_path / PANDORA_OUTPUT_DIR}'")
+    if tuple(ruta.resolve() for ruta in manifest.job.mutation_targets) != (salida,):
+        raise ValueError("payload.output_path debe coincidir con un único mutation_targets declarado")
+    if not salida.is_dir():
+        raise ValueError(f"la carpeta de salida '{salida}' no existe: Pandora escribiría en Data")
+
+    def _fallo(kind: str, mensaje: str, *, outputs: tuple[pathlib.Path, ...] = ()) -> VfsToolExecution:
+        return VfsToolExecution(
+            success=False,
+            message=mensaje,
+            exit_code=None,
+            stdout="",
+            stderr="",
+            outputs=outputs,
+            tool_result={"pandora_failure_kind": kind},
+        )
+
+    settings = ruta_de_settings(exe)
+    try:
+        observado = hashlib.sha256(await asyncio.to_thread(settings.read_bytes)).hexdigest()
+    except FileNotFoundError:
+        observado = ""
+    if observado != settings_sha256:
+        return _fallo(
+            "settings_tapado",
+            f"Dentro de MO2, Pandora leería otro {settings.name} y no el que preparó Sky-Claw en '{settings}', así "
+            "que no se lanzó. Suele haber una copia en la carpeta Overwrite de MO2: borrala y volvé a intentar.",
+        )
+
+    timeout = max(1.0, float(manifest.job.timeout_seconds))
+    try:
+        with retener_exe_verificado(exe, exe_sha256):
+            stdout, stderr, return_code = await _capturar_en_el_job_del_worker(
+                argv_de_pandora(exe, game_path, salida),
+                herramienta="Pandora",
+                timeout=timeout,
+                cwd=str(game_path),
+                env=dict(os.environ),
+                require_job=True,
+                max_output_bytes=_MAX_CAPTURA_PANDORA_BYTES,
+            )
+    except ExeNoCoincideError as exc:
+        return _fallo("exe_mismatch", str(exc))
+    except TimeoutError:
+        return _fallo("timeout", f"Pandora no terminó en {timeout:.0f}s", outputs=manifest.job.mutation_targets)
+    except OSError as exc:
+        return _fallo("execution_error", str(exc), outputs=manifest.job.mutation_targets)
+    # El código no es el veredicto: lo decide el runner con Engine.log y la salida.
+    return VfsToolExecution(
+        success=True,
+        message="",
+        exit_code=return_code,
+        stdout=stdout.decode(errors="replace"),
+        stderr=stderr.decode(errors="replace"),
+        outputs=manifest.job.mutation_targets,
+    )
+
+
 async def _loot_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
     payload = manifest.job.payload
     # ``expected_plugins`` (C2) lo consume el gate genérico de visibilidad ANTES
@@ -1454,6 +1555,8 @@ async def _capturar_synthesis_en_job(
 
 #: Cota de captura de BodySlide en el worker: su salida en batch es texto acotado; superarla falla cerrado.
 _MAX_CAPTURA_BODYSLIDE_BYTES = 16 * 1024 * 1024
+#: Misma cota para Pandora: es una app de ventana y su registro va a ``Engine.log``, no a la consola.
+_MAX_CAPTURA_PANDORA_BYTES = 16 * 1024 * 1024
 # El protocolo completo de xEdit se lee del log -R:; no aceptar una consola truncada.
 _MAX_CAPTURA_XEDIT_BYTES = 16 * 1024 * 1024
 
@@ -1817,6 +1920,7 @@ def _default_handlers() -> dict[str, VfsToolHandler]:
         "loot_sort": _loot_handler,
         "synthesis": _synthesis_handler,
         "bodyslide": _bodyslide_handler,
+        "pandora": _pandora_handler,
         "xedit_grass": _xedit_grass_handler,
     }
 

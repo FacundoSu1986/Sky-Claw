@@ -84,6 +84,7 @@ if TYPE_CHECKING:
     from sky_claw.local.tools.dyndolod_workspace import Stage9Coordination, WorkspaceResuelto
     from sky_claw.local.tools.grass_cache_service import GrassRuntimeDeps
     from sky_claw.local.tools.loot_service import LootRunnerProtocol
+    from sky_claw.local.tools.pandora_lanzador import LanzadorDePandora
     from sky_claw.local.tools.synthesis_fase1 import PreparadorFase1Protocol
 
 #: Directorio de staging de backups (compartido con supervisor.py).
@@ -183,6 +184,9 @@ def build_orchestration_composition(
     synthesis_preparador_fase1: PreparadorFase1Protocol | None = None,
     # PR 4b2a (D-L): el cableado de BodySlide que publica el registry del agente; la GUI lo usa tal cual.
     bodyslide_cableado: CableadoDeBodySlide | None = None,
+    # T-27: quién lanza a Pandora, resuelto por ``AppContext`` y compartido con el agente LLM.
+    # ``None`` = suelta, como siempre.
+    pandora_lanzador: LanzadorDePandora | None = None,
     # Servicio ÚNICO de LOOT que AppContext construye y comparte con el agente LLM.
     # Inyectado, el Ritual de la GUI usa ESA instancia y no se construye otra;
     # ``None`` (supervisor standalone / tests) arma el respaldo con
@@ -333,6 +337,7 @@ def build_orchestration_composition(
         snapshot_manager=snapshot_manager,
         path_resolver=path_resolver,
         journal=journal,
+        lanzador=pandora_lanzador,
     )
 
     # Grass cache: orquestador del Stage 8 (NGIO). El runner de xEdit de la
