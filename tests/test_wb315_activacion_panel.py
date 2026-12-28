@@ -165,6 +165,29 @@ async def test_autorizacion_del_panel_y_relectura_viva_sin_otra_publicacion(calc
     assert not (await a.consultar())["success"]
 
 
+def test_los_dialogos_de_wb315_usan_el_layout_estable_con_titulo_accesible():
+    from sky_claw.app.gui.views import activacion_wb315_dialogos as vista
+    from sky_claw.app.gui.views import forge_dashboard as forja
+
+    arbol = ast.parse(Path(vista.__file__).read_text(encoding="utf-8"))
+    titulos = {
+        funcion.name: [
+            ast.literal_eval(nodo.args[0])
+            for nodo in ast.walk(funcion)
+            if isinstance(nodo, ast.Call) and ast.unparse(nodo.func) == "_dialogo_fuera_de_paneles"
+        ]
+        for funcion in arbol.body
+        if isinstance(funcion, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and funcion.name in {"confirmar", "mostrar_control"}
+    }
+
+    assert titulos == {"confirmar": ["Activar Bashed Patch"], "mostrar_control": ["Comprobación del Bashed Patch"]}
+    assert vista._dialogo_fuera_de_paneles is forja._dialogo_fuera_de_paneles
+    assert [n.id for n in ast.walk(arbol) if isinstance(n, ast.Name) and n.id == "_TARJETA_MODAL"] == [
+        "_TARJETA_MODAL"
+    ] * 2
+
+
 def test_el_agente_y_el_supervisor_no_reciben_la_capacidad_de_activar():
     raiz = Path(__file__).resolve().parents[1] / "sky_claw"
     for p in (raiz / "app/agent", raiz / "app/orchestrator"):

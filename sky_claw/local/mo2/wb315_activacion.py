@@ -34,6 +34,7 @@ from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import vista_activa
 from sky_claw.local.mo2.wrye_bash_contract import _path, same_json
 from sky_claw.local.tools import etapa6_testigos as store
 from sky_claw.local.tools import stage_readiness as dag
+from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
 
 if TYPE_CHECKING:
     from sky_claw.local.mo2.wb315_externo import _Muestra
@@ -139,7 +140,8 @@ def _datos(c: calculo.Confirmado, muestra: _Muestra, job_id: str) -> _Datos:
         raise ValueError("Se requiere la copia previamente preparada por el Panel de WB315.")
     # Reutiliza los pines de sesión, listas, puente y ejecutable del lanzador.
     # Sólo construye la especificación. Nunca abre un proceso.
-    inicio.abrir(inicio.Solicitud(str(copia), r.perfil, str(_ejecutable()), str(r.auxiliar)), "panel", manual=True)
+    solicitud = inicio.Solicitud(str(copia), r.perfil, str(_ejecutable()), str(r.auxiliar))
+    sesion = inicio.abrir(solicitud, "panel", manual=True).huella_sesion
     perfil = _path(r.mo / "profiles" / r.perfil)
     a = store.almacen_por_defecto()
     if a.ruta != salida.almacen_copia(r.mo).ruta or not a.disponible_wb315(salida.clave_de(perfil, r.juego)):
@@ -156,11 +158,16 @@ def _datos(c: calculo.Confirmado, muestra: _Muestra, job_id: str) -> _Datos:
         raise ValueError("El ESP no coincide con el informe verificado.")
     posterior = {
         **muestra.respuesta,
-        "archivos": {**muestra.respuesta["archivos"], api.ESP.lower(): str(destino)},
-        "orden": {**muestra.respuesta["orden"], api.ESP.lower(): len(orden.activos)},
+        "archivos": {**muestra.respuesta["archivos"], BASHED_PATCH_NAME.lower(): str(destino)},
+        "orden": {**muestra.respuesta["orden"], BASHED_PATCH_NAME.lower(): len(orden.activos)},
     }
     cambio = api.Cambio(
-        job_id, muestra.lectura.vista, vista_activa.huella(r.mo, r.juego, posterior), esp, api.huella_listas(foto)
+        job_id,
+        muestra.lectura.vista,
+        vista_activa.huella(r.mo, r.juego, posterior),
+        esp,
+        api.huella_listas(foto),
+        sesion,
     )
     return _Datos(
         perfil,

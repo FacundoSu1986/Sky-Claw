@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import time
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ import pytest
 
 from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import vista_activa as viva
 from sky_claw.local.mo2.vfs_broker import VfsBrokerError
+from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
 from tests.test_wb315_orden_mo2 import JOB
 from tests.test_wb315_vista_activa import ID, PERFIL, RUTAS, simular
 from tests.test_wb315_vista_broker import instancia
@@ -22,7 +24,7 @@ def organizar(mo, org, archivos, orden, modo="normal"):
 
     eventos, avisos, pasos = [], [], []
     carpeta = mo / "profiles" / org.profileName()
-    destino = mo / "mods" / api.MOD / api.ESP
+    destino = mo / "mods" / api.MOD / BASHED_PATCH_NAME
     lista = SimpleNamespace(conocido=False, activo=False)
 
     def activar(nombre, valor):
@@ -31,11 +33,13 @@ def organizar(mo, org, archivos, orden, modo="normal"):
         lista.activo = True
         if modo == "rechazo":
             return False
-        archivos[api.ESP.lower()] = str(destino if modo != "sombra" else mo / "overwrite" / api.ESP)
-        orden[api.ESP.lower()] = sum(n >= 0 for n in orden.values()) if modo != "inactivo" else -1
+        archivos[BASHED_PATCH_NAME.lower()] = str(destino if modo != "sombra" else mo / "overwrite" / BASHED_PATCH_NAME)
+        orden[BASHED_PATCH_NAME.lower()] = sum(n >= 0 for n in orden.values()) if modo != "inactivo" else -1
         for nombre in ("plugins.txt", "loadorder.txt"):
             p = carpeta / nombre
-            p.write_bytes(p.read_bytes() + (("*" if nombre == "plugins.txt" else "") + api.ESP + "\r\n").encode())
+            p.write_bytes(
+                p.read_bytes() + (("*" if nombre == "plugins.txt" else "") + BASHED_PATCH_NAME + "\r\n").encode()
+            )
         return True
 
     def recargar(guardar):
@@ -61,12 +65,13 @@ def _caso(raiz, modo):
     from sky_claw.local.mo2 import wb315_salida as salida
     from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import activar_wb315 as api
 
-    assert (api.MOD, api.ESP) == (salida.MOD, salida.ESP)
+    assert (api.MOD, BASHED_PATCH_NAME) == (salida.MOD, salida.ESP)
     mo = raiz / "MO2"
     juego = raiz / "Skyrim SE"
     wb = raiz / "WB315"
     wb.mkdir()
-    (wb / "sesion.json").write_bytes(b"{}")
+    sesion = json.dumps({"version": 1, "perfil": PERFIL, "plugin_wb315": BASHED_PATCH_NAME}).encode()
+    (wb / "sesion.json").write_bytes(sesion)
     carpeta = mo / "profiles" / PERFIL
     carpeta.mkdir(parents=True)
     (mo / "mods").mkdir()
@@ -87,11 +92,18 @@ def _caso(raiz, modo):
         juego,
         {
             "perfil": PERFIL,
-            "archivos": {**archivos, api.ESP.lower(): str(qt.destino)},
-            "orden": {**orden, api.ESP.lower(): 1},
+            "archivos": {**archivos, BASHED_PATCH_NAME.lower(): str(qt.destino)},
+            "orden": {**orden, BASHED_PATCH_NAME.lower(): 1},
         },
     )
-    cambio = api.Cambio(JOB, antes, despues, hashlib.sha256(b"privado").hexdigest(), api.huella_listas(foto))
+    cambio = api.Cambio(
+        JOB,
+        antes,
+        despues,
+        hashlib.sha256(b"privado").hexdigest(),
+        api.huella_listas(foto),
+        hashlib.sha256(sesion).hexdigest(),
+    )
     return SimpleNamespace(**locals())
 
 
@@ -122,6 +134,8 @@ def _drenar(qt, cola):
         "sombra",
         "inactivo",
         "falta sesion",
+        "sesion sustituida",
+        "sesion durante recarga",
         "antes de activar",
     ],
 )
@@ -134,7 +148,9 @@ def test_cambio_unico_de_mo2_sin_escritores_de_listas_en_el_puente(tmp_path, cas
         permisos.append(consumir)
         return (job, perfil) == (JOB, PERFIL) and caso != "ocupado"
 
-    mensaje = d.api.solicitud(ID, PERFIL, RUTAS, d.cambio, prever=caso == "prever", plazo=10.0)
+    mensaje = d.api.solicitud(
+        ID, PERFIL, RUTAS, d.cambio, nombre_salida=BASHED_PATCH_NAME, prever=caso == "prever", plazo=10.0
+    )
     if caso != "prever":
         d.qt.destino.parent.mkdir()
         d.qt.destino.write_bytes(b"cambio" if caso == "hash" else b"privado")
@@ -146,6 +162,10 @@ def test_cambio_unico_de_mo2_sin_escritores_de_listas_en_el_puente(tmp_path, cas
         d.org.modList = None
     if caso == "lista":
         (d.carpeta / "plugins.txt").write_bytes(b"")
+    assert BASHED_PATCH_NAME not in json.dumps(mensaje) and str(d.mo) not in json.dumps(mensaje)
+    assert mensaje["cambio"]["sesion"] == hashlib.sha256(d.sesion).hexdigest()
+    if caso == "sesion sustituida":
+        (d.wb / "sesion.json").write_bytes(d.sesion + b" ")
     if caso == "falta sesion":
         (d.wb / "sesion.json").unlink()
     d.api.atender(mensaje, d.mo, d.org, autorizacion, lambda: conectado, eventos.append, cola.append)
@@ -153,6 +173,8 @@ def test_cambio_unico_de_mo2_sin_escritores_de_listas_en_el_puente(tmp_path, cas
         d.org.profileName = lambda: "otro"
     if caso == "desconexion":
         conectado = False
+    if caso == "sesion durante recarga":
+        (d.wb / "sesion.json").write_bytes(d.sesion.replace(BASHED_PATCH_NAME.encode(), b"Otro.esp"))
     if caso == "antes de activar":
         d.qt.destino.write_bytes(b"no el aprobado")
     _drenar(d.qt, cola)
@@ -166,6 +188,16 @@ def test_cambio_unico_de_mo2_sin_escritores_de_listas_en_el_puente(tmp_path, cas
         assert "activar" not in d.qt.pasos
     if caso == "prever":
         assert permisos == [False] and not d.qt.pasos and not d.qt.destino.exists()
+
+
+@pytest.mark.parametrize("nombre", ["../Ajeno.esp", "Otro.esm", "CON.esp", "", None])
+def test_el_puente_no_deriva_rutas_de_una_sesion_invalida(tmp_path, nombre):
+    d = _caso(tmp_path, "normal")
+    sesion = json.dumps({"version": 1, "perfil": PERFIL, "plugin_wb315": nombre}).encode()
+    (d.wb / "sesion.json").write_bytes(sesion)
+
+    with pytest.raises(ValueError):
+        d.api.nombre_acreditado(d.mo, PERFIL, hashlib.sha256(sesion).hexdigest())
 
 
 async def test_canales_de_lectura_y_escritura_distintos_y_ligados_al_turno(tmp_path):

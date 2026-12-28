@@ -1038,12 +1038,16 @@ def main_page() -> None:
 
     def reanudar(tool_key: str, payload: dict[str, Any]) -> Any:
         tab_id = current_tab_id()
-        local = modo_local_enabled()
         store = get_store()
 
         def verificar() -> Any:
             return run_ritual_resume(
-                tool_key, payload=payload, supervisor=runtime.supervisor, store=store, auto_approve=local, tab_id=tab_id
+                tool_key,
+                payload=payload,
+                supervisor=runtime.supervisor,
+                store=store,
+                auto_approve=modo_local_enabled(),
+                tab_id=tab_id,
             )
 
         if tool_key == "wrye_bash" and servicio_wb is not None and "run_id_esperado" in payload:

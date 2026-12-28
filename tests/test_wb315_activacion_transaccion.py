@@ -186,7 +186,7 @@ async def test_doble_clic_cierra_una_sola_transaccion_y_el_mismo_sort(calculada)
     assert a["success"] and not b["success"], (a, b)
     assert d.trabajos == [d.id] and d.qt.pasos == [False, "activar", True]
     assert d.privado.read_bytes() == d.qt.destino.read_bytes()
-    assert not (d.juego / "Data" / api.ESP).exists() and not any((d.mo / "overwrite").iterdir())
+    assert not (d.juego / "Data" / salida.ESP).exists() and not any((d.mo / "overwrite").iterdir())
     recibo = d.a.leer_recibo(d.clave)
     assert recibo.captura == dag.capturar_perfil(d.carpeta)
     assert recibo.sha256_salida == ficha.sha256
@@ -241,7 +241,7 @@ async def test_revalidacion_tras_la_pregunta_es_obligatoria(calculada, caso, mon
         d.qt.destino.parent.mkdir()
         d.qt.destino.write_bytes(b"ajeno")
     elif caso == "datos":
-        (d.juego / "Data" / api.ESP).write_bytes(d.privado.read_bytes())
+        (d.juego / "Data" / salida.ESP).write_bytes(d.privado.read_bytes())
     elif caso == "esp":
         d.privado.write_bytes(b"ajeno")
     elif caso == "informe":
@@ -380,7 +380,9 @@ async def test_cortes_por_frontera_sin_falso_exito(calculada, punto, monkeypatch
         assert not (await d.activacion.responder(ficha, d.persona, True))["success"]
 
 
-@pytest.mark.parametrize("cambio", ["ninguno", "respaldo", "nuevo sort", "ganador", "sin cierre", "sesion", "informe"])
+@pytest.mark.parametrize(
+    "cambio", ["ninguno", "respaldo", "nuevo sort", "ganador", "sin cierre", "sesion", "informe", "otra base"]
+)
 async def test_reconciliar_solo_el_commit_cerrado_y_repetir_sin_republicar(calculada, monkeypatch, cambio):
     d = calculada
     ficha = await _prever(d)
@@ -414,8 +416,13 @@ async def test_reconciliar_solo_el_commit_cerrado_y_repetir_sin_republicar(calcu
     esp = d.qt.destino.read_bytes()
     diario = await d.grupo.journal.get_operations_by_transaction(r["tx_id"])
 
-    codigo = await asyncio.to_thread(d.invocar, "reconciliar")
+    otra = d.control / "otra-base"
+    with monkeypatch.context() as m:
+        if cambio == "otra base":
+            m.setattr(SystemPaths, "lock_state_dir", classmethod(lambda cls: otra))
+        codigo = await asyncio.to_thread(d.invocar, "reconciliar")
 
+    assert not otra.exists()
     assert codigo == (0 if cambio == "ninguno" else 2)
     assert esp == d.qt.destino.read_bytes() and _entradas(d) == capturas
     assert await d.grupo.journal.get_operations_by_transaction(r["tx_id"]) == diario

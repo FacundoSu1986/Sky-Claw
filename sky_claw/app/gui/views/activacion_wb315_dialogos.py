@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING, Any
 
 from nicegui import ui
 
+from sky_claw.app.gui.views.forge_dashboard import _TARJETA_MODAL, _dialogo_fuera_de_paneles
+
 if TYPE_CHECKING:
     from sky_claw.app.gui.controllers.activacion_wb315_panel import Ventana
     from sky_claw.local.mo2.wb315_activacion import VistaPrevia
@@ -23,7 +25,10 @@ async def confirmar(vista: VistaPrevia, ventana: Ventana) -> bool:
     if not ventana.has_socket_connection:
         return False
     with ventana.cliente:
-        with ui.dialog() as dialogo, ui.card().classes("w-full gap-2").style("max-width:620px"):
+        with (
+            _dialogo_fuera_de_paneles("Activar Bashed Patch") as dialogo,
+            ui.column().classes(_TARJETA_MODAL).style("width:620px; max-width:92vw; padding:22px 24px; gap:8px;"),
+        ):
             ui.label("Activar Bashed Patch").classes("text-h6")
             ui.label(
                 "El cálculo ya terminó y el parche está inactivo. Esta autorización sólo vale para esta copia y esta corrida."
@@ -44,21 +49,28 @@ async def confirmar(vista: VistaPrevia, ventana: Ventana) -> bool:
                 dialogo.submit(ui.context.client is ventana.cliente and ventana.has_socket_connection)
 
             with ui.row().classes("justify-end w-full"):
-                ui.button("Cancelar", on_click=lambda: dialogo.submit(False)).props("flat no-caps autofocus")
-                ui.button("Activar Bashed Patch", on_click=aceptar).props("no-caps")
+                ui.button("Cancelar", on_click=lambda: dialogo.submit(False)).props(
+                    "flat no-caps autofocus color=sc-tema text-color=sc-tema"
+                ).classes("sc-btn sc-btn--ghost")
+                ui.button("Activar Bashed Patch", on_click=aceptar).props(
+                    "no-caps color=sc-tema text-color=sc-tema"
+                ).classes("sc-btn sc-btn--gold")
         try:
             async with asyncio.timeout(max(0, vista.vence - time.monotonic())):
                 return (await dialogo) is True and ventana.has_socket_connection
         except TimeoutError:
             return False
         finally:
-            dialogo.close()
-            dialogo.delete()
+            if not dialogo.is_deleted and dialogo.value:
+                dialogo.close()
 
 
 def mostrar_control(ventana: Ventana, activa: dict[str, Any], entrada: dict[str, Any]) -> None:
     with ventana.cliente:
-        with ui.dialog() as dialogo, ui.card().classes("w-full gap-2").style("max-width:620px"):
+        with (
+            _dialogo_fuera_de_paneles("Comprobación del Bashed Patch") as dialogo,
+            ui.column().classes(_TARJETA_MODAL).style("width:620px; max-width:92vw; padding:22px 24px; gap:8px;"),
+        ):
             ui.label("Comprobación del Bashed Patch").classes("text-h6")
             ui.label(activa["message"])
             if activa.get("success") is True:
@@ -87,6 +99,7 @@ def mostrar_control(ventana: Ventana, activa: dict[str, Any], entrada: dict[str,
                         else "Ejecutable de Synthesis sin configurar o ausente."
                     )
             ui.label("Sólo lectura. No se ejecutó Synthesis.").classes("text-caption")
-            ui.button("Cerrar", on_click=dialogo.close).props("no-caps")
-        dialogo.on("hide", lambda: dialogo.delete())
+            ui.button("Cerrar", on_click=dialogo.close).props("no-caps color=sc-tema text-color=sc-tema").classes(
+                "sc-btn sc-btn--ghost"
+            )
         dialogo.open()

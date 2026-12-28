@@ -26,10 +26,12 @@ async def reconciliar(s: inicio.Solicitud) -> str:
     estado = _path(d.controller / "home/.sky_claw/state")
     almacen = salida.almacen_copia(mo)
     snapshots = _path(d.controller / ".skyclaw_backups/snapshots")
+    coordinacion = SystemPaths.lock_state_dir()
     if (
         SystemPaths.runtime_state_dir() != estado
+        or coordinacion != estado / "locks"
         or not snapshots.is_dir()
-        or any(not _path(estado / "locks" / n).is_file() for n in ("journal.db", "locks.db"))
+        or any(not _path(coordinacion / n).is_file() for n in ("journal.db", "locks.db"))
     ):
         raise ValueError("Falta el estado original de la sesión privada.")
     perfil = _path(mo / "profiles" / s.perfil)
@@ -37,7 +39,7 @@ async def reconciliar(s: inicio.Solicitud) -> str:
     previo = await estado_reserva(state_root=estado)
     if previo.token is not None or previo.lease_vigente:
         raise ValueError("Hay una reserva anterior. No se puede acreditar el cierre.")
-    g = create_rollback_components(estado / "locks", snapshot_dir=snapshots)
+    g = create_rollback_components(coordinacion, snapshot_dir=snapshots)
     async with g.journal as journal:
         try:
             await g.lock_manager.initialize()

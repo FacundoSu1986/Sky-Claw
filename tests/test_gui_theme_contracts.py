@@ -1200,6 +1200,8 @@ _CONSUMIDORES_C2: dict[str, str] = {
     "_hitl_modal_panel:ok": "gold",
     "_ritual_feedback_panel:r": "gold",
     "_ritual_card:fase2": "gold",
+    # Control de sólo lectura de la etapa 6 en la copia con lector WB315.
+    "_rituales:boton": "ghost",
     "_hero:btn": "gold",
     # «Nueva charla», en la cabecera del chat.
     "_asistente:nueva": "ghost",

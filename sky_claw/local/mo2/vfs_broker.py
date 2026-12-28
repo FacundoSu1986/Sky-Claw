@@ -1359,7 +1359,17 @@ class VfsExecutionBroker:
         self._verificar_admision_abierta(server)
         ident = uuid.uuid4().hex
         if activacion is not None:
-            mensaje = activar_wb315.solicitud(ident, perfil, rutas, activacion[1], prever=activacion[2], plazo=timeout)
+            from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
+
+            mensaje = activar_wb315.solicitud(
+                ident,
+                perfil,
+                rutas,
+                activacion[1],
+                nombre_salida=BASHED_PATCH_NAME,
+                prever=activacion[2],
+                plazo=timeout,
+            )
         elif entrega is not None:
             mensaje = orden_loot.solicitud(ident, perfil, rutas, entrega[1], entrega[2], entrega[3], timeout)
         else:

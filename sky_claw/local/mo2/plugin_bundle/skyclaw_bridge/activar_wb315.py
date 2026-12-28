@@ -7,6 +7,7 @@ listas para escritura ni recibe rutas físicas o nombres de mod del controlador.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import time
 from collections.abc import Callable, Mapping
@@ -17,7 +18,6 @@ from typing import Any
 from . import orden_loot, portable, vista_activa, vista_stock
 
 MOD = "Sky-Claw WB315"
-ESP = "Bashed Patch, 0.esp"
 PREVER = "prever_wb315"
 ACTIVAR = "activar_wb315"
 _LIMITE_NS = 30_000_000_000
@@ -32,10 +32,13 @@ class Cambio:
     despues: str
     esp: str
     listas: str
+    sesion: str
 
     def __post_init__(self) -> None:
         orden_loot._exigir(self.job_id, self.antes, self.despues)
-        if any(not isinstance(v, str) or not re.fullmatch("[a-f0-9]{64}", v) for v in (self.esp, self.listas)):
+        if any(
+            not isinstance(v, str) or not re.fullmatch("[a-f0-9]{64}", v) for v in (self.esp, self.listas, self.sesion)
+        ):
             raise ValueError("Faltan huellas de la operación de WB315.")
 
 
@@ -50,11 +53,12 @@ def huella_listas(foto: Mapping[str, bytes | None]) -> str:
 
 
 def solicitud(
-    ident: str, perfil: str, rutas: list[str], cambio: Cambio, *, prever: bool, plazo: float
+    ident: str, perfil: str, rutas: list[str], cambio: Cambio, *, nombre_salida: str, prever: bool, plazo: float
 ) -> dict[str, Any]:
-    if type(prever) is not bool or any(n.casefold() == ESP.casefold() for n in rutas):
+    # Sólo validación en el emisor. El nombre no viaja en el mensaje de activación.
+    if type(prever) is not bool or any(n.casefold() == nombre_salida.casefold() for n in rutas):
         raise ValueError("Solicitud de salida WB315 inválida.")
-    vista_activa._lotes([*rutas, ESP])
+    vista_activa._lotes([*rutas, nombre_salida])
     return {
         **vista_activa.consulta(ident, perfil, rutas),
         "type": PREVER if prever else ACTIVAR,
@@ -82,9 +86,30 @@ def carpeta_salida(mo: Path) -> Path:
     return portable.regular(mo / "mods" / MOD)
 
 
-def _archivo(mo: Path, esperado: str) -> None:
-    p = portable.regular(carpeta_salida(mo) / ESP)
-    if not p.is_file() or {portable.regular(f).name for f in p.parent.iterdir()} not in ({ESP}, {ESP, "meta.ini"}):
+def nombre_acreditado(mo: Path, perfil: str, huella: str) -> str:
+    """Lee sólo el nombre que selló el Panel al preparar la copia portable."""
+    ruta = portable.regular(mo.parent / "WB315/sesion.json")
+    if not ruta.is_file():
+        raise ValueError("Falta la sesión de WB315.")
+    with ruta.open("rb") as f:
+        datos = f.read(65537)
+    if len(datos) > 65536 or hashlib.sha256(datos).hexdigest() != huella:
+        raise ValueError("Cambió la sesión de WB315.")
+    sesion = json.loads(datos)
+    if not isinstance(sesion, dict) or sesion.get("version") != 1 or sesion.get("perfil") != perfil:
+        raise ValueError("Sesión ajena al perfil de WB315.")
+    nombre = vista_stock.validar_nombre(sesion.get("plugin_wb315"))
+    if not nombre.endswith(".esp"):
+        raise ValueError("La sesión no nombra un ESP.")
+    return nombre
+
+
+def _archivo(mo: Path, esperado: str, nombre: str) -> None:
+    p = portable.regular(carpeta_salida(mo) / nombre)
+    if not p.is_file() or {portable.regular(f).name for f in p.parent.iterdir()} not in (
+        {nombre},
+        {nombre, "meta.ini"},
+    ):
         raise ValueError("Se esperaba un único ESP.")
     h = hashlib.sha256()
     with p.open("rb") as flujo:
@@ -128,7 +153,7 @@ def atender(
             not 0 < restante <= _LIMITE_NS
             or not vigente()
             or vista_activa._comprobar(organizador, mo, perfil) != mo.parent / "Skyrim SE"
-            or not portable.regular(mo.parent / "WB315/sesion.json").is_file()
+            or nombre_acreditado(mo, perfil, cambio.sesion) != nombre
         ):
             raise ValueError("Sesión de activación no vigente.")
 
@@ -137,8 +162,8 @@ def atender(
             return
         try:
             comprobar()
-            _archivo(mo, cambio.esp)
-            viva = vista_activa.consulta(datos["id"], perfil, [*datos["rutas"], ESP])
+            _archivo(mo, cambio.esp, nombre)
+            viva = vista_activa.consulta(datos["id"], perfil, [*datos["rutas"], nombre])
             respuesta = vista_activa.responder(viva, mo, organizador)
             comprobar()
             if respuesta["wb315"]["huella"] != cambio.despues or not _activo(organizador.modList()):
@@ -177,7 +202,7 @@ def atender(
         try:
             comprobar()
             lista = organizador.modList()
-            _archivo(mo, cambio.esp)
+            _archivo(mo, cambio.esp, nombre)
             if (
                 list(lista.allMods()).count(MOD) != 1
                 or _activo(lista)
@@ -205,6 +230,8 @@ def atender(
         cambio = Cambio(**mensaje["cambio"])
         datos = mensaje["wb315"]
         perfil = vista_stock.validar_nombre(datos["perfil"])
+        nombre = nombre_acreditado(mo, perfil, cambio.sesion)
+        vista_activa._lotes([*datos["rutas"], nombre])
         vence = mensaje["vence_ns"]
         if type(vence) is not int:
             raise ValueError("Plazo de activación inválido.")
@@ -225,7 +252,7 @@ def atender(
             if carpeta_salida(mo).exists():
                 raise ValueError("El mod ya existe.")
         else:
-            _archivo(mo, cambio.esp)
+            _archivo(mo, cambio.esp, nombre)
         comprobar()
         if not permiso(cambio.job_id, perfil, not prever):
             raise ValueError("LOOT ya no corresponde a esta sesión.")

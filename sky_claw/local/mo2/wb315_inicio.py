@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import configparser
+import hashlib
 import json
 import os
 from collections.abc import Callable
@@ -31,6 +32,7 @@ from sky_claw.local.mo2.vfs_contracts import VFS_PROTOCOL_VERSION
 from sky_claw.local.mo2.wb315_candidate_lab import digest
 from sky_claw.local.mo2.wb315_preparacion import _directorio_usuario, _nuevo, estado_puente_copia
 from sky_claw.local.mo2.wrye_bash_contract import _path
+from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
 
 _JUEGO = "Skyrim Special Edition"
 _VERSION_LOOT = "0.29.2"
@@ -49,6 +51,7 @@ class Lanzamiento:
     comando: tuple[str, ...]
     directorio: Path
     entorno: dict[str, str]
+    huella_sesion: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +60,7 @@ class _Plan:
     auxiliar: Path
     listas: Path
     version: str
+    huella_sesion: str = ""
 
     @property
     def privado(self) -> Path:
@@ -92,7 +96,7 @@ class _Plan:
         for nombre in ("HOME", "TEMP", "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME"):
             if not _path(env[nombre]).is_dir():
                 raise ValueError("La sesión perdió una de las carpetas privadas.")
-        return Lanzamiento(cmd, datos.mo2_root if organizador else base, env)
+        return Lanzamiento(cmd, datos.mo2_root if organizador else base, env, self.huella_sesion)
 
 
 def _copia_fisica(carpeta: Path) -> None:
@@ -133,7 +137,7 @@ def _perfil(
     vista = externo.inventario_perfil(mo, d.skyrim_path, d.perfil)
     externo.ini_del_perfil(mo, d.perfil, vista.entradas)
     externo.tablas_verificables(vista.orden.orden, vista.entradas)
-    if "bashed patch, 0.esp" in vista.entradas:
+    if BASHED_PATCH_NAME.lower() in vista.entradas:
         raise ValueError("La vista de esta copia ya contiene un Bashed Patch.")
     return vista
 
@@ -283,6 +287,7 @@ def _recibo(plan: _Plan) -> bytes:
             "perfil": d.perfil,
             "instancia": d.ident,
             "auxiliar": str(plan.auxiliar),
+            "plugin_wb315": BASHED_PATCH_NAME,
             "puente": digest_del_bundle_del_producto(),
             "archivos": {str(p): digest(_path(p)) for p in (d.exe, d.loot_exe, plan.config, *_archivos(plan.listas))},
         },
@@ -341,9 +346,11 @@ def comprobar_sesion(solicitud: Solicitud, *, reconciliar: bool = False) -> _Pla
     plan = _plan(solicitud, nueva=False, reabrir=True, reconciliar=reconciliar)
     _puente(plan)
     ruta = _path(plan.privado / "sesion.json")
-    if ruta.stat().st_size > 65536 or ruta.read_bytes() != _recibo(plan):
+    esperado = _recibo(plan)
+    if ruta.stat().st_size > 65536 or ruta.read_bytes() != esperado:
         raise ValueError("La sesión quedó incompleta o cambiaron los programas o las listas.")
-    return plan
+    # El puente sólo acepta el nombre canónico de esta misma sesión comprobada.
+    return replace(plan, huella_sesion=hashlib.sha256(esperado).hexdigest())
 
 
 def abrir(solicitud: Solicitud, accion: str, *, manual: bool = False) -> Lanzamiento:
