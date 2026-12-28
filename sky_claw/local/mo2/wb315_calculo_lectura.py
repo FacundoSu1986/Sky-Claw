@@ -6,6 +6,7 @@ Job, sin ejecutar WB a través de USVFS ni copiar los plugins del juego.
 
 from __future__ import annotations
 
+import errno
 import json
 import sys
 import uuid
@@ -13,7 +14,6 @@ from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
-from enum import Enum
 from pathlib import Path
 from typing import Any
 
@@ -81,6 +81,7 @@ class Pregunta:
 
     def __init__(self, trabajo: Trabajo) -> None:
         self.trabajo = trabajo
+        self.fallo_preparacion: tuple[int, str] | None = None
         self._pendiente = True
         self._autorizada = False
 
@@ -269,8 +270,18 @@ async def verificar_sin_despacho(trabajo: Trabajo) -> None:
     await tx.fenced_io(_exigir_inicio, trabajo, previo)
 
 
-class FalloPreparacion(Enum):
-    SIN_DESPACHO = "not_started"
+@dataclass(frozen=True, slots=True)
+class FalloPreparacion:
+    """Fallo anterior al despacho. Nunca conservar el mensaje ni las rutas del sistema."""
+
+    causa: str
+
+    @classmethod
+    def desde(cls, error: OSError) -> FalloPreparacion:
+        codigo = error.errno
+        if type(codigo) is int:
+            return cls(f"OSError:{errno.errorcode.get(codigo, str(codigo))}")
+        return cls("OSError")
 
 
 def _calcular(
@@ -281,8 +292,8 @@ def _calcular(
         plan = contrato.receta_de_lectura(muestra)
         exe = _path(r.raiz / _MOTOR / "SkyClawWB315LL.exe")
         entorno = copia.entorno(trabajo.sitio)
-    except OSError:
-        return FalloPreparacion.SIN_DESPACHO
+    except OSError as exc:
+        return FalloPreparacion.desde(exc)
     # Desde la llamada al Job, incluso un OSError puede significar cierre incierto.
     recibo = job.ejecutar([str(exe), "--run-root", str(trabajo.sitio)], trabajo.pruebas, entorno, r.ident)
     datos = contrato._json(recibo)
@@ -343,12 +354,12 @@ async def calcular(
             await tx.fenced_io(_exigir_inicio, trabajo, previo)
             if await r.id_transaccion_loot_vigente() != trabajo.seleccion.tx_loot:
                 raise ValueError("LOOT volvió a ordenar el perfil antes de iniciar WB315.")
-        except OSError:
-            return FalloPreparacion.SIN_DESPACHO
+        except OSError as exc:
+            return FalloPreparacion.desde(exc)
         await controlar()
         trabajo.exigir_sesion()
         confirmado = await tx.fenced_io(_calcular, trabajo, actual, transaccion, previo)
-        if confirmado is FalloPreparacion.SIN_DESPACHO:
+        if isinstance(confirmado, FalloPreparacion):
             return confirmado
         await verificar(confirmado, controlar)
         return confirmado

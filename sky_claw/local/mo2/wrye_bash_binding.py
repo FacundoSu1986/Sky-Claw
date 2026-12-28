@@ -498,12 +498,12 @@ class PreparedWryeBackend:
 
         await assert_owned()
         if lectura is not None:
-            if trabajo is None or muestra is None:
+            if trabajo is None or muestra is None or self.pregunta is None:
                 raise ValueError("Falta la captura de la selección aprobada.")
             lectura.ultimo = None
             trabajo.exigir_sesion()
             calculado = await calculo.calcular(trabajo, muestra, tx_id, assert_owned)
-            if calculado is calculo.FalloPreparacion.SIN_DESPACHO:
+            if isinstance(calculado, calculo.FalloPreparacion):
                 rechazo = {
                     "success": False,
                     "reason": "Stage6PreparacionFallida",
@@ -518,6 +518,7 @@ class PreparedWryeBackend:
                 await assert_owned()
                 trabajo.exigir_sesion()
                 orden.acreditar_cierre()
+                self.pregunta.fallo_preparacion = (tx_id, calculado.causa)
                 return rechazo
             await finish(calculado.resultado(), "committed")
             await self._exigir_commit(tx_id, run, profile)

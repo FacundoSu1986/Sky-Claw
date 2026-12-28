@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -506,7 +507,7 @@ async def test_el_panel_descarta_una_respuesta_ajena_y_libera_el_contexto(respue
 
 @pytest.mark.parametrize("agente", [False, True])
 @pytest.mark.parametrize("paso", ["_materializar", "_mantener_lectura", "_exigir_inicio", "entorno"])
-async def test_fallo_de_preparacion_sin_job_permite_reintentar(escenario, monkeypatch, agente, paso):
+async def test_fallo_de_preparacion_sin_job_permite_reintentar(escenario, monkeypatch, agente, paso, caplog):
     d = escenario
     servicio = _iniciar(d, monkeypatch, agente=agente)
     await _ordenar_lectura(d)
@@ -516,7 +517,7 @@ async def test_fallo_de_preparacion_sin_job_permite_reintentar(escenario, monkey
 
     def fallar(*args):
         monkeypatch.setattr(modulo, paso, original)
-        raise OSError("fallo de preparación")
+        raise OSError(errno.ENOSPC, "dato privado", "ruta-privada")
 
     async def aprobar(perfil):
         d.aprobaciones.append(perfil)
@@ -526,7 +527,15 @@ async def test_fallo_de_preparacion_sin_job_permite_reintentar(escenario, monkey
 
     async with _atender(d):
         monkeypatch.setattr(modulo, paso, fallar)
+        caplog.set_level("INFO", logger="sky_claw.local.tools.wrye_bash_service")
         rechazo = await construir()
+        (registro,) = [r for r in caplog.records if getattr(r, "pipeline_stage", None) == 6]
+        (tx,) = [t for t in await d.grupo.journal.list_recent_transactions() if t.description == "wb315-native-stage6"]
+        assert registro.tx_id == tx.transaction_id
+        assert registro.resultado_asistido["causa"] == "OSError:ENOSPC"
+        assert "ruta-privada" not in str(vars(registro)) and "dato privado" not in str(vars(registro))
+        assert "causa" not in rechazo and "tx_id" not in rechazo
+        caplog.clear()
         assert not rechazo["success"] and not d.trabajos and _entradas(d) == d.antes
         assert (await estado_reserva()).token is None
         assert rechazo["terminal_state"] == "not_started" and rechazo["terminality_unknown"] is False
@@ -534,6 +543,8 @@ async def test_fallo_de_preparacion_sin_job_permite_reintentar(escenario, monkey
         assert d.aprobaciones == [d.perfil]
         d.aprobaciones.clear()
         assert (await construir())["build_success"] is True
+        (nuevo,) = [r for r in caplog.records if getattr(r, "pipeline_stage", None) == 6]
+        assert "causa" not in nuevo.resultado_asistido and nuevo.tx_id != tx.transaction_id
         assert d.aprobaciones == [d.perfil]
 
 

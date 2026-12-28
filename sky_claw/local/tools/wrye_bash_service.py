@@ -162,7 +162,15 @@ _CAMPOS_AUDITORIA_ASISTIDA: tuple[str, ...] = (
 )
 
 
-def _registrar_resultado_asistido(fase: str, resultado: object) -> None:
+@dataclasses.dataclass(frozen=True, slots=True)
+class _RechazoPreparacion:
+    """Diagnóstico de la solicitud, separado del contrato público del backend."""
+
+    resultado: dict[str, Any]
+    fallo: tuple[int, str]
+
+
+def _registrar_resultado_asistido(fase: str, resultado: object, fallo: tuple[int, str] | None) -> None:
     """Deja en el log el veredicto estructurado de una fase, sin rutas ni texto libre.
 
     La GUI no persistía el JSON de ``verificar`` (la superficie del agente sí lo devuelve),
@@ -172,6 +180,9 @@ def _registrar_resultado_asistido(fase: str, resultado: object) -> None:
     if not isinstance(resultado, dict):
         return
     campos = {k: resultado[k] for k in _CAMPOS_AUDITORIA_ASISTIDA if k in resultado}
+    tx_id = None
+    if fallo is not None and campos.get("reason") == "Stage6PreparacionFallida":
+        tx_id, campos["causa"] = fallo
     logger.info(
         "Etapa 6 asistida fase=%s resultado=%s",
         fase,
@@ -179,7 +190,7 @@ def _registrar_resultado_asistido(fase: str, resultado: object) -> None:
         extra={
             "pipeline_stage": _ETAPA_WRYE_BASH,
             "fase_asistida": fase,
-            "tx_id": None,
+            "tx_id": tx_id,
             # Campo estructurado: el log JSON lo emite como objeto, no solo como texto del mensaje.
             "resultado_asistido": campos,
         },
@@ -858,9 +869,15 @@ class WryeBashPipelineService:
         operador. Sólo se usa con ``headless_experimental`` + ``preparar``, la única
         combinación que muta (construye el parche y lanza MO2): sin canal, falla cerrado.
         """
-        resultado = await self._rechazo_o_construccion_headless(
+        respuesta = await self._rechazo_o_construccion_headless(
             profile=profile, fase=fase, from_agent=from_agent, aprobar_construccion=aprobar_construccion
         )
+        resultado: dict[str, Any] | None
+        fallo = None
+        if isinstance(respuesta, _RechazoPreparacion):
+            resultado, fallo = respuesta.resultado, respuesta.fallo
+        else:
+            resultado = respuesta
         if resultado is None:
             if fase == FASE_VERIFICAR:
                 resultado = await self.verificar_etapa_asistida(profile=profile, testigo_previo=testigo_previo)
@@ -868,7 +885,7 @@ class WryeBashPipelineService:
                 resultado = await self.preparar_etapa_asistida(profile=profile, validate_limit=validate_limit)
         # ÚNICA salida: rechazos, build headless y vía asistida dejan su registro acá. Un ``return`` antes de
         # esta línea es un resultado que no queda en el log.
-        _registrar_resultado_asistido(fase if isinstance(fase, str) else repr(fase), resultado)
+        _registrar_resultado_asistido(fase if isinstance(fase, str) else repr(fase), resultado, fallo)
         return resultado
 
     async def _rechazo_o_construccion_headless(
@@ -878,7 +895,7 @@ class WryeBashPipelineService:
         fase: str,
         from_agent: bool,
         aprobar_construccion: AprobarConstruccion | None,
-    ) -> dict[str, Any] | None:
+    ) -> dict[str, Any] | _RechazoPreparacion | None:
         """El rechazo o el resultado headless de la fase; ``None`` si le toca a la vía asistida."""
         # `isinstance` primero: `[] in frozenset` lanza TypeError (no hashable) en vez de caer acá.
         if not isinstance(fase, str) or fase not in FASES_ASISTIDAS:
@@ -934,6 +951,7 @@ class WryeBashPipelineService:
                     "message": "El backend experimental no está disponible para esta sesión.",
                 }
             backend = self._headless_backend
+            solicitud = None
             if fase == FASE_PREPARAR:
                 # El backend de perfiles vincula los datos antes de pedir permiso y los
                 # contrasta bajo la reserva de LOOT. Los backends anteriores conservan su contrato.
@@ -968,11 +986,11 @@ class WryeBashPipelineService:
                     pregunta = getattr(backend, "pregunta", None)
                     # Sólo la solicitud interna de lectura envuelve el canal. Un método
                     # homónimo de otro backend no puede responder por el operador.
-                    rechazo = (
-                        await pregunta.pedir(profile, aprobar_construccion)
-                        if type(pregunta) is Pregunta
-                        else await aprobar_construccion(profile)
-                    )
+                    if type(pregunta) is Pregunta:
+                        solicitud = pregunta
+                        rechazo = await solicitud.pedir(profile, aprobar_construccion)
+                    else:
+                        rechazo = await aprobar_construccion(profile)
                 if rechazo is not None:
                     return {
                         "success": False,
@@ -1060,6 +1078,8 @@ class WryeBashPipelineService:
                     reason="Stage6ActivacionPendiente",
                     message="Parche construido y verificado; permanece inactivo. La activación requiere una operación autorizada independiente.",
                 )
+            if solicitud is not None and solicitud.fallo_preparacion is not None:
+                return _RechazoPreparacion(result, solicitud.fallo_preparacion)
             return result
         return None
 
