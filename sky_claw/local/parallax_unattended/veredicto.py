@@ -50,7 +50,6 @@ revisión", no "la textura está bien".
 from __future__ import annotations
 
 import enum
-import math
 import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -75,6 +74,8 @@ class MotivoDelLote(enum.StrEnum):
     LOTE_VACIO = "lote_vacio"
     CONTEO_DIVERGENTE = "conteo_divergente"
     ENCODER_NO_REGISTRADO = "encoder_no_registrado"
+    ENCODER_NO_VERIFICADO = "encoder_no_verificado"
+    SALIDA_SIN_HUELLA = "salida_sin_huella"
     ARCHIVO_SIN_VEREDICTO = "archivo_sin_veredicto"
     VEREDICTO_INCOHERENTE = "veredicto_incoherente"
     ARTEFACTO_INVALIDO = "artefacto_invalido"
@@ -121,6 +122,8 @@ MOTIVOS_DE_FALLA: Final[frozenset[MotivoDelLote]] = frozenset(
 MOTIVOS_DE_REVISION: Final[frozenset[MotivoDelLote]] = frozenset(
     {
         MotivoDelLote.ARCHIVO_EN_REVISION,
+        MotivoDelLote.ENCODER_NO_VERIFICADO,
+        MotivoDelLote.SALIDA_SIN_HUELLA,
         MotivoDelLote.ARTEFACTO_NO_CONFIABLE,
         MotivoDelLote.RUTAS_OMITIDAS,
         MotivoDelLote.AVISOS_DEL_PERFIL,
@@ -130,6 +133,9 @@ MOTIVOS_DE_REVISION: Final[frozenset[MotivoDelLote]] = frozenset(
 
 #: Versiones del contrato del informe que esta capa sabe interpretar (``lote.VERSION_DEL_LOTE``).
 VERSIONES_DEL_LOTE_CONOCIDAS: Final[frozenset[str]] = frozenset({"np-a0a.v1"})
+
+# La capa es independiente del generador. El test de paridad obliga a revisar las dos partes al cambiar de binario.
+_ENCODER_VERIFICADO: Final = ("may2026", "dcfdec10244e02cf5037fba089c55fb7e1326b1c8181742d77d15fa5cb5eef06")
 
 #: Estados que declara el generador. Vocabulario cerrado (``lote.EstadoDeArchivo``).
 ESTADOS_CONOCIDOS: Final[frozenset[str]] = frozenset(
@@ -184,6 +190,7 @@ class _Archivo:
     estado: str
     efecto: str | None
     veredicto: str | None
+    sha256_salida: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,6 +199,7 @@ class _OtraRuta:
 
     ruta: str
     efecto: str
+    sha256_salida: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -241,16 +249,51 @@ def _validar_amplitud(valor: object, campo: str) -> None:
     if not isinstance(valor, Mapping):
         raise InformeInvalidoError(f"{campo} debe ser un objeto o None")
     desviacion = valor.get("desviacion")
-    if (
-        isinstance(desviacion, bool)
-        or not isinstance(desviacion, (int, float))
-        or not math.isfinite(desviacion)
-        or not (0.0 <= float(desviacion) <= 1.0)
-    ):
+    if isinstance(desviacion, bool) or not isinstance(desviacion, (int, float)) or not (0 <= desviacion <= 1):
         raise InformeInvalidoError(f"{campo}.desviacion = {desviacion!r} debe ser un número finito en [0, 1]")
 
 
+def _huella_de_salida(entrada: Mapping[str, object], efecto: str | None) -> str | None:
+    """Los informes anteriores siguen siendo legibles. No certifican la identidad de lo que queda en disco."""
+    huella = entrada.get("sha256_salida")
+    if huella is None:
+        return None
+    if (
+        efecto not in EFECTOS_QUE_DEJAN_ARCHIVO
+        or not isinstance(huella, str)
+        or not _PATRON_SHA256_HEX.fullmatch(huella)
+    ):
+        raise InformeInvalidoError("sha256_salida inválida o declarada para un efecto que no deja archivo")
+    return huella
+
+
+def _leer_salida_anterior(
+    entrada: Mapping[str, object], ruta: str, estado: str, efecto: str | None
+) -> _OtraRuta | None:
+    """La salida anterior solo puede ser la caché de esa misma ruta cuando no se publicó la medición nueva."""
+    if "salida_anterior" not in entrada:
+        return None
+    previa = entrada["salida_anterior"]
+    if estado not in ("EN_REVISION", "NO_PROCESADA") or efecto is not None or not isinstance(previa, Mapping):
+        raise InformeInvalidoError("salida_anterior incompatible con el estado o el efecto de la entrada")
+    anterior = _texto(previa.get("ruta"), "salida_anterior.ruta")
+    if anterior.casefold() != ruta.casefold() or previa.get("efecto") != "OMITIDA":
+        raise InformeInvalidoError("salida_anterior debe ser una salida OMITIDA de la misma ruta")
+    huella = _huella_de_salida(previa, "OMITIDA")
+    if huella is None:
+        raise InformeInvalidoError("salida_anterior sin sha256_salida")
+    return _OtraRuta(ruta=anterior, efecto="OMITIDA", sha256_salida=huella)
+
+
 def _leer_archivos(informe: Mapping[str, object], vistas: set[str]) -> tuple[_Archivo, ...]:
+    # La ausencia de filtro identifica la reconstrucción original. El filtro experimental
+    # todavía no tiene política validada. Un AUTO_ACCEPT suyo contradice al generador.
+    parametros = informe.get("parametros", {})
+    if not isinstance(parametros, Mapping):
+        raise InformeInvalidoError("'parametros' debe ser un objeto")
+    filtro = _texto(parametros.get("filtro", "ninguno"), "parametros.filtro")
+    if filtro not in {"ninguno", "coherencia"}:
+        raise InformeInvalidoError(f"filtro de integración desconocido: {filtro!r}")
     crudo = informe.get("archivos")
     if not isinstance(crudo, list):
         raise InformeInvalidoError("falta 'archivos' o no es una lista")
@@ -279,21 +322,26 @@ def _leer_archivos(informe: Mapping[str, object], vistas: set[str]) -> tuple[_Ar
             raise InformeInvalidoError(
                 f"archivos[{posicion}].veredicto = {veredicto!r} no está en {sorted(VEREDICTOS_CONOCIDOS)}"
             )
+        if veredicto == "AUTO_ACCEPT" and filtro != "ninguno":
+            raise InformeInvalidoError(f"archivos[{posicion}] declara AUTO_ACCEPT para un filtro experimental")
+        if veredicto == "AUTO_ACCEPT" and entrada.get("motivos") != []:
+            raise InformeInvalidoError(f"archivos[{posicion}] declara AUTO_ACCEPT sin una lista vacía de motivos")
         _validar_amplitud(entrada.get("amplitud"), f"archivos[{posicion}].amplitud")
+        # Se comprueba la identidad de la caché retenida por separado. No implica una exportación en esta corrida.
+        _leer_salida_anterior(entrada, ruta, estado, efecto)
         archivos.append(
             _Archivo(
                 ruta=ruta,
                 estado=estado,
                 efecto=efecto,
                 veredicto=veredicto,
+                sha256_salida=_huella_de_salida(entrada, efecto),
             )
         )
     return tuple(archivos)
 
 
 def _leer_otras_rutas(informe: Mapping[str, object], vistas: set[str]) -> tuple[_OtraRuta, ...]:
-    if "otras_rutas" not in informe or informe.get("otras_rutas") is None:
-        return ()
     crudo = informe.get("otras_rutas")
     if not isinstance(crudo, list):
         raise InformeInvalidoError("'otras_rutas' debe ser una lista")
@@ -309,7 +357,7 @@ def _leer_otras_rutas(informe: Mapping[str, object], vistas: set[str]) -> tuple[
         efecto = _texto(entrada.get("efecto"), f"otras_rutas[{posicion}].efecto")
         if efecto not in EFECTOS_CONOCIDOS or efecto in ("PUBLICADA", "REEMPLAZADA"):
             raise InformeInvalidoError(f"otras_rutas[{posicion}].efecto = {efecto!r} no es válido para una ruta previa")
-        otras.append(_OtraRuta(ruta=ruta, efecto=efecto))
+        otras.append(_OtraRuta(ruta=ruta, efecto=efecto, sha256_salida=_huella_de_salida(entrada, efecto)))
     return tuple(otras)
 
 
@@ -428,9 +476,8 @@ def _agregar(motivos: list[MotivoDelLote], motivo: MotivoDelLote) -> None:
         motivos.append(motivo)
 
 
-def _agregar_ruta(rutas: list[str], ruta: str) -> None:
-    if ruta not in rutas:
-        rutas.append(ruta)
+def _agregar_ruta(rutas: dict[str, None], ruta: str) -> None:
+    rutas[ruta] = None
 
 
 def _leer_version(informe: Mapping[str, object]) -> str:
@@ -465,7 +512,7 @@ def dictar(informe: Mapping[str, object]) -> DecisionDelLote:
         )
 
     motivos: list[MotivoDelLote] = []
-    rutas: list[str] = []
+    rutas: dict[str, None] = {}
     conteos = _contar(archivos)
     detalle = ""
 
@@ -486,6 +533,13 @@ def dictar(informe: Mapping[str, object]) -> DecisionDelLote:
     )
     if hay_artefacto and not _encoder_registrado(informe):
         _agregar(motivos, MotivoDelLote.ENCODER_NO_REGISTRADO)
+    elif hay_artefacto:
+        encoder = informe["encoder"]
+        if (
+            isinstance(encoder, Mapping)
+            and (encoder.get("texconv_version"), encoder.get("texconv_sha256")) != _ENCODER_VERIFICADO
+        ):
+            _agregar(motivos, MotivoDelLote.ENCODER_NO_VERIFICADO)
 
     for archivo in archivos:
         if archivo.estado == "NO_PROCESADA":
@@ -519,6 +573,9 @@ def dictar(informe: Mapping[str, object]) -> DecisionDelLote:
                 _agregar(motivos, MotivoDelLote.FORMA_INVALIDA)
                 _agregar_ruta(rutas, archivo.ruta)
                 continue
+            if archivo.sha256_salida is None:
+                _agregar(motivos, MotivoDelLote.SALIDA_SIN_HUELLA)
+                _agregar_ruta(rutas, archivo.ruta)
             if archivo.veredicto is None:
                 _agregar(motivos, MotivoDelLote.ARCHIVO_SIN_VEREDICTO)
                 _agregar_ruta(rutas, archivo.ruta)
@@ -543,6 +600,9 @@ def dictar(informe: Mapping[str, object]) -> DecisionDelLote:
             detalle = f"avisos del perfil de MO2: {por_tipo} (uno por uno, en 'perfil' del informe)"
 
     for otra in otras_rutas:
+        if otra.efecto in EFECTOS_QUE_DEJAN_ARCHIVO and otra.sha256_salida is None:
+            _agregar(motivos, MotivoDelLote.SALIDA_SIN_HUELLA)
+            _agregar_ruta(rutas, otra.ruta)
         if otra.efecto in EFECTOS_FALLIDOS:
             _agregar(motivos, MotivoDelLote.ARCHIVO_NO_ESCRITO)
             _agregar_ruta(rutas, otra.ruta)

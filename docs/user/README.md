@@ -21,6 +21,8 @@
 6. [Flujo seguro](safe_workflows.md) antes de ejecutar un ritual.
 7. [Diagnóstico](troubleshooting.md) si el preflight o una operación falla.
 
+Para generar un parche de listas niveladas sin activarlo, consultá [WB315 con MO2 original y LOOT](wb315.md).
+
 Para inspeccionar registros o crear parches con SSEEdit, consultá [xEdit Bridge 1.6](xedit_bridge.md).
 
 El modo [Telegram](telegram.md) es opcional. La documentación de usuario no

@@ -158,6 +158,7 @@ STORE_KEY_GPU = "sys_gpu"
 STORE_KEY_RAM = "sys_ram"
 # EnvironmentSnapshot produced by EnvironmentScanner.scan() at startup.
 STORE_KEY_ENV = "environment_snapshot"
+STORE_KEY_LECTOR_WB315 = "lector_wb315_verificado"
 # Preferencia persistida «Modo local por defecto» (Ajustes → ``config.toml``).
 # La publica ``sky_claw_gui.cargar_modo_local_defecto`` y su ÚNICO lector de
 # decisión es ``modo_local_enabled`` (ancla AST en test_modo_local_persistente.py).
@@ -349,7 +350,7 @@ def _vital_bar_width(value: float | None) -> int:
     return max(0, min(100, int(round(value))))
 
 
-def _ritual_status(snapshot: Any, tool_key: str) -> str:
+def _ritual_status(snapshot: Any, tool_key: str, *, lectura: bool | None = None) -> str:
     """Derive a ritual's tool state from the environment snapshot.
 
     Devuelve ``"available"`` / ``"missing"`` / ``"present_unverified"`` cuando
@@ -362,6 +363,9 @@ def _ritual_status(snapshot: Any, tool_key: str) -> str:
     runtime" (presencia) y nadie probó el build. Colapsarlo en ``available`` le
     mostraría al operador un cartel de compatibilidad que #491 rechazó.
     """
+    if tool_key == "wrye_bash" and lectura is not None:
+        # El ejecutable clásico no sustituye un auxiliar no verificado y viceversa.
+        return "available" if lectura is True else "missing"
     if snapshot is None:
         return "unknown"
     has_tool = getattr(snapshot, "has_tool", None)
@@ -2238,7 +2242,17 @@ def _rituales(callbacks: dict[str, Callable]) -> None:
     guia: dict[str, Any] | None = None
     with ui.element("div").classes("sc-rituales"):
         for r in _RITUALS:
-            estado = _ritual_status(snapshot, r["tool"])
+            lectura = get_store().get(STORE_KEY_LECTOR_WB315)
+            estado = _ritual_status(snapshot, r["tool"], lectura=lectura)
+            if r["tool"] == "wrye_bash" and lectura is not None:
+                r = {
+                    **r,
+                    "desc": (
+                        "Combina listas niveladas en una salida privada. El parche queda inactivo."
+                        if lectura is True
+                        else "Revisá la versión y los archivos del auxiliar de listas de WB315."
+                    ),
+                }
             # H-12 y #997: el modo de la etapa 9 y «Antes de arrancar» sólo si el botón va a despachar de verdad.
             con_guia = r["tool"] in RITUALES_CON_MODO_DE_INTERACCION and _ritual_action(r["tool"], estado) == "run"
             if con_guia:

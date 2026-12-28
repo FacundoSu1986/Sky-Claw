@@ -2,6 +2,8 @@
 
 Esta receta reconstruye **SkyClawWB315LL 315.0.61.2** en Windows x64. Es una adaptación de Wrye Bash v315 para combinar listas niveladas. La podés compilar sin tener instalado Skyrim o MO2. El resultado es un auxiliar experimental que recibe un contrato de Sky-Claw. **Compilarlo no habilita el botón de construcción desatendida** en la aplicación publicada. Para usar Wrye Bash hoy, conservá la modalidad asistida con la [instalación oficial](https://github.com/wrye-bash/wrye-bash/releases/tag/v315).
 
+El 26 de diciembre de 2026 se añadió una [edición experimental para lectura en origen](../wb315_lectura/README.md). La opción `--lectura` requiere ambas carpetas. Los comandos e inventarios de esta página siguen correspondiendo a la edición base.
+
 ## Qué se entrega
 
 La carpeta contiene la adaptación en código fuente, la [licencia GPL](LICENSE), las [modificaciones con fechas](adaptacion/CHANGELOG.md), la receta y las [referencias de origen](procedencia.json). La receta toma 171 archivos de la [revisión oficial](https://github.com/wrye-bash/wrye-bash/tree/9b3e1c57a28f60580a6f15a7c0f5650a91781c89) y 17 de la adaptación. Agrega dos inventarios y una lista de huellas. No copia el juego, mods, perfiles, herramientas instaladas ni material de pruebas.

@@ -104,6 +104,30 @@ _GUARDRAIL_INJECTION_RE = re.compile(
 )
 
 
+_DEFAULT_INJECTION_INSPECTOR = TextInspector()
+
+
+def detectar_inyeccion_de_prompt(
+    text: str,
+    *,
+    inspector: TextInspector | None = None,
+    filename: str = "input",
+) -> str | None:
+    """Detecta inyección de prompts con ``TextInspector`` (CRITICAL/HIGH) y ``_GUARDRAIL_INJECTION_RE``.
+
+    Fuente única compartida por la entrada del usuario, RAG, tool results e historial (S5).
+    Devuelve el motivo si se detectó una inyección, o ``None`` si no hubo coincidencias bloqueantes.
+    """
+    motor = inspector if inspector is not None else _DEFAULT_INJECTION_INSPECTOR
+    findings = motor.inspect(text, filename=filename)
+    blocking = [f for f in findings if f.get("severity") in _BLOCK_SEVERITIES]
+    if blocking:
+        return str(blocking[0]["message"])
+    if m := _GUARDRAIL_INJECTION_RE.search(text):
+        return f"guardrail pattern: {m.group()!r}"
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
@@ -209,20 +233,12 @@ class AgentGuardrail:
         """
         cfg = self._config
 
-        # 2 — detección de prompt injection
+        # 2 — detección de prompt injection (detector unificado)
         if cfg.detect_injection:
-            # 2a — TextInspector: OWASP LLM01 phrase patterns (CRITICAL/HIGH only)
-            findings = self._inspector.inspect(text)
-            blocking = [f for f in findings if f.get("severity") in _BLOCK_SEVERITIES]
-            if blocking:
-                msg = blocking[0]["message"]
-                logger.warning("Guardrail: injection blocked (TextInspector) — %s", msg)
-                raise SecurityViolationError(f"Prompt injection detected in user input: {msg}")
-            # 2b — supplementary guardrail patterns (covers phrases TextInspector
-            #      rates MEDIUM or does not include at all)
-            if m := _GUARDRAIL_INJECTION_RE.search(text):
-                logger.warning("Guardrail: injection blocked (guardrail pattern) — %r", m.group())
-                raise SecurityViolationError(f"Prompt injection detected in user input: {m.group()!r}")
+            motivo = detectar_inyeccion_de_prompt(text, inspector=self._inspector)
+            if motivo is not None:
+                logger.warning("Guardrail: injection blocked — %s", motivo)
+                raise SecurityViolationError(f"Prompt injection detected in user input: {motivo}")
 
         # 3 — PII detection
         if cfg.detect_pii:

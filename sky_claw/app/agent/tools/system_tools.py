@@ -22,7 +22,7 @@ from typing import Any
 from sky_claw.app.agent.tools.aprobacion_corridas import Aprobador
 from sky_claw.app.comandos import ordenar_loot
 from sky_claw.app.security.hitl import Decision, new_hitl_request_id
-from sky_claw.app.security.sanitize import sanitize_for_prompt
+from sky_claw.app.security.sanitize import sanear_preservando_identidad, sanitize_for_prompt
 from sky_claw.local.mo2.candado_de_mods import SIN_CANDADO, CandadoDeModsError, candado_de_mods
 from sky_claw.local.mo2.grass_consumo import GCH_DLL_REL, GrassCacheHelperSinCacheError, contiene_grass_cache_helper
 from sky_claw.local.mo2.papelera import resumir
@@ -59,12 +59,42 @@ async def check_load_order(mo2: Any, *, profile: str) -> str:
     ``profile`` es keyword-only y sin default, como toda la familia — ver
     :func:`toggle_mod`. La tool ya no lo expone al LLM.
     """
+    from sky_claw.app.agent.router import MAX_TOOL_RESULT_CHARS
+
     entries: list[dict[str, Any]] = []
     idx = 0
     async for mod_name, enabled in mo2.read_modlist(profile):
-        entries.append({"index": idx, "name": mod_name, "enabled": enabled})
+        # El nombre es la clave de las acciones posteriores. Un alias saneado podría señalar otra carpeta.
+        nombre = sanear_preservando_identidad(mod_name, max_length=256)
+        if nombre != mod_name:
+            return json.dumps(
+                {
+                    "success": False,
+                    "message": "No se puede mostrar la lista sin alterar un nombre. Revisá el perfil en MO2.",
+                    "profile": profile,
+                    "load_order": [],
+                },
+                ensure_ascii=False,
+            )
+        entries.append({"index": idx, "name": nombre, "enabled": enabled})
         idx += 1
-    return json.dumps({"profile": profile, "load_order": entries})
+    payload: dict[str, Any] = {"profile": profile, "load_order": entries}
+    serializado = json.dumps(payload, ensure_ascii=False)
+    if len(serializado) <= MAX_TOOL_RESULT_CHARS:
+        return serializado
+    # SEC-10: recortar por elementos conservando JSON válido <= MAX_TOOL_RESULT_CHARS.
+    total = len(entries)
+    lo, hi = 0, total
+    mejor: dict[str, Any] = {"profile": profile, "truncated": True, "total_mods": total, "load_order": []}
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        candidato = {"profile": profile, "truncated": True, "total_mods": total, "load_order": entries[:mid]}
+        if len(json.dumps(candidato, ensure_ascii=False)) <= MAX_TOOL_RESULT_CHARS:
+            mejor = candidato
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return json.dumps(mejor, ensure_ascii=False)
 
 
 async def detect_conflicts(registry: Any, mo2: Any, *, profile: str) -> str:
@@ -136,10 +166,14 @@ async def run_loot_sort(loot_service: Any | None, *, profile: str, aprobar: Apro
         # Contrato success/message (AGENTS.md): el canónico del servicio,
         # vacío en éxito. Antes faltaba y el FAIL tipado llegaba sin mensaje.
         "message": res.get("message", ""),
-        # H-3: antes de las listas, porque el router corta el JSON por posición (``MAX_TOOL_RESULT_CHARS``). El bucle de
-        # abajo vuelve a escribir la misma clave y no la mueve de lugar.
+        # H-3: antes de las listas, para que se lea primero. El bucle de abajo vuelve a escribir la misma clave y no la
+        # mueve de lugar.
         **({"aviso_historial": aviso} if (aviso := aviso_de_historial(res)) is not None else {}),
         "return_code": res.get("return_code", -1),
+        # SEC-10: el veredicto verificado va antes de ``sorted_plugins`` para que
+        # ningún recorte o lectura parcial lo pierda.
+        **({"outcome": res["outcome"]} if "outcome" in res else {}),
+        **({"outcome_detail": res["outcome_detail"]} if "outcome_detail" in res else {}),
         "sorted_plugins": res.get("sorted_plugins", []),
         "warnings": res.get("warnings", []),
         "errors": res.get("errors", []),

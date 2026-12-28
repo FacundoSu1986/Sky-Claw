@@ -252,6 +252,50 @@ def sanitize_for_prompt(
     return text
 
 
+def sanear_preservando_identidad(
+    text: str,
+    *,
+    max_length: int = DEFAULT_MAX_LENGTH,
+    strip_control: bool = True,
+) -> str:
+    """Sanea delimitadores/controles/homoglifos sin alterar identificadores válidos por NFKC.
+
+    Si ``sanitize_for_prompt`` no quitó controles, invisibles, homoglifos ni delimitadores
+    (ni siquiera tras NFKC) y *text* entra en *max_length*, devuelve *text* exacto para
+    preservar nombres de carpeta distinguibles en MO2 (p. ej. ``Mod ①`` vs ``Mod 1``,
+    ``Water Ⅱ`` vs ``Water II``). Si detecta cualquier cambio de seguridad, devuelve la
+    salida estricta de :func:`sanitize_for_prompt`.
+    """
+    saneado = sanitize_for_prompt(text, max_length=max_length, strip_control=strip_control)
+    if (
+        len(text) <= max_length
+        and _canonicalize_homoglyphs(text) == text
+        and saneado == unicodedata.normalize("NFKC", text)
+    ):
+        return text
+    return saneado
+
+
+#: Cierra todo texto que el saneo cambió: así un nombre alterado nunca coincide con el de otra carpeta real.
+MARCA_DE_TEXTO_ALTERADO = " [alterado por seguridad: no es el texto exacto]"
+
+
+def sanear_sin_alias(text: str, *, max_length: int = DEFAULT_MAX_LENGTH) -> str:
+    """Como :func:`sanear_preservando_identidad`, pero si tuvo que alterar *text* lo dice.
+
+    Es para textos que el modelo puede devolver como nombre de un mod (``toggle_mod``, ``uninstall_mod``): sin la
+    marca, ``Mоd`` (con «о» cirílica) o ``M[INST]od`` llegan como ``Mod`` y señalan otra carpeta. La marca entra en
+    *max_length* y volver a sanear no la quita ni la repite.
+    """
+    saneado = sanear_preservando_identidad(text, max_length=max_length)
+    if saneado == text:
+        return text
+    espacio = max_length - len(MARCA_DE_TEXTO_ALTERADO)
+    if espacio <= 0:
+        return saneado
+    return sanear_preservando_identidad(text, max_length=espacio) + MARCA_DE_TEXTO_ALTERADO
+
+
 def safe_json_loads(raw: str) -> dict[str, Any] | list[Any] | None:
     """Attempt to parse *raw* as JSON, returning ``None`` on failure.
 
