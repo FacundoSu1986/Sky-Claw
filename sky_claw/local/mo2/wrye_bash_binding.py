@@ -503,6 +503,22 @@ class PreparedWryeBackend:
             lectura.ultimo = None
             trabajo.exigir_sesion()
             calculado = await calculo.calcular(trabajo, muestra, tx_id, assert_owned)
+            if calculado is calculo.FalloPreparacion.SIN_DESPACHO:
+                rechazo = {
+                    "success": False,
+                    "reason": "Stage6PreparacionFallida",
+                    "message": "Falló la preparación privada de WB315. El auxiliar no se inició.",
+                    "terminal_state": "not_started",
+                    "confirmed_terminal": False,
+                    "terminality_unknown": False,
+                    "rollback_forbidden": True,
+                }
+                await calculo.verificar_sin_despacho(trabajo)
+                await finish(rechazo, "rolled_back")
+                await assert_owned()
+                trabajo.exigir_sesion()
+                orden.acreditar_cierre()
+                return rechazo
             await finish(calculado.resultado(), "committed")
             await self._exigir_commit(tx_id, run, profile)
             await assert_owned()

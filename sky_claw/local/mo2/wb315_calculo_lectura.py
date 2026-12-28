@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import ExitStack
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
+from enum import Enum
 from pathlib import Path
 from typing import Any
 
@@ -253,13 +254,37 @@ def _exigir_inicio(t: Trabajo, previo: tx.Inventory) -> None:
         raise ValueError("Cambiaron los documentos antes del lanzamiento de WB315.")
 
 
-def _calcular(trabajo: Trabajo, muestra: externo._Muestra, transaccion: int, previo: tx.Inventory) -> Confirmado:
+async def verificar_sin_despacho(trabajo: Trabajo) -> None:
+    """Sólo se cierra con la selección vigente y la copia ausente o íntegra."""
     r = trabajo.revision
-    plan = contrato.receta_de_lectura(muestra)
-    exe = _path(r.raiz / _MOTOR / "SkyClawWB315LL.exe")
-    recibo = job.ejecutar(
-        [str(exe), "--run-root", str(trabajo.sitio)], trabajo.pruebas, copia.entorno(trabajo.sitio), r.ident
+    try:
+        await tx.fenced_io(r.raiz.lstat)
+    except FileNotFoundError:
+        await trabajo.contrastar(existente=False)
+        return
+    muestra = await trabajo.contrastar(existente=True)
+    previo = await tx.fenced_io(
+        contrato.comprobar_inicio, r.raiz, r.ident, contrato.receta_de_lectura(muestra), muestra.respuesta, mo=r.mo
     )
+    await tx.fenced_io(_exigir_inicio, trabajo, previo)
+
+
+class FalloPreparacion(Enum):
+    SIN_DESPACHO = "not_started"
+
+
+def _calcular(
+    trabajo: Trabajo, muestra: externo._Muestra, transaccion: int, previo: tx.Inventory
+) -> Confirmado | FalloPreparacion:
+    r = trabajo.revision
+    try:
+        plan = contrato.receta_de_lectura(muestra)
+        exe = _path(r.raiz / _MOTOR / "SkyClawWB315LL.exe")
+        entorno = copia.entorno(trabajo.sitio)
+    except OSError:
+        return FalloPreparacion.SIN_DESPACHO
+    # Desde la llamada al Job, incluso un OSError puede significar cierre incierto.
+    recibo = job.ejecutar([str(exe), "--run-root", str(trabajo.sitio)], trabajo.pruebas, entorno, r.ident)
     datos = contrato._json(recibo)
     _nuevo(trabajo.pruebas / "job.json", datos)
     cotejo = contrato.cotejar(r.raiz, r.ident, plan, muestra.respuesta, recibo, previo, mo=r.mo)
@@ -294,22 +319,36 @@ async def verificar(confirmado: Confirmado, controlar: Control) -> dict[str, Any
     return confirmado.resultado()
 
 
-async def calcular(trabajo: Trabajo, muestra: externo._Muestra, transaccion: int, controlar: Control) -> Confirmado:
-    await tx.fenced_io(_materializar, trabajo, muestra)
+async def calcular(
+    trabajo: Trabajo, muestra: externo._Muestra, transaccion: int, controlar: Control
+) -> Confirmado | FalloPreparacion:
     r = trabajo.revision
     with ExitStack() as pila:
-        await tx.fenced_io(_mantener_lectura, pila, muestra.entradas)
-        previo = await tx.fenced_io(
-            contrato.comprobar_inicio, r.raiz, r.ident, contrato.receta_de_lectura(muestra), muestra.respuesta, mo=r.mo
-        )
-        # La preparación y la apertura de recursos pueden tardar. Revalidar después,
-        # con los ganadores ya abiertos y el mismo préstamo hasta la terminalidad.
-        actual = await trabajo.contrastar(existente=True)
-        await tx.fenced_io(_exigir_inicio, trabajo, previo)
-        if await r.id_transaccion_loot_vigente() != trabajo.seleccion.tx_loot:
-            raise ValueError("LOOT volvió a ordenar el perfil antes de iniciar WB315.")
+        # Sólo la preparación privada drenada puede certificar que no hubo despacho.
+        # Una pérdida de autoridad, una cancelación o un fallo del Job quedan fuera.
+        try:
+            await tx.fenced_io(_materializar, trabajo, muestra)
+            await tx.fenced_io(_mantener_lectura, pila, muestra.entradas)
+            previo = await tx.fenced_io(
+                contrato.comprobar_inicio,
+                r.raiz,
+                r.ident,
+                contrato.receta_de_lectura(muestra),
+                muestra.respuesta,
+                mo=r.mo,
+            )
+            # La preparación y la apertura de recursos pueden tardar. Revalidar después,
+            # con los ganadores ya abiertos y el mismo préstamo hasta la terminalidad.
+            actual = await trabajo.contrastar(existente=True)
+            await tx.fenced_io(_exigir_inicio, trabajo, previo)
+            if await r.id_transaccion_loot_vigente() != trabajo.seleccion.tx_loot:
+                raise ValueError("LOOT volvió a ordenar el perfil antes de iniciar WB315.")
+        except OSError:
+            return FalloPreparacion.SIN_DESPACHO
         await controlar()
         trabajo.exigir_sesion()
         confirmado = await tx.fenced_io(_calcular, trabajo, actual, transaccion, previo)
+        if confirmado is FalloPreparacion.SIN_DESPACHO:
+            return confirmado
         await verificar(confirmado, controlar)
         return confirmado

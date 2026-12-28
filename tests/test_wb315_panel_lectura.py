@@ -502,3 +502,56 @@ async def test_el_panel_descarta_una_respuesta_ajena_y_libera_el_contexto(respue
         assert resultado["reason"] == "Stage6VerificacionAjena" and not resultado["success"]
     assert store.get(ritual.STORE_KEY_RITUAL_FEEDBACK)["type"] == "negative"
     assert ritual.resolve_ritual_resume_action(store, "uno") is None
+
+
+@pytest.mark.parametrize("agente", [False, True])
+@pytest.mark.parametrize("paso", ["_materializar", "_mantener_lectura", "_exigir_inicio", "entorno"])
+async def test_fallo_de_preparacion_sin_job_permite_reintentar(escenario, monkeypatch, agente, paso):
+    d = escenario
+    servicio = _iniciar(d, monkeypatch, agente=agente)
+    await _ordenar_lectura(d)
+
+    modulo = copia if paso == "entorno" else binding.calculo
+    original = getattr(modulo, paso)
+
+    def fallar(*args):
+        monkeypatch.setattr(modulo, paso, original)
+        raise OSError("fallo de preparación")
+
+    async def aprobar(perfil):
+        d.aprobaciones.append(perfil)
+
+    async def construir():
+        return await servicio.ejecutar_fase_asistida(profile=d.perfil, aprobar_construccion=aprobar, from_agent=agente)
+
+    async with _atender(d):
+        monkeypatch.setattr(modulo, paso, fallar)
+        rechazo = await construir()
+        assert not rechazo["success"] and not d.trabajos and _entradas(d) == d.antes
+        assert (await estado_reserva()).token is None
+        assert rechazo["terminal_state"] == "not_started" and rechazo["terminality_unknown"] is False
+        assert rechazo["rollback_forbidden"] is True
+        assert d.aprobaciones == [d.perfil]
+        d.aprobaciones.clear()
+        assert (await construir())["build_success"] is True
+        assert d.aprobaciones == [d.perfil]
+
+
+async def test_copia_parcial_sin_job_no_acredita_cierre(escenario, monkeypatch):
+    d = escenario
+    servicio = _iniciar(d, monkeypatch)
+    await _ordenar_lectura(d)
+
+    def interrumpir(trabajo, muestra):
+        trabajo.revision.raiz.mkdir()
+        (trabajo.revision.raiz / "parcial").touch()
+        raise OSError("copia incompleta")
+
+    async def aprobar(perfil):
+        d.aprobaciones.append(perfil)
+
+    monkeypatch.setattr(binding.calculo, "_materializar", interrumpir)
+    async with _atender(d):
+        rechazo = await servicio.ejecutar_fase_asistida(profile=d.perfil, aprobar_construccion=aprobar)
+    assert not rechazo["success"] and not d.trabajos and _entradas(d) == d.antes
+    assert rechazo["rollback_forbidden"] and (await estado_reserva()).token is not None
