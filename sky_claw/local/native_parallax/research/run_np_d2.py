@@ -178,45 +178,59 @@ def _rmse(h: np.ndarray, referencia: np.ndarray) -> float:
     return float(np.sqrt(np.mean((_minmax(h) - _minmax(referencia)) ** 2)))
 
 
-def preparar(campos: corpus.Campos, dino: Any, *, con_color: bool = True) -> Any:
-    """Lote de un material: reduce a 256, integra, extrae rasgos y baja a la grilla de la red."""
+def preparar(
+    campo_normal: np.ndarray, color: np.ndarray, dino: Any, *, altura: np.ndarray | None = None, con_color: bool = True
+) -> Any:
+    """Lote de un material: reduce a 256, integra, extrae rasgos y baja a la grilla de la red.
+
+    ``altura`` es la referencia y solo hace falta para entrenar.
+    """
     import torch
     import torch.nn.functional as F  # noqa: N812 - alias habitual de torch
 
     from sky_claw.local.native_parallax.research import np_d2_red as red
 
-    normal = _reducir(campos.normal, red.LADO_DE_ENTRADA)
+    normal = _reducir(campo_normal, red.LADO_DE_ENTRADA)
     normal /= np.maximum(np.linalg.norm(normal, axis=2, keepdims=True), 1e-9)
     n = torch.from_numpy(normal).float().permute(2, 0, 1)[None]
     w = torch.from_numpy(_integrar(normal).copy()).float()[None, None]
-    c = torch.from_numpy(np.round(_reducir(campos.color.astype(np.float64), red.LADO_DE_ENTRADA)) / 255)
+    c = torch.from_numpy(np.round(_reducir(color.astype(np.float64), red.LADO_DE_ENTRADA)) / 255)
     c = c.float().permute(2, 0, 1)[None]
     mapa, resumen = red.rasgos(dino, c, n, con_color=con_color)
-    h = torch.from_numpy(_minmax(_reducir(campos.altura, red.LADO_DE_ENTRADA))).float()[None, None]
-    k = red.LADO_DE_ENTRADA // red.LADO
-    w, c, h = (F.avg_pool2d(v, k) for v in (w, c, h))
-    return red.Lote(F.normalize(F.avg_pool2d(n, k), dim=1), w[:, 0], c, mapa, resumen, h[:, 0])
+    k, h = red.LADO_DE_ENTRADA // red.LADO, None
+    if altura is not None:
+        h = torch.from_numpy(_minmax(_reducir(altura, red.LADO_DE_ENTRADA))).float()[None, None]
+        h = F.avg_pool2d(h, k)[:, 0]
+    w, c = (F.avg_pool2d(v, k) for v in (w, c))
+    return red.Lote(F.normalize(F.avg_pool2d(n, k), dim=1), w[:, 0], c, mapa, resumen, h)
 
 
-def medir_material(campos: corpus.Campos, redes: Sequence[Any], dino: Any, *, con_color: bool = True) -> dict[str, Any]:
+def reconstruir(
+    normal: np.ndarray, color: np.ndarray, redes: Sequence[Any], dino: Any, *, con_color: bool = True
+) -> tuple[np.ndarray, np.ndarray, dict[str, float]]:
+    """Altura del integrador, altura corregida por la red y rasgos del selector. No recibe la referencia."""
     from sky_claw.local.native_parallax.integrate import Bordes, gradientes_de_normal
     from sky_claw.local.native_parallax.metrics import acuerdo_normal
     from sky_claw.local.native_parallax.research import np_d2_red as red
 
-    base = _integrar(campos.normal)
-    lote = preparar(campos, dino, con_color=con_color)
-    prediccion = red.predecir(redes, lote, con_color=con_color)
+    base = _integrar(normal)
+    prediccion = red.predecir(redes, preparar(normal, color, dino, con_color=con_color), con_color=con_color)
     fundida = red.fundir(prediccion.altura, base)
-    g = gradientes_de_normal(campos.normal)
+    g = gradientes_de_normal(normal)
     reducida = _minmax(_reducir(base, red.LADO))
     rasgos = prediccion.rasgos | {
         "cambio": float(np.sqrt(np.mean((reducida - _minmax(prediccion.altura)) ** 2))),
-        "acuerdo_base": acuerdo_normal(campos.normal, base, bordes=Bordes.PERIODICOS).p95_grados,
-        "acuerdo_red": acuerdo_normal(campos.normal, fundida, bordes=Bordes.PERIODICOS).p95_grados,
+        "acuerdo_base": acuerdo_normal(normal, base, bordes=Bordes.PERIODICOS).p95_grados,
+        "acuerdo_red": acuerdo_normal(normal, fundida, bordes=Bordes.PERIODICOS).p95_grados,
         "pendiente": float(np.sqrt(np.mean(g.p**2 + g.q**2))),
         "media_base": float(_minmax(base).mean()),
         "media_red": float(_minmax(fundida).mean()),
     }
+    return base, fundida, rasgos
+
+
+def medir_material(campos: corpus.Campos, redes: Sequence[Any], dino: Any, *, con_color: bool = True) -> dict[str, Any]:
+    base, fundida, rasgos = reconstruir(campos.normal, campos.color, redes, dino, con_color=con_color)
     return {"base": _rmse(base, campos.altura), "red": _rmse(fundida, campos.altura), "rasgos": rasgos}
 
 
@@ -294,7 +308,8 @@ def _lote_de_desarrollo(a: argparse.Namespace) -> tuple[Any, list[str]]:
         for m in materiales:
             campos = corpus.leer(a.datos / f"{m.nombre}.npz")
             if np.ptp(campos.altura) > 0:
-                lotes.append(preparar(campos, dino, con_color=not a.sin_color))
+                lote = preparar(campos.normal, campos.color, dino, altura=campos.altura, con_color=not a.sin_color)
+                lotes.append(lote)
                 nombres.append(m.nombre)
         juntos = {c: torch.cat([getattr(x, c) for x in lotes]) for c in campos_del_lote}
         torch.save({"nombres": nombres, "campos": juntos}, guardado)
@@ -366,6 +381,40 @@ def _orden_evaluar(a: argparse.Namespace) -> None:
     print(json.dumps(asdict(resultado) | {"cumple": resultado.cumple}, ensure_ascii=False, indent=1))
 
 
+def _dds_l8(altura: np.ndarray) -> bytes:
+    from sky_claw.local.native_parallax import export
+
+    return export.construir_dds_l8([export.cuantizar_a_8_bits(n) for n in export.generar_mips(_minmax(altura))])
+
+
+def _orden_aplicar(a: argparse.Namespace) -> None:
+    """Una textura suelta, para mirarla en el juego. Escribe las dos alturas con el mismo formato."""
+    from PIL import Image
+
+    from sky_claw.local.native_parallax.decode import CanalesDXT5, NormalDecoder
+
+    normal = NormalDecoder(dxt5=CanalesDXT5[a.canales_dxt5.upper()]).decode(a.normal).normal
+    lado = normal.shape[0]
+    if normal.shape[1] != lado or lado < 256 or lado & (lado - 1):
+        raise SystemExit("La normal tiene que ser cuadrada, potencia de dos y de 256 o más")
+    with Image.open(a.color) as imagen:
+        color = np.asarray(imagen.convert("RGB").resize((lado, lado), Image.Resampling.BOX))
+    redes, huellas, con_color = _cargar_redes(a.pesos, a.dispositivo)
+    base, fundida, rasgos = reconstruir(normal, color, redes, _dino(a.datos, a.dispositivo), con_color=con_color)
+    informe: dict[str, Any] = {"pesos": huellas, "rasgos": rasgos}
+    if a.congelado is not None:
+        candidato = json.loads(a.congelado.read_text(encoding="utf-8"))
+        if candidato["pesos"] != huellas:
+            raise SystemExit("Las redes no son las del candidato congelado")
+        informe["riesgo_estimado"] = float(puntuar(candidato["selector"], _matriz([informe]))[0])
+    a.salida.mkdir(parents=True, exist_ok=True)
+    for nombre, altura in (("integrador", base), ("red", fundida)):
+        (a.salida / f"{nombre}.dds").write_bytes(_dds_l8(altura))
+    texto = json.dumps(informe, ensure_ascii=False, indent=1)
+    (a.salida / "informe.json").write_text(texto, encoding="utf-8")
+    print(texto)
+
+
 def main(argumentos: Sequence[str] | None = None) -> None:
     p = argparse.ArgumentParser(description="Ensayo NP-D2")
     p.add_argument("--registro", type=Path, default=REGISTRO)
@@ -405,6 +454,15 @@ def main(argumentos: Sequence[str] | None = None) -> None:
     o = orden("evaluar", _orden_evaluar)
     o.add_argument("--mediciones", type=Path, nargs="+", required=True)
     o.add_argument("--congelado", type=Path, required=True)
+    o = orden("aplicar", _orden_aplicar)
+    o.add_argument("--normal", type=Path, required=True)
+    o.add_argument("--color", type=Path, required=True)
+    o.add_argument("--datos", type=Path, required=True)
+    o.add_argument("--pesos", type=Path, required=True)
+    o.add_argument("--salida", type=Path, required=True)
+    o.add_argument("--congelado", type=Path)
+    o.add_argument("--canales-dxt5", choices=("rechazar", "rgb", "ag"), default="rechazar")
+    o.add_argument("--dispositivo", default="cpu")
     a = p.parse_args(argumentos)
     a.funcion(a)
 

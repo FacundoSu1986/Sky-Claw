@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -110,3 +111,30 @@ def test_dino_exige_la_huella_fijada(tmp_path: Path) -> None:
     ruta.write_bytes(b"\x02\x00\x00\x00\x00\x00\x00\x00{}")
     with pytest.raises(ValueError, match="huella"):
         red.DinoV2Small(ruta)
+
+
+def test_aplicar_escribe_las_dos_alturas_sin_pedir_referencia(tmp_path, monkeypatch) -> None:
+    """La orden para una textura suelta usa la misma cuenta que la medición y no necesita la altura real."""
+    from PIL import Image
+
+    from sky_claw.local.native_parallax.research import run_np_d2 as ensayo
+
+    def dino(imagenes: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        n = len(imagenes)
+        return torch.zeros(n, 384), torch.zeros(n, 16, 16, 384)
+
+    y, x = np.mgrid[0:256, 0:256] / 256
+    v = np.stack((-0.4 * np.cos(2 * np.pi * x), 0.4 * np.sin(4 * np.pi * y), np.ones_like(x)), axis=-1)
+    v /= np.linalg.norm(v, axis=-1, keepdims=True)
+    Image.fromarray(np.round((v * 0.5 + 0.5) * 255).astype(np.uint8)).save(tmp_path / "a_n.png")
+    Image.fromarray(np.full((64, 64, 3), 128, dtype=np.uint8)).save(tmp_path / "a.png")
+    monkeypatch.setattr(ensayo, "_dino", lambda *_: dino)
+    monkeypatch.setattr(ensayo, "_cargar_redes", lambda *_: ([red.RedPeriodica().eval()], {"p": "0"}, True))
+    argumentos = ["--normal", "a_n.png", "--color", "a.png", "--datos", ".", "--pesos", ".", "--salida", "sale"]
+    completos = [a if a.startswith("--") else str(tmp_path / a) for a in argumentos]
+    ensayo.main(["aplicar", *completos])
+    for nombre in ("integrador", "red"):
+        crudo = (tmp_path / "sale" / f"{nombre}.dds").read_bytes()
+        altura = np.frombuffer(crudo[128 : 128 + 256 * 256], np.uint8)
+        assert altura.min() == 0 and altura.max() == 255
+    assert "rasgos" in json.loads((tmp_path / "sale" / "informe.json").read_text(encoding="utf-8"))
