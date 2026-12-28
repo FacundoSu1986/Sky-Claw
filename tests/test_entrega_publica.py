@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import subprocess
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -16,13 +17,19 @@ from tests.test_release_smoke_wiring import _cargar_workflows
 
 COMMIT = "a" * 40
 VERSION = "0.2.4"
+RAIZ = Path(__file__).resolve().parents[1]
+SVG_DEL_TEMA = (
+    "sky_claw/app/gui/assets/dragon_hielo.svg",
+    "sky_claw/app/gui/assets/esquina.svg",
+    "sky_claw/app/gui/assets/medallas.svg",
+)
 
 
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _preparar(tmp_path: Path, perfil: str = "base", extra: str | None = None) -> Path:
+def _preparar(tmp_path: Path, perfil: str = "base", extra: str | None = None, *, omitir: str | None = None) -> Path:
     carpeta = tmp_path / perfil
     carpeta.mkdir()
     z, _ = _construir_paquete_sintetico_valido(tmp_path)
@@ -59,6 +66,9 @@ def _preparar(tmp_path: Path, perfil: str = "base", extra: str | None = None) ->
                 ".github/workflows/release.yml",
             ):
                 app.writestr(entry, "contenido")
+            for svg in SVG_DEL_TEMA:
+                if svg != omitir:
+                    app.writestr(svg, (RAIZ / svg).read_bytes())
             if extra:
                 app.writestr(extra, b"elemento externo")
         items[path] = memoria.getvalue()
@@ -93,6 +103,47 @@ def test_publica_solo_tras_cotejar_el_borrador_y_la_lista_cerrada() -> None:
     assert "scripts/verificar_entrega.py lote" in pre and "gh api --paginate" in pre
     assert post.index("scripts/verificar_entrega.py borrador") < post.index("--method PATCH")
     assert "draft=false" in post
+
+
+def test_el_archivo_real_del_commit_pasa_el_mismo_control_que_la_entrega() -> None:
+    """El ZIP sintético no revela que un recurso nuevo del producto quedó fuera de la lista permitida."""
+    from scripts.verificar_entrega import RUTAS_FUENTE, verificar_archivo_fuentes
+
+    if not (RAIZ / ".git").exists():
+        pytest.skip("Distribución sin metadatos de Git")
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=RAIZ, text=True).strip()
+    datos = subprocess.check_output(
+        ["git", "-c", "core.autocrlf=false", "archive", "--format=zip", commit, "--", *RUTAS_FUENTE],
+        cwd=RAIZ,
+        timeout=120,
+    )
+    with zipfile.ZipFile(io.BytesIO(datos)) as fuentes:
+        assert sorted(n for n in fuentes.namelist() if n.lower().endswith(".svg")) == list(SVG_DEL_TEMA)
+        verificar_archivo_fuentes(fuentes, commit)
+
+
+@pytest.mark.parametrize("perfil", ["base", "native-parallax"])
+@pytest.mark.parametrize("ausente", SVG_DEL_TEMA)
+def test_no_se_entrega_un_tema_incompleto(tmp_path: Path, perfil: str, ausente: str) -> None:
+    from scripts.verificar_entrega import verificar_perfil
+
+    carpeta = _preparar(tmp_path, perfil, omitir=ausente)
+    with pytest.raises(ValueError, match="ausentes"):
+        verificar_perfil(carpeta, perfil, VERSION, COMMIT)
+
+
+@pytest.mark.parametrize("perfil", ["base", "native-parallax"])
+@pytest.mark.parametrize(
+    "extra",
+    ["sky_claw/app/gui/assets/ajeno.svg", "sky_claw/app/gui/assets/otro.SVG", "scripts/esquina.svg"],
+)
+def test_el_permiso_de_svg_es_solo_para_las_rutas_del_tema(tmp_path: Path, perfil: str, extra: str) -> None:
+    from scripts.verificar_entrega import verificar_perfil
+
+    carpeta = _preparar(tmp_path, perfil, extra=extra)
+    with pytest.raises(ValueError, match="Archivo ajeno") as error:
+        verificar_perfil(carpeta, perfil, VERSION, COMMIT)
+    assert extra in str(error.value)
 
 
 @pytest.mark.parametrize("perfil", ["base", "native-parallax"])
