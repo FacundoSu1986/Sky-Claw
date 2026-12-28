@@ -300,7 +300,7 @@ def _dino(datos: Path, dispositivo: str) -> Any:
 
 
 def _orden_adquirir(a: argparse.Namespace) -> None:
-    materiales = [m for m in corpus.leer_registro(a.registro) if a.grupo in (None, m.grupo)]
+    materiales = [m for m in corpus.leer_registro(a.registro) if a.grupo in (None, m.grupo)][: a.maximo]
     fallas = 0
     for nombre, estado in corpus.adquirir(materiales, a.datos):
         if estado not in ("ok", "ya"):
@@ -402,6 +402,21 @@ def _orden_evaluar(a: argparse.Namespace) -> None:
     print(json.dumps(asdict(resultado) | {"cumple": resultado.cumple}, ensure_ascii=False, indent=1))
 
 
+def _orden_comparar(a: argparse.Namespace) -> None:
+    """Contra lo publicado en el registro, para saber si otra máquina da los mismos números."""
+    tablas = json.loads(a.registro.read_text(encoding="utf-8"))["mediciones"].values()
+    publicado = {f[0]: f[1:3] for t in tablas for f in t["filas"]}
+    comunes = [m for m in _leer_mediciones(a.mediciones) if m["material"] in publicado]
+    if not comunes:
+        raise SystemExit("Ningún material medido está en el registro")
+    diferencia = max(
+        abs(m[k] - v) for m in comunes for k, v in zip(("base", "red"), publicado[m["material"]], strict=True)
+    )
+    print(f"{len(comunes)} materiales. Mayor diferencia: {diferencia:.6f}. Admitida: {a.tolerancia}")
+    if diferencia > a.tolerancia:
+        raise SystemExit(1)
+
+
 def _dds_l8(altura: np.ndarray) -> bytes:
     from sky_claw.local.native_parallax import export
 
@@ -449,6 +464,7 @@ def main(argumentos: Sequence[str] | None = None) -> None:
     o = orden("adquirir", _orden_adquirir)
     o.add_argument("--datos", type=Path, required=True)
     o.add_argument("--grupo", choices=corpus.GRUPOS)
+    o.add_argument("--maximo", type=int, help="bajar solo los primeros, para una prueba corta")
     o = orden("entrenar", _orden_entrenar)
     o.add_argument("--datos", type=Path, required=True)
     o.add_argument("--pesos", type=Path, required=True)
@@ -475,6 +491,9 @@ def main(argumentos: Sequence[str] | None = None) -> None:
     o = orden("evaluar", _orden_evaluar)
     o.add_argument("--mediciones", type=Path, nargs="+", required=True)
     o.add_argument("--congelado", type=Path, required=True)
+    o = orden("comparar", _orden_comparar)
+    o.add_argument("--mediciones", type=Path, nargs="+", required=True)
+    o.add_argument("--tolerancia", type=float, default=0.001)
     o = orden("aplicar", _orden_aplicar)
     o.add_argument("--normal", type=Path, required=True)
     o.add_argument("--color", type=Path, required=True)

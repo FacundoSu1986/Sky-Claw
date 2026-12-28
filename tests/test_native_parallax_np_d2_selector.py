@@ -124,3 +124,30 @@ def test_no_se_mide_dos_veces_la_misma_salida(tmp_path: Path) -> None:
     (tmp_path / "medicion.json").write_text("[]", encoding="utf-8")
     with pytest.raises(SystemExit, match="una sola vez"):
         ensayo._orden_medir(_argumentos(tmp_path))
+
+
+def _registro_con_mediciones(tmp_path: Path) -> Path:
+    ruta = tmp_path / "registro.json"
+    tabla = {"columnas": ["material", "base", "red", "puntaje"], "filas": [["A", 0.1, 0.04, 0.2], ["B", 0.2, 0.3, 0.9]]}
+    ruta.write_text(json.dumps({"mediciones": {"calibracion": tabla}}), encoding="utf-8")
+    return ruta
+
+
+@pytest.mark.parametrize(("red", "codigo"), [(0.0405, None), (0.045, 1)])
+def test_comparar_con_lo_registrado(tmp_path: Path, red: float, codigo: int | None) -> None:
+    medicion = tmp_path / "windows.json"
+    medicion.write_text(json.dumps([{"material": "A", "base": 0.1, "red": red}]), encoding="utf-8")
+    orden = ["--registro", str(_registro_con_mediciones(tmp_path)), "comparar", "--mediciones", str(medicion)]
+    if codigo is None:
+        ensayo.main(orden)
+    else:
+        with pytest.raises(SystemExit) as salida:
+            ensayo.main(orden)
+        assert salida.value.code == codigo
+
+
+def test_comparar_sin_materiales_en_comun_no_es_un_exito(tmp_path: Path) -> None:
+    medicion = tmp_path / "windows.json"
+    medicion.write_text("[]", encoding="utf-8")
+    with pytest.raises(SystemExit, match="Ningún material"):
+        ensayo.main(["--registro", str(_registro_con_mediciones(tmp_path)), "comparar", "--mediciones", str(medicion)])
