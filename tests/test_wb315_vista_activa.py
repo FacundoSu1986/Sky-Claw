@@ -204,7 +204,7 @@ def test_pagina_completa_no_se_trunca_y_rechaza_cambio_de_perfil_entre_lotes(tmp
 
 def consultar_en_qt(mo, org, solicitud, estado="listo"):
     """Invocar el consumidor real sin cargar Qt, iniciar un cliente ni montar una instancia."""
-    from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import runtime, vista_activa
+    from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import activar_wb315, runtime, vista_activa
 
     archivo = pathlib.Path(runtime.__file__).with_name("plugin.py")
     clase = next(
@@ -218,6 +218,7 @@ def consultar_en_qt(mo, org, solicitud, estado="listo"):
         "pathlib": pathlib,
         "queue": queue,
         "vista_activa": vista_activa,
+        "activar_wb315": activar_wb315,
         "HandleAssignLauncher": runtime.HandleAssignLauncher,
         "PROTOCOL_VERSION": runtime.PROTOCOL_VERSION,
         "BridgeCommandError": runtime.BridgeCommandError,

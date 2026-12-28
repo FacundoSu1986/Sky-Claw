@@ -55,6 +55,7 @@ from sky_claw.local.mo2.vfs_session import VfsProcessSession
 from sky_claw.local.mo2.wb315_transaction import fenced_io, fenced_task
 
 if TYPE_CHECKING:
+    from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.activar_wb315 import Cambio
     from sky_claw.local.mo2.wb315_orden import OrdenAsentada
 
 logger = logging.getLogger(__name__)
@@ -1310,6 +1311,27 @@ class VfsExecutionBroker:
         if vista != (turno, nueva):
             raise VfsBrokerError("MO2 no confirmó el orden recién entregado por LOOT")
 
+    async def cambio_wb315(
+        self,
+        mo2_root: pathlib.Path,
+        perfil: str,
+        rutas: list[str],
+        turno: int,
+        cambio: Cambio,
+        *,
+        prever: bool,
+        timeout: float = 35.0,
+    ) -> None:
+        """Usa el mismo préstamo y la misma conexión stock, con una operación distinta de health."""
+        self.exigir_vista_vigente_wb315(turno)
+        if self.perfil_lectura_wb315 != perfil:
+            raise VfsBrokerError("La activación requiere el perfil preparado para WB315.")
+        resultado = await self._intercambiar_vista(
+            mo2_root, perfil, rutas, timeout=timeout, activacion=(turno, cambio, prever)
+        )
+        if resultado != (turno, cambio.antes if prever else cambio.despues):
+            raise VfsBrokerError("MO2 no acreditó la operación sobre el parche.")
+
     async def _intercambiar_vista(
         self,
         mo2_root: pathlib.Path,
@@ -1318,8 +1340,9 @@ class VfsExecutionBroker:
         *,
         timeout: float,
         entrega: tuple[int, str, str, str] | None = None,
+        activacion: tuple[int, Cambio, bool] | None = None,
     ) -> tuple[int, str]:
-        from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import orden_loot, vista_activa
+        from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import activar_wb315, orden_loot, vista_activa
         from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.protocol import LATE_ASSIGN_V1
 
         if not math.isfinite(timeout) or timeout <= 0:
@@ -1335,11 +1358,12 @@ class VfsExecutionBroker:
             raise VfsBrokerError("La consulta requiere la reserva de la instancia indicada")
         self._verificar_admision_abierta(server)
         ident = uuid.uuid4().hex
-        mensaje = (
-            vista_activa.consulta(ident, perfil, rutas)
-            if entrega is None
-            else orden_loot.solicitud(ident, perfil, rutas, entrega[1], entrega[2], entrega[3], timeout)
-        )
+        if activacion is not None:
+            mensaje = activar_wb315.solicitud(ident, perfil, rutas, activacion[1], prever=activacion[2], plazo=timeout)
+        elif entrega is not None:
+            mensaje = orden_loot.solicitud(ident, perfil, rutas, entrega[1], entrega[2], entrega[3], timeout)
+        else:
+            mensaje = vista_activa.consulta(ident, perfil, rutas)
         loop = asyncio.get_running_loop()
         limite = loop.time() + timeout
         try:
@@ -1352,6 +1376,8 @@ class VfsExecutionBroker:
                     raise VfsBrokerError("La vista requiere MO2 original conectado")
                 if entrega is not None:
                     self.exigir_vista_vigente_wb315(entrega[0])
+                if activacion is not None:
+                    self.exigir_vista_vigente_wb315(activacion[0])
                 espera: asyncio.Future[str | _RechazoVista] = loop.create_future()
                 self._consulta_wb315 = (ident, espera)
                 try:

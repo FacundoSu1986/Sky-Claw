@@ -667,6 +667,10 @@ class SupervisorAgent:
         """
         return await self._tool_dispatcher.dispatch(tool_name, payload_dict)
 
+    async def consultar_entrada_etapa6(self) -> dict[str, Any]:
+        """Sólo lectura del guard de la instancia compuesta. No se registra como herramienta."""
+        return await self._synthesis_service.consultar_entrada_etapa6()
+
     def reset_loop_guardrail(self) -> None:
         """F1a: rearma el cortacircuitos cognitivo del dispatcher.
 

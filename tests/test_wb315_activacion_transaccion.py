@@ -1,0 +1,464 @@
+"""Camino integrado. Sólo se sustituyen el proceso Win32 y la frontera de Qt."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from sky_claw.app.db.journal import TransactionStatus
+from sky_claw.app.db.load_order_coordination import estado_reserva, provisionar_cutover
+from sky_claw.app.orchestrator.rollback_factory import create_rollback_components
+from sky_claw.config import Config, SystemPaths
+from sky_claw.local.mo2 import wb315_calculo_lectura as calculo
+from sky_claw.local.mo2 import wb315_externo as externo
+from sky_claw.local.mo2 import wb315_job as job
+from sky_claw.local.mo2 import wb315_salida as salida
+from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import activar_wb315 as api
+from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import vista_activa
+from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker, vfs_instance_id
+from sky_claw.local.tools import etapa6_testigos as store
+from sky_claw.local.tools import stage_readiness as dag
+from tests.test_wb315_activacion_puente import _drenar, organizar
+from tests.test_wb315_inicio import ingreso as ingreso
+from tests.test_wb315_orden_mo2 import JOB
+from tests.test_wb315_panel_lectura import _entradas, _motor, _servicio
+from tests.test_wb315_vigencia_lectura import _ordenar, _ordenar_lectura
+from tests.test_wb315_vista_activa import simular
+from tests.test_wb315_vista_broker import conexion
+
+
+@asynccontextmanager
+async def _hilo_qt(d):
+    async with conexion(d.broker) as (leer, enviar, _):
+
+        async def responder():
+            while True:
+                mensaje = await leer(escucha_continua=True)
+                if mensaje["type"] == "health":
+                    await enviar(vista_activa.responder(mensaje, d.mo, d.org))
+                    continue
+                eventos, cola = [], []
+                api.atender(
+                    mensaje,
+                    d.mo,
+                    d.org,
+                    lambda j, p, c: (j, p) == (JOB, d.perfil),
+                    lambda: True,
+                    eventos.append,
+                    cola.append,
+                )
+                _drenar(d.qt, cola)
+                await enviar(eventos[0])
+
+        tarea = asyncio.create_task(responder())
+        try:
+            yield
+        finally:
+            tarea.cancel()
+            with suppress(asyncio.CancelledError):
+                await tarea
+
+
+@pytest.fixture
+async def calculada(ingreso, tmp_path, estado_durable_real, monkeypatch):
+    from sky_claw.local.mo2 import wb315_activacion as act
+
+    invocar, acciones, raiz, carpeta, *_ = ingreso
+    assert await asyncio.to_thread(invocar) == 0
+    mo, juego, perfil = raiz / "MO2", raiz / "Skyrim SE", carpeta.name
+    auxiliar = Path(next(iter([p.parent for p in tmp_path.rglob("SkyClawWB315LL.exe")])))
+    control = raiz / "WB315/control"
+    config = control / "home/.sky_claw"
+    monkeypatch.setattr(Config, "DEFAULT_CONFIG_DIR", config)
+    monkeypatch.setattr(act, "_ejecutable", lambda: tmp_path / "dist/SkyClawApp.exe")
+    monkeypatch.setenv("SKYCLAW_ISOLATED", "1")
+    monkeypatch.setenv("SYSTEMROOT", r"C:\Windows")
+    await provisionar_cutover("Copia nueva, sin editores externos, para prueba de la activación.")
+    grupo = create_rollback_components(
+        SystemPaths.lock_state_dir(), snapshot_dir=control / ".skyclaw_backups/snapshots"
+    )
+    await grupo.journal.open()
+    try:
+        await grupo.lock_manager.initialize()
+        try:
+            iid = vfs_instance_id(mo)
+            broker = VfsExecutionBroker(
+                instance_id=iid,
+                mo2_root=mo,
+                state_dir=config / "vfs_bridge" / iid,
+                descriptor_hardener=lambda _p: None,
+                perfil_lectura_wb315=perfil,
+            )
+            await broker.start()
+            try:
+                inv = externo.inventario_perfil(mo, juego, perfil)
+                archivos, orden = inv.respuesta["archivos"], inv.respuesta["orden"]
+                org = simular(mo, juego, perfil, archivos, orden)
+                qt = organizar(mo, org, archivos, orden)
+                d = SimpleNamespace(**locals(), trabajos=[], aprobaciones=[], consultas=[], primera_conexion=None)
+                d.servicio = _servicio(d, salida=raiz / "WB315/salida")
+                d.antes = _entradas(d)
+                monkeypatch.setattr(job, "ejecutar", lambda *args: _motor(d, "normal", *args))
+                d.activacion = act.ActivacionWB315(d.backend)
+
+                async def construir(perfil):
+                    d.aprobaciones.append(perfil)
+
+                async with _hilo_qt(d):
+                    await broker.wait_until_ready(timeout=2)
+                    d.sort = await _ordenar_lectura(d)
+                    broker.orden_lectura_wb315 = replace(broker.orden_lectura_wb315, job_id=JOB)
+                    d.resultado = await d.servicio.ejecutar_fase_asistida(
+                        profile=perfil, aprobar_construccion=construir
+                    )
+                    assert d.resultado["reason"] == "Stage6ActivacionPendiente", d.resultado
+                    d.id = d.resultado["run_id"]
+                    d.privado = Path(d.resultado["artefacto"])
+                    d.tx_calculo = d.backend.lectura.ultimo.transaccion
+                    d.a = store.almacen_por_defecto()
+                    d.clave = salida.clave_de(carpeta, juego)
+                    d.persona = SimpleNamespace(has_socket_connection=True)
+                    yield d
+            finally:
+                await broker.close()
+        finally:
+            await grupo.lock_manager.close()
+    finally:
+        await grupo.journal.close()
+
+
+async def _prever(d):
+    token = calculo.verificacion_solicitada.set(d.id)
+    cliente = calculo.cliente_verificador.set(d.persona)
+    try:
+        assert await d.servicio.ejecutar_fase_asistida(profile=d.perfil, fase="verificar") == d.resultado
+    finally:
+        calculo.cliente_verificador.reset(cliente)
+        calculo.verificacion_solicitada.reset(token)
+    return await d.activacion.prever(d.id, d.persona)
+
+
+async def _cinco(d):
+    return await dag.evaluar_guard_etapa5(
+        journal=d.grupo.journal, agent_id="loot-sorting-service", raiz=d.carpeta, perfil=d.carpeta
+    )
+
+
+def _seis(d):
+    return dag.evaluar_etapa6(
+        perfil=d.carpeta,
+        mo2=d.mo,
+        game=d.juego,
+        mods_dir=d.mo / "mods",
+        almacen=d.a,
+        captura=dag.capturar_perfil(d.carpeta),
+        outputs_plugins=(),
+    )
+
+
+async def test_verificar_y_rechazar_no_publica_ni_deja_permisos(calculada):
+    d = calculada
+    with pytest.raises(ValueError):
+        await d.activacion.prever(d.id, d.persona)
+    ficha = await _prever(d)
+    assert ficha.corrida == d.id and ficha.perfil == d.perfil and ficha.copia == d.raiz
+    assert ficha.destino == d.qt.destino and ficha.sha256 == d.resultado.get("sha256", d.act.lab.digest(d.privado))
+    assert (await estado_reserva()).token is None
+    assert not d.broker.trabajo_en_curso
+    assert await d.grupo.lock_manager.get_lock_info("load-order") is None
+    assert not (await d.activacion.responder(ficha, d.persona, False))["success"]
+    assert not (await d.activacion.responder(ficha, d.persona, True))["success"]
+    assert _entradas(d) == d.antes and d.a.disponible_wb315(d.clave)
+    assert _seis(d) is dag.StageReadinessState.MISSING
+    assert (await _cinco(d)).estado is dag.StageReadinessState.COMMITTED_FRESH
+
+
+async def test_doble_clic_cierra_una_sola_transaccion_y_el_mismo_sort(calculada):
+    d = calculada
+    ficha = await _prever(d)
+    a, b = await asyncio.gather(*(d.activacion.responder(ficha, d.persona, True) for _ in range(2)))
+    assert a["success"] and not b["success"], (a, b)
+    assert d.trabajos == [d.id] and d.qt.pasos == [False, "activar", True]
+    assert d.privado.read_bytes() == d.qt.destino.read_bytes()
+    assert not (d.juego / "Data" / api.ESP).exists() and not any((d.mo / "overwrite").iterdir())
+    recibo = d.a.leer_recibo(d.clave)
+    assert recibo.captura == dag.capturar_perfil(d.carpeta)
+    assert recibo.sha256_salida == ficha.sha256
+    assert recibo.wb315.tx_loot == d.sort and recibo.wb315.tx_calculo == d.tx_calculo
+    assert recibo.wb315.tx_activacion == a["tx_id"] > d.tx_calculo
+    assert (await d.grupo.journal.get_transaction(a["tx_id"])).status is TransactionStatus.COMMITTED
+    manifiesto, informe = await d.grupo.journal.get_operations_by_transaction(a["tx_id"])
+    assert manifiesto.metadata["rollback_plan"] and informe.metadata["transaction_status"] == "committed"
+    assert informe.metadata["post_run_validation"]["respaldo"] == recibo.wb315.respaldo
+    assert (await estado_reserva()).token is None
+    cinco = await _cinco(d)
+    assert cinco.tx_id == d.sort and cinco.estado == _seis(d) == dag.StageReadinessState.COMMITTED_FRESH
+    assert await asyncio.to_thread(d.invocar, "panel") == 0
+
+
+@pytest.mark.parametrize(
+    "caso",
+    [
+        "otra pestaña",
+        "sin socket",
+        "desconectado",
+        "vencido",
+        "sort idéntico",
+        "perfil",
+        "destino",
+        "datos",
+        "esp",
+        "informe",
+        "otro permiso",
+        "sesión",
+        "click implícito",
+        "cancelar",
+    ],
+)
+async def test_revalidacion_tras_la_pregunta_es_obligatoria(calculada, caso, monkeypatch):
+    d = calculada
+    ficha = await _prever(d)
+    cliente, decision = d.persona, True
+    if caso == "otra pestaña":
+        cliente = object()
+    elif caso == "sin socket":
+        del cliente.has_socket_connection
+    elif caso == "desconectado":
+        cliente.has_socket_connection = False
+    elif caso == "vencido":
+        monkeypatch.setattr(d.act, "_ahora", lambda: ficha.vence + 1)
+    elif caso == "sort idéntico":
+        assert await _ordenar(d.grupo.journal, d.mo, d.perfil) > d.sort
+    elif caso == "perfil":
+        d.org.profileName = lambda: "otro"
+    elif caso == "destino":
+        d.qt.destino.parent.mkdir()
+        d.qt.destino.write_bytes(b"ajeno")
+    elif caso == "datos":
+        (d.juego / "Data" / api.ESP).write_bytes(d.privado.read_bytes())
+    elif caso == "esp":
+        d.privado.write_bytes(b"ajeno")
+    elif caso == "informe":
+        (d.salida / ("wb315-" + d.id) / "reports" / d.id / "report.json").write_bytes(b"{}")
+    elif caso == "otro permiso":
+        ficha = replace(ficha)
+    elif caso == "sesión":
+        d.broker._bridge_connect_count += 1
+    elif caso == "click implícito":
+        decision = 1
+    else:
+        decision = None
+    previo = _entradas(d)
+
+    respuesta = await d.activacion.responder(ficha, cliente, decision)
+
+    assert respuesta["success"] is False
+    assert previo == _entradas(d)
+    assert d.a.disponible_wb315(d.clave) and not d.qt.pasos
+    assert (await estado_reserva()).token is None
+
+
+@pytest.mark.parametrize(
+    "punto",
+    [
+        "snapshot",
+        "manifiesto",
+        "reserva",
+        "carpeta",
+        "archivo",
+        "cancelar",
+        "ajeno",
+        "conexion",
+        "tras qt",
+        "flight",
+        "commit",
+        "antes de recibo",
+        "despues de recibo",
+        "conflicto cas",
+    ],
+)
+async def test_cortes_por_frontera_sin_falso_exito(calculada, punto, monkeypatch, caplog):
+    d = calculada
+    ficha = await _prever(d)
+
+    def cortar():
+        if punto == "cancelar":
+            raise asyncio.CancelledError()
+        raise OSError("inyectado " + str(d.carpeta))
+
+    if punto in {
+        "reserva",
+        "carpeta",
+        "archivo",
+        "cancelar",
+        "ajeno",
+        "antes de recibo",
+        "despues de recibo",
+        "conflicto cas",
+    }:
+        cls, nombre = {
+            "reserva": (store.AlmacenJSON, "reservar_wb315"),
+            "carpeta": (d.act.copias.Alta, "crear"),
+            "archivo": (d.act.copias.Alta, "copiar"),
+            "ajeno": (d.act.copias.Alta, "copiar"),
+            "cancelar": (d.act.copias.Alta, "copiar"),
+        }.get(punto, (store.AlmacenJSON, "confirmar_wb315"))
+        original = getattr(cls, nombre)
+
+        def inyectar(*args, **kwargs):
+            if punto == "antes de recibo":
+                cortar()
+            if punto == "conflicto cas":
+                return False
+            original(*args, **kwargs)
+            if punto == "ajeno":
+                d.qt.destino.write_bytes(b"tercero")
+            cortar()
+
+        monkeypatch.setattr(cls, nombre, inyectar)
+    else:
+        obj, nombre = {
+            "snapshot": (d.grupo.snapshot_manager, "create_snapshot"),
+            "manifiesto": (d.grupo.journal, "persist_action_manifest"),
+            "conexion": (d.broker, "cambio_wb315"),
+            "tras qt": (d.broker, "cambio_wb315"),
+            "flight": (d.grupo.journal, "persist_flight_report"),
+            "commit": (d.grupo.journal, "commit_transaction"),
+        }[punto]
+        original = getattr(obj, nombre)
+
+        async def inyectar_async(*args, **kwargs):
+            if punto in ("conexion", "tras qt") and kwargs["prever"]:
+                return await original(*args, **kwargs)
+            if punto != "conexion":
+                await original(*args, **kwargs)
+            cortar()
+
+        monkeypatch.setattr(obj, nombre, inyectar_async)
+
+    with caplog.at_level(logging.ERROR, logger=d.act.__name__):
+        if punto == "cancelar":
+            with pytest.raises(asyncio.CancelledError):
+                await d.activacion.responder(ficha, d.persona, True)
+            resultado = {}
+        else:
+            resultado = await d.activacion.responder(ficha, d.persona, True)
+            assert resultado["success"] is False
+    incidentes = [r for r in caplog.records if r.name == d.act.__name__]
+    assert len(incidentes) == 1
+    incidente = incidentes[0]
+    assert incidente.pipeline_stage == 6 and incidente.tx_id > d.tx_calculo
+    assert str(d.carpeta) not in incidente.getMessage() and incidente.exc_info is None
+    operacion = await d.grupo.journal.get_transaction(incidente.tx_id)
+    if punto in ("snapshot", "manifiesto", "reserva", "carpeta", "archivo", "cancelar"):
+        assert operacion.status is TransactionStatus.ROLLED_BACK
+        assert _entradas(d) == d.antes and d.a.disponible_wb315(d.clave)
+        assert (await estado_reserva()).token is None
+        assert _seis(d) != dag.StageReadinessState.COMMITTED_FRESH
+        if resultado:
+            assert resultado["rollback_verified"] and not resultado["recuperacion_pendiente"]
+    elif punto == "despues de recibo":
+        # El CAS llegó a publicarse. Sólo es visible si el commit ya era durable.
+        assert operacion.status is TransactionStatus.COMMITTED
+        assert d.a.leer_recibo(d.clave).wb315.tx_activacion == incidente.tx_id
+        assert _seis(d) == dag.StageReadinessState.COMMITTED_FRESH
+    else:
+        assert resultado["recuperacion_pendiente"] and not resultado["rollback_verified"]
+        assert d.a.leer_recibo(d.clave) is None
+        assert d.a.pendiente_wb315(d.clave).tx_activacion == incidente.tx_id
+        assert _seis(d) != dag.StageReadinessState.COMMITTED_FRESH
+        if punto == "ajeno":
+            assert d.qt.destino.read_bytes() == b"tercero"
+        if punto not in ("antes de recibo", "conflicto cas"):
+            assert (await estado_reserva()).token is not None
+        assert not (await d.activacion.responder(ficha, d.persona, True))["success"]
+
+
+@pytest.mark.parametrize("cambio", ["ninguno", "respaldo", "nuevo sort", "ganador", "sin cierre", "sesion", "informe"])
+async def test_reconciliar_solo_el_commit_cerrado_y_repetir_sin_republicar(calculada, monkeypatch, cambio):
+    d = calculada
+    ficha = await _prever(d)
+    with monkeypatch.context() as m:
+        if cambio == "sin cierre":
+            original = d.grupo.journal.commit_transaction
+
+            async def sin_cierre(tx):
+                await original(tx)
+                raise OSError("interrupción antes del cierre")
+
+            m.setattr(d.grupo.journal, "commit_transaction", sin_cierre)
+        else:
+            m.setattr(store.AlmacenJSON, "confirmar_wb315", lambda *a: False)
+        r = await d.activacion.responder(ficha, d.persona, True)
+    assert r["recuperacion_pendiente"] and _seis(d) != dag.StageReadinessState.COMMITTED_FRESH
+    assert await asyncio.to_thread(d.invocar, "panel") == 2
+    pendiente = d.a.pendiente_wb315(d.clave)
+    assert pendiente.tx_activacion == r["tx_id"]
+    if cambio == "respaldo":
+        (d.raiz / "WB315/activaciones" / pendiente.generacion / "antes.json").write_bytes(b"{}")
+    if cambio == "nuevo sort":
+        await _ordenar(d.grupo.journal, d.mo, d.perfil)
+    if cambio == "ganador":
+        d.qt.destino.write_bytes(b"otro")
+    if cambio == "sesion":
+        (d.raiz / "WB315/sesion.json").write_bytes(b"{}")
+    if cambio == "informe":
+        (d.backend.lectura.ultimo.trabajo.pruebas / "report.json").write_bytes(b"{}")
+    capturas = _entradas(d)
+    esp = d.qt.destino.read_bytes()
+    diario = await d.grupo.journal.get_operations_by_transaction(r["tx_id"])
+
+    codigo = await asyncio.to_thread(d.invocar, "reconciliar")
+
+    assert codigo == (0 if cambio == "ninguno" else 2)
+    assert esp == d.qt.destino.read_bytes() and _entradas(d) == capturas
+    assert await d.grupo.journal.get_operations_by_transaction(r["tx_id"]) == diario
+    assert d.trabajos == [d.id] and d.qt.pasos == [False, "activar", True]
+    if cambio == "ninguno":
+        assert _seis(d) == (await _cinco(d)).estado == dag.StageReadinessState.COMMITTED_FRESH
+        assert await asyncio.to_thread(d.invocar, "panel") == 0
+        previo = d.a.ruta.read_bytes()
+        assert await asyncio.to_thread(d.invocar, "reconciliar") == 0
+        assert d.a.ruta.read_bytes() == previo and d.a.leer_recibo(d.clave).wb315 == pendiente
+    else:
+        assert d.a.pendiente_wb315(d.clave) == pendiente and d.a.leer_recibo(d.clave) is None
+        if cambio == "sin cierre":
+            assert (await estado_reserva()).token is not None
+
+
+@pytest.mark.parametrize("alterado", ["privado", "informe"])
+async def test_deriva_entre_copia_y_despacho_no_llega_a_mo2(calculada, alterado, monkeypatch):
+    d = calculada
+    ficha = await _prever(d)
+    original = d.act.copias.Alta.copiar
+    archivo = d.privado if alterado == "privado" else d.salida / ("wb315-" + d.id) / "reports" / d.id / "report.json"
+
+    def copiar_y_alterar(*args):
+        original(*args)
+        archivo.write_bytes(b"externo")
+
+    monkeypatch.setattr(d.act.copias.Alta, "copiar", copiar_y_alterar)
+
+    resultado = await d.activacion.responder(ficha, d.persona, True)
+
+    assert resultado["success"] is False
+    assert not d.qt.pasos
+    assert archivo.read_bytes() == b"externo"
+    assert _seis(d) != dag.StageReadinessState.COMMITTED_FRESH
+
+
+def test_reconciliar_exige_un_commit_sin_arrancar_programas(ingreso):
+    invocar, acciones, raiz, *_ = ingreso
+    assert invocar() == 0
+    antes = list(acciones)
+
+    codigo = invocar("reconciliar")
+
+    assert codigo == 2 and acciones == antes
+    assert not (raiz / "WB315/activaciones").exists()

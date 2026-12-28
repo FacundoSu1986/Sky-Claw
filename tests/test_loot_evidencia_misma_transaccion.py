@@ -247,7 +247,13 @@ def test_la_familia_de_guards_consumidores_esta_congelada() -> None:
     # contrato y la capa compartida (ningún servicio la llama a escondidas).
     assert _funciones_que_nombran("evaluar_evidencia_loot_con_informe") == {
         "sky_claw/app/db/journal_contracts.py:evaluar_evidencia_loot",
+        "sky_claw/local/tools/stage_readiness.py:_orden_confirmado",
+    }
+    # La transición 5→6 confirma el mismo sort antes de publicar el recibo.
+    # El segundo consumidor no emite un veredicto de frescura.
+    assert _funciones_que_nombran("_orden_confirmado") == {
         "sky_claw/local/tools/stage_readiness.py:evaluar_guard_etapa5",
+        "sky_claw/local/tools/stage_readiness.py:exigir_mismo_sort_wb315",
     }
 
 
