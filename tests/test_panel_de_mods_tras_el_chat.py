@@ -10,7 +10,9 @@ from __future__ import annotations
 import ast
 import asyncio
 import json
+import os
 import pathlib
+import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any
@@ -233,6 +235,44 @@ async def test_si_no_se_puede_releer_la_lista_el_cambio_sigue_valiendo(
     assert respuesta["success"] is True
     assert (await sesion.en_mo2())["SkyUI"] is False
     assert "No se pudo releer la lista de mods de MO2" in caplog.text
+
+
+@pytest.mark.parametrize("tardio", [False, True])
+async def test_cancelar_toggle_durante_el_reemplazo_relee_el_archivo_definitivo(
+    sesion: _Sesion, monkeypatch: pytest.MonkeyPatch, tardio: bool
+) -> None:
+    inicio, soltar, fin = threading.Event(), threading.Event(), threading.Event()
+    original = os.replace
+    destino = sesion.raiz / "profiles" / PERFIL / "modlist.txt"
+
+    def _reemplazar(src: Any, dst: Any, **kwargs: Any) -> None:
+        if dst == destino:
+            inicio.set()
+            assert soltar.wait(10)
+        original(src, dst, **kwargs)
+        if dst == destino:
+            fin.set()
+
+    monkeypatch.setattr(os, "replace", _reemplazar)
+    if tardio:
+        monkeypatch.setattr("sky_claw.app.orchestrator.sync_engine._PLAZO_CANCELACION", 0.05)
+    tarea = asyncio.create_task(_herramientas(sesion).execute("toggle_mod", {"mod_name": "SkyUI", "enable": False}))
+    try:
+        assert await asyncio.to_thread(inicio.wait, 5)
+        tarea.cancel("original")
+        terminadas, _ = await asyncio.wait({tarea}, timeout=1 if tardio else 0.1)
+    finally:
+        soltar.set()
+    with pytest.raises(asyncio.CancelledError, match="original"):
+        await tarea
+    assert await asyncio.to_thread(fin.wait, 5)
+    if tardio:
+        # El chat ya volvió. La relectura debe alcanzar al rename cuando termina el hilo.
+        async with asyncio.timeout(3):
+            while (await sesion.en_la_base())["SkyUI"]:
+                await asyncio.sleep(0.01)
+    assert await sesion.en_la_base() == await sesion.en_mo2() == {"SkyUI": False, "USSEP": True}
+    assert (tarea in terminadas) == tardio
 
 
 async def test_cancelar_el_chat_no_espera_un_disco_colgado(sesion: _Sesion, monkeypatch: pytest.MonkeyPatch) -> None:
