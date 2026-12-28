@@ -1251,6 +1251,8 @@ class SyncEngine:
             record_sync_success(batch_success_count)
 
 
+# El refresco es auxiliar: incluye la espera del candado y la lectura de metadatos.
+_PLAZO_RELECTURA = 10.0
 _PLAZO_CANCELACION = 2.0
 
 
@@ -1264,7 +1266,7 @@ async def releer_mods_de_mo2(sync_engine: SyncEngine | None, profile: str) -> No
         return
     try:
         # El finally también corre ante CancelledError explícito, sin Task.cancel().
-        plazo = _PLAZO_CANCELACION if isinstance(sys.exception(), asyncio.CancelledError) else None
+        plazo = _PLAZO_CANCELACION if isinstance(sys.exception(), asyncio.CancelledError) else _PLAZO_RELECTURA
         async with asyncio.timeout(plazo):
             await sync_engine.importar_lista(profile)
     except Exception:
