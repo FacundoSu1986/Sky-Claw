@@ -621,3 +621,65 @@ async def test_shutdown_del_motor_espera_el_cambio_cancelado(sesion: _Sesion, mo
         assert not hechas
     await asyncio.wait_for(cierre, 5)
     assert await sesion.en_la_base() == await sesion.en_mo2()
+
+
+async def test_cierre_rechaza_telegram_durante_el_drenaje(sesion: _Sesion, monkeypatch: pytest.MonkeyPatch) -> None:
+    from sky_claw import app_context
+    from sky_claw.app.comms.telegram_polling import TelegramPolling
+
+    ctx = app_context.AppContext(SimpleNamespace(db_path=sesion.db))
+    ctx.sync_engine = sesion.motor
+    ctx.database.registry = sesion.registro
+    ctx._push_startup_cleanup(ctx.database.close)
+    herramientas = _herramientas(sesion)
+    respuesta = {}
+
+    class _Handler:
+        async def process_update(self, update: dict[str, Any]) -> None:
+            respuesta.update(await _pedir(herramientas, "toggle_mod", {"mod_name": "SkyUI", "enable": False}))
+
+    ctx.polling = TelegramPolling("simulado", _Handler(), None, authorized_chat_id=123)
+    leyendo, soltar, drenando = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    importar = sesion.motor.importar_lista
+    esperar = app_context.esperar_cambios_de_mods
+
+    async def _leer(perfil: str) -> Any:
+        if not leyendo.is_set():
+            leyendo.set()
+            await soltar.wait()
+        return await importar(perfil)
+
+    async def _esperar(*args: Any) -> Any:
+        drenando.set()
+        return await esperar(*args)
+
+    monkeypatch.setattr(sesion.motor, "importar_lista", _leer)
+    monkeypatch.setattr(app_context, "esperar_cambios_de_mods", _esperar)
+    primera = asyncio.create_task(_pedir(herramientas, "toggle_mod", {"mod_name": "USSEP", "enable": False}))
+    await asyncio.wait_for(leyendo.wait(), 5)
+    cierre = asyncio.create_task(ctx.stop())
+    try:
+        await asyncio.wait_for(drenando.wait(), 5)
+        await ctx.polling._process_raw_update({"message": {"chat": {"id": 123}}})
+    finally:
+        soltar.set()
+        await cierre
+    assert (await primera)["success"] is True
+    assert respuesta["success"] is False
+    assert not sesion.motor._cambios_pendientes
+    await sesion.registro.open()
+    assert await sesion.en_mo2() == await sesion.en_la_base() == {"SkyUI": True, "USSEP": False}
+
+
+@pytest.mark.parametrize("tool", [*sorted(_RECETAS), "gui"])
+async def test_motor_cerrado_no_admite_cambios(
+    sesion: _Sesion, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> None:
+    cambio = await _preparar_cambio(tool, sesion, tmp_path, monkeypatch)
+    antes = await sesion.en_mo2()
+    await sesion.motor.shutdown()
+    resultado = await cambio()
+    if tool != "gui":
+        assert json.loads(resultado)["success"] is False
+    assert await sesion.en_mo2() == antes
+    assert not sesion.motor._cambios_pendientes

@@ -639,3 +639,21 @@ def test_escrituras_del_presupuesto_cualquier_receptor_y_formas_no_simples_falla
         ("ctx", None),
         ("ctx", None),
     ]
+
+
+def test_presupuesto_condicional_evalua_ambas_ramas_y_falla_cerrado() -> None:
+    fuente = (
+        "def t():\n"
+        "    ctx._startup_shutdown_timeout_s = 0.2 if agotado else 5\n"
+        "    ctx._startup_shutdown_timeout_s: float = TOPE if a else (0.01 if b else variable)\n"
+        "    ctx._startup_shutdown_timeout_s = desconocido if a else 0.02\n"
+    )
+    assert _escrituras_del_presupuesto(_primera_funcion(fuente), {"TOPE": 1}) == [
+        ("ctx", 0.2),
+        ("ctx", 5),
+        ("ctx", 1),
+        ("ctx", 0.01),
+        ("ctx", None),
+        ("ctx", None),
+        ("ctx", 0.02),
+    ]
