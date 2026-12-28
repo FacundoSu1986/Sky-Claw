@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from nicegui import ui
+from nicegui import Client, ui
+
+from sky_claw.app.gui.controllers.apariencia import CLAVE_TEMA, HIELO
+from sky_claw.app.gui.state import ReactiveStore, get_store
 
 CSS_PATH = Path(__file__).parent / "styles.css"
 ASSETS_PATH = Path(__file__).parent / "assets"
@@ -20,6 +23,19 @@ MAX_CHAT_MESSAGES = 500
 #: constante: el ancla ``tests/test_gui_theme_contracts.py`` prohíbe el literal
 #: suelto en cualquier .py de la GUI, así el mecanismo no se duplica ni envejece.
 _FRAGMENTO = "display:contents"
+
+
+def vincular_tema(client: Client, store: ReactiveStore) -> None:
+    """Una suscripción por ventana, fuera del árbol que main_page reconstruye."""
+
+    def actualizar() -> None:
+        if store.get(CLAVE_TEMA) == HIELO:
+            client.content.classes(add="sc-hielo")
+        else:
+            client.content.classes(remove="sc-hielo")
+
+    actualizar()
+    client.on_delete(store.subscribe(CLAVE_TEMA, actualizar))
 
 
 def _load_css() -> None:
@@ -38,6 +54,7 @@ def _load_css() -> None:
         if getattr(client, "_skyclaw_theme_loaded", False):
             return
         client._skyclaw_theme_loaded = True
+        vincular_tema(client, get_store())
 
     # Recolour Quasar's brand palette to Nordic gold. NiceGUI's default
     # --q-primary is a blue (#5898d4) that wins the cascade on every

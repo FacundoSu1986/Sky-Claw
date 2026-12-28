@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 240 240">
+  <title>Dragón de hielo · sello de la forja</title>
+  <defs>
+    <linearGradient id="bisel" x2=".65" y2=".93">
+      <stop stop-color="#fff3c7"/><stop offset=".18" stop-color="#907044"/><stop offset=".36" stop-color="#e1bd7a"/>
+      <stop offset=".53" stop-color="#543c26"/><stop offset=".87" stop-color="#ffe1a1"/><stop offset="1" stop-color="#956637"/>
+    </linearGradient>
+    <linearGradient id="metal" x1="0" y1=".02" x2=".86" y2=".58">
+      <stop stop-color="#121b28"/><stop offset=".22" stop-color="#516379"/><stop offset=".41" stop-color="#e3e9eb"/>
+      <stop offset=".53" stop-color="#97abbb"/><stop offset=".72" stop-color="#4a5768"/><stop offset=".9" stop-color="#202835"/><stop offset="1" stop-color="#75879b"/>
+    </linearGradient>
+    <linearGradient id="luz" x2=".3" y2="1">
+      <stop stop-color="#fff8db"/><stop offset=".34" stop-color="#e6f4ff"/><stop offset=".69" stop-color="#697f93"/><stop offset="1" stop-color="#273140"/>
+    </linearGradient>
+    <linearGradient id="azul" x2=".65" y2=".3">
+      <stop stop-color="#f3ffff"/><stop offset=".35" stop-color="#77d6ff"/><stop offset="1" stop-color="#164b9b"/>
+    </linearGradient>
+    <radialGradient id="noche" cy=".78" r=".73">
+      <stop stop-color="#2b668e"/><stop offset=".37" stop-color="#172d47"/><stop offset=".72" stop-color="#0c1420"/><stop offset="1" stop-color="#040509"/>
+    </radialGradient>
+    <radialGradient id="aura">
+      <stop stop-color="#b6f4ff" stop-opacity=".94"/><stop offset=".27" stop-color="#309efc" stop-opacity=".6"/><stop offset="1" stop-color="#047ffc" stop-opacity="0"/>
+    </radialGradient>
+    <g id="marca" fill="none" stroke="url(#bisel)" stroke-width="1.6">
+      <path d="M120 28 115 33 120 38 125 33Z M131 29 133 38 136 31 139 37 M146 32 143 42 151 37 147 35M159 36 154 45 163 42"/>
+    </g>
+    <g id="escama">
+      <path fill="url(#metal)" stroke="#080d15" stroke-width="2" d="M117 115Q151 109 166 132L185 146 167 139 154 148Q142 125 119 127Z"/>
+      <path fill="url(#luz)" d="M124 115Q149 115 160 130L150 124 156 136 143 123Z"/>
+      <path fill="#141c26" d="M146 122 170 137 156 140Z"/>
+    </g>
+    <g id="placa">
+      <path fill="url(#metal)" stroke="#080c12" stroke-width="2" d="M101 194Q135 184 141 168L131 193 87 208Z"/>
+      <path fill="url(#luz)" d="M99 197 127 186 94 202Z"/>
+    </g>
+  </defs>
+  <circle cx="120" cy="125" r="104" fill="#05080e" stroke="url(#bisel)" stroke-width="3"/>
+  <circle cx="120" cy="125" r="100" fill="url(#noche)" stroke="#526073"/>
+  <circle cx="120" cy="125" r="86" stroke="url(#bisel)" stroke-width="2" fill="none"/>
+  <circle cx="120" cy="125" r="82" stroke="#243041" stroke-width="2" stroke-dasharray="1 4" fill="none"/>
+  <use xlink:href="#marca" transform="rotate(0 120 125)"/>
+  <use xlink:href="#marca" transform="rotate(30 120 125)"/>
+  <use xlink:href="#marca" transform="rotate(60 120 125)"/>
+  <use xlink:href="#marca" transform="rotate(90 120 125)"/>
+  <use xlink:href="#marca" transform="rotate(120 120 125)"/>
+  <use xlink:href="#marca" transform="rotate(150 120 125)"/>
+  <use xlink:href="#marca" transform="rotate(180 120 125)"/>
+  <use xlink:href="#marca" transform="rotate(210 120 125)"/>
+  <use xlink:href="#marca" transform="rotate(240 120 125)"/>
+  <use xlink:href="#marca" transform="rotate(270 120 125)"/>
+  <use xlink:href="#marca" transform="rotate(300 120 125)"/>
+  <use xlink:href="#marca" transform="rotate(330 120 125)"/>
+  <path fill="url(#metal)" stroke="#04080e" stroke-width="3" d="M85 203Q94 182 116 159 132 139 111 127L90 123 75 137 69 150 52 142 44 132 49 115 71 94 76 76 91 65 97 40 108 52 119 14 122 47 164 9 156 42 190 28 165 62 203 57 177 76 209 85 178 94 199 118 178 114 194 147 177 138 178 165 168 154 159 187Q132 213 85 203Z"/>
+  <path fill="#0c121c" d="M74 108 80 83 123 49 160 56 149 64 176 63 159 77 181 85 165 87 182 110 158 100 172 121 140 110 127 120 144 137Q158 161 145 189L112 203 119 190 98 192Q160 133 106 120L90 121 66 144 49 131Z"/>
+  <use xlink:href="#escama" transform="rotate(23 131 133) translate(10 33)"/>
+  <use xlink:href="#escama" transform="rotate(12 138 133) translate(6 17)"/>
+  <use xlink:href="#escama"/>
+  <use xlink:href="#escama" transform="translate(-2 -15) rotate(-6 135 112)"/>
+  <use xlink:href="#escama" transform="translate(-2 -29) rotate(-20 141 124)"/>
+  <use xlink:href="#placa"/><use xlink:href="#placa" transform="translate(14 -16) scale(.97)"/>
+  <use xlink:href="#placa" transform="translate(23 -24) scale(.94)"/>
+  <!-- Cuernos, ceja y pómulo con filos grabados. -->
+  <path fill="url(#metal)" stroke="#080c13" stroke-width="2" d="M80 89 106 54Q117 36 118 9L126 43 116 69Z M96 82Q133 32 180 6L155 48 131 66 158 60 121 87Z"/>
+  <path fill="url(#luz)" d="M83 82 112 48 119 15 117 49ZM110 69Q137 32 176 10L142 39ZM149 51 174 13 157 46Z"/>
+  <path fill="#111926" d="M117 66 151 38 144 51 168 25 151 49 125 69Z"/>
+  <path fill="url(#metal)" stroke="#05080f" stroke-width="2" d="M45 130 51 113 75 91 81 75 99 58 96 75 122 65 113 81 139 72 126 95 159 88 128 111 105 118 84 122 67 142 54 140Z"/>
+  <path fill="#070d14" d="M54 118 77 98 87 81 121 76 109 91 90 105 76 111 66 132 61 121Z M85 116 120 95 111 107 138 97 110 115 90 119 69 138Z"/>
+  <path fill="url(#luz)" d="M50 119 73 93 88 77 84 91ZM76 95 92 73 120 68 98 79ZM99 98 121 81 116 91ZM78 114 94 104 86 113 102 107 91 116 70 132Z M47 130 53 118 56 136Z"/>
+  <path fill="url(#bisel)" d="M57 117 71 110 63 117 61 124Z M84 94 91 84 109 80 99 92Z"/>
+  <path fill="#ffac30" d="M87 93 95 85 104 84 97 91Z"/><path fill="#fffee0" d="M89 92 94 86 100 86 96 90Z"/>
+  <path fill="#060b13" d="M96 85 97 90 94 92Z"/>
+  <path fill="url(#metal)" d="M70 143 91 124 115 122 123 130 101 128 84 133 80 143 70 150Z"/>
+  <path fill="url(#luz)" d="M70 136 77 131 74 142ZM82 126 89 121 86 131ZM54 140 61 138 64 151Z"/>
+  <path fill="none" stroke="#d9f3ff" stroke-width="1.2" d="M49 129 51 115 76 91M88 73 107 51M100 118 124 110 151 92M116 191 134 182"/>
+  <ellipse fill="url(#aura)" cx="119" cy="213" rx="71" ry="25"/>
+  <path fill="none" stroke="url(#azul)" stroke-width="2" d="M61 196 90 208 78 197 106 212 120 193 134 212 162 197 150 208 179 196M105 217 120 235 135 217"/>
+  <path fill="url(#azul)" stroke="#091724" d="M120 198 132 215 120 232 108 215Z"/>
+  <path fill="#122b51" d="M120 203 128 215 120 226 112 215Z"/>
+  <path fill="#d3faff" d="M120 206 123 215 120 222 117 215Z"/>
+</svg>

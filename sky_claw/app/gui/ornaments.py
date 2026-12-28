@@ -310,7 +310,7 @@ EMBLEMAS: dict[str, str] = {
 def emblema_html(clave: str, lado: int) -> str:
     """El emblema ``clave`` a ``lado`` píxeles. Es el único que emite SVG: todo dibujo del catálogo pasa por acá."""
     return (
-        f'<svg class="sc-emblema" viewBox="0 0 48 48" width="{lado}" height="{lado}" aria-hidden="true">'
+        f'<svg class="sc-emblema" data-motivo="{clave}" viewBox="0 0 48 48" width="{lado}" height="{lado}" aria-hidden="true">'
         f"{EMBLEMAS[clave]}</svg>"
     )
 

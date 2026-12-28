@@ -30,6 +30,8 @@ import json
 import os
 import pathlib
 import re
+import subprocess
+import sys
 import threading
 from typing import Any
 
@@ -43,6 +45,8 @@ from sky_claw.local.mo2.brokered_loot import BrokeredLootRunner, LOOTTimeoutErro
 from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.runtime import (
     BridgeCommandError,
     BridgeLaunchController,
+    HandleAssignLauncher,
+    Win32JobObject,
 )
 from sky_claw.local.mo2.vfs_attestation import build_attestation_challenge
 from sky_claw.local.mo2.vfs_broker import (
@@ -52,6 +56,7 @@ from sky_claw.local.mo2.vfs_broker import (
     VfsBrokerError,
     VfsExecutionBroker,
     VfsJobTimeoutError,
+    VfsResultValidationError,
     VfsTeardownDeadlineError,
     VfsTeardownError,
 )
@@ -130,7 +135,18 @@ def _leer_descriptor(broker: VfsExecutionBroker) -> dict[str, Any]:
     raise AssertionError("el descriptor siguió ilegible: no es una colisión transitoria con la renovación")
 
 
+#: Con qué código termina el bridge un Job (``Win32JobObject.terminate``): es el que Windows informa del proceso lanzado.
+_CODIGO_DEL_CIERRE = 1
+
+
 class _BridgeFalso:
+    """Bridge MO2 simulado. Tras recibir un ``cancel`` contesta lo que contesta el real, no una salida limpia.
+
+    El real atiende el ``cancel`` con ``TerminateJobObject(..., 1)``: el ``worker_exit`` llega con código 1 y
+    ``job_empty_without_termination=False``. Este doble mandaba 0 y por eso ningún test vio que el broker descartaba
+    las corridas buenas que él mismo había mandado cerrar (rig 2026-12-27).
+    """
+
     def __init__(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, secret: bytes, broker: VfsExecutionBroker
     ) -> None:
@@ -138,9 +154,10 @@ class _BridgeFalso:
         self.reader = reader
         self.writer = writer
         self.secret = secret
+        self.cierres_atendidos: set[str] = set()
 
     @classmethod
-    async def conectar(cls, broker: VfsExecutionBroker) -> _BridgeFalso:
+    async def conectar(cls, broker: VfsExecutionBroker, *, launch_provider: str = "job_list_v1") -> _BridgeFalso:
         descriptor = _leer_descriptor(broker)
         secret = base64.urlsafe_b64decode(descriptor["token"])
         reader, writer = await asyncio.open_connection(descriptor["host"], descriptor["port"])
@@ -153,7 +170,7 @@ class _BridgeFalso:
                 "instance_id": "portable-main",
                 "session_id": descriptor["session_id"],
                 "bundle_digest": digest_del_bundle_del_producto(),
-                "launch_provider": "job_list_v1",
+                "launch_provider": launch_provider,
             },
             secret,
         )
@@ -163,9 +180,16 @@ class _BridgeFalso:
         return cls(reader, writer, secret, broker)
 
     async def recv(self, *, timeout: float = 3.0) -> dict[str, object]:
-        return await asyncio.wait_for(read_authenticated_message(self.reader, self.secret), timeout=timeout)
+        mensaje = await asyncio.wait_for(read_authenticated_message(self.reader, self.secret), timeout=timeout)
+        if mensaje["type"] == "cancel":
+            self.cierres_atendidos.add(str(mensaje["job_id"]))
+        return mensaje
 
-    async def worker_exit(self, job_id: str, *, exit_code: int = 0) -> None:
+    async def worker_exit(
+        self, job_id: str, *, exit_code: int | None = None, sin_terminacion: bool | None = None
+    ) -> None:
+        """Lo que manda el bridge real. Los dos campos se fijan a mano solo para simular una carrera."""
+        cerrado = job_id in self.cierres_atendidos
         await write_authenticated_message(
             self.writer,
             {
@@ -175,8 +199,9 @@ class _BridgeFalso:
                 "job_id": job_id,
                 "wait_ok": True,
                 "job_empty": True,
+                "job_empty_without_termination": not cerrado if sin_terminacion is None else sin_terminacion,
                 "job_object": self.broker._job_objects.get(job_id) or self.broker._quarantined_job_object,
-                "exit_code": exit_code,
+                "exit_code": (_CODIGO_DEL_CIERRE if cerrado else 0) if exit_code is None else exit_code,
             },
             self.secret,
         )
@@ -201,6 +226,8 @@ class _BridgeFalso:
         }
         if kind is not None:
             payload["kind"] = kind
+        if kind == "job_unknown":
+            self.cierres_atendidos.discard(job_id)  # el pedido llegó tarde: este bridge no cerró nada
         if launch_not_started:
             payload["launch_not_started"] = True
         await write_authenticated_message(self.writer, payload, self.secret)
@@ -478,7 +505,7 @@ async def test_teardown_con_worker_exit_real_confirma_terminalidad_exitosamente(
         cancel_msg = await bridge.recv()
         assert cancel_msg["type"] == "cancel"
 
-        await bridge.worker_exit(job.job_id, exit_code=0)
+        await bridge.worker_exit(job.job_id)
         await asyncio.wait_for(cancelacion, timeout=2.0)
 
         assert sesion.confirmed_terminal
@@ -572,7 +599,8 @@ async def test_worker_exit_tardio_no_sobrescribe_ni_corrompe_estado(tmp_path: pa
         with pytest.raises(VfsTeardownDeadlineError):
             await asyncio.wait_for(sesion.cancel(), timeout=10.0)
 
-        await bridge.worker_exit(job.job_id, exit_code=0)
+        # Este bridge no llegó a leer el cancel; el real sí lo atiende, y contesta con el código del cierre.
+        await bridge.worker_exit(job.job_id, exit_code=_CODIGO_DEL_CIERRE, sin_terminacion=False)
         await asyncio.sleep(0.05)
 
         assert not sesion.confirmed_terminal
@@ -718,7 +746,7 @@ async def test_benign_cancel_race_with_real_bridge_launch_controller(tmp_path: p
 
         # Liberamos worker_exit_gate para que llegue el worker_exit real
         worker_exit_gate.set()
-        await bridge.worker_exit(job.job_id, exit_code=0)
+        await bridge.worker_exit(job.job_id)
 
         # El cancel debe completar SIN VfsBridgeTerminationError falso
         await asyncio.wait_for(cancel_task, timeout=2.0)
@@ -986,6 +1014,7 @@ async def _cuarentena_por_deadline(tmp_path: pathlib.Path, pid: int):  # noqa: A
 
 
 async def _enviar_salida(bridge, job_id: str, **campos) -> None:  # noqa: ANN001
+    """Recibo TARDÍO: el broker ya había pedido cerrar el Job, así que el bridge real informa el código del cierre."""
     mensaje = {
         "protocol_version": VFS_PROTOCOL_VERSION,
         "type": "event",
@@ -994,7 +1023,8 @@ async def _enviar_salida(bridge, job_id: str, **campos) -> None:  # noqa: ANN001
         "wait_ok": True,
         "job_empty": True,
         "job_object": bridge.broker._quarantined_job_object,
-        "exit_code": 0,
+        "exit_code": _CODIGO_DEL_CIERRE,
+        "job_empty_without_termination": False,
     }
     mensaje.update(campos)
     await write_authenticated_message(bridge.writer, mensaje, bridge.secret)
@@ -1018,7 +1048,8 @@ async def test_worker_exit_tardio_no_libera_la_cuarentena_y_registra_la_prueba_t
         despues = json.loads(marcador.read_text(encoding="utf-8"))
         assert {k: despues[k] for k in antes} == antes, "el motivo y la identidad originales se conservan"
         prueba = despues["late_terminal_proof"]
-        assert (prueba["job_id"], prueba["job_object"], prueba["exit_code"]) == (job.job_id, antes["job_object"], 0)
+        assert (prueba["job_id"], prueba["job_object"]) == (job.job_id, antes["job_object"])
+        assert prueba["exit_code"] == _CODIGO_DEL_CIERRE
         assert prueba["session_id"] == broker._session_id
     finally:
         if worker is not None:
@@ -1718,8 +1749,8 @@ async def test_result_cancel_caller_con_fence_limpio_propaga_cancelled_error_pur
         cancel_req = await bridge.recv()
         assert cancel_req["type"] == "cancel"
 
-        # Worker sale normalmente
-        await bridge.worker_exit(job.job_id, exit_code=0)
+        # El bridge cierra el Job y lo confirma vacío
+        await bridge.worker_exit(job.job_id)
 
         with pytest.raises(asyncio.CancelledError) as exc_info:
             await result_task
@@ -1966,7 +1997,7 @@ async def test_reconnect_after_connected_deadline_grants_bounded_replay_window_a
     assert broker.quarantine_reason is None
 
     # Liberar worker_exit durante la replay window
-    await bridge2.worker_exit(job.job_id, exit_code=0)
+    await bridge2.worker_exit(job.job_id)
 
     result = await asyncio.wait_for(submit_task, timeout=2.0)
     assert result.success is True
@@ -2197,7 +2228,7 @@ async def test_tras_el_resultado_y_una_demora_el_broker_pide_cerrar_el_job_y_lib
         pedido = await bridge.recv(timeout=2.0)
         nombre_job = broker._job_objects[job.job_id]
         # El bridge cierra el Job, lo confirma VACÍO y recién entonces emite worker_exit.
-        await bridge.worker_exit(job.job_id, exit_code=0)
+        await bridge.worker_exit(job.job_id)
         resultado = await asyncio.wait_for(desenlace, timeout=3.0)
 
         # Assert: se pidió el cierre con el cancel de siempre, y el job termina bien SIN cuarentena.
@@ -2223,6 +2254,10 @@ class _JobQueSeVaciaAlTerminar:
         self._destrabar_espera = destrabar_espera
         self.terminado = False
         self.cerrado = False
+
+    def esperar_al_proceso_lanzado(self, _handle: int) -> tuple[bool, int]:
+        """La espera Win32 del monitor: un proceso terminado con su Job informa el código de ese cierre, no 0."""
+        return self._destrabar_espera.wait(timeout=10.0), _CODIGO_DEL_CIERRE if self.terminado else 0
 
     def assign(self, handle: int) -> None:
         pass
@@ -2274,7 +2309,7 @@ async def test_con_el_bridge_real_el_pedido_de_cierre_libera_a_un_proceso_lanzad
         jobs_root=broker._jobs_dir,
         send_event=_reenviar_al_broker,
         job_factory=lambda _nombre: job_del_bridge,
-        process_waiter=lambda _handle: (destrabar_espera.wait(timeout=10.0), 0),
+        process_waiter=job_del_bridge.esperar_al_proceso_lanzado,
         native_launcher=LanzadorNativoFalso(),  # RC6: la contención la abre el lanzador nativo JobList
         process_handle_closer=lambda _handle: None,  # HANDLE ficticio del organizer falso: no es un handle Win32
     )
@@ -2303,6 +2338,290 @@ async def test_con_el_bridge_real_el_pedido_de_cierre_libera_a_un_proceso_lanzad
         await _cerrar_escenario(desenlace, worker, bridge, broker)
 
 
+class _OrganizadorConProcesoReal:
+    """``startApplication`` lanza un proceso de verdad que no sale solo, como el lanzador del ``.exe`` cuando se demora."""
+
+    def __init__(self) -> None:
+        self.proceso: subprocess.Popen[bytes] | None = None
+
+    def startApplication(self, *_args: object) -> int:  # noqa: N802
+        import _winapi
+
+        # El intérprete base: el ``python.exe`` de un venv es otro lanzador, con un Job propio.
+        python = getattr(sys, "_base_executable", sys.executable)
+        self.proceso = subprocess.Popen([python, "-I", "-S", "-c", "import time; time.sleep(60)"])  # noqa: S603
+        propio = _winapi.GetCurrentProcess()
+        # El bridge cierra el HANDLE que recibe; el de ``Popen`` sigue siendo de este test.
+        return int(
+            _winapi.DuplicateHandle(propio, int(self.proceso._handle), propio, 0, False, _winapi.DUPLICATE_SAME_ACCESS)
+        )
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Job Objects de Windows")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("superficie", _SUPERFICIES)
+async def test_con_un_proceso_y_un_job_reales_el_cierre_pedido_no_descarta_la_corrida(
+    tmp_path: pathlib.Path, superficie: str
+) -> None:
+    """Sin dobles en lo que decide: el código sale de Windows. Reproduce el FAIL del rig 2026-12-27 (C1), sin MO2."""
+    # Arrange
+    mo2, data, challenge, job = _entorno(tmp_path)
+    broker = _kw_broker(tmp_path, deadline=20.0, post_result_cancel_grace_seconds=0.3)
+    await broker.start()
+    bridge = await _BridgeFalso.conectar(broker, launch_provider=HandleAssignLauncher.containment)
+    binario = tmp_path / "worker.exe"
+    binario.write_bytes(b"binary")
+    organizador = _OrganizadorConProcesoReal()
+    eventos: list[dict[str, object]] = []
+    loop = asyncio.get_running_loop()
+
+    def _reenviar_al_broker(evento: dict[str, object]) -> None:
+        eventos.append(evento)
+        asyncio.run_coroutine_threadsafe(
+            write_authenticated_message(bridge.writer, evento, bridge.secret), loop
+        ).result(timeout=5.0)
+
+    controlador = BridgeLaunchController(
+        organizer=organizador,
+        worker_executable=binario,
+        worker_prefix=["--dummy"],
+        descriptor_path=broker.descriptor_path,
+        jobs_root=broker._jobs_dir,
+        send_event=_reenviar_al_broker,
+        job_factory=Win32JobObject,
+        native_launcher=HandleAssignLauncher(),
+        breakaway_checker=lambda: None,  # pytest puede correr dentro de otro Job; acá no hay MO2 que verificar
+    )
+    desenlace = apertura = worker = None
+    try:
+        # Act: el worker reporta que terminó bien, el proceso lanzado sigue vivo y el broker pide cerrarlo.
+        if superficie == "submit":
+            desenlace = asyncio.create_task(
+                broker.submit(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data)
+            )
+        else:
+            apertura = asyncio.create_task(
+                broker.open_session(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data)
+            )
+        await asyncio.to_thread(controlador.launch, await bridge.recv())
+        worker = await _WorkerFalso.conectar(broker, job.job_id)
+        if apertura is not None:
+            await worker.started(4242)
+            desenlace = asyncio.create_task((await asyncio.wait_for(apertura, timeout=3.0)).result())
+        await worker.report_result(challenge=challenge)
+        await asyncio.to_thread(controlador.cancel, await bridge.recv(timeout=5.0))
+        resultado = await asyncio.wait_for(desenlace, timeout=15.0)
+
+        # Assert
+        assert eventos[-1]["event"] == "worker_exit"
+        assert eventos[-1]["exit_code"] == _CODIGO_DEL_CIERRE, "el doble dejó de parecerse a Windows"
+        assert eventos[-1]["job_empty_without_termination"] is False
+        assert resultado.success is True
+        assert broker.quarantine_reason is None
+    finally:
+        await asyncio.to_thread(controlador.stop)
+        await asyncio.to_thread(controlador.wait_for_monitors, timeout=10.0)
+        if organizador.proceso is not None:
+            if organizador.proceso.poll() is None:
+                organizador.proceso.kill()
+            organizador.proceso.wait(timeout=10)
+        await _cerrar_escenario(desenlace if desenlace is not None else apertura, worker, bridge, broker)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("exit_code", "sin_terminacion"),
+    [
+        pytest.param(3, False, id="otro_codigo"),
+        pytest.param(3, True, id="otro_codigo_y_salio_solo"),
+        # Mismo código que el cierre, pero el bridge dice que no terminó nada: el error es del worker.
+        pytest.param(_CODIGO_DEL_CIERRE, True, id="mismo_codigo_pero_salio_solo"),
+    ],
+)
+@pytest.mark.parametrize("superficie", _SUPERFICIES)
+async def test_un_error_propio_del_worker_justo_cuando_se_pide_el_cierre_se_sigue_rechazando(
+    tmp_path: pathlib.Path, superficie: str, exit_code: int, sin_terminacion: bool
+) -> None:
+    """La carrera: el worker sale solo con error mientras viaja el pedido de cierre. Haberlo pedido no alcanza."""
+    # Arrange
+    mo2, data, challenge, job = _entorno(tmp_path)
+    broker = _kw_broker(tmp_path, deadline=5.0, post_result_cancel_grace_seconds=0.2)
+    await broker.start()
+    bridge = await _BridgeFalso.conectar(broker)
+    desenlace = worker = None
+    try:
+        # Act
+        desenlace, worker, _sesion = await _hasta_el_resultado(superficie, broker, bridge, job, challenge, mo2, data)
+        assert (await bridge.recv(timeout=2.0))["type"] == "cancel"
+        await bridge.worker_exit(job.job_id, exit_code=exit_code, sin_terminacion=sin_terminacion)
+
+        # Assert: el control de siempre, y sin cuarentena porque el Job sí quedó vacío.
+        with pytest.raises(VfsResultValidationError, match=f"worker: {exit_code}"):
+            await asyncio.wait_for(desenlace, timeout=3.0)
+        assert broker.quarantine_reason is None
+    finally:
+        await _cerrar_escenario(desenlace, worker, bridge, broker)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("superficie", _SUPERFICIES)
+async def test_si_el_job_lo_cerro_otro_el_codigo_de_error_se_sigue_rechazando(
+    tmp_path: pathlib.Path, superficie: str
+) -> None:
+    """Cerrar MO2 también termina el Job con 1 (``BridgeLaunchController.stop``), pero el broker no lo pidió."""
+    # Arrange: gracia larga, así el broker no llega a pedir nada.
+    mo2, data, challenge, job = _entorno(tmp_path)
+    broker = _kw_broker(tmp_path, deadline=5.0, post_result_cancel_grace_seconds=3.0)
+    await broker.start()
+    bridge = await _BridgeFalso.conectar(broker)
+    desenlace = worker = None
+    try:
+        # Act
+        desenlace, worker, _sesion = await _hasta_el_resultado(superficie, broker, bridge, job, challenge, mo2, data)
+        await _hasta_que(lambda: broker._pending[job.job_id].done())
+        await bridge.worker_exit(job.job_id, exit_code=_CODIGO_DEL_CIERRE, sin_terminacion=False)
+
+        # Assert
+        with pytest.raises(VfsResultValidationError):
+            await asyncio.wait_for(desenlace, timeout=2.0)
+        assert bridge.cierres_atendidos == set()
+    finally:
+        await _cerrar_escenario(desenlace, worker, bridge, broker)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("superficie", _SUPERFICIES)
+async def test_si_el_bridge_dice_que_no_cerro_nada_el_codigo_de_error_se_sigue_rechazando(
+    tmp_path: pathlib.Path, superficie: str
+) -> None:
+    """``job_unknown``: el pedido llegó cuando el worker ya había salido. Que el bridge haya barrido un descendiente
+    (``job_empty_without_termination=False``) no convierte ese código en el del pedido."""
+    # Arrange
+    mo2, data, challenge, job = _entorno(tmp_path)
+    broker = _kw_broker(tmp_path, deadline=5.0, post_result_cancel_grace_seconds=0.2)
+    await broker.start()
+    bridge = await _BridgeFalso.conectar(broker)
+    desenlace = worker = None
+    try:
+        # Act
+        desenlace, worker, _sesion = await _hasta_el_resultado(superficie, broker, bridge, job, challenge, mo2, data)
+        assert (await bridge.recv(timeout=2.0))["type"] == "cancel"
+        await bridge.bridge_error(job.job_id, command="cancel", message="job desconocido", kind="job_unknown")
+        await bridge.worker_exit(job.job_id, exit_code=_CODIGO_DEL_CIERRE, sin_terminacion=False)
+
+        # Assert
+        with pytest.raises(VfsResultValidationError):
+            await asyncio.wait_for(desenlace, timeout=3.0)
+        assert broker.quarantine_reason is None
+    finally:
+        await _cerrar_escenario(desenlace, worker, bridge, broker)
+
+
+@pytest.mark.asyncio
+async def test_un_cierre_pedido_antes_del_resultado_no_lo_convierte_en_exito(tmp_path: pathlib.Path) -> None:
+    """Se canceló la corrida y el resultado llegó con el cierre ya en marcha: ese código no se perdona."""
+    # Arrange
+    mo2, data, challenge, job = _entorno(tmp_path)
+    broker = _kw_broker(tmp_path, deadline=8.0, post_result_cancel_grace_seconds=5.0)
+    await broker.start()
+    bridge = await _BridgeFalso.conectar(broker)
+    cancelacion = worker = None
+    try:
+        sesion, worker = await _abrir_sesion(broker, bridge, job, challenge, mo2, data)
+        cancelacion = asyncio.create_task(sesion.cancel())
+        assert (await bridge.recv())["type"] == "cancel"
+
+        # Act
+        await worker.report_result(challenge=challenge)
+        await _hasta_que(lambda: broker._pending[job.job_id].done())
+        await bridge.worker_exit(job.job_id)
+        await asyncio.wait_for(cancelacion, timeout=3.0)
+
+        # Assert
+        with pytest.raises(VfsResultValidationError):
+            await sesion.result()
+        assert sesion.confirmed_terminal is True
+        assert sesion.returncode is None
+    finally:
+        await _cerrar_escenario(cancelacion, worker, bridge, broker)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("superficie", "quien_cierra"),
+    [("submit", "close_del_broker"), ("sesion", "close_del_broker"), ("sesion", "cancel_de_la_sesion")],
+)
+async def test_los_otros_pedidos_de_cierre_del_broker_tampoco_descartan_un_resultado_ya_recibido(
+    tmp_path: pathlib.Path, superficie: str, quien_cierra: str
+) -> None:
+    """Hermanos del pedido por demora: cerrar Sky-Claw o la sesión manda el mismo ``cancel`` y vuelve el mismo código."""
+    # Arrange: gracia larga, así el único pedido es el de ``quien_cierra``.
+    mo2, data, challenge, job = _entorno(tmp_path)
+    broker = _kw_broker(tmp_path, deadline=8.0, post_result_cancel_grace_seconds=5.0)
+    await broker.start()
+    bridge = await _BridgeFalso.conectar(broker)
+    desenlace = worker = cierre = None
+    try:
+        desenlace, worker, sesion = await _hasta_el_resultado(superficie, broker, bridge, job, challenge, mo2, data)
+        await _hasta_que(lambda: broker._pending[job.job_id].done())
+
+        # Act
+        cierre = asyncio.create_task(broker.close() if quien_cierra == "close_del_broker" else sesion.cancel())
+        assert (await bridge.recv())["type"] == "cancel"
+        await bridge.worker_exit(job.job_id)
+        await asyncio.wait_for(cierre, timeout=5.0)
+
+        # Assert
+        assert (await asyncio.wait_for(desenlace, timeout=3.0)).success is True
+        assert broker.quarantine_reason is None
+        assert broker._cierres_tras_resultado == set(), "la marca tiene que morir con el job"
+    finally:
+        await _cerrar_escenario(desenlace, worker, bridge, broker)
+
+
+def test_el_codigo_que_el_broker_reconoce_es_el_unico_con_el_que_el_bridge_termina_un_job() -> None:
+    """El plugin no puede importar ``sky_claw``: si allá cambia el código, acá se volverían a descartar corridas buenas."""
+    fuente = pathlib.Path(inspect.getfile(Win32JobObject)).read_text(encoding="utf-8")
+    codigos = [
+        ast.literal_eval(llamada.args[1])
+        for llamada in ast.walk(ast.parse(fuente))
+        if isinstance(llamada, ast.Call) and getattr(llamada.func, "attr", None) == "TerminateJobObject"
+    ]
+
+    assert codigos == [vfs_broker._CODIGO_DEL_CIERRE_DEL_BRIDGE] == [_CODIGO_DEL_CIERRE]
+
+
+def test_todo_cancel_al_bridge_se_anota_donde_se_escribe() -> None:
+    """Enumera, no muestrea: ``_send_bridge`` es el único que anota, y nadie más escribe por el canal del bridge.
+
+    Un camino nuevo que mande el ``cancel`` queda anotado por construcción; si escribiera por su cuenta, rompe el ancla.
+    """
+    arbol = ast.parse(pathlib.Path(vfs_broker.__file__).read_text(encoding="utf-8"))
+
+    assert _funciones_que_llaman_a(arbol, "_anotar_cierre_tras_resultado") == {"_send_bridge"}
+    assert _funciones_que_llaman_a(arbol, "_mensaje_cancel_al_bridge") == {
+        "_pedir_cierre_si_el_worker_exit_se_demora",
+        "_enviar_cancel_diferido",
+        "_dispatch_cancel",
+    }
+    escritores = {
+        funcion.name
+        for funcion in ast.walk(arbol)
+        if isinstance(funcion, ast.AsyncFunctionDef)
+        and any(
+            isinstance(llamada, ast.Call) and getattr(llamada.func, "id", None) == "write_authenticated_message"
+            for llamada in ast.walk(funcion)
+        )
+    }
+    # Los otros tres escriben al worker (o el ``hello_ack``), nunca un ``cancel`` al bridge.
+    assert escritores == {
+        "_send_bridge",
+        "_dispatch_cancel",
+        "_autorizar_worker_si_corresponde",
+        "_handle_connection",
+    }
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("superficie", _SUPERFICIES)
 async def test_si_el_worker_exit_llega_a_tiempo_no_se_pide_cerrar_el_job(
@@ -2317,7 +2636,7 @@ async def test_si_el_worker_exit_llega_a_tiempo_no_se_pide_cerrar_el_job(
     try:
         # Act
         desenlace, worker, _sesion = await _hasta_el_resultado(superficie, broker, bridge, job, challenge, mo2, data)
-        await bridge.worker_exit(job.job_id, exit_code=0)
+        await bridge.worker_exit(job.job_id)
         resultado = await asyncio.wait_for(desenlace, timeout=3.0)
 
         # Assert: pasada de sobra la gracia, el bridge no recibió ningún pedido de cierre.
@@ -2439,7 +2758,7 @@ async def test_si_el_envio_del_cancel_esta_trabado_un_worker_exit_que_llega_no_e
 
         # Act: ya pasó la gracia (el cancel quedó pendiente) y el bridge confirma por su canal de lectura.
         await asyncio.sleep(0.8)
-        await bridge.worker_exit(job.job_id, exit_code=0)
+        await bridge.worker_exit(job.job_id)
         terminados, _pendientes = await asyncio.wait({desenlace}, timeout=2.0)
 
         # Assert: el evento terminal no espera al envío trabado (ni al plazo duro de 6 s) y no hay cuarentena.
@@ -2532,7 +2851,7 @@ async def test_si_el_job_ya_se_cerro_cuando_llega_el_pedido_es_una_carrera_benig
         )
         await asyncio.sleep(0.05)
         sin_cuarentena_todavia = broker.quarantine_reason is None
-        await bridge.worker_exit(job.job_id, exit_code=0)
+        await bridge.worker_exit(job.job_id)
         resultado = await asyncio.wait_for(desenlace, timeout=3.0)
 
         # Assert: sin cuarentena falsa; el worker_exit en tránsito resuelve el fence y el resultado válido se preserva.
@@ -2785,8 +3104,10 @@ async def test_un_corte_tardio_del_bridge_conserva_toda_la_gracia_de_reconexion(
         await bridge.cerrar()
         await _hasta_que(broker._bridge_lost.is_set)
         await asyncio.sleep(0.05)
+        cierres_atendidos = bridge.cierres_atendidos
         bridge = await _BridgeFalso.conectar(broker)
-        await bridge.worker_exit(job.job_id, exit_code=0)
+        bridge.cierres_atendidos = cierres_atendidos  # es el mismo plugin, que solo perdió la conexión
+        await bridge.worker_exit(job.job_id)
         exc = await _desenlace_de(desenlace)
 
         # Assert
@@ -2885,7 +3206,7 @@ async def test_f1_si_el_bridge_vuelve_y_reenvia_el_worker_exit_se_registra_la_pr
 
         # Act: el bridge reconecta (el descriptor sigue vigente) y reenvía el worker_exit, emitido con el Job VACÍO.
         vuelto = await _BridgeFalso.conectar(broker)
-        await vuelto.worker_exit(job.job_id, exit_code=0)
+        await vuelto.worker_exit(job.job_id)
         await _hasta_que(lambda: b"late_terminal_proof" in broker._quarantine_path.read_bytes())
 
         # Assert (decisión del dueño, RC6): la confirmación terminal queda REGISTRADA en el marcador, pero la instancia
