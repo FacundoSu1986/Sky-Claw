@@ -118,38 +118,49 @@ def probabilidad_de_confirmar(malos: int, aceptados: int, total: int, reserva: i
     return chance
 
 
+def elegir_corte(casos: Sequence[seleccion.Caso], rejilla: Sequence[float], reserva: int) -> dict[str, Any]:
+    """Entre los cortes que pasan la secuencia fija, el que más chance tiene de confirmarse en la reserva."""
+    permisivo = seleccion.derivar_corte(casos, rejilla=rejilla, limites=LIMITES)
+    recorrido = []
+    for corte in rejilla:
+        r = seleccion.evaluar(casos, corte=corte, limites=LIMITES)
+        recorrido.append(
+            {
+                "corte": corte,
+                "aceptados": r.aceptados,
+                "malos": r.malos_aceptados,
+                "cota": r.cota_superior,
+                "chance_de_confirmar": probabilidad_de_confirmar(r.malos_aceptados, r.aceptados, r.total, reserva),
+                "aprobado": permisivo is not None and corte <= permisivo,
+            }
+        )
+    aprobados = [r for r in recorrido if r["aprobado"]]
+    elegido = max(aprobados, key=lambda r: r["chance_de_confirmar"], default=None)
+    return {
+        "corte": None if elegido is None else elegido["corte"],
+        "corte_mas_permisivo": permisivo,
+        "recorrido": recorrido,
+    }
+
+
 def congelar(
     desarrollo: Sequence[Mapping[str, Any]], calibracion: Sequence[Mapping[str, Any]], tamano_de_la_reserva: int
 ) -> dict[str, Any]:
     """Ajusta el selector y elige el corte. No recibe ninguna medición de la reserva.
 
     La rejilla sale de los puntajes de desarrollo. La secuencia fija la recorre sobre la unión de desarrollo
-    (fuera de pliegue) y calibración. Entre los cortes que la pasan se usa el que más chance tiene de confirmarse.
+    (fuera de pliegue) y calibración.
     """
-    x = _matriz(desarrollo)
     malo = np.array([m["red"] > TOLERANCIA for m in desarrollo], dtype=np.float64)
-    selector = ajustar_selector(x, malo)
+    selector = ajustar_selector(_matriz(desarrollo), malo)
     propios = puntajes_fuera_de_pliegue(desarrollo)
     casos = _casos(desarrollo, propios) + _casos(calibracion, puntuar(selector, _matriz(calibracion)))
     rejilla = sorted({float(np.quantile(propios, c)) for c in COBERTURAS_DE_LA_REJILLA})
-    permisivo = seleccion.derivar_corte(casos, rejilla=rejilla, limites=LIMITES)
-    aprobados = [c for c in rejilla if permisivo is not None and c <= permisivo]
-    recorrido = []
-    for corte in rejilla:
-        r = seleccion.evaluar(casos, corte=corte, limites=LIMITES)
-        chance = probabilidad_de_confirmar(r.malos_aceptados, r.aceptados, r.total, tamano_de_la_reserva)
-        recorrido.append(
-            {"corte": corte, "aceptados": r.aceptados, "malos": r.malos_aceptados, "cota": r.cota_superior}
-            | {"chance_de_confirmar": chance, "aprobado": corte in aprobados}
-        )
-    elegido = max((r for r in recorrido if r["aprobado"]), key=lambda r: r["chance_de_confirmar"], default=None)
     return {
         "selector": selector | {"rasgos": [*RASGOS_LOGARITMICOS, *RASGOS_LINEALES]},
-        "corte": None if elegido is None else elegido["corte"],
-        "corte_mas_permisivo": permisivo,
         "limites": asdict(LIMITES),
         "tolerancia": TOLERANCIA,
-        "recorrido": recorrido,
+        **elegir_corte(casos, rejilla, tamano_de_la_reserva),
     }
 
 
