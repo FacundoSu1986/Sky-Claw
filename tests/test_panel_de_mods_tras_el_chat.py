@@ -551,3 +551,56 @@ def test_la_lista_de_tools_que_cambian_mods_esta_completa() -> None:
     from sky_claw.app.agent.tools import HERRAMIENTAS_QUE_CAMBIAN_MODS
 
     assert _tools_que_cambian_mods() == set(HERRAMIENTAS_QUE_CAMBIAN_MODS) == set(_RECETAS)
+
+
+@pytest.mark.parametrize("tool", ["toggle_mod", "install_mod_from_archive", "gui"])
+@pytest.mark.parametrize("agotado", [False, True])
+async def test_apagar_tras_cancelar_espera_antes_de_cerrar_sqlite(
+    sesion: _Sesion, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, tool: str, agotado: bool
+) -> None:
+    from sky_claw.app_context import AppContext
+
+    contexto = AppContext(SimpleNamespace(db_path=sesion.db))
+    contexto.sync_engine = sesion.motor
+    contexto.database.registry = sesion.registro
+    contexto._push_startup_cleanup(contexto.database.close)
+    contexto._startup_shutdown_timeout_s = 0.2 if agotado else 5
+    monkeypatch.setattr("sky_claw.app.orchestrator.sync_engine._PLAZO_CANCELACION", 0.05)
+    inicio, soltar, fin = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    importar = sesion.motor.importar_lista
+
+    async def _pausar(perfil: str) -> Any:
+        inicio.set()
+        try:
+            await soltar.wait()
+            return await importar(perfil)
+        finally:
+            fin.set()
+
+    cambio = await _preparar_cambio(tool, sesion, tmp_path, monkeypatch)
+    monkeypatch.setattr(sesion.motor, "importar_lista", _pausar)
+    tarea = asyncio.ensure_future(cambio())
+    await asyncio.wait_for(inicio.wait(), 5)
+    tarea.cancel("original")
+    with pytest.raises(asyncio.CancelledError, match="original"):
+        await asyncio.wait_for(tarea, 1)
+    cierre = asyncio.create_task(contexto.stop())
+    try:
+        if agotado:
+            async with asyncio.timeout(2):
+                with pytest.raises(TimeoutError, match="mods"):
+                    await cierre
+            assert contexto.database.registry is None
+        else:
+            hechas, _ = await asyncio.wait({cierre}, timeout=0.1)
+            assert not hechas
+            assert contexto.database.registry is sesion.registro
+    finally:
+        soltar.set()
+        await asyncio.wait_for(fin.wait(), 5)
+        await asyncio.gather(cierre, return_exceptions=True)
+    if not agotado:
+        await cierre
+        assert contexto.database.registry is None
+        await sesion.registro.open()
+        assert await sesion.en_la_base() == await sesion.en_mo2()
