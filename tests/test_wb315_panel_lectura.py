@@ -149,6 +149,7 @@ def _motor(d, caso, cmd, destino, entorno, ident):
 
 def _iniciar(d, monkeypatch, caso="normal", *, agente=False):
     d.trabajos, d.aprobaciones, d.antes = [], [], _entradas(d)
+    monkeypatch.setenv("SYSTEMROOT", r"C:\Windows")
     monkeypatch.setattr(job, "ejecutar", lambda *args: _motor(d, caso, *args))
     return _servicio(d, agente=agente)
 
