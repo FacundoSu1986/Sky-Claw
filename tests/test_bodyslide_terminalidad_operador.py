@@ -104,6 +104,7 @@ def _registrar(
     evidencia: str = EVIDENCIA,
     identidad: IdentidadDeEjecucion | None = None,
     vivacidad: Any = None,
+    exigir_terminada: Any = lambda: None,
 ) -> bj.DocumentoDeJournal:
     argumentos: dict[str, Any] = {}
     if vivacidad is not None:
@@ -114,6 +115,7 @@ def _registrar(
         identidad_actual=identidad if identidad is not None else _identidad(exe_dir),
         exe_dir=exe_dir,
         evidencia=evidencia,
+        exigir_terminada=exigir_terminada,
         **argumentos,
     )
 
@@ -241,6 +243,38 @@ def test_con_el_duenio_vivo_no_se_registra(almacen: AlmacenDeJournal, exe_dir: p
     assert tx.ruta.read_bytes() == antes
 
 
+@pytest.mark.parametrize("vida", [v for v in OwnerLiveness if v is not OwnerLiveness.DEAD], ids=lambda v: v.value)
+def test_lo_que_se_ve_abierto_se_mira_recien_con_el_duenio_muerto(
+    almacen: AlmacenDeJournal, exe_dir: pathlib.Path, duenio_muerto: IdentidadDeProceso, vida: OwnerLiveness
+) -> None:
+    """Con el dueño vivo, no ver nada abierto no prueba nada: puede volver a lanzar un instante después."""
+    tx = _lanzado(almacen, exe_dir, duenio_muerto)
+    miradas: list[OwnerLiveness] = []
+    with pytest.raises(TerminalidadNoRegistrableError):
+        _registrar(
+            tx,
+            almacen,
+            exe_dir,
+            vivacidad=lambda _pid, _creado: vida,
+            exigir_terminada=lambda: miradas.append(vida),
+        )
+    assert miradas == []
+
+
+def test_si_algo_se_ve_vivo_el_journal_queda_como_estaba(
+    almacen: AlmacenDeJournal, exe_dir: pathlib.Path, duenio_muerto: IdentidadDeProceso
+) -> None:
+    tx = _lanzado(almacen, exe_dir, duenio_muerto)
+    antes = tx.ruta.read_bytes()
+
+    def _sigue_vivo() -> None:
+        raise RuntimeError("BodySlide sigue abierto")
+
+    with pytest.raises(RuntimeError, match="sigue abierto"):
+        _registrar(tx, almacen, exe_dir, exigir_terminada=_sigue_vivo)
+    assert tx.ruta.read_bytes() == antes
+
+
 def test_con_vivacidad_indeterminada_no_se_registra(
     almacen: AlmacenDeJournal, exe_dir: pathlib.Path, duenio_muerto: IdentidadDeProceso
 ) -> None:
@@ -282,7 +316,12 @@ def test_sin_identidad_no_registra(
 
     with pytest.raises(TerminalidadNoRegistrableError, match="máquina"):
         registrar_terminalidad_por_operador(
-            tx.ruta, almacen=almacen, identidad_actual=None, exe_dir=exe_dir, evidencia=EVIDENCIA
+            tx.ruta,
+            almacen=almacen,
+            identidad_actual=None,
+            exe_dir=exe_dir,
+            evidencia=EVIDENCIA,
+            exigir_terminada=lambda: None,
         )
 
     assert tx.ruta.read_bytes() == antes
@@ -321,7 +360,12 @@ def test_sin_journal_lo_dice(almacen: AlmacenDeJournal, exe_dir: pathlib.Path) -
 
     with pytest.raises(FileNotFoundError):
         registrar_terminalidad_por_operador(
-            ruta, almacen=almacen, identidad_actual=_identidad(exe_dir), exe_dir=exe_dir, evidencia=EVIDENCIA
+            ruta,
+            almacen=almacen,
+            identidad_actual=_identidad(exe_dir),
+            exe_dir=exe_dir,
+            evidencia=EVIDENCIA,
+            exigir_terminada=lambda: None,
         )
 
 

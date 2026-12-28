@@ -273,6 +273,7 @@ async def reconcile_orphan_rollback_backups(
                 acc,
                 nunca_vacios=frozenset(productor.destinos_nunca_vacios),
             ),
+            con_pruebas_propias=False,
         )
     if sandbox_root is not None:
         await _bajo_el_lock_del_ritual(
@@ -281,6 +282,7 @@ async def reconcile_orphan_rollback_backups(
             lock_manager=lock_manager,
             acc=acc,
             accion=functools.partial(_reconciliar_clones_sandbox, sandbox_root, acc),
+            con_pruebas_propias=False,
         )
     return acc.cerrar()
 
@@ -469,6 +471,7 @@ async def _bajo_el_lock_del_ritual(
     lock_manager: DistributedLockManager,
     acc: _Acumulador,
     accion: Callable[[], Awaitable[None]],
+    con_pruebas_propias: bool = False,
 ) -> None:
     """Corre ``accion`` bajo el lock del ritual que produce ese residuo.
 
@@ -482,6 +485,13 @@ async def _bajo_el_lock_del_ritual(
     el barrido del residuo de DynDOLOD, y —sobre todo— el residuo de Pandora no
     puede barrerse mirando el lock de DynDOLOD.
 
+    ``con_pruebas_propias``: ``accion`` exige por su cuenta, además del lock, que el dueño haya muerto y que ningún
+    programa externo siga escribiendo lo que va a mover. Solo entonces la lease de un Sky-Claw que ya no existe no
+    frena: si no, reabrirlo antes de los diez minutos del TTL se leía como «ritual en curso» y esta recuperación, que
+    corre una vez por arranque, se perdía (rig 2026-12-27, C5). Un barrido sin esas pruebas la respeta hasta que vence:
+    la herramienta puede seguir escribiendo aunque Sky-Claw haya muerto. Ancla:
+    ``tests/test_candado_de_proceso_muerto.py``.
+
     La lease se sostiene hasta que ``accion`` termina (:func:`sostener_lease`). Si
     aun así se pierde, ``accion`` termina igual pero sube ``LockLeaseLostError``: el
     resultado no se confirma, y el barrido de arranque que lo llamó corta ahí (lo
@@ -489,13 +499,19 @@ async def _bajo_el_lock_del_ritual(
     """
     info = await lock_manager.get_lock_info(resource_id)
     if info is not None and not info.is_expired:
+        if not (con_pruebas_propias and info.de_un_proceso_muerto):
+            logger.info(
+                "Reconciliación de '%s' salteada: el lock '%s' sigue vivo (ritual en curso).",
+                nombre,
+                resource_id,
+            )
+            acc.omitidos.append(nombre)
+            return
+        # Por el token: si otro arranque ya la soltó y tomó una nueva, este DELETE no la toca y la toma de abajo falla.
         logger.info(
-            "Reconciliación de '%s' salteada: el lock '%s' sigue vivo (ritual en curso).",
-            nombre,
-            resource_id,
+            "El lock '%s' quedó de un Sky-Claw que ya no existe: se suelta para reconciliar '%s'.", resource_id, nombre
         )
-        acc.omitidos.append(nombre)
-        return
+        await lock_manager.release_lock(resource_id, info.agent_id, acquired_at=info.acquired_at)
 
     try:
         lease = await adquirir_lease_definitiva(
@@ -709,6 +725,7 @@ async def reconcile_bodyslide_config_journals(
         lock_manager=lock_manager,
         acc=acc,
         accion=_recuperar,
+        con_pruebas_propias=True,
     )
     return ResultadoDeConfigBodySlide(
         informes=tuple(informes),
@@ -727,7 +744,8 @@ async def restaurar_config_de_bodyslide_por_operador(
 
     Propiedad: *las dos escrituras corren en UNA sola toma del lock ``bodyslide-meshes`` y en un solo hilo retenido*:
     ninguna corrida entra entre la copia y la restauración, y una cancelación no suelta el lock con una a medias. No
-    agrega ni saltea pruebas: la autorización es la de la CLI y la restauración, la del arranque.
+    agrega ni saltea pruebas: la autorización es la de la CLI y la restauración, la del arranque. Lo único que la CLI
+    no hace es cerrar de un paso la corrida que se cortó con BodySlide en marcha (``desde_lanzado``).
 
     Raises:
         AccionDelOperadorRechazadaError: falta una prueba, el recurso está en uso o no había nada ajeno que
@@ -752,11 +770,13 @@ async def restaurar_config_de_bodyslide_por_operador(
 
     def _autorizar_y_restaurar() -> None:
         try:
-            autorizada = autorizar_restauracion(almacen, exe_dir=exe_dir, exe=exe, evidencia=evidencia)
+            autorizada = autorizar_restauracion(
+                almacen, exe_dir=exe_dir, exe=exe, evidencia=evidencia, desde_lanzado=True
+            )
         except AccionDelOperadorSinConfirmarError as exc:
             # Su texto manda a la terminal. La causa trae el motivo y dónde quedó la copia.
             raise _sin_confirmar(str(exc.__cause__ or exc)) from exc
-        if not autorizada.ajenos:
+        if not autorizada.cambio:
             raise AccionDelOperadorRechazadaError(
                 "nadie cambió la configuración de BodySlide después de construir. Cerrá Sky-Claw y volvé a abrirlo: "
                 "al arrancar la restaura sola"
@@ -787,6 +807,7 @@ async def restaurar_config_de_bodyslide_por_operador(
             lock_manager=lock_manager,
             acc=acc,
             accion=_accion,
+            con_pruebas_propias=True,
         )
     except LockLeaseLostError as exc:
         raise _sin_confirmar("se perdió el turno sobre BodySlide mientras se reponía") from exc
@@ -831,6 +852,7 @@ async def reconcile_bodyslide_publicaciones(
         lock_manager=lock_manager,
         acc=acc,
         accion=_recuperar,
+        con_pruebas_propias=True,
     )
     return ResultadoDeConfigBodySlide(
         informes=tuple(informes),
@@ -876,6 +898,7 @@ async def reconcile_grass_publicaciones(
         lock_manager=lock_manager,
         acc=acc,
         accion=_recuperar,
+        con_pruebas_propias=True,
     )
     return ResultadoDeConfigBodySlide(
         informes=tuple(informes),
@@ -913,6 +936,7 @@ async def reconcile_grass_apartados(
         lock_manager=lock_manager,
         acc=acc,
         accion=_recuperar,
+        con_pruebas_propias=True,
     )
     return ResultadoDeConfigBodySlide(
         informes=tuple(informes),

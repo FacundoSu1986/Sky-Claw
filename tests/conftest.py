@@ -438,6 +438,7 @@ def _espacio_de_disco_suficiente_en_la_etapa_9(monkeypatch: pytest.MonkeyPatch) 
 
 #: La medición de producción, capturada antes de que el fixture de abajo la sustituya en ningún test.
 _PROCESOS_VIVOS_REALES = bodyslide_procesos._procesos_vivos
+_PROCESOS_CON_COMANDO_REALES = bodyslide_procesos._procesos_con_comando
 
 
 @pytest.fixture(autouse=True)
@@ -450,9 +451,16 @@ def _sin_bodyslide_abierto_en_la_maquina(monkeypatch: pytest.MonkeyPatch) -> Non
     (``test_bodyslide_censo_de_procesos.py`` inyecta la suya, y A9 usa la real).
     """
     monkeypatch.setattr(bodyslide_procesos, "_procesos_vivos", lambda: ())
+    monkeypatch.setattr(bodyslide_procesos, "_procesos_con_comando", lambda: ())
 
 
 @pytest.fixture()
 def procesos_vivos_reales(_sin_bodyslide_abierto_en_la_maquina: None) -> Callable[[], object]:
     """La medición real de procesos, para el test que abre un proceso de verdad."""
     return _PROCESOS_VIVOS_REALES
+
+
+@pytest.fixture()
+def procesos_con_comando_reales(_sin_bodyslide_abierto_en_la_maquina: None) -> Callable[[], object]:
+    """La medición real de líneas de comando, para el test que abre un worker de verdad."""
+    return _PROCESOS_CON_COMANDO_REALES

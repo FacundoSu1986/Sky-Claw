@@ -1,6 +1,8 @@
 """El botón «Volver a la configuración anterior» de «Forjar Cuerpos» (orden del propietario, 2026-12-24).
 
 Es ``restore-original`` sin terminal: el operador confirma en la ventana y Sky-Claw autoriza y restaura en el acto.
+Desde 2026-12-27 también cierra la corrida que se cortó con BodySlide en marcha (``LANZADO``), si Sky-Claw comprueba
+que ni BodySlide ni quien lo lanzaba siguen vivos. La cuarentena de MO2 que deja ese corte se libera al lado.
 
 Propiedad: *la ventana exige las mismas pruebas que la CLI y el arranque, y las dos escrituras corren bajo el lock
 de BodySlide*. Y para el usuario: *el botón aparece solo cuando puede funcionar; si no, se ve qué hacer*.
@@ -34,22 +36,55 @@ from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID
 from sky_claw.local.tools.rollback_reconciler import restaurar_config_de_bodyslide_por_operador
 from tests.test_bodyslide_restaurar_original import (  # noqa: F401 - fixtures compartidas
     AJENO,
+    APP_AJENA,
+    APP_ORIGINAL,
     EVIDENCIA,
     ORIGINAL,
+    SEMBRADO,
     _maquina_fija,
     _pendiente,
     almacen,
     duenio_muerto,
     exe_dir,
 )
+from tests.test_candado_de_proceso_muerto import _morir_con_el_candado
 
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
 _E = EstadoDelJournal
 
 
+#: Lo que puede haber abierto, por la medición que lo ve. Una excepción es «no se pudo mirar».
+_ABIERTO: dict[str, dict[str, Any]] = {
+    "nada": {},
+    "bodyslide": {"_procesos_vivos": [{"pid": 7, "name": "BodySlide x64.exe", "exe": None}]},
+    "worker": {"_procesos_con_comando": [{"pid": 8, "name": "SkyClawApp.exe", "cmdline": ["x.exe", "--vfs-worker"]}]},
+    "worker_e_ilegible": {
+        "_procesos_con_comando": [
+            {"pid": 9, "name": "SkyClawApp.exe", "cmdline": None},
+            {"pid": 8, "name": "SkyClawApp.exe", "cmdline": ["x.exe", "--vfs-worker"]},
+        ]
+    },
+    "procesos_ilegibles": {"_procesos_vivos": OSError("sin permiso")},
+    "comandos_ilegibles": {"_procesos_con_comando": OSError("sin permiso")},
+}
+
+
+def _abrir(monkeypatch: pytest.MonkeyPatch, que: str) -> None:
+    def _medicion(vista: Any) -> Any:
+        def _medir() -> Any:
+            if isinstance(vista, BaseException):
+                raise vista
+            return vista
+
+        return _medir
+
+    for nombre in ("_procesos_vivos", "_procesos_con_comando"):
+        monkeypatch.setattr(bp, nombre, _medicion(_ABIERTO[que].get(nombre, [])))
+
+
 @pytest.fixture(autouse=True)
 def _nada_abierto(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(bp, "_procesos_vivos", lambda: [])
+    _abrir(monkeypatch, "nada")
 
 
 @pytest.fixture
@@ -87,8 +122,9 @@ def _trabado(
     almacen: bj.AlmacenDeJournal,  # noqa: F811
     exe_dir: pathlib.Path,  # noqa: F811
     duenio: IdentidadDeProceso | None,
+    estado: EstadoDelJournal = _E.TERMINAL,
 ) -> pathlib.Path:
-    ruta = _pendiente(almacen, exe_dir, duenio)
+    ruta = _pendiente(almacen, exe_dir, duenio, estado)
     (exe_dir / "Config.xml").write_bytes(AJENO)
     return ruta
 
@@ -127,28 +163,77 @@ async def test_un_clic_copia_lo_actual_repone_lo_anterior_y_deja_construir(
 # --------------------------------------------------------------------------- cuándo aparece el botón
 
 
-@pytest.mark.parametrize("estado", list(_E), ids=lambda e: e.value)
+@pytest.mark.parametrize("abierto", list(_ABIERTO))
 @pytest.mark.parametrize("cambiada", [False, True], ids=["igual", "cambiada"])
+@pytest.mark.parametrize("estado", list(_E), ids=lambda e: e.value)
 async def test_el_boton_aparece_solo_si_el_clic_puede_funcionar(
     contexto: Any,
+    monkeypatch: pytest.MonkeyPatch,
     almacen: bj.AlmacenDeJournal,  # noqa: F811
     exe_dir: pathlib.Path,  # noqa: F811
     duenio_muerto: IdentidadDeProceso,  # noqa: F811
     estado: EstadoDelJournal,
     cambiada: bool,
+    abierto: str,
 ) -> None:
-    _pendiente(almacen, exe_dir, duenio_muerto, estado)
+    """Todos los estados, con cada cosa que puede haber abierta: hay botón exactamente cuando el clic resuelve."""
+    ruta = _pendiente(almacen, exe_dir, duenio_muerto, estado)
     if cambiada:
         (exe_dir / "Config.xml").write_bytes(AJENO)
+    antes = (ruta.read_bytes(), (exe_dir / "Config.xml").read_bytes())
+    _abrir(monkeypatch, abierto)
+
     visto = await contexto.estado_de_bodyslide()
     assert visto.mensajes, "un journal pendiente siempre se explica"
-    store = ReactiveStore()
-    hecho = await ctl.volver_a_la_config_anterior(store=store, app_context=contexto)
-    if visto.restaurable:
-        assert hecho is True
-        assert almacen.listar() == []
+    hecho = await ctl.volver_a_la_config_anterior(store=ReactiveStore(), app_context=contexto)
+
+    cortada = estado is _E.LANZADO
+    hay_que_volver = cortada or (cambiada and estado is not _E.RESTAURADO)
+    # Lo que corre dentro de MO2 solo importa si no se sabe cómo terminó la construcción.
+    frena = {"nada": False, "worker": cortada, "worker_e_ilegible": cortada, "comandos_ilegibles": cortada}.get(
+        abierto, True
+    )
+    assert (visto.restaurable, hecho) == (hay_que_volver and not frena,) * 2
+    if hecho:
+        assert ctl.TEXTO_DEL_BOTON in visto.mensajes[0] and "--mode" not in visto.mensajes[0]
+        assert (almacen.listar(), (exe_dir / "Config.xml").read_bytes()) == ([], ORIGINAL)
     else:
-        assert not (cambiada and hecho), "se podía restaurar y no se ofreció"
+        assert (ruta.read_bytes(), (exe_dir / "Config.xml").read_bytes()) == antes
+        assert not almacen.directorio_de_copias.exists()
+
+
+@pytest.mark.parametrize(
+    ("estado", "abierto", "dice"),
+    [
+        (_E.TERMINAL, "bodyslide", ["cerrá BodySlide x64.exe (pid 7)"]),
+        (_E.LANZADO, "bodyslide", ["cerrá BodySlide x64.exe (pid 7)"]),
+        (_E.LANZADO, "worker_e_ilegible", ["SkyClawApp.exe (pid 8)", "cerrá MO2"]),
+        (_E.LANZADO, "worker", ["SkyClawApp.exe (pid 8)", "cerrá MO2"]),
+    ],
+)
+async def test_si_algo_sigue_abierto_dice_que_y_como_seguir(
+    contexto: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    almacen: bj.AlmacenDeJournal,  # noqa: F811
+    exe_dir: pathlib.Path,  # noqa: F811
+    duenio_muerto: IdentidadDeProceso,  # noqa: F811
+    estado: EstadoDelJournal,
+    abierto: str,
+    dice: list[str],
+) -> None:
+    """El panel y el rechazo del clic nombran lo mismo, y seguirlo hace aparecer el botón."""
+    _trabado(almacen, exe_dir, duenio_muerto, estado)
+    _abrir(monkeypatch, abierto)
+    store = ReactiveStore()
+    assert await ctl.volver_a_la_config_anterior(store=store, app_context=contexto) is False
+    (mensaje,) = ctl.traba_de_bodyslide(store)["mensajes"]
+    for parte in dice:
+        assert parte in mensaje and parte in _aviso(store)["text"]
+    assert "volvé a entrar a «Forjar Cuerpos»" in mensaje
+    assert "--mode" not in mensaje and "--mode" not in _aviso(store)["text"]
+    _abrir(monkeypatch, "nada")
+    await ctl.mirar_traba(store=store, app_context=contexto)
+    assert ctl.traba_de_bodyslide(store)["restaurable"] is True
 
 
 async def test_con_el_duenio_vivo_no_hay_boton_y_dice_que_reabras(
@@ -193,6 +278,31 @@ async def test_una_corrida_en_curso_no_se_cuenta_como_traba(
     assert (await contexto.estado_de_bodyslide()).mensajes
     assert await lock_manager.acquire_lock(BODYSLIDE_MESHES_RESOURCE_ID, "bodyslide-tool", ttl=30.0)
     assert await contexto.estado_de_bodyslide() == bo.EstadoParaLaVentana()
+
+
+async def test_el_candado_de_un_sky_claw_muerto_no_esconde_ni_frena_el_boton(
+    contexto: Any,
+    almacen: bj.AlmacenDeJournal,  # noqa: F811
+    exe_dir: pathlib.Path,  # noqa: F811
+    duenio_muerto: IdentidadDeProceso,  # noqa: F811
+    tmp_path: pathlib.Path,
+) -> None:
+    """Hermano del arranque: el otro Sky-Claw murió con éste abierto. No es una corrida en curso."""
+    _trabado(almacen, exe_dir, duenio_muerto)
+    _morir_con_el_candado(tmp_path / "locks.db")
+    assert (await contexto.estado_de_bodyslide()).restaurable is True
+    assert "Listo" in await contexto.restaurar_config_de_bodyslide(EVIDENCIA)
+    assert (exe_dir / "Config.xml").read_bytes() == ORIGINAL
+
+
+def test_el_aviso_de_lo_salteado_tambien_mira_la_configuracion(
+    almacen: bj.AlmacenDeJournal,  # noqa: F811
+    exe_dir: pathlib.Path,  # noqa: F811
+    duenio_muerto: IdentidadDeProceso,  # noqa: F811
+) -> None:
+    assert bo.avisos_de_recuperacion_salteada(almacen, True) == ()
+    _pendiente(almacen, exe_dir, duenio_muerto)
+    assert len(bo.avisos_de_recuperacion_salteada(almacen, True)) == 1
 
 
 async def test_una_corrida_que_empieza_mientras_se_mira_tampoco(
@@ -418,6 +528,7 @@ async def test_si_la_restauracion_no_cierra_no_se_cuenta_como_exito(
     assert "no se cambió nada" not in _aviso(store)["text"].lower()
 
 
+@pytest.mark.parametrize("estado", [_E.TERMINAL, _E.LANZADO], ids=lambda e: e.value)
 @pytest.mark.parametrize("fallo", ["disco", "cambio_otra_vez", "registro_incierto"])
 async def test_si_falla_el_mensaje_y_el_panel_dicen_lo_mismo(
     contexto: Any,
@@ -426,11 +537,12 @@ async def test_si_falla_el_mensaje_y_el_panel_dicen_lo_mismo(
     exe_dir: pathlib.Path,  # noqa: F811
     duenio_muerto: IdentidadDeProceso,  # noqa: F811
     fallo: str,
+    estado: EstadoDelJournal,
 ) -> None:
     """«Volvé a intentar» solo si el botón sigue ahí. Si no, reabrir Sky-Claw, que es lo que termina de reponerla."""
     from sky_claw.local.tools import rollback_reconciler as rr
 
-    _trabado(almacen, exe_dir, duenio_muerto)
+    _trabado(almacen, exe_dir, duenio_muerto, estado)
     with monkeypatch.context() as roto:
         if fallo == "disco":
 
@@ -483,6 +595,158 @@ async def test_un_resultado_incierto_no_se_cuenta_como_rechazo() -> None:
     ctx = SimpleNamespace(restaurar_config_de_bodyslide=_incierto, estado_de_bodyslide=_estado)
     assert await ctl.volver_a_la_config_anterior(store=store, app_context=ctx) is False
     assert "no se pudo confirmar" in _aviso(store)["text"].lower()
+
+
+# --------------------------------------------------------------------------- el corte con BodySlide en marcha
+
+
+async def test_un_clic_cierra_la_corrida_que_se_corto_con_bodyslide_en_marcha(
+    contexto: Any,
+    almacen: bj.AlmacenDeJournal,  # noqa: F811
+    exe_dir: pathlib.Path,  # noqa: F811
+    duenio_muerto: IdentidadDeProceso,  # noqa: F811
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """El caso del rig del 27/12: la siembra sigue en ``Config.xml`` y BodySlide alcanzó a tocar lo suyo."""
+    _pendiente(almacen, exe_dir, duenio_muerto, _E.LANZADO)
+    (exe_dir / "BodySlide.xml").write_bytes(APP_AJENA)
+    store = ReactiveStore()
+    await ctl.mirar_traba(store=store, app_context=contexto)
+    (mensaje,) = ctl.traba_de_bodyslide(store)["mensajes"]
+    assert "se cortó" in mensaje and ctl.TEXTO_DEL_BOTON in mensaje and "--mode" not in mensaje
+
+    assert await ctl.volver_a_la_config_anterior(store=store, app_context=contexto) is True
+
+    assert (exe_dir / "Config.xml").read_bytes() == ORIGINAL
+    assert (exe_dir / "BodySlide.xml").read_bytes() == APP_ORIGINAL
+    (copia,) = almacen.directorio_de_copias.iterdir()
+    assert {p.name: p.read_bytes() for p in copia.iterdir()} == {"Config.xml": SEMBRADO, "BodySlide.xml": APP_AJENA}
+    assert str(copia) in _aviso(store)["text"]
+    assert (almacen.listar(), ctl.traba_de_bodyslide(store)) == ([], None)
+    registro = "\n".join(r.getMessage() for r in caplog.records if r.levelname == "CRITICAL")
+    assert ctl.EVIDENCIA_DE_LA_VENTANA in registro and "LANZADO → TERMINAL" in registro
+
+
+async def test_sin_nada_que_reponer_igual_cierra_la_corrida_cortada(
+    contexto: Any,
+    almacen: bj.AlmacenDeJournal,  # noqa: F811
+    exe_dir: pathlib.Path,  # noqa: F811
+    duenio_muerto: IdentidadDeProceso,  # noqa: F811
+) -> None:
+    """La configuración ya es la original y el journal abierto igual frena la próxima construcción."""
+    _pendiente(almacen, exe_dir, duenio_muerto, _E.LANZADO)
+    (exe_dir / "Config.xml").write_bytes(ORIGINAL)
+    assert "Listo" in await contexto.restaurar_config_de_bodyslide(EVIDENCIA)
+    assert almacen.listar() == []
+    assert not almacen.directorio_de_copias.exists(), "no había nada que copiar"
+
+
+async def test_primero_se_descarta_quien_puede_lanzar_y_despues_bodyslide(
+    contexto: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    almacen: bj.AlmacenDeJournal,  # noqa: F811
+    exe_dir: pathlib.Path,  # noqa: F811
+    duenio_muerto: IdentidadDeProceso,  # noqa: F811
+) -> None:
+    """Al revés, un worker vivo podría abrir BodySlide entre las dos miradas y no se vería."""
+    _pendiente(almacen, exe_dir, duenio_muerto, _E.LANZADO)
+    pasos: list[str] = []
+
+    def _anotar(paso: str) -> Any:
+        def _medir() -> list[Any]:
+            pasos.append(paso)
+            return []
+
+        return _medir
+
+    monkeypatch.setattr(bp, "_procesos_con_comando", _anotar("workers"))
+    monkeypatch.setattr(bp, "_procesos_vivos", _anotar("bodyslide"))
+    copiar, anotar_copia = bj._guardar_copia, _anotar("copia")
+    monkeypatch.setattr(bj, "_guardar_copia", lambda *args: (anotar_copia(), copiar(*args))[1])
+    await contexto.restaurar_config_de_bodyslide(EVIDENCIA)
+    assert pasos[-3:] == ["workers", "bodyslide", "copia"]
+
+
+@pytest.mark.parametrize("cambiada", [False, True], ids=["igual", "cambiada"])
+async def test_un_corte_en_la_sesion_abierta_pide_reabrir(
+    contexto: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    almacen: bj.AlmacenDeJournal,  # noqa: F811
+    exe_dir: pathlib.Path,  # noqa: F811
+    cambiada: bool,
+) -> None:
+    """Con el dueño vivo puede nacer otro worker: un censo vacío no prueba nada y ni se toma."""
+    ruta = _pendiente(almacen, exe_dir, IdentidadDeProceso.actual(), _E.LANZADO)
+    if cambiada:
+        (exe_dir / "Config.xml").write_bytes(AJENO)
+    antes = ruta.read_bytes()
+    monkeypatch.setattr(bp, "_procesos_con_comando", lambda: pytest.fail("el dueño se mira antes que los workers"))
+    visto = await contexto.estado_de_bodyslide()
+    assert visto.restaurable is False
+    assert "volvé a abrir Sky-Claw" in visto.mensajes[0] and ctl.TEXTO_DEL_BOTON in visto.mensajes[0]
+    assert await ctl.volver_a_la_config_anterior(store=ReactiveStore(), app_context=contexto) is False
+    assert ruta.read_bytes() == antes
+
+
+@pytest.mark.parametrize("como", ["enlace", "grande", "ilegible"])
+async def test_un_corte_con_un_archivo_que_no_se_puede_copiar_no_ofrece_el_boton(
+    contexto: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    almacen: bj.AlmacenDeJournal,  # noqa: F811
+    exe_dir: pathlib.Path,  # noqa: F811
+    duenio_muerto: IdentidadDeProceso,  # noqa: F811
+    como: str,
+) -> None:
+    ruta = _pendiente(almacen, exe_dir, duenio_muerto, _E.LANZADO)
+    config = exe_dir / "Config.xml"
+    if como == "grande":
+        config.write_bytes(b"x" * (bj.MAX_BYTES_POR_ARCHIVO + 1))
+    elif como == "enlace":
+        tipo = bj._tipo_de_enlace
+        monkeypatch.setattr(bj, "_tipo_de_enlace", lambda r: "symlink" if r == config else tipo(r))
+    else:
+        leer = bj._contenido_actual
+
+        def _ilegible(destino: pathlib.Path) -> bytes | None:
+            if destino == config:
+                raise PermissionError("en uso por otro programa")
+            return leer(destino)
+
+        monkeypatch.setattr(bj, "_contenido_actual", _ilegible)
+    antes = ruta.read_bytes()
+    visto = await contexto.estado_de_bodyslide()
+    assert visto.restaurable is False
+    dice = {"enlace": "es un enlace", "grande": "sin borrarlo", "ilegible": "en uso por otro programa"}[como]
+    assert dice in visto.mensajes[0]
+    assert "restaura sola" not in visto.mensajes[0], "reabrir solo no cierra una corrida cortada"
+    with pytest.raises(AccionDelOperadorRechazadaError):
+        await contexto.restaurar_config_de_bodyslide(EVIDENCIA)
+    assert ruta.read_bytes() == antes
+
+
+async def test_si_despues_de_cerrar_la_corrida_no_se_repone_lo_termina_el_arranque(
+    contexto: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    almacen: bj.AlmacenDeJournal,  # noqa: F811
+    exe_dir: pathlib.Path,  # noqa: F811
+    duenio_muerto: IdentidadDeProceso,  # noqa: F811
+) -> None:
+    """La terminalidad y lo que se puede pisar se escriben juntos: un corte en el medio no deja un estado a medias."""
+    from sky_claw.local.tools import rollback_reconciler as rr
+
+    ruta = _trabado(almacen, exe_dir, duenio_muerto, _E.LANZADO)
+
+    def _se_corta(*_: Any, **__: Any) -> Any:
+        raise OSError("se cortó la luz")
+
+    with monkeypatch.context() as roto:
+        roto.setattr(rr, "recuperar_journal", _se_corta)
+        with pytest.raises(AccionDelOperadorSinConfirmarError):
+            await contexto.restaurar_config_de_bodyslide(EVIDENCIA)
+    assert almacen.leer(ruta).estado is _E.TERMINAL
+    (informe,) = bj.recuperar_todos(almacen=almacen, identidad_actual=bj.identidad_actual(exe_dir), exe_dir=exe_dir)
+    assert informe.veredicto is Veredicto.RESTAURADO
+    assert (exe_dir / "Config.xml").read_bytes() == ORIGINAL
 
 
 # --------------------------------------------------------------------------- un clic a la vez
@@ -650,6 +914,41 @@ def test_quien_autoriza_la_restauracion_esta_enumerado() -> None:
     }
 
 
+def test_dar_por_terminada_una_corrida_siempre_pasa_por_mirar_que_no_quede_nada_vivo() -> None:
+    """Las dos funciones que sacan un journal de ``LANZADO`` por fuera del runner, y quién las llama en producción.
+
+    Un llamador nuevo, o uno que no pase la comprobación, rompe esto. La única que puede callarla es la CLI
+    ``restore-original``, y entonces ``LANZADO`` se rechaza.
+    """
+    vistas: list[tuple[str, int, str, str | None]] = []
+    for archivo in sorted((RAIZ / "sky_claw").rglob("*.py")):
+        for nodo in ast.walk(ast.parse(archivo.read_text(encoding="utf-8"))):
+            if not isinstance(nodo, ast.Call):
+                continue
+            nombre = nodo.func.attr if isinstance(nodo.func, ast.Attribute) else getattr(nodo.func, "id", "")
+            if nombre in {"registrar_terminalidad_por_operador", "autorizar_restauracion_por_operador"}:
+                prueba = next((ast.unparse(k.value) for k in nodo.keywords if k.arg == "exigir_terminada"), None)
+                vistas.append((archivo.relative_to(RAIZ).as_posix(), nodo.lineno, nombre, prueba))
+    esperadas = {
+        "registrar_terminalidad_por_operador": "lambda: _exigir_nada_a_la_vista(programa)",
+        "autorizar_restauracion_por_operador": "(lambda: _exigir_todo_cerrado(programa)) if desde_lanzado else None",
+    }
+    assert sorted(nombre for _, _, nombre, _ in vistas) == sorted(esperadas), vistas
+    for ruta, linea, nombre, prueba in vistas:
+        assert ruta == "sky_claw/local/tools/bodyslide_operador.py", (ruta, linea)
+        assert prueba == esperadas[nombre], (ruta, linea, nombre, prueba)
+
+
+def test_solo_la_ventana_cierra_una_corrida_cortada_sin_terminal() -> None:
+    con_lanzado = [
+        archivo.relative_to(RAIZ).as_posix()
+        for archivo in sorted((RAIZ / "sky_claw").rglob("*.py"))
+        for nodo in ast.walk(ast.parse(archivo.read_text(encoding="utf-8")))
+        if isinstance(nodo, ast.Call) and any(k.arg == "desde_lanzado" for k in nodo.keywords)
+    ]
+    assert con_lanzado == ["sky_claw/local/tools/rollback_reconciler.py"]
+
+
 @contextlib.contextmanager
 def _pestana(monkeypatch: pytest.MonkeyPatch) -> Iterator[Client]:
     """Una pestaña de NiceGUI sin navegador, para dibujar la vista real y tocar sus botones."""
@@ -714,6 +1013,85 @@ async def test_el_panel_dibuja_cada_boton_solo_cuando_sirve(monkeypatch: pytest.
         assert textos == ["ya se resolvió", "qué hacer"]
         _tocar(_botones(cliente)["Entendido"])
         assert llamadas == ["descartar"]
+
+
+# --------------------------------------------------------------------------- el segundo clic: liberar MO2
+
+_LIBERABLE = {"activa": True, "razon": "lock huérfano reclamado", "liberable": True, "como_liberar": "corré `x`"}
+
+
+def _dibujar_eleccion(monkeypatch: pytest.MonkeyPatch, cuarentena: dict[str, Any] | None) -> list[str]:
+    """«Forjar Cuerpos» abierto, como lo ve el usuario, con MO2 en *cuarentena*."""
+    liberadas: list[str] = []
+    estado = SimpleNamespace(fase=None, progreso=None, cuarentena=cuarentena)
+    monkeypatch.setitem(fd._ETAPA9_CALLBACKS, "estado", lambda: estado)
+    monkeypatch.setitem(fd._ETAPA9_CALLBACKS, "liberar", liberadas.append)
+    vista = {"grupos": [], "grupo": None, "error": "sin grupos", "nota": "", "opciones": {}, "choques": []}
+    monkeypatch.setattr(fd, "vista_de_eleccion_bodyslide", lambda _eleccion: vista)
+    monkeypatch.setattr(fd, "current_tab_id", lambda: "t")
+    monkeypatch.setattr(fd, "_bodyslide_choques", lambda _vista, _texto: None)
+    fd._bodyslide_eleccion_panel()
+    return liberadas
+
+
+def _textos(cliente: Client) -> str:
+    return "\n".join(e.text for e in cliente.elements.values() if isinstance(e, ui.label))
+
+
+async def test_forjar_cuerpos_ofrece_liberar_mo2_y_pide_que_se_reviso(monkeypatch: pytest.MonkeyPatch) -> None:
+    with _pestana(monkeypatch) as cliente:
+        liberadas = _dibujar_eleccion(monkeypatch, _LIBERABLE)
+        assert "cuarentena" in _textos(cliente)
+
+        _tocar(_botones(cliente)["Liberar cuarentena"])
+        _tocar(_botones(cliente)["Liberar"])
+        assert liberadas == [], "sin escribir qué se revisó no se libera nada"
+
+        (evidencia,) = [e for e in cliente.elements.values() if isinstance(e, ui.textarea)]
+        evidencia.value = "no queda ningún BodySlide"
+        _tocar(_botones(cliente)["Liberar"])
+        assert liberadas == ["no queda ningún BodySlide"]
+
+
+async def test_la_cuarentena_que_no_se_libera_desde_aca_dice_como(monkeypatch: pytest.MonkeyPatch) -> None:
+    with _pestana(monkeypatch) as cliente:
+        _dibujar_eleccion(monkeypatch, {**_LIBERABLE, "liberable": False})
+        assert "Liberar cuarentena" not in _botones(cliente)
+        assert "corré `x`" in _textos(cliente)
+
+
+def _latido(cliente: Client) -> Any:
+    """Lo que corre el temporizador del panel."""
+    (temporizador,) = [e for e in cliente.elements.values() if isinstance(e, ui.timer)]
+    return temporizador.callback
+
+
+async def test_la_cuarentena_se_actualiza_sola_y_solo_si_cambio(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Al liberarla el botón se va solo. Sin cambios no se redibuja: el usuario puede estar copiando el comando."""
+    with _pestana(monkeypatch) as cliente:
+        _dibujar_eleccion(monkeypatch, {**_LIBERABLE})
+        dibujados = set(cliente.elements)
+        fd._ETAPA9_CALLBACKS["estado"]().cuarentena = {**_LIBERABLE}
+        _latido(cliente)()
+        assert set(cliente.elements) == dibujados
+
+        fd._ETAPA9_CALLBACKS["estado"]().cuarentena = None
+        _latido(cliente)()
+        assert set(_botones(cliente)) == {"&times;"}
+        assert "cuarentena" not in _textos(cliente)
+        assert "Forjar cuerpos · BodySlide" in _textos(cliente), "la elección no se toca"
+
+        fd._ETAPA9_CALLBACKS["estado"]().cuarentena = {**_LIBERABLE}
+        _latido(cliente)()
+        assert "Liberar cuarentena" in _botones(cliente), "también si aparece con el panel ya abierto"
+
+
+async def test_si_no_se_puede_leer_la_cuarentena_queda_lo_que_se_mostraba(monkeypatch: pytest.MonkeyPatch) -> None:
+    with _pestana(monkeypatch) as cliente:
+        _dibujar_eleccion(monkeypatch, _LIBERABLE)
+        monkeypatch.setitem(fd._ETAPA9_CALLBACKS, "estado", lambda: 1 / 0)
+        _latido(cliente)()
+        assert "Liberar cuarentena" in _botones(cliente)
 
 
 def test_abrir_la_tarjeta_mira_si_hay_una_traba() -> None:

@@ -489,7 +489,7 @@ async def test_xb_sc_04_falla_de_job_object_en_windows_aborta_fail_closed(
         llamadas_kill += 1
         return await original_kill(proc, timeout=timeout)
 
-    monkeypatch.setattr(_process, "assign_kill_on_close_job", lambda _pid: None)
+    monkeypatch.setattr(_process, "assign_kill_on_close_job", lambda _pid, **_opciones: None)
     monkeypatch.setattr(_process, "kill_and_reap", _espia_kill)
     instalacion = _bridge(tmp_path, "admitido" if operacion == "admitir" else "limpio")
 
