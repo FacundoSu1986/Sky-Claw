@@ -927,11 +927,17 @@ _BACKENDS_VALIDOS = (DYNDOLOD_BACKEND_STANDALONE, DYNDOLOD_BACKEND_BROKERED)
 #: ``docs/audits/2026-11-01_e3r3_job_object_supervision_fence.md`` cumplidas: evidencia sobre el
 #: binario final de 91d234f7 (R0-1 en rig, 24/24, más el laboratorio con el ``.exe`` congelado),
 #: el visto bueno del auditor independiente (APTO, con evidencia propia), el bundle del bridge
-#: ejercido en rig (R0-2, 4/4) y la política de teardown decidida por el propietario (#987). La
-#: contención la implementan el fence de supervisión (#856), el Job con nombre que el worker
-#: comprueba (#860/#872), la adopción de descendientes (#877) y la cuarentena por pérdida del
-#: bridge (#980). **Para reimponer el HOLD, volvé el literal a ``False`` en un PR** (rompe a
-#: propósito ``tests/test_dyndolod_brokered_hold.py``): el guard y sus anclas siguen vivos.
+#: ejercido en rig (R0-2, 4/4) y la política de teardown decidida por el propietario (#987).
+#: Ese levantamiento del 2026-11-22 se apoyó en el diseño previo que incluía la adopción de
+#: descendientes por PID/PPID (#877); posteriormente #1246 retiró esa adopción y la
+#: enumeración/terminación de descendientes en el worker. Las barreras vigentes son el fence de
+#: supervisión (#856), la auto-verificación del Job nombrado (``IsProcessInJob``,
+#: ``KILL_ON_JOB_CLOSE``, sin breakaway y contabilidad consistente; salida ``72`` sin abrir socket
+#: si falla, delegando la terminación al bridge en ``vfs_arranque.abortar_por_identidad``) y la
+#: cuarentena por pérdida del bridge (#980). Por decisión del propietario (SEC-01, 2026-12-25) el
+#: literal permanece en ``True`` y queda pendiente la re-verificación en rig real Windows + MO2/USVFS
+#: sobre el árbol post-#1246. **Para reimponer el HOLD, volvé el literal a ``False`` en un PR**
+#: (rompe a propósito ``tests/test_dyndolod_brokered_hold.py``): el guard y sus anclas siguen vivos.
 _CONTENCION_DEL_WORKER_VERIFICADA = True
 
 _MOTIVO_DEL_HOLD = (
