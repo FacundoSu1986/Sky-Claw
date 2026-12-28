@@ -455,6 +455,9 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # G58: `asentar_mo2_post_loot` calcula el digest SHA-256 de `modlist.txt` antes y después de la sesión
         # limpia de MO2 original para confirmar que no mutó; no interpreta prioridad ni escribe el archivo.
         "sky_claw/local/mo2/wb315_stock.py",
+        # El diagnóstico verifica el tamaño y la huella de modlist.txt. Delega la lectura
+        # de prioridad y la selección de ganadores en wb315_vista, de la familia A.
+        "sky_claw/local/mo2/wb315_externo.py",
     },
     # Family D: Documentación, payloads o referencias estáticas de nombre
     "FAMILY_D_DOC_OR_REFERENCE": {

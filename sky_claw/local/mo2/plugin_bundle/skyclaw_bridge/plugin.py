@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterator
 import mobase
 from PyQt6.QtCore import QCoreApplication, QObject, Qt, pyqtSignal, pyqtSlot, qInfo, qWarning
 
-from . import vista_stock
+from . import orden_loot, vista_activa, vista_stock
 from .kernel_launch import (
     NativeJobListLauncher,
     NativeLaunchError,
@@ -66,11 +66,17 @@ class _QtCommandDispatcher(QObject):
     """Entrega comandos al hilo de la aplicación mediante una señal encolada."""
 
     command_ready = pyqtSignal()
+    listas_actualizadas = pyqtSignal(object)
 
     def __init__(self, handler) -> None:
         super().__init__()
         self._handler = handler
         self.command_ready.connect(self._dispatch, Qt.ConnectionType.QueuedConnection)
+        self.listas_actualizadas.connect(self._verificar_orden, Qt.ConnectionType.QueuedConnection)
+
+    @pyqtSlot(object)
+    def _verificar_orden(self, comprobar: Callable[[], None]) -> None:
+        comprobar()
 
     @pyqtSlot()
     def _dispatch(self) -> None:
@@ -403,6 +409,34 @@ class SkyClawBridgePlugin(mobase.IPlugin):
             except queue.Empty:
                 return
             jobs_root = pathlib.Path(str(message.pop("_jobs_root", "")))
+            if message.get("type") in ("health", "asentar_orden_loot") and "wb315" in message:
+                # Qt ya tiene que reconocer el juego y el perfil. Una consulta
+                # health nunca pasa por la recarga posterior a LOOT.
+                disponible = (
+                    self._shutdown_thread is None
+                    and self._salida is None
+                    and isinstance(self._native_launcher, HandleAssignLauncher)
+                    and self._startup_gate is not None
+                    and self._startup_gate.is_ready
+                )
+                if message.get("type") == "asentar_orden_loot":
+                    if self._dispatcher is None:
+                        continue
+                    orden_loot.asentar(
+                        message,
+                        pathlib.Path(__file__).resolve().parents[2],
+                        self._organizer if disponible else None,
+                        self._controller.consumir_orden_loot if self._controller is not None else None,
+                        self._outgoing.put,
+                        self._dispatcher.listas_actualizadas.emit,
+                    )
+                    continue
+                self._outgoing.put(
+                    vista_activa.responder(
+                        message, pathlib.Path(__file__).resolve().parents[2], self._organizer if disponible else None
+                    )
+                )
+                continue
             try:
                 if self._controller is None:
                     descriptor, worker, _instance_id, worker_prefix = self._bridge_config

@@ -151,6 +151,7 @@ def test_los_sitios_que_arman_la_ruta_del_estado_del_broker_estan_congelados() -
         == {
             "sky_claw/__main__.py": 3,  # install-vfs-bridge, vfs-health y vfs-quarantine
             "sky_claw/app_context.py": 1,  # el broker de producción
+            "sky_claw/local/mo2/wb315_externo.py": 1,  # --sesion exige el mismo descriptor que el instalador
             "sky_claw/local/mo2/wb315_preparacion.py": 1,  # instala el bridge en controller/home/.sky_claw de la copia aislada
         }
     )

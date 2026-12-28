@@ -547,6 +547,13 @@ def _build_parser() -> argparse.ArgumentParser:
         help="LLM provider (default: %(default)s)",
     )
     parser.add_argument(
+        "--wb315-lectura",
+        type=pathlib.Path,
+        nargs=2,
+        metavar=("AUXILIAR", "SALIDA"),
+        help="GUI experimental aislada. Carpetas del auxiliar WB315 y de salida privada sin activar.",
+    )
+    parser.add_argument(
         "--stage6-audit-case",
         choices=["build", "cancel", "timeout", "drift", "disconnect", "unexpected-write", "profile-drift"],
         default="build",
@@ -722,6 +729,8 @@ _MODOS_CON_COMANDO = frozenset({"oneshot", "security", "stage6"})
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    if args.wb315_lectura is not None and args.mode != "gui":
+        parser.error("--wb315-lectura requiere --mode gui")
     if args.mode not in _MODOS_CON_COMANDO and args.command is not None:
         # Solo se sugiere ``--mode <valor>`` si el valor ES un modo; un comando corriente va con ``--mode oneshot``.
         sugerencia = (

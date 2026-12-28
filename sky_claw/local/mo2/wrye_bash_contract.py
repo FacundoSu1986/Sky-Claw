@@ -431,10 +431,21 @@ def read_wrye_snapshot_result(run: pathlib.Path) -> tuple[dict[str, object], pat
     return _leer_resultado(run, run / "out", snapshot=True)
 
 
+def read_wrye_readonly_result(run: pathlib.Path) -> tuple[dict[str, object], pathlib.Path]:
+    """Contrato exclusivo de la edición para lectura en sitio."""
+    result, physical = _leer_resultado(run, run / "out", snapshot=True, lectura=True)
+    _require(result["sidecar_version"] == "wb315-ll-read/1", "versión externa no compatible")
+    _sha(result["view_sha256"])
+    return result, physical
+
+
 def _leer_resultado(
-    run: pathlib.Path, output_root: pathlib.Path, *, snapshot: bool
+    run: pathlib.Path, output_root: pathlib.Path, *, snapshot: bool, lectura: bool = False
 ) -> tuple[dict[str, object], pathlib.Path]:
     keys = _RESULT_KEYS | {"resources"} if snapshot else _RESULT_KEYS
+    if lectura:
+        _require(snapshot, "la vista externa requiere un directorio privado")
+        keys = keys | {"view_sha256"}
     result = _object(_json(run / "result.json"), keys, "result")
     _schema(result)
     _require(result["success"] is True and result["message"] == "", "sidecar no reporta éxito canónico")

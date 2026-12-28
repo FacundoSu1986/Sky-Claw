@@ -61,6 +61,7 @@ __all__ = [
     "fuentes_de_plugins_del_entorno",
     "modlist_junto_a",
     "contenido_cc_declarado",
+    "lineas_contenido_cc",
     "resolve_plugin_sources",
 ]
 
@@ -403,6 +404,11 @@ def contenido_cc_declarado(game_data_dir: pathlib.Path) -> tuple[bytes, ...]:
         data = (game_data_dir.parent / "Skyrim.ccc").read_bytes()
     except OSError:
         return ()
+    return lineas_contenido_cc(data)
+
+
+def lineas_contenido_cc(data: bytes) -> tuple[bytes, ...]:
+    """Separar una captura de Skyrim.ccc como lo hace la sesión de MO2."""
     lineas = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n").split(b"\n")
     return tuple(nombre for linea in lineas if (nombre := linea.strip(b" \t")))
 
