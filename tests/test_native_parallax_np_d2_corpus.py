@@ -101,3 +101,14 @@ def test_ambientcg_integra_el_original_y_verifica_las_huellas(monkeypatch: pytes
 def test_solo_https_sin_credenciales(url: str) -> None:
     with pytest.raises(corpus.DescargaError):
         corpus.pedir(url)
+
+
+def test_el_reparto_cubre_todo_una_vez_y_no_divide_bloques() -> None:
+    materiales = [corpus.Material(f"X{i:03d}", "desarrollo", -1, -1, "") for i in range(50)]
+    materiales += [corpus.Material(f"acg_x_{i}", "desarrollo", i // 5, i % 5, "") for i in range(50)]
+    partes = [corpus.repartir(materiales, i, 4) for i in range(4)]
+    assert sorted(m.nombre for p in partes for m in p) == sorted(m.nombre for m in materiales)
+    bloques = [{m.bloque for m in p if m.bloque >= 0} for p in partes]
+    assert sum(len(b) for b in bloques) == 10
+    with pytest.raises(ValueError, match="parte"):
+        corpus.repartir(materiales, 4, 4)

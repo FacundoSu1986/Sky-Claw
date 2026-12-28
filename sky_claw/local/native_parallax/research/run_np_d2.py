@@ -305,7 +305,8 @@ def _dino(datos: Path, dispositivo: str) -> Any:
 
 
 def _orden_adquirir(a: argparse.Namespace) -> None:
-    materiales = [m for m in corpus.leer_registro(a.registro) if a.grupo in (None, m.grupo)][: a.maximo]
+    pedidos = [m for m in corpus.leer_registro(a.registro) if a.grupo in (None, m.grupo)]
+    materiales = corpus.repartir(pedidos, a.parte, a.partes)[: a.maximo]
     fallas = 0
     for nombre, estado in corpus.adquirir(materiales, a.datos):
         if estado not in ("ok", "ya"):
@@ -480,6 +481,8 @@ def main(argumentos: Sequence[str] | None = None) -> None:
     o.add_argument("--datos", type=Path, required=True)
     o.add_argument("--grupo", choices=corpus.GRUPOS)
     o.add_argument("--maximo", type=int, help="bajar solo los primeros, para una prueba corta")
+    o.add_argument("--parte", type=int, default=0)
+    o.add_argument("--partes", type=int, default=1, help="repartir la descarga entre varias ventanas")
     o = orden("entrenar", _orden_entrenar)
     o.add_argument("--datos", type=Path, required=True)
     o.add_argument("--pesos", type=Path, required=True)

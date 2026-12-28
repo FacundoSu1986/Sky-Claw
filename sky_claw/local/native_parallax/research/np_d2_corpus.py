@@ -302,6 +302,18 @@ def _preparar_matsynth(
     return Campos(muestra.normal, muestra.altura, _color(color), nativa.altura_desde_original(normal, LADO))
 
 
+def repartir(materiales: Iterable[Material], parte: int, partes: int) -> list[Material]:
+    """Una porción para bajar en paralelo. Un bloque de MatSynth nunca se divide: leerlo dos veces es lo que más tarda."""
+    if not 0 <= parte < partes:
+        raise ValueError("La parte va de 0 a partes - 1")
+
+    def turno(m: Material) -> int:
+        clave = m.nombre if m.bloque < 0 else str(m.bloque)
+        return int(hashlib.sha256(f"np-d2-reparto\n{clave}".encode()).hexdigest(), 16) % partes
+
+    return [m for m in materiales if turno(m) == parte]
+
+
 def adquirir(materiales: Iterable[Material], carpeta: Path) -> Iterator[tuple[str, str]]:
     """Baja lo que falte y sigue ante una falla. Entrega (material, ``ok`` | ``ya`` | motivo)."""
     carpeta.mkdir(parents=True, exist_ok=True)
