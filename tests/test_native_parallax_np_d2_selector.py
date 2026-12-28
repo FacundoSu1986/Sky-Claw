@@ -419,6 +419,31 @@ def test_pareja_escribe_el_integrador_y_la_referencia_del_mismo_material(
     assert informe["correlacion"] == pytest.approx(1, abs=1e-6)
 
 
+def test_la_normal_de_pareja_conserva_rgb_al_generar_mips(tmp_path: Path, materiales_de_pareja: list[str]) -> None:
+    """Con alfa cero, el filtro por defecto de texconv deja negros los niveles menores de la normal."""
+    from PIL import Image
+
+    material = next(f"X{i:03d}" for i, g in enumerate(corpus.GRUPOS) if g == "desarrollo")
+    _pareja(tmp_path, material)
+    with Image.open(tmp_path / material / "normal.png") as imagen:
+        normal = np.asarray(imagen)
+    assert normal.shape[2] == 4 and not normal[..., 3].any() and normal[..., 2].min() == 255
+
+    # Enumerar las conversiones de la normal. Los dos brazos del ensayo deben usar la misma normal BC7.
+    guia = Path(__file__).resolve().parents[1] / "docs/operations/native_parallax_pruebas_locales.md"
+    ordenes = [
+        linea.split()
+        for linea in guia.read_text(encoding="utf-8").splitlines()
+        if "SKYCLAW_TEXCONV_EXE" in linea and "normal.png" in linea
+    ]
+    assert ordenes
+    for orden in ordenes:
+        assert "-sepalpha" in orden
+        assert orden[orden.index("-f") + 1] == "BC7_UNORM"
+        assert orden[orden.index("-m") + 1] == "0"
+        assert orden[orden.index("-aw") + 1] == "64"
+
+
 def test_pareja_no_abre_la_reserva(tmp_path: Path, materiales_de_pareja: list[str]) -> None:
     material = next(f"X{i:03d}" for i, g in enumerate(corpus.GRUPOS) if g == "reserva")
     with pytest.raises(SystemExit, match="reserva"):

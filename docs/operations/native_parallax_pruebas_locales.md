@@ -2,8 +2,11 @@
 
 > **Audiencia:** operador del equipo con Windows, GPU, MO2 y Skyrim.
 >
-> **Estado:** NO_VERIFICADO. Ninguna de estas pruebas se hizo todavía. La aprobación automática sigue
-> apagada y no depende de esta guía: publicar umbrales es una decisión aparte.
+> **Verificación parcial en Windows (28/12/2026).** Se prepararon las 12 parejas de la prueba 2.
+> El error del integrador difirió del registro en menos de 0,000001 en cada caso. En una RTX 3080 se
+> comprobó que la red entrena y predice con cuatro ejemplos sintéticos. Faltan la comparación de la red
+> con los pesos de la nube, el entrenamiento completo y las pruebas dentro del juego. La aprobación
+> automática sigue apagada. La reserva permanece cerrada.
 >
 > **Contexto y resultados en la nube:** [informe NP-D2](../design/research/native-parallax/np-d2-red-periodica.md).
 
@@ -64,8 +67,32 @@ decidir si la meta debe cambiar. Si se nota, la meta está bien y hay que recons
 
    Cada carpeta trae `color.png`, `normal.png`, `integrador.dds` (lo que hace Sky-Claw), `referencia.dds` (la altura
    original) e `informe.json`. El programa se niega a usar un material de la reserva.
-2. Convertir con el `texconv` fijado por el proyecto: alturas a `BC4_UNORM`, color y normal a `BC7_UNORM`, las cuatro
-   con `-m 0 -y -o <carpeta>`.
+2. Convertí cada pareja en una carpeta nueva con el `texconv` fijado por el proyecto. Usá la misma normal y el
+   mismo color para ambos relieves. La normal tiene alfa cero para anular el brillo. Usá `-sepalpha` para que
+   el filtro de los niveles de detalle no descarte el RGB de los píxeles transparentes. `-aw 64` da más peso
+   al alfa al comprimir BC7 en la GPU. No cambia la altura.
+
+   ```powershell
+   foreach ($m in $lista) {
+     $par = Join-Path 'D:\np-d2\parejas' $m
+     $dds = Join-Path $par 'dds'
+     New-Item -ItemType Directory -Path $dds -ErrorAction Stop | Out-Null
+     foreach ($mapa in 'integrador', 'referencia') {
+       & $env:SKYCLAW_TEXCONV_EXE -f BC4_UNORM -m 0 -o $dds "$par\$mapa.dds"
+       if ($LASTEXITCODE -ne 0) { throw "Falló $mapa de $m" }
+     }
+     & $env:SKYCLAW_TEXCONV_EXE -f BC7_UNORM -m 0 -o $dds "$par\color.png"
+     if ($LASTEXITCODE -ne 0) { throw "Falló el color de $m" }
+     & $env:SKYCLAW_TEXCONV_EXE -f BC7_UNORM -sepalpha -aw 64 -m 0 -o $dds "$par\normal.png"
+     if ($LASTEXITCODE -ne 0) { throw "Falló la normal de $m" }
+   }
+   ```
+
+   **Comprobación en Windows (28/12/2026).** Con DirectXTex 2026.5.8.1, la conversión sin `-sepalpha`
+   dejó en negro los diez niveles reducidos de `Asphalt024A`. Con la receta anterior, los 11 niveles de cada
+   normal conservaron el canal azul y el alfa quedó en cero en las 12 parejas. Si cambiás de compresor o GPU,
+   inspeccioná también los niveles reducidos antes de comparar en el juego.
+
 3. Elegir 12 texturas del juego que usen objetos fijos (Static) y que la herramienta marque `SI`: ver el paso 4 de la
    [guía del rig](native_parallax_prueba_en_rig.md). Cada una se reemplaza por uno de los 12 materiales.
 4. En un perfil de MO2 aparte, armar dos mods idénticos salvo por los `*_p.dds`: uno lleva las alturas del
