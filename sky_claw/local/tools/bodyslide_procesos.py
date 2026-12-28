@@ -100,23 +100,26 @@ def workers_de_sky_claw() -> tuple[ProcesoDeBodySlide, ...]:
     """Los workers que Sky-Claw tiene dentro de MO2, sea cual sea la herramienta que corren. Bloqueante.
 
     Raises:
-        CensoIlegibleError: la tabla de procesos no se pudo leer, o hay un Sky-Claw del que no se sabe si es un worker.
+        CensoIlegibleError: sin workers confirmados, no se pudo leer la tabla o un comando de Sky-Claw.
     """
     workers: list[ProcesoDeBodySlide] = []
+    ilegible: str | None = None
     try:
         for info in _procesos_con_comando():
             nombre = str(info.get("name") or "")
             comando = info.get("cmdline")
             if not comando:
-                if nombre.casefold() in _NOMBRES_DE_SKY_CLAW:
-                    raise CensoIlegibleError(f"no se pudo ver qué hace {nombre} (pid {info['pid']})")
+                if nombre.casefold() in _NOMBRES_DE_SKY_CLAW and ilegible is None:
+                    ilegible = f"no se pudo ver qué hace {nombre} (pid {info['pid']})"
                 continue
             if not _MARCAS_DEL_WORKER.isdisjoint(comando):
                 workers.append(ProcesoDeBodySlide(int(info["pid"]), nombre))
-    except CensoIlegibleError:
-        raise
-    except Exception as exc:  # noqa: BLE001 — psutil lanza tipos propios; cualquier fallo del observador es «no sé»
-        raise CensoIlegibleError(f"no se pudo leer la lista de procesos: {exc}") from exc
+    except Exception as exc:  # noqa: BLE001 — psutil y el sistema pueden interrumpir la lectura
+        if not workers:
+            raise CensoIlegibleError(f"no se pudo leer la lista de procesos: {exc}") from exc
+    # La CLI admite evidencia del operador ante la duda, pero nunca frente a un worker visible.
+    if ilegible is not None and not workers:
+        raise CensoIlegibleError(ilegible)
     return tuple(workers)
 
 

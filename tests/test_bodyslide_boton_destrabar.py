@@ -920,7 +920,7 @@ def test_dar_por_terminada_una_corrida_siempre_pasa_por_mirar_que_no_quede_nada_
     Un llamador nuevo, o uno que no pase la comprobación, rompe esto. La única que puede callarla es la CLI
     ``restore-original``, y entonces ``LANZADO`` se rechaza.
     """
-    vistas: dict[tuple[str, str], str | None] = {}
+    vistas: list[tuple[str, int, str, str | None]] = []
     for archivo in sorted((RAIZ / "sky_claw").rglob("*.py")):
         for nodo in ast.walk(ast.parse(archivo.read_text(encoding="utf-8"))):
             if not isinstance(nodo, ast.Call):
@@ -928,13 +928,15 @@ def test_dar_por_terminada_una_corrida_siempre_pasa_por_mirar_que_no_quede_nada_
             nombre = nodo.func.attr if isinstance(nodo.func, ast.Attribute) else getattr(nodo.func, "id", "")
             if nombre in {"registrar_terminalidad_por_operador", "autorizar_restauracion_por_operador"}:
                 prueba = next((ast.unparse(k.value) for k in nodo.keywords if k.arg == "exigir_terminada"), None)
-                vistas[archivo.name, nombre] = prueba
-    assert vistas == {
-        ("bodyslide_operador.py", "registrar_terminalidad_por_operador"): ("lambda: _exigir_nada_a_la_vista(programa)"),
-        ("bodyslide_operador.py", "autorizar_restauracion_por_operador"): (
-            "(lambda: _exigir_todo_cerrado(programa)) if desde_lanzado else None"
-        ),
+                vistas.append((archivo.relative_to(RAIZ).as_posix(), nodo.lineno, nombre, prueba))
+    esperadas = {
+        "registrar_terminalidad_por_operador": "lambda: _exigir_nada_a_la_vista(programa)",
+        "autorizar_restauracion_por_operador": "(lambda: _exigir_todo_cerrado(programa)) if desde_lanzado else None",
     }
+    assert sorted(nombre for _, _, nombre, _ in vistas) == sorted(esperadas), vistas
+    for ruta, linea, nombre, prueba in vistas:
+        assert ruta == "sky_claw/local/tools/bodyslide_operador.py", (ruta, linea)
+        assert prueba == esperadas[nombre], (ruta, linea, nombre, prueba)
 
 
 def test_solo_la_ventana_cierra_una_corrida_cortada_sin_terminal() -> None:
