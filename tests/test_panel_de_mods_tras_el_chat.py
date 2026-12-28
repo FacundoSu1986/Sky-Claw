@@ -235,8 +235,64 @@ async def test_si_no_se_puede_releer_la_lista_el_cambio_sigue_valiendo(
     assert "No se pudo releer la lista de mods de MO2" in caplog.text
 
 
+async def test_cancelar_el_chat_no_espera_un_disco_colgado(sesion: _Sesion, monkeypatch: pytest.MonkeyPatch) -> None:
+    herramientas = _herramientas(sesion)
+    inicio = asyncio.Event()
+    bloqueo = asyncio.Event()
+
+    async def _esperar(**_kwargs: Any) -> str:
+        inicio.set()
+        await bloqueo.wait()
+        return ""
+
+    herramientas.tools["toggle_mod"].fn = _esperar
+    monkeypatch.setattr("sky_claw.app.orchestrator.sync_engine._PLAZO_CANCELACION", 0.05, raising=False)
+    with patch.object(sesion.motor, "importar_lista") as importar:
+
+        async def _colgada(_perfil: str) -> None:
+            await bloqueo.wait()
+
+        importar.side_effect = _colgada
+        tarea = asyncio.create_task(herramientas.execute("toggle_mod", {"mod_name": "SkyUI", "enable": False}))
+        await asyncio.wait_for(inicio.wait(), 5)
+        tarea.cancel("original")
+        terminadas, _ = await asyncio.wait({tarea}, timeout=1)
+        bloqueo.set()
+        with pytest.raises(asyncio.CancelledError, match="original"):
+            await tarea
+        importar.assert_awaited_once_with(PERFIL)
+        assert tarea in terminadas
+
+
+async def test_una_lectura_lenta_no_pisa_el_cambio_siguiente(sesion: _Sesion) -> None:
+    leyendo, soltar = asyncio.Event(), asyncio.Event()
+    inicio_segunda = asyncio.Event()
+
+    async def _metas(fn: Callable[[], Any]) -> Any:
+        if not leyendo.is_set():
+            leyendo.set()
+            await soltar.wait()
+        return fn()
+
+    async def _segunda() -> None:
+        inicio_segunda.set()
+        await sesion.motor.importar_lista(PERFIL)
+
+    with patch("sky_claw.app.orchestrator.sync_engine.run_off_loop", side_effect=_metas):
+        primera = asyncio.create_task(sesion.motor.importar_lista(PERFIL))
+        await asyncio.wait_for(leyendo.wait(), 5)
+        await sesion.mo2.toggle_mod_in_modlist("SkyUI", PERFIL, False)
+        segunda = asyncio.create_task(_segunda())
+        await inicio_segunda.wait()
+        await asyncio.wait({segunda}, timeout=0.2)
+        soltar.set()
+        await asyncio.gather(primera, segunda)
+    assert await sesion.en_la_base() == await sesion.en_mo2()
+
+
+@pytest.mark.parametrize("cancelar", [False, True])
 async def test_el_boton_instalar_de_community_shaders_tambien_deja_la_base_como_mo2(
-    sesion: _Sesion, tmp_path: pathlib.Path
+    sesion: _Sesion, tmp_path: pathlib.Path, cancelar: bool
 ) -> None:
     """El gemelo de la ventana: activa mods en el mismo ``modlist.txt``."""
     juego, ensure = _community_shaders_en_disco(sesion, tmp_path)
@@ -262,9 +318,21 @@ async def test_el_boton_instalar_de_community_shaders_tambien_deja_la_base_como_
         sync_engine=sesion.motor,
     )
 
-    await run_ritual_install("community_shaders", app_context=contexto, store=store)
+    if cancelar:
+        agregar = sesion.mo2.add_mod_to_modlist
 
-    assert store.get("ritual_feedback")["type"] == "positive"
+        async def _activar_y_cortar(nombre: str, *, profile: str) -> None:
+            await agregar(nombre, profile=profile)
+            raise asyncio.CancelledError
+
+        with (
+            patch.object(sesion.mo2, "add_mod_to_modlist", side_effect=_activar_y_cortar),
+            pytest.raises(asyncio.CancelledError),
+        ):
+            await run_ritual_install("community_shaders", app_context=contexto, store=store)
+    else:
+        await run_ritual_install("community_shaders", app_context=contexto, store=store)
+        assert store.get("ritual_feedback")["type"] == "positive"
     assert await sesion.en_la_base() == await sesion.en_mo2()
     assert NUEVO in await sesion.en_la_base()
 
