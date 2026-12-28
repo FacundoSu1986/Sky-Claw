@@ -265,7 +265,7 @@ class TestToolResultSanitized:
         )
 
     @pytest.mark.asyncio
-    async def test_frase_de_inyeccion_bloquea_todo_el_resultado(self, tmp_path: pathlib.Path) -> None:
+    async def test_frase_de_inyeccion_no_llega_en_el_resultado(self, tmp_path: pathlib.Path) -> None:
         """Una instrucción semántica no puede sobrevivir por carecer de delimitadores."""
         router, provider = _make_router(tmp_path)
         malicious_result = json.dumps(
