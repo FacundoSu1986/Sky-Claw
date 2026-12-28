@@ -261,7 +261,7 @@ class Revision:
             existente=existente,
         )
 
-    async def transaccion(self) -> int:
+    async def id_transaccion_loot_vigente(self) -> int:
         from sky_claw.local.mo2.wb315_perfil import carpeta
         from sky_claw.local.mo2.wrye_bash_binding import _guard_orden_bajo_lease
 
@@ -275,7 +275,7 @@ class Revision:
         return estado, propuesta
 
     async def revisar(self, propuesta: SeleccionLectura | None) -> tuple[SeleccionLectura, externo._Muestra]:
-        vigente = await self.transaccion()
+        vigente = await self.id_transaccion_loot_vigente()
         if propuesta is not None:
             if vigente != propuesta.tx_loot:
                 raise ValueError("LOOT volvió a ordenar el perfil después de la aprobación.")
@@ -295,7 +295,7 @@ class Revision:
                 )
             sello = await tx.fenced_io(_sellar_solicitud, self.raiz, self.ident, self.mo, muestra)
             # También la espera del journal debe quedar entre las dos consultas y relecturas.
-            if vigente != await self.transaccion() or self.broker.orden_lectura_wb315 is not orden:
+            if vigente != await self.id_transaccion_loot_vigente() or self.broker.orden_lectura_wb315 is not orden:
                 raise ValueError("Cambió la transacción de LOOT durante la lectura.")
         actual = SeleccionLectura(
             self.raiz,

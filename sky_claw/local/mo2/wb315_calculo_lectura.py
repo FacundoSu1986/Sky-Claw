@@ -306,7 +306,7 @@ async def calcular(trabajo: Trabajo, muestra: externo._Muestra, transaccion: int
         # con los ganadores ya abiertos y el mismo préstamo hasta la terminalidad.
         actual = await trabajo.contrastar(existente=True)
         await tx.fenced_io(_exigir_inicio, trabajo, previo)
-        if await r.transaccion() != trabajo.seleccion.tx_loot:
+        if await r.id_transaccion_loot_vigente() != trabajo.seleccion.tx_loot:
             raise ValueError("LOOT volvió a ordenar el perfil antes de iniciar WB315.")
         await controlar()
         trabajo.exigir_sesion()

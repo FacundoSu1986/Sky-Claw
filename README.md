@@ -58,6 +58,8 @@ punta a punta en el rig, con un solo mod de prueba y la evidencia fuera del repo
 
 El modo asistido sigue disponible. Para probar la construcción desatendida de listas niveladas en una **copia independiente**, seguí la [guía de MO2, LOOT y WB315](docs/user/wb315.md). La [edición de lectura](auxiliares/wb315_lectura/README.md) se compila localmente. El Panel pide tu aprobación, construye el parche y permite verificarlo sin activarlo. El paquete de la aplicación no incluye el auxiliar, MO2 ni archivos del juego.
 
+**Pruebas en Windows.** En [cuatro construcciones desde el Panel](docs/validation/2026-12-27_wb315_mo2_loot.md), LOOT ordenó dos perfiles de **92 y 89 mods habilitados** (86 y 83 plugins activos). Las muestras incluían mods sintéticos. WB315 generó parches de 392 y 389 registros. Se verificaron sin activarlos ni iniciar el juego.
+
 El inventario completo de pendientes, verificado contra el código, está en
 [`docs/pending_ooda_status.md`](docs/pending_ooda_status.md).
 
