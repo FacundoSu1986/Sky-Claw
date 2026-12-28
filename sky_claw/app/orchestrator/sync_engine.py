@@ -293,10 +293,18 @@ class SyncEngine:
     # Lifecycle & Shutdown
     # ------------------------------------------------------------------
 
+    def cerrar_admision_de_mods(self) -> None:
+        """Impide nuevos cambios sin interrumpir los que ya poseen los candados."""
+        self._shutdown_event.set()
+
+    @property
+    def cambios_cerrados(self) -> bool:
+        return self._shutdown_event.is_set()
+
     async def shutdown(self) -> None:
         """Gracefully shuts down the engine, cancelling pending tasks."""
         logger.info("SyncEngine shutting down...")
-        self._shutdown_event.set()
+        self.cerrar_admision_de_mods()
 
         demora = await esperar_cambios_de_mods(self, 5.0)
         if self._download_tasks:
@@ -1281,6 +1289,10 @@ def _recoger_cambio(tarea: asyncio.Task[Any]) -> None:
         logger.warning("Falló el cambio de mods tras cancelar la solicitud", exc_info=error)
 
 
+class CambiosDeModsCerradosError(RuntimeError):
+    """La sesión ya no acepta cambios en el perfil."""
+
+
 async def cambiar_y_releer_mods(
     cambio: Callable[[], Awaitable[_Resultado]], sync_engine: SyncEngine | None, profile: str | None
 ) -> _Resultado:
@@ -1291,6 +1303,9 @@ async def cambiar_y_releer_mods(
     """
     from sky_claw.local.mo2.vfs import esperar_reemplazo_de_modlist
 
+    # Sin await entre la admisión y el registro: el cierre verá toda tarea admitida.
+    if getattr(sync_engine, "cambios_cerrados", False) is True:
+        raise CambiosDeModsCerradosError("La sesión se está cerrando. No se modificó el perfil.")
     releyendo = False
 
     async def _ejecutar() -> _Resultado:

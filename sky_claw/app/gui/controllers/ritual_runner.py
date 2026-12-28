@@ -22,7 +22,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from sky_claw.app.orchestrator.sync_engine import cambiar_y_releer_mods
+from sky_claw.app.orchestrator.sync_engine import CambiosDeModsCerradosError, cambiar_y_releer_mods
 from sky_claw.app.security.hitl import (
     CATEGORIA_DYNDOLOD_CONFIGURACION_LISTA,
     CATEGORIA_DYNDOLOD_ETAPAS_PREVIAS_ASISTIDO,
@@ -1376,6 +1376,11 @@ async def run_ritual_install(
             )
             return
     elif tool_key == "community_shaders":
+        # Conservar el motor de esta sesión incluso si stop() limpia el contexto durante la descarga.
+        motor_mods = getattr(app_context, "sync_engine", None)
+        if getattr(motor_mods, "cambios_cerrados", False) is True:
+            store.set(STORE_KEY_RITUAL_FEEDBACK, {"text": "La sesión se está cerrando.", "type": "warning"})
+            return
         # Community Shaders se instala como mods de MO2 (clase NGIO, no SKSE):
         # requiere mo2_root + ruta/edición/versión del juego del snapshot y el
         # NexusDownloader de app_context (Address Library y Engine Fixes viven
@@ -1508,6 +1513,12 @@ async def run_ritual_install(
                 return
 
         if tool_key == "community_shaders":
+            if getattr(motor_mods, "cambios_cerrados", False) is True:
+                store.set(
+                    STORE_KEY_RITUAL_FEEDBACK,
+                    {"text": "La sesión se está cerrando. No se activó Community Shaders.", "type": "warning"},
+                )
+                return
             # Contrato NGIO: activar en modlist.txt del perfil de sesión y persistir
             # los nombres. Sin `+Nombre` USVFS no monta los mods.
             mods = list(result) if result is not None else []
@@ -1560,7 +1571,10 @@ async def run_ritual_install(
                 else:
                     motivo_activacion = "no hay MO2 o perfil en el contexto de esta sesión"
 
-            await cambiar_y_releer_mods(_activar, getattr(app_context, "sync_engine", None), profile)
+            try:
+                await cambiar_y_releer_mods(_activar, motor_mods, profile)
+            except CambiosDeModsCerradosError as exc:
+                motivo_activacion = str(exc)
 
             if persistencia_ok and activacion_ok:
                 store.set(

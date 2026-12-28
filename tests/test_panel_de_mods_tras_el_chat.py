@@ -608,11 +608,18 @@ async def test_apagar_tras_cancelar_espera_antes_de_cerrar_sqlite(
 
 async def test_shutdown_del_motor_espera_el_cambio_cancelado(sesion: _Sesion, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("sky_claw.app.orchestrator.sync_engine._PLAZO_CANCELACION", 0.05)
+    # No abrir modlist.txt en paralelo a os.replace: Windows puede denegar el reemplazo.
+    leyendo = asyncio.Event()
+    importar = sesion.motor.importar_lista
+
+    async def _observar(perfil: str) -> Any:
+        leyendo.set()
+        return await importar(perfil)
+
+    monkeypatch.setattr(sesion.motor, "importar_lista", _observar)
     async with sesion.motor._candado_importacion:
         tarea = asyncio.create_task(_herramientas(sesion).execute("toggle_mod", {"mod_name": "SkyUI", "enable": False}))
-        async with asyncio.timeout(5):
-            while (await sesion.en_mo2())["SkyUI"]:
-                await asyncio.sleep(0.01)
+        await asyncio.wait_for(leyendo.wait(), 5)
         tarea.cancel("original")
         with pytest.raises(asyncio.CancelledError, match="original"):
             await asyncio.wait_for(tarea, 1)
@@ -620,7 +627,7 @@ async def test_shutdown_del_motor_espera_el_cambio_cancelado(sesion: _Sesion, mo
         hechas, _ = await asyncio.wait({cierre}, timeout=0.1)
         assert not hechas
     await asyncio.wait_for(cierre, 5)
-    assert await sesion.en_la_base() == await sesion.en_mo2()
+    assert await sesion.en_la_base() == await sesion.en_mo2() == {"SkyUI": False, "USSEP": True}
 
 
 async def test_cierre_rechaza_telegram_durante_el_drenaje(sesion: _Sesion, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -683,3 +690,23 @@ async def test_motor_cerrado_no_admite_cambios(
         assert json.loads(resultado)["success"] is False
     assert await sesion.en_mo2() == antes
     assert not sesion.motor._cambios_pendientes
+
+
+async def test_cierre_durante_descarga_no_activa_en_otra_sesion(sesion: _Sesion, tmp_path: pathlib.Path) -> None:
+    from sky_claw.app.gui.controllers.ritual_runner import STORE_KEY_RITUAL_FEEDBACK
+
+    contexto, store = _instalacion_gui(sesion, tmp_path)
+    ensure = contexto.tools_installer.ensure_community_shaders
+    antes = contexto.config_path.read_bytes()
+
+    async def _terminar_descarga(*args: Any, **kwargs: Any) -> Any:
+        await sesion.motor.shutdown()
+        contexto.sync_engine = None
+        return ensure.return_value
+
+    ensure.side_effect = _terminar_descarga
+    await run_ritual_install("community_shaders", app_context=contexto, store=store)
+    assert store.get(STORE_KEY_RITUAL_IN_FLIGHT) is False
+    assert store.get(STORE_KEY_RITUAL_FEEDBACK)["type"] == "warning"
+    assert await sesion.en_mo2() == await sesion.en_la_base() == {"SkyUI": True, "USSEP": True}
+    assert contexto.config_path.read_bytes() == antes

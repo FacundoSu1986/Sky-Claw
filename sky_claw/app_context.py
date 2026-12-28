@@ -3450,6 +3450,8 @@ class AppContext:
         async with self._stop_lock:
             self._active_stop_task = task
             self._stopping = True
+            if self.sync_engine is not None:
+                self.sync_engine.cerrar_admision_de_mods()
             self._full_start_committed = False
             self._stop_epoch += 1
             active_startup = self._active_startup_task

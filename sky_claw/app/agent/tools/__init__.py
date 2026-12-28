@@ -23,7 +23,7 @@ from collections.abc import Callable
 from typing import Any
 
 from sky_claw.app.comandos import construir_bashed_patch, ordenar_loot
-from sky_claw.app.orchestrator.sync_engine import cambiar_y_releer_mods
+from sky_claw.app.orchestrator.sync_engine import CambiosDeModsCerradosError, cambiar_y_releer_mods
 from sky_claw.app.security.keyring_reader import leer_secreto_de_keyring
 from sky_claw.app.security.path_validator import assert_safe_component
 from sky_claw.config import SystemPaths
@@ -649,7 +649,10 @@ class AsyncToolRegistry:
             kwargs = td.params_model.model_validate(arguments, strict=True).model_dump()
 
         if name in HERRAMIENTAS_QUE_CAMBIAN_MODS:
-            return await cambiar_y_releer_mods(lambda: td.fn(**kwargs), self._sync_engine, self._mo2_profile)
+            try:
+                return await cambiar_y_releer_mods(lambda: td.fn(**kwargs), self._sync_engine, self._mo2_profile)
+            except CambiosDeModsCerradosError as exc:
+                return json.dumps({"success": False, "message": str(exc)})
         return await td.fn(**kwargs)
 
     def _register_builtins(self) -> None:

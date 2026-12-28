@@ -347,6 +347,13 @@ def _barrera_antes_del_stop(funcion: _Funcion, receptores: frozenset[str]) -> bo
 _ATRIBUTO_PRESUPUESTO = "_startup_shutdown_timeout_s"
 
 
+def _ramas_del_presupuesto(nodo: ast.AST | None) -> list[ast.AST | None]:
+    """Cada rama cuenta como una escritura, incluidas las cortas y las no resolubles."""
+    if isinstance(nodo, ast.IfExp):
+        return _ramas_del_presupuesto(nodo.body) + _ramas_del_presupuesto(nodo.orelse)
+    return [nodo]
+
+
 def _escrituras_del_presupuesto(funcion: _Funcion, constantes: dict[str, float]) -> list[tuple[str, float | None]]:
     """``(receptor, valor)`` de cada escritura del presupuesto en la función, con cualquier receptor.
 
@@ -357,11 +364,11 @@ def _escrituras_del_presupuesto(funcion: _Funcion, constantes: dict[str, float])
     escrituras: list[tuple[str, float | None]] = []
     for nodo in ast.walk(funcion):
         if isinstance(nodo, ast.Assign):
-            objetivos, valor = nodo.targets, _valor_numerico(nodo.value, constantes)
+            objetivos, ramas = nodo.targets, _ramas_del_presupuesto(nodo.value)
         elif isinstance(nodo, ast.AnnAssign):
-            objetivos, valor = [nodo.target], _valor_numerico(nodo.value, constantes)
+            objetivos, ramas = [nodo.target], _ramas_del_presupuesto(nodo.value)
         elif isinstance(nodo, ast.AugAssign):
-            objetivos, valor = [nodo.target], None
+            objetivos, ramas = [nodo.target], [None]
         elif (
             isinstance(nodo, ast.Call)
             and _nombre_punteado(nodo.func).endswith("setattr")
@@ -372,9 +379,10 @@ def _escrituras_del_presupuesto(funcion: _Funcion, constantes: dict[str, float])
         else:
             continue
         escrituras.extend(
-            (_nombre_punteado(t.value), valor)
+            (_nombre_punteado(t.value), _valor_numerico(rama, constantes))
             for t in objetivos
             if isinstance(t, ast.Attribute) and t.attr == _ATRIBUTO_PRESUPUESTO
+            for rama in ramas
         )
     return escrituras
 
