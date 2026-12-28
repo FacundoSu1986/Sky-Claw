@@ -26,6 +26,8 @@ HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND: frozenset[str] = frozenset(
         # SEC-01: la etapa 9 asistida pregunta antes de lanzar el trabajo, dentro del round. Ya no es
         # «lock-only» (#217) para esa corrida; el modo desatendido sigue preguntando en el pipeline.
         "generate_lods",
+        # SEC-08: activar en modlist.txt los mods de ngio/community_shaders pide aprobación dentro del round.
+        "setup_tools",
     }
 )
 

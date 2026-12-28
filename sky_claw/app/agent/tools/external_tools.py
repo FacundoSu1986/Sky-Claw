@@ -19,8 +19,10 @@ from typing import Any
 
 import aiohttp
 
+from sky_claw.app.agent.tools.aprobacion_corridas import PLAZO_APROBACION_EN_ROUND_S, crear_aprobador
 from sky_claw.app.security.network_gateway import GatewayTCPConnector, NetworkGateway
-from sky_claw.local.mo2.candado_de_mods import CandadoDeModsError, candado_de_mods
+from sky_claw.app.security.sanitize import sanitize_for_prompt
+from sky_claw.local.mo2.candado_de_mods import SIN_CANDADO, CandadoDeModsError, candado_de_mods
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +82,13 @@ _AVISO_SYNTHESIS_EXE = (
 
 
 async def _activar_en_modlist(
-    mods: list[Any], mo2: Any | None, profile: str | None, herramienta: str, *, lock_manager: Any | None
+    mods: list[Any],
+    mo2: Any | None,
+    profile: str | None,
+    herramienta: str,
+    *,
+    lock_manager: Any | None,
+    hitl: Any | None = None,
 ) -> dict[str, Any]:
     """Activa ``mods`` en el ``modlist.txt`` del perfil y devuelve los campos del contrato.
 
@@ -89,12 +97,15 @@ async def _activar_en_modlist(
     bajo ``mods/`` (NGIO y Community Shaders): repartir el bloque en cada rama fue
     exactamente el defecto que dejó a NGIO reportando éxito sin activar.
 
-    ``activacion`` ∈ ``ok|parcial|fallo|no_disponible|vacio``; ``success`` es exactamente
+    ``activacion`` ∈ ``ok|parcial|fallo|no_disponible|vacio|denegada``; ``success`` es exactamente
     ``activacion == "ok"`` y ``message`` es vacío sólo en éxito. ``vacio`` impide que
     ``0 == 0`` se lea como «todo activado» (ningún instalador actual devuelve ``[]``).
 
-    La activación va entera bajo :func:`candado_de_mods`: mientras LOOT ordena no se activa nada y el
-    ``message`` dice por qué.
+    SEC-08: antes de tomar :func:`candado_de_mods` y mutar ``modlist.txt`` exige aprobación
+    humana vía :func:`crear_aprobador` (``setup_tools`` pregunta siempre, sin atajo de «Modo
+    local»). Las precondiciones (``mods``, ``mo2``/``profile``, ``lock_manager``) se validan
+    antes de preguntar. La activación va entera bajo :func:`candado_de_mods`: mientras LOOT
+    ordena no se activa nada y el ``message`` dice por qué.
     """
     activados: list[str] = []
     activacion = "no_disponible"
@@ -102,7 +113,31 @@ async def _activar_en_modlist(
     if not mods:
         activacion = "vacio"
         error = "el instalador no devolvió componentes"
-    elif mo2 is not None and profile:
+    elif mo2 is None or not profile:
+        error = "no hay MO2 o perfil en el contexto de esta sesión"
+    elif lock_manager is None:
+        activacion = "fallo"
+        error = SIN_CANDADO
+    else:
+        perfil_sano = sanitize_for_prompt(str(profile), max_length=128)
+        nombres_mods = ", ".join(sanitize_for_prompt(str(m.mod_name), max_length=128) for m in mods)
+        aprobar = crear_aprobador(
+            hitl,
+            herramienta="setup_tools",
+            motivo=f"Activar {herramienta} en el perfil {perfil_sano} (setup_tools)",
+            detalle=f"Activar en modlist.txt del perfil '{perfil_sano}' los mods de {herramienta}: {nombres_mods}.",
+            plazo=PLAZO_APROBACION_EN_ROUND_S,
+        )
+        rechazo_json = await aprobar()
+        if rechazo_json is not None:
+            datos_rechazo = json.loads(rechazo_json)
+            return {
+                "activados": [],
+                "activacion": "denegada",
+                "status": str(datos_rechazo.get("status", "denied")),
+                "success": False,
+                "message": str(datos_rechazo.get("message", "Activación denegada por el operador.")),
+            }
         try:
             async with candado_de_mods(lock_manager, mo2.mods_dir):
                 for m in mods:
@@ -117,8 +152,6 @@ async def _activar_en_modlist(
             logger.exception("Activación en modlist falló para %s", herramienta)
             activacion = "parcial" if activados else "fallo"
             error = str(exc)
-    else:
-        error = "no hay MO2 o perfil en el contexto de esta sesión"
     return {
         "activados": activados,
         "activacion": activacion,
@@ -271,6 +304,7 @@ async def setup_tools(
     profile: str | None = None,
     lock_manager: Any | None = None,
     synthesis_jobs: Any | None = None,
+    hitl: Any | None = None,
 ) -> str:
     """Download and install tools (loot, xedit, pandora, bodyslide, ngio, community_shaders, synthesis).
 
@@ -443,19 +477,20 @@ async def setup_tools(
                         downloader,
                         edition=edition,
                     )
-                    if local_cfg:
-                        escribir_campo(local_cfg, "ngio_mods", [m.mod_name for m in mods])
                     # Grass Cache Helper NG se instala pero NO se activa: sin caché de pasto
                     # deja Skyrim sin pasto y sin error. Se filtra por contenido (su DLL).
                     marcas_gch = await asyncio.to_thread(_marcar_grass_cache_helper, mods)
                     gch_inactivos = [m.mod_name for m, es in zip(mods, marcas_gch, strict=True) if es]
                     activables = [m for m, es in zip(mods, marcas_gch, strict=True) if not es]
                     activacion_campos = await _activar_en_modlist(
-                        activables, mo2, profile, "NGIO", lock_manager=lock_manager
+                        activables, mo2, profile, "NGIO", lock_manager=lock_manager, hitl=hitl
                     )
+                    ya_instalados = all(m.already_existed for m in mods)
+                    if local_cfg and (not ya_instalados or activacion_campos.get("activacion") != "denegada"):
+                        escribir_campo(local_cfg, "ngio_mods", [m.mod_name for m in mods])
                     gch_habilitados, advertencias = await asyncio.to_thread(_estado_de_consumo_de_pasto, mo2, profile)
                     results["ngio"] = {
-                        "status": ("already_installed" if all(m.already_existed for m in mods) else "installed"),
+                        "status": ("already_installed" if ya_instalados else "installed"),
                         "edition": edition.value,
                         "mods": [m.mod_name for m in mods],
                         "mod_dirs": [str(m.mod_dir) for m in mods],
@@ -509,15 +544,16 @@ async def setup_tools(
                         game_version=game_version,
                         game_dir=pathlib.Path(skyrim_str),
                     )
-                    if local_cfg:
-                        escribir_campo(local_cfg, "community_shaders_mods", [m.mod_name for m in mods])
                     # Sin `+Nombre` en modlist.txt, USVFS no monta los mods y el juego
                     # nunca ve CommunityShaders.dll: misma activación que NGIO.
                     activacion_campos = await _activar_en_modlist(
-                        mods, mo2, profile, "Community Shaders", lock_manager=lock_manager
+                        mods, mo2, profile, "Community Shaders", lock_manager=lock_manager, hitl=hitl
                     )
+                    ya_instalados = all(m.already_existed for m in mods)
+                    if local_cfg and (not ya_instalados or activacion_campos.get("activacion") != "denegada"):
+                        escribir_campo(local_cfg, "community_shaders_mods", [m.mod_name for m in mods])
                     results["community_shaders"] = {
-                        "status": ("already_installed" if all(m.already_existed for m in mods) else "installed"),
+                        "status": ("already_installed" if ya_instalados else "installed"),
                         "edition": edition.value,
                         "game_version": game_version,
                         "mods": [m.mod_name for m in mods],

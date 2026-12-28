@@ -43,7 +43,8 @@ aprobó el 2026-12-25 (SEC-01) fue justamente la paridad con la GUI, que ya preg
 
 **Las que preguntan siempre** (:data:`HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE`). «Modo local» elige no confirmar
 corridas que se rehacen solas; sacar, activar o desactivar un mod cambia lo que el operador armó a mano, y el modelo pudo leer el
-pedido en una página o en un archivo. Igual que instalar un mod, pregunta también con «Modo local».
+pedido en una página o en un archivo. Igual que instalar un mod, pregunta también con «Modo local» (incluye la
+activación en ``modlist.txt`` de ``setup_tools`` para ``ngio`` y ``community_shaders``, SEC-08).
 
 Los Rituales de la GUI no pasan por acá: ya tienen el ``HitlGateMiddleware``. Este módulo es de la capa del
 agente y no se le pide dos veces lo mismo al operador.
@@ -79,11 +80,14 @@ HERRAMIENTAS_CON_APROBACION_DE_CORRIDA: frozenset[str] = frozenset(
         # Pregunta sólo en modo ``asistido`` (SEC-01): en ``desatendido`` la configuración exacta la pide
         # el propio pipeline con la categoría ``dyndolod_desatendido``, y no se le pregunta dos veces.
         "generate_lods",
+        # SEC-08: activar mods en ``modlist.txt`` (ngio / community_shaders) pide aprobación aunque ya
+        # estuvieran instalados en disco y sin descargas nuevas.
+        "setup_tools",
     }
 )
 
 #: Las de arriba que NO toman el atajo de «Modo local». Congelado en el mismo test.
-HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE: frozenset[str] = frozenset({"toggle_mod", "uninstall_mod"})
+HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE: frozenset[str] = frozenset({"toggle_mod", "uninstall_mod", "setup_tools"})
 
 #: Lo que la tool espera antes de correr: ``None`` si el operador aprobó, o el JSON de rechazo que la
 #: tool devuelve tal cual (contrato ``success``/``message``, con ``status="denied"``).

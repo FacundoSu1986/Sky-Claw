@@ -31,6 +31,27 @@ from sky_claw.app.core.contracts import DownloadQueue
 logger = logging.getLogger(__name__)
 
 
+def _verificar_identidad_aprobada(aprobado: object, fresco: object) -> None:
+    """Comprueba que el archivo re-consultado tras el HITL conserve la identidad que vio el operador."""
+    diferencias: list[str] = []
+    for campo in ("nexus_id", "file_id", "file_name", "size_bytes"):
+        if getattr(fresco, campo, None) != getattr(aprobado, campo, None):
+            diferencias.append(campo)
+    for campo_hash in ("md5", "sha256"):
+        antes = str(getattr(aprobado, campo_hash, "") or "").strip().lower()
+        despues = str(getattr(fresco, campo_hash, "") or "").strip().lower()
+        if despues != antes:
+            diferencias.append(campo_hash)
+    manual_antes = getattr(aprobado, "download_url", "") == "FREE_FALLBACK"
+    manual_despues = getattr(fresco, "download_url", "") == "FREE_FALLBACK"
+    if manual_despues != manual_antes:
+        diferencias.append("modo_descarga")
+    if diferencias:
+        detalle = ", ".join(diferencias)
+        logger.error("download_mod abortado: la identidad del archivo cambió tras aprobar (%s)", detalle)
+        raise RuntimeError(f"La identidad del archivo cambió tras la aprobación ({detalle}): descarga abortada.")
+
+
 async def download_mod(
     downloader: NexusDownloader | None,
     hitl: HITLGuard | None,
@@ -152,7 +173,7 @@ async def download_mod(
 
         if decision is not Decision.APPROVED:
             logger.warning(
-                "Download denied by operator: mod=%d file=%d decision=%s",
+                "Download denied by operator: mod=%s file=%s decision=%s",
                 nexus_id,
                 file_id,
                 decision.value,
@@ -172,7 +193,13 @@ async def download_mod(
         # ------------------------------------------------------------------
         _downloader = downloader
         _nexus_id = nexus_id
-        _file_id = file_id
+        _aprobado = file_info
+        _file_id_resuelto = getattr(file_info, "file_id", None)
+        _file_id_aprobado = (
+            _file_id_resuelto
+            if isinstance(_file_id_resuelto, int) and not isinstance(_file_id_resuelto, bool)
+            else file_id
+        )
         _gateway = gateway
 
         async def _do_download() -> DescargaEntregada:
@@ -187,18 +214,19 @@ async def download_mod(
                 connector=GatewayTCPConnector(_gateway, limit=10),
             )
             async with dl_session:
-                fresh_info = await _downloader.get_file_info(_nexus_id, _file_id, dl_session)
+                fresh_info = await _downloader.get_file_info(_nexus_id, _file_id_aprobado, dl_session)
+                _verificar_identidad_aprobada(_aprobado, fresh_info)
                 return await _downloader.descargar(fresh_info, dl_session)
 
         sync_engine.enqueue_download(
             _do_download(),
-            context=f"nexus_id={nexus_id} file_id={file_id}",
+            context=f"nexus_id={nexus_id} file_id={_file_id_aprobado}",
             al_completar=fila_de_descarga_entregada,
         )
         logger.info(
-            "Download enqueued: mod=%d file=%d name=%s",
+            "Download enqueued: mod=%s file=%s name=%s",
             nexus_id,
-            file_id,
+            _file_id_aprobado,
             file_info.file_name,
         )
     finally:

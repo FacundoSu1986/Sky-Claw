@@ -32,6 +32,7 @@ from sky_claw.app.agent.tools.external_tools import _AVISO_PERSISTENCIA, setup_t
 from sky_claw.app.gui.controllers.ritual_runner import RITUAL_INSTALLER_MAP, run_ritual_install
 from sky_claw.app.gui.state.reactive_store import ReactiveStore
 from sky_claw.app.gui.views.forge_dashboard import STORE_KEY_ENV
+from sky_claw.app.security.hitl import Decision
 from sky_claw.app.security.path_validator import PathValidator
 from sky_claw.local.discovery.environment import EnvironmentSnapshot, MO2Info, SkyrimEdition, SkyrimInfo
 from sky_claw.local.local_config import LocalConfig
@@ -145,6 +146,7 @@ async def _por_el_agente(
             mo2=inst.mo2,
             profile=PERFIL,
             lock_manager=GestorQueConcede(),
+            hitl=MagicMock(request_approval=AsyncMock(return_value=Decision.APPROVED)),
         )
     entrada = json.loads(crudo)[herramienta]
     return _Salida(exito=entrada["success"], texto=entrada["message"]), entrada
@@ -352,6 +354,7 @@ async def test_activacion_fallida_y_guardado_fallido_reportan_ambos_motivos(
             mo2=inst.mo2,
             profile=PERFIL,
             lock_manager=GestorQueConcede(),
+            hitl=MagicMock(request_approval=AsyncMock(return_value=Decision.APPROVED)),
         )
 
     entrada = json.loads(crudo)[herramienta]
