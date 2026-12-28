@@ -1,4 +1,4 @@
-"""Entrada operativa experimental de Stage6, cerrada a la VM descartable."""
+"""Arranque de Stage 6 en la VM y selección explícita de lectura en una GUI aislada."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import socket
 import sys
 import tomllib
 import uuid
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sky_claw.aislamiento import perfil_aislado
 from sky_claw.local.mo2 import wb315_candidate_lab as lab
@@ -18,6 +18,9 @@ from sky_claw.local.mo2.vfs_broker import vfs_instance_id
 from sky_claw.local.mo2.wb315_transaction import fenced_io
 from sky_claw.local.mo2.wrye_bash_contract import _path, stage6_coordination_databases, stage6_sqlite_path
 from sky_claw.rutas_db import SUFIJOS_DERIVADOS, ruta_derivada_de_db
+
+if TYPE_CHECKING:
+    from sky_claw.local.mo2.wb315_calculo_lectura import SesionLectura
 
 
 def validate_stage6_entry(argv: list[str]) -> None:
@@ -107,10 +110,50 @@ def validate_stage6_entry(argv: list[str]) -> None:
     validate_stage6_config(tomllib.loads(config_path.read_text(encoding="utf-8")), config_path, args)
 
 
-def validate_stage6_config(config: Any, config_path: pathlib.Path, args: argparse.Namespace) -> None:
+def _lectura_gui(config: Any, args: argparse.Namespace) -> SesionLectura:
+    """Las dos carpetas sólo configuran esta GUI. El servicio conserva la aprobación y el guard de LOOT."""
+    from sky_claw.local.mo2.wb315_calculo_lectura import SesionLectura
+    from sky_claw.local.tools.wrye_bash_service import Stage6Mode, _stage6_options
+
+    if args.mode != "gui" or not perfil_aislado() or args.stage6_audit_case != "build":
+        raise ValueError("La lectura de WB315 requiere una sesión gráfica aislada sin variantes de auditoría.")
+    datos = getattr(config, "_data", config)
+    opciones = _stage6_options(datos.get("stage6"))
+    if (
+        opciones.mode is not Stage6Mode.HEADLESS_EXPERIMENTAL
+        or args.profile != opciones.profile
+        or datos.get("loot_local_only") is not True
+    ):
+        raise ValueError("Elegí el perfil autorizado para WB315 y las listas locales de LOOT.")
+    aux, destino = map(_path, args.wb315_lectura)
+    for clave in ("mo2_root", "skyrim_path", "install_dir", "loot_exe"):
+        if _path(datos.get(clave)) != _path(getattr(args, clave)):
+            raise ValueError("La configuración cambia las rutas de la sesión de WB315.")
+    mo, juego, loot = _path(args.mo2_root), _path(args.skyrim_path), _path(args.loot_exe)
+    if (
+        not _path(mo / "portable.txt").is_file()
+        or not _path(juego / "Data").is_dir()
+        or not loot.is_file()
+        or loot.name.lower() != "loot.exe"
+        or not _path(aux / "SkyClawWB315LL.exe").is_file()
+    ):
+        raise ValueError("Falta la instancia portable, el juego, LOOT o el auxiliar de WB315.")
+    directorios = (mo, juego, aux, destino)
+    for i, ruta in enumerate(directorios):
+        if not ruta.is_dir() or any(ruta.is_relative_to(otra) or otra.is_relative_to(ruta) for otra in directorios[:i]):
+            raise ValueError("Separá el organizador, el auxiliar, el juego y el destino privado.")
+    if destino.is_relative_to(loot.parent) or loot.is_relative_to(destino):
+        raise ValueError("Las salidas y LOOT deben estar en directorios distintos.")
+    lab.exigir_ini_instancia(mo, juego, opciones.profile, desde_perfil=True)
+    return SesionLectura(aux, destino)
+
+
+def validate_stage6_config(config: Any, config_path: pathlib.Path, args: argparse.Namespace) -> SesionLectura | None:
     """El startup no puede sustituir rutas admitidas por otras de la configuración."""
+    if getattr(args, "__dict__", {}).get("wb315_lectura") is not None:
+        return _lectura_gui(config, args)
     if getattr(args, "mode", None) != "stage6":
-        return
+        return None
     data = _path(args.mo2_root)
     root = data.parent.parent.parent
     if _path(config_path) != root / "controller/home/.sky_claw/config.toml":
@@ -133,11 +176,12 @@ def validate_stage6_config(config: Any, config_path: pathlib.Path, args: argpars
             and not _path(value).is_relative_to(root)
         ):
             raise ValueError("ruta de config fuera del laboratorio: " + key)
+    return None
 
 
 def validate_stage6_roots(roots: Any, args: argparse.Namespace) -> None:
     """El INI tampoco puede sustituir las raíces físicas después del preflight."""
-    if getattr(args, "mode", None) != "stage6":
+    if getattr(args, "mode", None) != "stage6" and getattr(args, "__dict__", {}).get("wb315_lectura") is None:
         return
     data = _path(args.mo2_root)
     for field, expected in {"install_root": data, "data_root": data, "mods_dir": data / "mods"}.items():

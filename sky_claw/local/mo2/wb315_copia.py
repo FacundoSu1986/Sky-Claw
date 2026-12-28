@@ -236,6 +236,16 @@ def solicitud(sitio: Path, lista: Seleccion, entradas: dict[str, vista.Entrada],
     }
 
 
+def configuracion_motor(sitio: Path) -> str:
+    """Configura únicamente carpetas del espacio privado de WB."""
+    return (
+        f"[General]\nsOblivionPath={sitio / 'game'}\nsOblivionMods={sitio / 'mods'}\n"
+        f"sBashModData={sitio / 'bash-data'}\nsInstallersData={sitio / 'installers'}\n"
+        f"sPersonalPath={sitio / 'personal'}\nsLocalAppDataPath={sitio / 'local'}\n"
+        "[Settings]\nbEnsurePatchExists=False\nbPromptActivateBashedPatch=False\nbShowSplashScreen=False\n"
+    )
+
+
 def preparar(raiz: Path, run: Path, lista: Seleccion, entradas: dict[str, vista.Entrada], huella: str) -> tx.Inventory:
     sitio = _path(run / "snapshot")
     sitio.mkdir()
@@ -259,12 +269,7 @@ def preparar(raiz: Path, run: Path, lista: Seleccion, entradas: dict[str, vista.
     for nombre, digest in lab.hashes(mopy).items():
         vista.copiar(mopy / nombre, sitio / "Mopy" / nombre, digest)
     with (sitio / "Mopy/bash.ini").open("x", encoding="utf-8") as ini:
-        ini.write(
-            f"[General]\nsOblivionPath={sitio / 'game'}\nsOblivionMods={sitio / 'mods'}\n"
-            f"sBashModData={sitio / 'bash-data'}\nsInstallersData={sitio / 'installers'}\n"
-            f"sPersonalPath={sitio / 'personal'}\nsLocalAppDataPath={sitio / 'local'}\n"
-            "[Settings]\nbEnsurePatchExists=False\nbPromptActivateBashedPatch=False\nbShowSplashScreen=False\n"
-        )
+        ini.write(configuracion_motor(sitio))
     lab.write(sitio / "manifest.json", manifiesto(sitio, lista))
     lab.write(sitio / "bridge-request.json", solicitud(sitio, lista, entradas, huella))
     return tx.inventory(sitio)

@@ -37,6 +37,7 @@ from sky_claw.app.agent.plazo_de_aprobacion import (
 )
 from sky_claw.app.agent.providers import LLMProvider, create_provider
 from sky_claw.app.agent.reasoning_filter import ocultar_razonamiento, quitar_bloques_de_razonamiento
+from sky_claw.app.agent.recorte_de_resultado import recortar_objeto
 from sky_claw.app.agent.semantic_router import SemanticRouter
 from sky_claw.app.agent.token_budget import TokenBudgetManager
 from sky_claw.app.agent.token_circuit_breaker import TokenCircuitBreaker
@@ -50,16 +51,17 @@ from sky_claw.app.core.errors import (
 )
 from sky_claw.app.core.models import CircuitBreakerTrippedError
 from sky_claw.app.core.schemas import RouteClassification
+from sky_claw.app.security.agent_guardrail import detectar_inyeccion_de_prompt
 from sky_claw.app.security.loop_guardrail import AgenticLoopGuardrail
-from sky_claw.app.security.sanitize import sanitize_for_prompt
+from sky_claw.app.security.prompt_armor import neutralizar_external_data
+from sky_claw.app.security.sanitize import sanear_preservando_identidad, sanear_sin_alias, sanitize_for_prompt
 from sky_claw.app.security.text_inspector import TextInspector
 
-# S5: detector de inyección (frases OWASP LLM01, ES+EN) reutilizado para revalidar
-# el historial recargado. Stateless → una instancia compartida a nivel módulo.
+# S5: detectores stateless (max_chars=16384 -> prefijo de 8192 alineado con
+# sanitize.DEFAULT_MAX_LENGTH) compartidos a nivel módulo.
 _HISTORY_INSPECTOR = TextInspector()
-_HISTORY_BLOCK_SEVERITIES = frozenset({"CRITICAL", "HIGH"})
 _TOOL_RESULT_INSPECTOR = TextInspector()
-_TOOL_RESULT_BLOCK_SEVERITIES = frozenset({"CRITICAL", "HIGH"})
+_RAG_INSPECTOR = TextInspector()
 
 if TYPE_CHECKING:
     import aiohttp
@@ -83,17 +85,156 @@ _BLOCKED_TOOL_RESULT = json.dumps(
 )
 
 
-def _prepare_tool_result_for_model(result: str) -> str:
-    """Inspecciona y sanea output no confiable antes de reinyectarlo al LLM."""
-    sanitized = sanitize_for_prompt(result)
-    findings = [
-        *_TOOL_RESULT_INSPECTOR.inspect(result, filename="tool_result_raw"),
-        *_TOOL_RESULT_INSPECTOR.inspect(sanitized, filename="tool_result_sanitized"),
-    ]
-    if any(finding.get("severity") in _TOOL_RESULT_BLOCK_SEVERITIES for finding in findings):
-        logger.warning("Resultado de tool bloqueado por posible prompt injection")
-        return _BLOCKED_TOOL_RESULT
+def _preparar_contexto_rag(raw_context: str) -> str:
+    """Inspecciona y sanea el contexto RAG (SEC-02) antes de entregarlo como dato no confiable."""
+    if not raw_context:
+        return ""
+    motivo = detectar_inyeccion_de_prompt(raw_context, inspector=_RAG_INSPECTOR, filename="rag_raw")
+    if motivo is not None:
+        logger.warning("Contexto RAG omitido por posible prompt injection: %s", motivo)
+        return ""
+    sanitized = sanitize_for_prompt(raw_context)
+    if sanitized != raw_context:
+        motivo_saneado = detectar_inyeccion_de_prompt(sanitized, inspector=_RAG_INSPECTOR, filename="rag_sanitized")
+        if motivo_saneado is not None:
+            logger.warning("Contexto RAG omitido tras saneo por posible prompt injection: %s", motivo_saneado)
+            return ""
     return sanitized
+
+
+def _inyectar_contexto_rag_en_mensajes(
+    messages: list[dict[str, Any]],
+    injected_context: str,
+) -> list[dict[str, Any]]:
+    """Adjunta el contexto RAG al último mensaje ``user`` (nunca a ``system_prompt``) sin mutar ``messages``."""
+    if not injected_context:
+        return messages
+    copia = list(messages)
+    for idx in range(len(copia) - 1, -1, -1):
+        msg = copia[idx]
+        if msg.get("role") == "user" and isinstance(msg.get("content"), str):
+            copia[idx] = {**msg, "content": f"{injected_context}\n\n{msg['content']}"}
+            return copia
+    return [{"role": "user", "content": injected_context}, *copia]
+
+
+def _sanear_e_inspeccionar_valor_json(
+    valor: Any,
+    *,
+    inspector: TextInspector,
+    prefijo: str,
+) -> tuple[Any, bool]:
+    """Recorre valores JSON decodificados: detecta inyecciones y sanea strings antes de reserializar."""
+    if isinstance(valor, str):
+        if detectar_inyeccion_de_prompt(valor, inspector=inspector, filename=f"{prefijo}_raw") is not None:
+            return "", True
+        saneado_estricto = sanitize_for_prompt(valor)
+        if (
+            saneado_estricto != valor
+            and detectar_inyeccion_de_prompt(saneado_estricto, inspector=inspector, filename=f"{prefijo}_sanitized")
+            is not None
+        ):
+            return "", True
+        return sanear_sin_alias(valor), False
+    if isinstance(valor, list):
+        salida_lista: list[Any] = []
+        for item in valor:
+            limpio_item, bloqueado = _sanear_e_inspeccionar_valor_json(item, inspector=inspector, prefijo=prefijo)
+            if bloqueado:
+                return None, True
+            salida_lista.append(limpio_item)
+        return salida_lista, False
+    if isinstance(valor, dict):
+        salida_dict: dict[Any, Any] = {}
+        for clave, val in valor.items():
+            if isinstance(clave, str):
+                clave_limpia, bloqueado_clave = _sanear_e_inspeccionar_valor_json(
+                    clave, inspector=inspector, prefijo=prefijo
+                )
+                if bloqueado_clave:
+                    return None, True
+            else:
+                clave_limpia = clave
+            val_limpio, bloqueado_val = _sanear_e_inspeccionar_valor_json(val, inspector=inspector, prefijo=prefijo)
+            if bloqueado_val:
+                return None, True
+            salida_dict[clave_limpia] = val_limpio
+        return salida_dict, False
+    return valor, False
+
+
+def _prepare_tool_result_for_model(result: str) -> str:
+    """Inspecciona y sanea output no confiable antes de reinyectarlo al LLM.
+
+    Para JSON válido recorre strings decodificados (SEC-03), evitando que escapes
+    JSON oculten delimitadores como ``\\n\\nHuman:``.
+    """
+    try:
+        parsed = json.loads(result)
+    except (json.JSONDecodeError, TypeError):
+        motivo = detectar_inyeccion_de_prompt(result, inspector=_TOOL_RESULT_INSPECTOR, filename="tool_result_raw")
+        if motivo is not None:
+            logger.warning("Resultado de tool bloqueado por posible prompt injection: %s", motivo)
+            return _BLOCKED_TOOL_RESULT
+        sanitized = sanitize_for_prompt(result)
+        if sanitized != result:
+            motivo_saneado = detectar_inyeccion_de_prompt(
+                sanitized, inspector=_TOOL_RESULT_INSPECTOR, filename="tool_result_sanitized"
+            )
+            if motivo_saneado is not None:
+                logger.warning("Resultado de tool bloqueado tras saneo: %s", motivo_saneado)
+                return _BLOCKED_TOOL_RESULT
+        return sanear_sin_alias(result)
+
+    if isinstance(parsed, (dict, list, str)):
+        sanitized_obj, bloqueado = _sanear_e_inspeccionar_valor_json(
+            parsed, inspector=_TOOL_RESULT_INSPECTOR, prefijo="tool_result"
+        )
+        if bloqueado:
+            logger.warning("Resultado de tool bloqueado por posible prompt injection")
+            return _BLOCKED_TOOL_RESULT
+        reencoded = json.dumps(sanitized_obj, ensure_ascii=False)
+        if (
+            detectar_inyeccion_de_prompt(reencoded, inspector=_TOOL_RESULT_INSPECTOR, filename="tool_result_reencoded")
+            is not None
+        ):
+            logger.warning("Resultado de tool bloqueado tras reserialización")
+            return _BLOCKED_TOOL_RESULT
+        return reencoded
+    return result
+
+
+def _truncar_resultado_de_tool(result: str) -> str:
+    """Acota el resultado de una tool a ``MAX_TOOL_RESULT_CHARS`` conservando JSON válido y el veredicto (SEC-10)."""
+    if len(result) > MAX_TOOL_RESULT_CHARS:
+        try:
+            parsed = json.loads(result)
+        except (json.JSONDecodeError, TypeError):
+            parsed = None
+        if isinstance(parsed, list):
+            parsed = {"elementos": parsed}
+        if isinstance(parsed, dict):
+            aviso = {"truncated": True}
+            resto = {clave: valor for clave, valor in parsed.items() if clave not in aviso}
+            presupuesto = MAX_TOOL_RESULT_CHARS - len(json.dumps(aviso))
+            return json.dumps({**aviso, **recortar_objeto(resto, presupuesto)}, ensure_ascii=False)
+        suffix = "\n\n[... truncated ...]"
+        return result[: max(0, MAX_TOOL_RESULT_CHARS - len(suffix))] + suffix
+    return result
+
+
+def _preparar_y_acotar_resultado_de_tool(result: str) -> str:
+    """Inspecciona y sanea el texto completo y luego recorta de forma JSON-safe (nativo y XML)."""
+    preparado = _prepare_tool_result_for_model(result)
+    acotado = _truncar_resultado_de_tool(preparado)
+    if (
+        acotado != preparado
+        and detectar_inyeccion_de_prompt(acotado, inspector=_TOOL_RESULT_INSPECTOR, filename="tool_result_truncated")
+        is not None
+    ):
+        logger.warning("Resultado de tool bloqueado tras recorte")
+        return _BLOCKED_TOOL_RESULT
+    return acotado
 
 
 # FASE 1.5.3: Legacy constants kept for backward compatibility with tests.
@@ -134,8 +275,8 @@ def presupuesto_del_round(tool_name: str) -> float:
     return presupuesto
 
 
-#: Largo máximo del resultado de una tool que vuelve al modelo. Se recorta POR POSICIÓN: una tool que
-#: devuelve JSON tiene que acotarse por debajo de este límite para no llegar roto (ADR 0018).
+#: Largo máximo del resultado de una tool que vuelve al modelo. Un JSON más largo se acorta campo por campo
+#: (``recorte_de_resultado``); una tool que quiera elegir qué detalle mostrar se acota antes, por debajo (ADR 0018).
 MAX_TOOL_RESULT_CHARS = 4000
 
 # RND-01: timeout por defecto para la llamada de chat al provider, para no
@@ -718,9 +859,9 @@ class LLMRouter:
             if progress_callback:
                 self._spawn_telemetry_task(progress_callback("searching_registry", 20))
             injected_context = await self._context_manager.build_prompt_context(user_message)
-            # TASK-013 P0: sanitize RAG context to prevent prompt-injection via
-            # poisoned mod metadata scraped from Nexus Mods.
-            injected_context = sanitize_for_prompt(injected_context)
+            # SEC-02: inspeccionar y sanear RAG con el detector unificado; se inyecta en
+            # el turno user (nunca en system_prompt) para respetar PromptArmor.
+            injected_context = _preparar_contexto_rag(injected_context)
 
         # Input gate — guardrail (Titan v7.0) or legacy sanitize_for_prompt
         if self._guardrail:
@@ -781,38 +922,33 @@ class LLMRouter:
                 # arriba (carga, ventana, presupuesto) pudo separar una llamada de su resultado.
                 messages = emparejar_herramientas(messages)
 
-                # Re-estimate after potential summarization/truncation
-                # Construir effective_system ANTES del circuit-breaker para incluir su
-                # costo en pre_call_tokens. Evita bypass del límite cuando system_prompt
-                # o injected_context (RAG) son grandes y messages solos no exceden el umbral.
-                effective_system = f"{self._system_prompt}\n\n{injected_context}"
-                system_tokens = self._token_budget.estimate_tokens(effective_system)
-                pre_call_tokens = self._token_budget._estimate_messages_tokens(messages) + system_tokens
-
-                # ── FASE 1.5.3: Circuit breaker pre-check ──────────────────
-                if not self._circuit_breaker.check_request(pre_call_tokens):
-                    logger.warning(
-                        "TokenCircuitBreaker: request rejected (state=%s, est=%d tokens incl. system)",
-                        self._circuit_breaker.state,
-                        pre_call_tokens,
-                    )
-                    return (
-                        "\u26a0\ufe0f Circuit breaker activado \u2014 consumo de tokens excesivo. Espera y reintenta."
-                    )
+                # Re-estimate after potential summarization/truncation.
+                # SEC-02: el contexto RAG viaja en request_messages (rol user), nunca en
+                # system_prompt. El circuit-breaker cuenta ambos para evitar bypass de presupuesto.
+                effective_system = self._system_prompt
+                # Una etiqueta <external_data> citada en una respuesta guardada o en el resumen no puede trabar la
+                # charla: ahí se neutraliza. La validación de abajo rechaza la que esté en el prompt de sistema.
+                request_messages = neutralizar_external_data(
+                    _inyectar_contexto_rag_en_mensajes(messages, injected_context)
+                )
                 effective_tools = tool_schemas
                 if self._xml_tool_calling and self._tools:
                     effective_system = effective_system + _XML_TOOL_INSTRUCTIONS + self._tools.xml_tool_prompt_block()
                     effective_tools = []
 
-                chat_kwargs = {
-                    "messages": messages,
-                    "tools": effective_tools,
-                    "session": session,
-                    "gateway": self._gateway,
-                    "system_prompt": effective_system,
-                }
-                if self._model:
-                    chat_kwargs["model"] = self._model
+                system_tokens = self._token_budget.estimate_tokens(effective_system)
+                pre_call_tokens = self._token_budget._estimate_messages_tokens(request_messages) + system_tokens
+
+                # Validar integridad y tomar snapshot del provider ANTES de check_request:
+                # así ni un rechazo de integridad ni provider=None consumen la sonda HALF_OPEN.
+                if self._guardrail:
+                    try:
+                        await self._guardrail.validate_messages_integrity(
+                            [{"role": "system", "content": effective_system}, *request_messages]
+                        )
+                    except SecurityViolationError as exc:
+                        logger.warning("Guardrail blocked prompt integrity violation: %s", exc)
+                        return "\u26a0\ufe0f La solicitud fue bloqueada por una pol\u00edtica de seguridad."
 
                 # C1: snapshot del provider bajo lock (hot-swap seguro) + llamada
                 # HTTP FUERA del lock. Retener el lock durante los 120s de la
@@ -829,6 +965,27 @@ class LLMRouter:
                     provider_snapshot = self._provider
                 if provider_snapshot is None:
                     raise RuntimeError("SISTEMA: LLM Provider nulo. Iniciar Hot-Swap o configurar API Key primaria.")
+
+                # ── FASE 1.5.3: Circuit breaker pre-check ──────────────────
+                if not self._circuit_breaker.check_request(pre_call_tokens):
+                    logger.warning(
+                        "TokenCircuitBreaker: request rejected (state=%s, est=%d tokens incl. system)",
+                        self._circuit_breaker.state,
+                        pre_call_tokens,
+                    )
+                    return (
+                        "\u26a0\ufe0f Circuit breaker activado \u2014 consumo de tokens excesivo. Espera y reintenta."
+                    )
+
+                chat_kwargs = {
+                    "messages": request_messages,
+                    "tools": effective_tools,
+                    "session": session,
+                    "gateway": self._gateway,
+                    "system_prompt": effective_system,
+                }
+                if self._model:
+                    chat_kwargs["model"] = self._model
                 try:
                     response_data = await asyncio.wait_for(
                         provider_snapshot.chat(**chat_kwargs),
@@ -923,9 +1080,7 @@ class LLMRouter:
                                 await self._save_message(chat_id, "user", error_content, turno=turno)
                                 messages.append({"role": "user", "content": error_content})
                                 continue  # give every call its own error response; don't drop the rest
-                            if len(result_str_h) > MAX_TOOL_RESULT_CHARS:
-                                result_str_h = result_str_h[:MAX_TOOL_RESULT_CHARS] + "\n\n[... truncated ...]"
-                            tool_content = f"[Tool Result] {_prepare_tool_result_for_model(result_str_h)}"
+                            tool_content = f"[Tool Result] {_preparar_y_acotar_resultado_de_tool(result_str_h)}"
                             await self._save_message(chat_id, "user", tool_content, turno=turno)
                             messages.append({"role": "user", "content": tool_content})
                         messages = messages[-self._max_context :]
@@ -1051,17 +1206,13 @@ class LLMRouter:
                         }
                         result_str = json.dumps(feedback)
 
-                    if len(result_str) > MAX_TOOL_RESULT_CHARS:
-                        result_str = result_str[:MAX_TOOL_RESULT_CHARS] + "\n\n[... truncated ...]"
-
-                    # TASK-013 P0: sanitize tool output before injecting back into
-                    # the LLM context — prevents indirect prompt injection via
-                    # adversarial mod metadata, file paths, or HTTP responses.
+                    # TASK-013 P0 / SEC-03 / SEC-10: inspeccionar, sanear (JSON
+                    # decodificado) y acotar de forma JSON-safe antes de devolver al LLM.
                     tool_results.append(
                         {
                             "type": "tool_result",
                             "tool_use_id": tool_id,
-                            "content": _prepare_tool_result_for_model(result_str),
+                            "content": _preparar_y_acotar_resultado_de_tool(result_str),
                         }
                     )
 
@@ -1207,6 +1358,41 @@ class LLMRouter:
             try:
                 parsed = json.loads(raw_content)
                 if isinstance(parsed, list):
+                    if role == "user":
+                        # SEC-11: las filas 'user' en formato JSON-list también pasan S5.
+                        bloques_seguros: list[Any] = []
+                        for bloque in parsed:
+                            if isinstance(bloque, dict) and bloque.get("type") == "tool_result":
+                                contenido_bloque = bloque.get("content")
+                                if isinstance(contenido_bloque, str):
+                                    contenido_seguro: Any = _prepare_tool_result_for_model(contenido_bloque)
+                                else:
+                                    limpio_b, bloqueado_b = _sanear_e_inspeccionar_valor_json(
+                                        contenido_bloque,
+                                        inspector=_HISTORY_INSPECTOR,
+                                        prefijo="history_tool_result",
+                                    )
+                                    contenido_seguro = _BLOCKED_TOOL_RESULT if bloqueado_b else limpio_b
+                                nuevo_bloque = dict(bloque)
+                                nuevo_bloque["content"] = contenido_seguro
+                                bloques_seguros.append(nuevo_bloque)
+                            else:
+                                limpio_item, bloqueado_item = _sanear_e_inspeccionar_valor_json(
+                                    bloque,
+                                    inspector=_HISTORY_INSPECTOR,
+                                    prefijo="history_user_block",
+                                )
+                                if bloqueado_item:
+                                    logger.warning(
+                                        "S5: bloque JSON-list de historial 'user' descartado (chat_id=%s)",
+                                        chat_id,
+                                    )
+                                    continue
+                                bloques_seguros.append(limpio_item)
+                        if not bloques_seguros:
+                            continue
+                        messages.append({"role": role, "content": bloques_seguros})
+                        continue
                     messages.append({"role": role, "content": parsed})
                     continue
             except (json.JSONDecodeError, TypeError):
@@ -1214,19 +1400,38 @@ class LLMRouter:
             # S5 (Zero-Trust): la DB chat_history es data en reposo; si fuera
             # manipulada (ej. mod maliciosa con acceso al sandbox escribe una
             # inyección en un user row), se re-inyectaría al LLM sin filtrar.
-            # - Filas 'user': además de sanitizar delimitadores, se corre el detector
-            #   de inyección de FRASES (sanitize_for_prompt NO lo hace) y se DESCARTA
-            #   la fila si dispara CRITICAL/HIGH (review Codex/Copilot en #251).
+            # - Filas 'user': usa el detector unificado (TextInspector + patrones
+            #   suplementarios) antes y después de sanear.
             # - sanitize_for_prompt es idempotente → no-op para data ya limpia.
-            # Los bloques JSON-list (output estructurado del modelo, con tool_use IDs)
-            # se dejan intactos arriba.
             if role == "user":
-                findings = _HISTORY_INSPECTOR.inspect(raw_content)
-                if any(f["severity"] in _HISTORY_BLOCK_SEVERITIES for f in findings):
+                motivo = detectar_inyeccion_de_prompt(
+                    raw_content, inspector=_HISTORY_INSPECTOR, filename="history_user_raw"
+                )
+                if motivo is not None:
                     logger.warning(
-                        "S5: fila de historial 'user' descartada por inyección detectada (chat_id=%s)",
+                        "S5: fila de historial 'user' descartada por inyección detectada (%s, chat_id=%s)",
+                        motivo,
                         chat_id,
                     )
                     continue
+                sanitized = sanitize_for_prompt(raw_content)
+                if sanitized != raw_content:
+                    motivo_saneado = detectar_inyeccion_de_prompt(
+                        sanitized, inspector=_HISTORY_INSPECTOR, filename="history_user_sanitized"
+                    )
+                    if motivo_saneado is not None:
+                        logger.warning(
+                            "S5: fila de historial 'user' descartada tras saneo (%s, chat_id=%s)",
+                            motivo_saneado,
+                            chat_id,
+                        )
+                        continue
+                # El resultado XML se guarda como texto de usuario. Tras inspeccionar
+                # tanto el original como su forma estricta, conservar los identificadores
+                # que sólo difieren por NFKC, igual que en la entrega inicial.
+                if raw_content.startswith("[Tool Result] "):
+                    sanitized = sanear_preservando_identidad(raw_content)
+                messages.append({"role": role, "content": sanitized})
+                continue
             messages.append({"role": role, "content": sanitize_for_prompt(raw_content)})
         return messages

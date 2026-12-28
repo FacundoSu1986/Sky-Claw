@@ -32,6 +32,7 @@ ESPERADO: dict[tuple[str, str, str], frozenset[str]] = {
             "game_path",
             "install_root",
             "journal",
+            "lectura",
             "lock_manager",
             "mods_dir",
             "selected_profile",
@@ -107,6 +108,26 @@ def test_ancla_los_servicios_de_respaldo_solo_se_construyen_si_no_hay_uno_inyect
     for (archivo, funcion), variable in FALLBACKS.items():
         _kwargs, guarda = reales[(archivo, funcion, "WryeBashPipelineService")]
         assert guarda == variable, f"{archivo}:{funcion} debe construir bajo `if {variable} is None`"
+
+
+def test_ancla_lectura_solo_recibe_la_sesion_valida_del_arranque():
+    """El único backend recibe la sesión del validador, incluso cuando éste elige el modo habitual (None)."""
+    arbol = ast.parse((RAIZ / "sky_claw/app_context.py").read_text(encoding="utf-8"))
+    [arranque] = [n for n in ast.walk(arbol) if isinstance(n, ast.AsyncFunctionDef) and n.name == "_start_full_inner"]
+    [constructor] = [
+        n
+        for n in ast.walk(arranque)
+        if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "PreparedWryeBackend"
+    ]
+    assert not constructor.args and all(k.arg is not None for k in constructor.keywords)
+    [lectura] = [k.value for k in constructor.keywords if k.arg == "lectura"]
+    assert isinstance(lectura, ast.Name) and lectura.id == "lectura_wb315"
+    [asignacion] = [
+        n for n in ast.walk(arranque) if isinstance(n, ast.Name) and n.id == lectura.id and isinstance(n.ctx, ast.Store)
+    ]
+    [origen] = [n for n in ast.walk(arranque) if isinstance(n, ast.Assign) and n.targets == [asignacion]]
+    assert origen.lineno < constructor.lineno
+    assert ast.unparse(origen.value) == "validate_stage6_config(local_cfg, config_path, self._args)"
 
 
 def test_ancla_el_backend_headless_no_se_construye_sin_broker(tmp_path):
