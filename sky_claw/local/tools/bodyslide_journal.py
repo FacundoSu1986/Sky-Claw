@@ -226,8 +226,10 @@ QUE_HACER: Final[Mapping[SalidaDelPendiente, str]] = types.MappingProxyType(
             f"{_comando_del_operador('release-quarantine')}. Después volvé a abrir Sky-Claw."
         ),
         SalidaDelPendiente.CONFIRMAR_TERMINALIDAD: (
-            "cerrá Sky-Claw, MO2 y BodySlide, y corré estos dos comandos, escribiendo entre las comillas qué "
-            f"verificaste: `{_lanzador()} --mode vfs-quarantine --vfs-quarantine-action release --vfs-evidence "
+            "cerrá Sky-Claw, MO2 y BodySlide, volvé a abrir Sky-Claw y, en «Forjar Cuerpos», tocá "
+            f"«{TEXTO_DEL_BOTON_DE_RESTAURAR}». Si ahí dice que MO2 está en cuarentena, seguí también lo que indica. "
+            "Si preferís la terminal, con los tres cerrados corré estos dos "
+            f"comandos, escribiendo entre las comillas qué verificaste: `{_lanzador()} --mode vfs-quarantine --vfs-quarantine-action release --vfs-evidence "
             f'"<qué verificaste>"` y {_comando_del_operador("confirm-terminal")}. Después volvé a abrir Sky-Claw.'
         ),
         SalidaDelPendiente.RESTAURAR_ORIGINAL: (
@@ -361,11 +363,14 @@ class DiagnosticoDelPendiente:
 
 @dataclass(frozen=True, slots=True)
 class RestauracionAutorizada:
-    """Qué autorizó el operador. Sin ``ajenos`` no hizo falta autorizar nada y no se escribió nada."""
+    """Qué autorizó el operador."""
 
     run_id: str
     ajenos: tuple[str, ...] = ()
     copia: pathlib.Path | None = None
+    #: ``False``: no había nada que autorizar y no se escribió nada. Una corrida cortada se cierra aunque nadie haya
+    #: cambiado la config, así que «sin ``ajenos``» no alcanza para saberlo.
+    cambio: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1532,11 +1537,16 @@ def _prueba_que_falta(
     identidad_actual: IdentidadDeEjecucion | None,
     exe_dir: pathlib.Path,
     vivacidad: Callable[[int, float], OwnerLiveness],
+    exigir_terminada: Callable[[], None] | None = None,
 ) -> tuple[Veredicto, str] | None:
     """La primera prueba que falta para tocar la config, o ``None`` si están todas menos los bytes.
 
     Una sola implementación para el reconciliador y para el operador que autoriza la restauración: el
     operador no puede saltearse una prueba que el arranque exige.
+
+    ``exigir_terminada`` comprueba que de una corrida ``LANZADO`` no quede nada vivo, y levanta si queda. Va última a
+    propósito: *con el dueño muerto nadie puede lanzar de nuevo, y recién ahí lo que no se ve abierto terminó*. Sin
+    ella (el arranque, la CLI) ``LANZADO`` no se toca.
     """
     if (
         identidad_actual is None
@@ -1555,10 +1565,12 @@ def _prueba_que_falta(
     if motivo is not None:
         return Veredicto.HOLD_RUTA_NO_CONFIABLE, motivo
     if documento.estado is _E.LANZADO:
-        return (
-            Veredicto.HOLD_TERMINALITY_UNKNOWN,
-            "la corrida pidió el spawn y no hay terminalidad registrada (el reinicio no alcanza)",
-        )
+        if exigir_terminada is None:
+            return (
+                Veredicto.HOLD_TERMINALITY_UNKNOWN,
+                "la corrida pidió el spawn y no hay terminalidad registrada (el reinicio no alcanza)",
+            )
+        exigir_terminada()
     return None
 
 
@@ -1606,15 +1618,18 @@ def registrar_terminalidad_por_operador(
     identidad_actual: IdentidadDeEjecucion | None,
     exe_dir: pathlib.Path,
     evidencia: str,
+    exigir_terminada: Callable[[], None],
     vivacidad: Callable[[int, float], OwnerLiveness] = _check_process_liveness,
 ) -> DocumentoDeJournal:
     """Opción (a) del brief §13.6: el operador lleva un ``LANZADO`` a ``TERMINAL`` con evidencia escrita.
 
-    Es la salida de un teardown fallido del broker: ningún camino automático prueba que el
-    proceso terminó. La evidencia del operador sustituye a la terminalidad, **nunca** a las
-    demás pruebas: journal íntegro, misma máquina e instancia, carpeta física idéntica y un
-    dueño confirmado muerto (el operador cierra Sky-Claw antes, como con ``vfs-quarantine``).
+    Es la salida de un teardown fallido del broker. La evidencia del operador sustituye a la
+    terminalidad que Sky-Claw no puede comprobar, **nunca** a las demás pruebas: journal íntegro,
+    misma máquina e instancia, carpeta física idéntica, un dueño confirmado muerto (el operador
+    cierra Sky-Claw antes, como con ``vfs-quarantine``) y ``exigir_terminada``, que levanta si algo
+    de la corrida se ve vivo: lo escrito no puede contradecir lo que se está viendo.
     No restaura: lo hace el reconciliador en el próximo arranque, con sus propias pruebas.
+    La ventana no pasa por acá: ver :func:`autorizar_restauracion_por_operador`.
 
     Raises:
         ValueError: sin evidencia escrita.
@@ -1650,6 +1665,7 @@ def registrar_terminalidad_por_operador(
     motivo = _ruta_confiable(documento, exe_dir)
     if motivo is not None:
         raise TerminalidadNoRegistrableError(motivo)
+    exigir_terminada()
     nuevo = _transicionar(
         almacen,
         ruta,
@@ -1706,18 +1722,20 @@ def _diagnosticar(
         return DiagnosticoDelPendiente(SalidaDelPendiente.PEDIR_AYUDA, motivo)
     if cuarentena_activa(almacen):
         return DiagnosticoDelPendiente(SalidaDelPendiente.LIBERAR_CUARENTENA)
-    if documento.estado is _E.LANZADO:
-        return DiagnosticoDelPendiente(SalidaDelPendiente.CONFIRMAR_TERMINALIDAD)
     if documento.estado is _E.RESTAURADO:
         return DiagnosticoDelPendiente(SalidaDelPendiente.REABRIR)
+    cortada = documento.estado is _E.LANZADO
     try:
         ajenos = [a.nombre for a in documento.archivos if _es_ajeno(a, _huella_actual(exe_dir / a.nombre))]
     except ArchivoDemasiadoGrandeError as exc:
         return DiagnosticoDelPendiente(SalidaDelPendiente.APARTAR_ARCHIVO, str(exc))
     except ModificacionConcurrenteError as exc:
         return DiagnosticoDelPendiente(SalidaDelPendiente.QUITAR_ENLACE, str(exc))
-    except OSError as exc:
-        return DiagnosticoDelPendiente(SalidaDelPendiente.REABRIR, str(exc))
+    except OSError as exc:  # con una corrida cortada, reabrir no alcanza
+        salida = SalidaDelPendiente.CONFIRMAR_TERMINALIDAD if cortada else SalidaDelPendiente.REABRIR
+        return DiagnosticoDelPendiente(salida, str(exc))
+    if cortada:
+        return DiagnosticoDelPendiente(SalidaDelPendiente.CONFIRMAR_TERMINALIDAD)
     if ajenos:
         return DiagnosticoDelPendiente(SalidaDelPendiente.RESTAURAR_ORIGINAL, ", ".join(ajenos))
     return DiagnosticoDelPendiente(SalidaDelPendiente.REABRIR)
@@ -1731,22 +1749,28 @@ def restauracion_disponible(
     exe_dir: pathlib.Path,
     vivacidad: Callable[[int, float], OwnerLiveness] = _check_process_liveness,
 ) -> bool:
-    """Si ``autorizar_restauracion_por_operador`` puede funcionar AHORA con este journal. No escribe ni autoriza.
+    """Si el journal y la config permiten que la ventana cierre este pendiente. No escribe ni autoriza.
 
-    ``diagnosticar_pendiente`` no mira al dueño; esto sí, con la misma ``_prueba_que_falta`` que exige la acción.
-    Es lo que decide si la ventana ofrece el botón.
+    ``diagnosticar_pendiente`` no mira al dueño; esto sí, con la misma ``_prueba_que_falta`` que exige la acción. No
+    mira qué hay abierto: es lo único que falta para ofrecer el botón, y lo mide el llamador para poder nombrarlo.
     """
     maquina = None if identidad_actual is None else identidad_actual.maquina
-    if _diagnosticar(ruta, almacen=almacen, maquina=maquina, exe_dir=exe_dir).salida is not (
-        SalidaDelPendiente.RESTAURAR_ORIGINAL
-    ):
+    diagnostico = _diagnosticar(ruta, almacen=almacen, maquina=maquina, exe_dir=exe_dir)
+    if diagnostico.salida not in {SalidaDelPendiente.RESTAURAR_ORIGINAL, SalidaDelPendiente.CONFIRMAR_TERMINALIDAD}:
         return False
     try:
         documento = almacen.leer(ruta)
+        for archivo in documento.archivos:  # la acción los copia: ilegibles ahora, el clic se rechazaría
+            _huella_actual(exe_dir / archivo.nombre)
     except (JournalError, OSError):
         return False
     falta = _prueba_que_falta(
-        documento, almacen=almacen, identidad_actual=identidad_actual, exe_dir=exe_dir, vivacidad=vivacidad
+        documento,
+        almacen=almacen,
+        identidad_actual=identidad_actual,
+        exe_dir=exe_dir,
+        vivacidad=vivacidad,
+        exigir_terminada=lambda: None,
     )
     return falta is None
 
@@ -1776,6 +1800,7 @@ def autorizar_restauracion_por_operador(
     identidad_actual: IdentidadDeEjecucion | None,
     exe_dir: pathlib.Path,
     evidencia: str,
+    exigir_terminada: Callable[[], None] | None = None,
     vivacidad: Callable[[int, float], OwnerLiveness] = _check_process_liveness,
 ) -> RestauracionAutorizada:
     """Salida de ``CONCURRENT_MODIFICATION``: el operador acepta volver a los originales (2026-12-24).
@@ -1787,6 +1812,10 @@ def autorizar_restauracion_por_operador(
     («falta restaurar, con la terminalidad probada»), que ya se alcanza desde todo estado salvo ``LANZADO``:
     ni el schema ni las transiciones cambian.
 
+    Con ``exigir_terminada`` también cierra una corrida cortada (2026-12-27): si no levanta, la terminalidad está
+    comprobada y ``LANZADO`` pasa a ``TERMINAL`` en la MISMA escritura que autoriza los bytes copiados. Nadie vio qué
+    dejó esa corrida, así que se copia todo lo que no sea el original, aunque nada sea ajeno. Sin ella, se rechaza.
+
     Raises:
         ValueError: sin evidencia escrita.
         FileNotFoundError: no hay journal.
@@ -1794,12 +1823,18 @@ def autorizar_restauracion_por_operador(
             y la config quedan como estaban.
         TransicionSinConfirmarError: la autorización pudo quedar registrada; el mensaje dice dónde está la copia.
         OSError: el disco falló; ídem.
+        Lo que levante ``exigir_terminada``, tal cual: algo sigue vivo, o no se pudo mirar; no se escribió nada.
     """
     if not evidencia.strip():
         raise ValueError("autorizar la restauración exige evidencia del operador")
     documento = almacen.leer(ruta)
     falta = _prueba_que_falta(
-        documento, almacen=almacen, identidad_actual=identidad_actual, exe_dir=exe_dir, vivacidad=vivacidad
+        documento,
+        almacen=almacen,
+        identidad_actual=identidad_actual,
+        exe_dir=exe_dir,
+        vivacidad=vivacidad,
+        exigir_terminada=exigir_terminada,
     )
     if falta is not None:
         raise RestauracionNoAutorizableError(falta[1])
@@ -1807,7 +1842,8 @@ def autorizar_restauracion_por_operador(
         return RestauracionAutorizada(documento.run_id)
     actuales = {a.nombre: _contenido_actual(exe_dir / a.nombre) for a in documento.archivos}
     ajenos = tuple(a.nombre for a in documento.archivos if _es_ajeno(a, _huella_de(actuales[a.nombre])))
-    if not ajenos:
+    cortada = documento.estado is _E.LANZADO
+    if not ajenos and not cortada:
         return RestauracionAutorizada(documento.run_id)
 
     a_copiar: dict[str, bytes] = {}
@@ -1824,19 +1860,21 @@ def autorizar_restauracion_por_operador(
         archivos.append(archivo)
     copia = _guardar_copia(almacen, a_copiar) if a_copiar else None
     try:
-        _transicionar(almacen, ruta, documento, _E.RESTAURACION_FALLIDA, archivos=tuple(archivos))
+        destino = _E.TERMINAL if cortada else _E.RESTAURACION_FALLIDA
+        _transicionar(almacen, ruta, documento, destino, archivos=tuple(archivos))
     except TransicionSinConfirmarError as exc:
         if copia is None:
             raise
         raise TransicionSinConfirmarError(f"{exc}. La copia de la configuración actual quedó en '{copia}'") from exc
     logger.critical(
-        "BodySlide: el operador autorizó volver a la config anterior a la corrida %s (%s; copia en '%s'): %s",
+        "BodySlide: el operador autorizó volver a la config anterior a la corrida %s%s (cambió: %s; copia en '%s'): %s",
         documento.run_id,
-        ", ".join(ajenos),
+        ", que se cortó y de la que no queda ningún proceso (LANZADO → TERMINAL)" if cortada else "",
+        ", ".join(ajenos) or "nada",
         copia if copia is not None else "ninguna: no había archivos que copiar",
         evidencia.strip(),
     )
-    return RestauracionAutorizada(documento.run_id, ajenos, copia)
+    return RestauracionAutorizada(documento.run_id, ajenos, copia, cambio=True)
 
 
 def recuperar_todos(

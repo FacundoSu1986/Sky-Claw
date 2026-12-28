@@ -220,7 +220,12 @@ def test_el_runner_al_terminar_adopta_los_records_de_bodyslide(
 
 def _registrar(tx: bj.TransaccionDeConfig, almacen: AlmacenDeJournal, exe_dir: pathlib.Path) -> None:
     registrar_terminalidad_por_operador(
-        tx.ruta, almacen=almacen, identidad_actual=_identidad(exe_dir), exe_dir=exe_dir, evidencia=EVIDENCIA
+        tx.ruta,
+        almacen=almacen,
+        identidad_actual=_identidad(exe_dir),
+        exe_dir=exe_dir,
+        evidencia=EVIDENCIA,
+        exigir_terminada=lambda: None,
     )
 
 

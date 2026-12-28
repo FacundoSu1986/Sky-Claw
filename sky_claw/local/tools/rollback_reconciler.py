@@ -744,7 +744,8 @@ async def restaurar_config_de_bodyslide_por_operador(
 
     Propiedad: *las dos escrituras corren en UNA sola toma del lock ``bodyslide-meshes`` y en un solo hilo retenido*:
     ninguna corrida entra entre la copia y la restauración, y una cancelación no suelta el lock con una a medias. No
-    agrega ni saltea pruebas: la autorización es la de la CLI y la restauración, la del arranque.
+    agrega ni saltea pruebas: la autorización es la de la CLI y la restauración, la del arranque. Lo único que la CLI
+    no hace es cerrar de un paso la corrida que se cortó con BodySlide en marcha (``desde_lanzado``).
 
     Raises:
         AccionDelOperadorRechazadaError: falta una prueba, el recurso está en uso o no había nada ajeno que
@@ -769,11 +770,13 @@ async def restaurar_config_de_bodyslide_por_operador(
 
     def _autorizar_y_restaurar() -> None:
         try:
-            autorizada = autorizar_restauracion(almacen, exe_dir=exe_dir, exe=exe, evidencia=evidencia)
+            autorizada = autorizar_restauracion(
+                almacen, exe_dir=exe_dir, exe=exe, evidencia=evidencia, desde_lanzado=True
+            )
         except AccionDelOperadorSinConfirmarError as exc:
             # Su texto manda a la terminal. La causa trae el motivo y dónde quedó la copia.
             raise _sin_confirmar(str(exc.__cause__ or exc)) from exc
-        if not autorizada.ajenos:
+        if not autorizada.cambio:
             raise AccionDelOperadorRechazadaError(
                 "nadie cambió la configuración de BodySlide después de construir. Cerrá Sky-Claw y volvé a abrirlo: "
                 "al arrancar la restaura sola"

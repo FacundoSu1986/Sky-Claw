@@ -12,7 +12,7 @@
 > `sky_claw/local/tools/bodyslide_cableado.py` y
 > `sky_claw/app/gui/controllers/bodyslide_traba_controller.py`.
 >
-> **Última verificación:** 2026-12-26 sobre `origin/main` `33106170` más este cambio.
+> **Última verificación:** 2026-12-27 sobre `origin/main` `35450203` más este cambio.
 
 ## Preparación, una sola vez
 
@@ -88,13 +88,28 @@ El mensaje dice qué falta. Los más comunes:
 | Que hay otra copia de la configuración de BodySlide | Mové los archivos que nombra a la carpeta que te indica. Pasa si antes usaste BodySlide a mano: MO2 los deja en su carpeta `overwrite` |
 | Nada: sigue en «Ejecutando…» | Mirá la ventana de MO2. Con Steam cerrado pregunta «Launch Steam» y espera: elegí *Continue without starting Steam*. Si nadie contesta, a los 11 minutos y medio Sky-Claw corta y hay que hacer los pasos de abajo |
 
-### Si MO2 se cerró mientras construía
+### Si la construcción se cortó por la mitad
 
-**No cierres MO2 mientras construye.** Si se cierra, Sky-Claw corta a los 30
-segundos, no publica nada y no vuelve a construir hasta que confirmes que
-BodySlide terminó. Cerrá Sky-Claw, MO2 y BodySlide, fijate en el Administrador
-de tareas que no quede ninguno abierto y corré estos dos comandos, con tu
-carpeta de MO2:
+Pasa si Sky-Claw, MO2 o la PC se cierran mientras BodySlide está construyendo. No se
+publica nada, y Sky-Claw no vuelve a construir hasta que lo resuelvas:
+
+1. Cerrá Sky-Claw, MO2 y BodySlide, si alguno quedó abierto. Después abrí Sky-Claw.
+2. En el Panel, entrá a **Forjar Cuerpos**. Arriba de todo te dice qué pasó.
+3. Tocá **Volver a la configuración anterior** y confirmá. Sky-Claw guarda una copia de
+   la configuración que quedó y repone la que tenías antes de construir.
+4. Si ahí mismo dice que MO2 está en cuarentena, tocá **Liberar cuarentena** y escribí
+   qué revisaste en el Administrador de tareas. Eso lo mirás vos, no Sky-Claw.
+
+Ya podés volver a forjar.
+
+El botón del paso 3 aparece solo si Sky-Claw comprueba que la construcción terminó. Si
+falta, el mensaje te dice qué cerrar: cerralo y volvé a entrar a **Forjar Cuerpos**.
+
+**Si lo que se cerró fue MO2**, en el paso 4 no hay botón, sino un comando. Copialo,
+cerrá Sky-Claw, MO2 y BodySlide, corré el comando y volvé a abrir Sky-Claw.
+
+Todo esto también se puede hacer sin la ventana. Con los tres programas cerrados, y con
+tu carpeta de MO2:
 
 ```powershell
 $que = "Cerre todo; el Administrador de tareas no muestra BodySlide"
