@@ -179,9 +179,9 @@ def _cargar_first_run() -> types.ModuleType:
 
 
 async def _correr_asistente(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, toml: str, *, proveedor: str = ""
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, toml: str, *, proveedores: tuple[str, ...] = ("",)
 ) -> tuple[str, Config]:
-    """Corre el asistente sobre un ``config.toml`` real, con Enter a todo salvo el proveedor indicado.
+    """Corre el asistente sobre un ``config.toml`` real, con Enter a todo salvo los intentos de proveedor.
 
     Devuelve la pregunta por el modelo y la config como la lee el arranque siguiente.
     """
@@ -196,10 +196,11 @@ async def _correr_asistente(
     monkeypatch.setattr(first_run.AutoDetector, "detect_all", AsyncMock(return_value=rutas))
     monkeypatch.setattr(first_run.getpass, "getpass", lambda _pregunta: "")
     preguntas: list[str] = []
+    intentos = iter(proveedores)
 
     def _input(pregunta: str) -> str:
         preguntas.append(pregunta)
-        return proveedor if pregunta.startswith("Proveedor") else ""
+        return next(intentos) if pregunta.startswith("Proveedor") else ""
 
     monkeypatch.setattr("builtins.input", _input)
     await first_run.first_run_wizard()
@@ -211,7 +212,7 @@ def _nombre(clase: type[LLMProvider]) -> str:
     return clase.__name__.removesuffix("Provider").lower()
 
 
-@pytest.mark.parametrize(("clase", "guardado"), [*((clase, "") for clase in MODELOS), *ANTERIORES])
+@pytest.mark.parametrize(("clase", "guardado"), [*((clase, "") for clase in DE_PAGO), *ANTERIORES])
 async def test_enter_en_el_asistente_no_congela_un_nombre(
     clase: type[LLMProvider], guardado: str, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
@@ -222,7 +223,7 @@ async def test_enter_en_el_asistente_no_congela_un_nombre(
     assert getattr(config, f"{_nombre(clase)}_model") == ""
 
 
-@pytest.mark.parametrize("clase", list(MODELOS))
+@pytest.mark.parametrize("clase", DE_PAGO)
 async def test_el_asistente_conserva_un_modelo_elegido_a_mano(
     clase: type[LLMProvider], monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
@@ -230,6 +231,33 @@ async def test_el_asistente_conserva_un_modelo_elegido_a_mano(
     pregunta, config = await _correr_asistente(monkeypatch, tmp_path, toml)
     assert "elegido" in pregunta
     assert getattr(config, f"{_nombre(clase)}_model") == "elegido"
+
+
+@pytest.mark.parametrize(
+    ("guardado", "intento", "aviso"),
+    [
+        ("deepseek", "antropic", "Proveedor no válido"),
+        ("deepseek", " Ollama ", "Ollama todavía no funciona"),
+        ("antropic", "", "Proveedor no válido"),
+        ("ollama", "", "Ollama todavía no funciona"),
+    ],
+)
+async def test_el_asistente_vuelve_a_preguntar_antes_de_elegir_el_modelo(
+    guardado: str,
+    intento: str,
+    aviso: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Tanto el nombre escrito como el aceptado con Enter deben servir para el chat."""
+    toml = f'llm_provider = "{guardado}"\nollama_model = "local"\n'
+    pregunta, config = await _correr_asistente(monkeypatch, tmp_path, toml, proveedores=(intento, " OpenAI "))
+
+    assert config.llm_provider == "openai"
+    assert OpenAIProvider.DEFAULT_MODEL in pregunta
+    assert config.ollama_model == "local"
+    assert aviso in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -242,7 +270,7 @@ async def test_el_modelo_global_viejo_no_pasa_a_otro_proveedor(
 ) -> None:
     """``Config`` copia ``llm_model`` al campo vacío del proveedor activo: DeepSeek recibiría uno de Anthropic."""
     toml = 'llm_provider = "anthropic"\nllm_model = "elegido"\n'
-    _, config = await _correr_asistente(monkeypatch, tmp_path, toml, proveedor=proveedor)
+    _, config = await _correr_asistente(monkeypatch, tmp_path, toml, proveedores=(proveedor,))
     assert config.llm_provider == proveedor
     assert getattr(config, campo) == esperado
     assert config.anthropic_model == "elegido", "el que eligió para Anthropic se conserva aunque cambie de proveedor"
