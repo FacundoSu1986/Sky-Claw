@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import subprocess
 import zipfile
 from pathlib import Path
@@ -105,21 +106,82 @@ def test_publica_solo_tras_cotejar_el_borrador_y_la_lista_cerrada() -> None:
     assert "draft=false" in post
 
 
-def test_el_archivo_real_del_commit_pasa_el_mismo_control_que_la_entrega() -> None:
+def test_el_archivo_real_del_commit_pasa_el_mismo_control_que_la_entrega(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """El ZIP sintético no revela que un recurso nuevo del producto quedó fuera de la lista permitida."""
-    from scripts.verificar_entrega import RUTAS_FUENTE, verificar_archivo_fuentes
+    from scripts.verificar_entrega import verificar_archivo_fuentes
+
+    from scripts import build_controlado as build
+    from scripts import empaquetar_fuentes_copyleft as pack
 
     if not (RAIZ / ".git").exists():
         pytest.skip("Distribución sin metadatos de Git")
-    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=RAIZ, text=True).strip()
-    datos = subprocess.check_output(
-        ["git", "-c", "core.autocrlf=false", "archive", "--format=zip", commit, "--", *RUTAS_FUENTE],
-        cwd=RAIZ,
-        timeout=120,
+    # El directorio de trabajo no basta si nos invoca un hook de otro repositorio.
+    for clave in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_INDEX_FILE"):
+        monkeypatch.setenv(clave, str(tmp_path / "otro" / clave))
+    identidad = build.capturar_identidad_fuente(
+        RAIZ, lock_runtime_path=RAIZ / "requirements.lock", lock_build_path=RAIZ / "requirements-build.lock"
     )
-    with zipfile.ZipFile(io.BytesIO(datos)) as fuentes:
+    commit = identidad["commit"]
+    assert commit != "UNKNOWN" and build._estado_git(RAIZ)["commit"] == commit
+    pack._verificar_git_commit_y_tree(RAIZ, commit_sha=commit, tree_sha=identidad["tree"])
+    archivo = tmp_path / "fuentes.zip"
+    pack._archivar_fuentes_git(RAIZ, commit, archivo)
+    with zipfile.ZipFile(archivo) as fuentes:
         assert sorted(n for n in fuentes.namelist() if n.lower().endswith(".svg")) == list(SVG_DEL_TEMA)
         verificar_archivo_fuentes(fuentes, commit)
+
+
+def test_un_directorio_sin_git_no_puede_atribuirse_el_commit_de_otro(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import build_controlado as build
+    from scripts import empaquetar_fuentes_copyleft as pack
+
+    if not (RAIZ / ".git").exists():
+        pytest.skip("Distribución sin metadatos de Git")
+    origen = build.capturar_identidad_fuente(
+        RAIZ, lock_runtime_path=RAIZ / "requirements.lock", lock_build_path=RAIZ / "requirements-build.lock"
+    )
+    assert origen["commit"] != "UNKNOWN"
+    raiz = tmp_path / "sin-repositorio"
+    raiz.mkdir()
+    # Impide que Git ascienda hasta un repositorio que contenga el directorio temporal.
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    monkeypatch.setenv("GIT_DIR", str(RAIZ / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(RAIZ))
+    identidad = build.capturar_identidad_fuente(
+        raiz, lock_runtime_path=raiz / "requirements.lock", lock_build_path=raiz / "requirements-build.lock"
+    )
+    for lectura in (identidad, build._estado_git(raiz)):
+        assert lectura["commit"] == "UNKNOWN"
+        assert lectura["source_tree_clean"] is False
+    with pytest.raises(pack.EmpaquetadoCopyleftError, match="no existe"):
+        pack._verificar_git_commit_y_tree(raiz, commit_sha=origen["commit"], tree_sha=origen["tree"])
+    with pytest.raises(pack.EmpaquetadoCopyleftError, match="git archive"):
+        pack._archivar_fuentes_git(raiz, origen["commit"], tmp_path / "ajeno.zip")
+
+
+def test_las_variables_locales_de_git_no_pasan_a_los_procesos_de_entrega(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import build_controlado as build
+
+    locales = set(
+        subprocess.check_output(
+            ["git", "rev-parse", "--local-env-vars"], text=True, env=build.entorno_git_fuentes(), timeout=30
+        ).splitlines()
+    )
+    locales.update({"GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"})
+    for clave in locales:
+        monkeypatch.setenv(clave, "ajeno")
+    monkeypatch.setenv("GIT_TERMINAL_PROMPT", "0")
+    for entorno in (build.entorno_git_fuentes(), build._entorno_limpio_base(), build._entorno_pip_controlado(tmp_path)):
+        assert not (locales - {"GIT_NO_REPLACE_OBJECTS"}) & entorno.keys()
+        assert entorno["GIT_NO_REPLACE_OBJECTS"] == "1"
+        assert entorno["GIT_TERMINAL_PROMPT"] == "0"
+    assert all(os.environ[clave] == "ajeno" for clave in locales)
 
 
 @pytest.mark.parametrize("perfil", ["base", "native-parallax"])
