@@ -159,10 +159,134 @@ def test_la_red_recibe_la_altura_integrada_a_resolucion_completa() -> None:
     assert lote.altura is None
 
 
+def _guardar_pliegues(carpeta: Path, indices: list[int], **cambios: object) -> None:
+    from sky_claw.local.native_parallax.research import run_np_d2 as ensayo
+
+    for k in indices:
+        receta = {"ancho": 8, "con_color": True, "semilla": k}
+        documento = {"receta": receta, "pesos": red.RedPeriodica(8).state_dict()}
+        documento |= {"entradas": ensayo.VERSION_DE_LAS_ENTRADAS, "pliegue": k, "pliegues": len(indices)} | cambios
+        torch.save({c: v for c, v in documento.items() if v is not None}, carpeta / f"pliegue-{k}.pt")
+
+
 def test_no_se_cargan_redes_de_otra_version_de_las_entradas(tmp_path: Path) -> None:
     from sky_claw.local.native_parallax.research import run_np_d2 as ensayo
 
-    receta = {"ancho": 8, "con_color": True}
-    torch.save({"receta": receta, "pesos": red.RedPeriodica(8).state_dict()}, tmp_path / "pliegue-0.pt")
+    _guardar_pliegues(tmp_path, [0], entradas=None)
     with pytest.raises(SystemExit, match="otra versión"):
+        ensayo._cargar_redes(tmp_path, "cpu")
+
+
+@pytest.mark.parametrize(
+    ("indices", "cambios"),
+    [([0], {"pliegues": 4}), ([0, 1, 3], {"pliegues": 4}), ([0], {"pliegue": None, "pliegues": None}), ([1, 2], {})],
+)
+def test_no_se_mide_con_un_juego_de_pliegues_incompleto(
+    tmp_path: Path, indices: list[int], cambios: dict[str, object]
+) -> None:
+    """Con menos redes que pliegues, cada material caería en una red que quizá lo vio al entrenar."""
+    from sky_claw.local.native_parallax.research import run_np_d2 as ensayo
+
+    _guardar_pliegues(tmp_path, indices, **cambios)
+    with pytest.raises(SystemExit, match="pliegues"):
+        ensayo._cargar_redes(tmp_path, "cpu")
+
+
+def test_las_redes_se_eligen_por_su_pliegue_y_no_por_el_orden_de_los_archivos(tmp_path: Path) -> None:
+    from sky_claw.local.native_parallax.research import run_np_d2 as ensayo
+
+    _guardar_pliegues(tmp_path, list(range(11)))  # alfabéticamente, el 10 va antes que el 2
+    redes, huellas, _ = ensayo._cargar_redes(tmp_path, "cpu")
+    for k, modelo in enumerate(redes):
+        guardado = torch.load(tmp_path / f"pliegue-{k}.pt", weights_only=True)["pesos"]
+        assert torch.equal(modelo.state_dict()["o.weight"], guardado["o.weight"])
+        assert all(torch.equal(v, guardado[c]) for c, v in modelo.state_dict().items())
+    assert len(huellas) == 11
+    (tmp_path / "pliegue-3.pt").rename(tmp_path / "pliegue-11.pt")
+    with pytest.raises(SystemExit, match="pliegues"):
+        ensayo._cargar_redes(tmp_path, "cpu")
+
+
+def _pesos_de_dino(*_: object) -> dict[str, torch.Tensor]:
+    n = red.DinoV2Small.ANCHO
+    formas: dict[str, tuple[int, ...]] = {
+        "embeddings.position_embeddings": (1, 1370, n),
+        "embeddings.cls_token": (1, 1, n),
+        "embeddings.patch_embeddings.projection.weight": (n, 3, 14, 14),
+        "embeddings.patch_embeddings.projection.bias": (n,),
+        "layernorm.weight": (n,),
+        "layernorm.bias": (n,),
+    }
+    capa = "encoder.layer.0."
+    for nombre in ("norm1", "norm2"):
+        formas |= {f"{capa}{nombre}.weight": (n,), f"{capa}{nombre}.bias": (n,)}
+    for nombre in ("attention.attention.query", "attention.attention.key", "attention.attention.value"):
+        formas |= {f"{capa}{nombre}.weight": (n, n), f"{capa}{nombre}.bias": (n,)}
+    formas |= {f"{capa}attention.output.dense.weight": (n, n), f"{capa}attention.output.dense.bias": (n,)}
+    formas |= {f"{capa}mlp.fc1.weight": (4 * n, n), f"{capa}mlp.fc1.bias": (4 * n,)}
+    formas |= {f"{capa}mlp.fc2.weight": (n, 4 * n), f"{capa}mlp.fc2.bias": (n,)}
+    formas |= {f"{capa}layer_scale{i}.lambda1": (n,) for i in (1, 2)}
+    return {k: torch.ones(v) for k, v in formas.items()}
+
+
+def test_dino_en_la_gpu_recibe_y_devuelve_datos_en_la_cpu(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Los tensores simulados conocen su dispositivo sin tener la placa: mezclar dos falla igual que en CUDA."""
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
+    monkeypatch.setattr(red, "_leer_safetensors", _pesos_de_dino)
+    monkeypatch.setattr(red.DinoV2Small, "CAPAS", 1)
+    with FakeTensorMode():
+        dino = red.DinoV2Small(Path("no-se-lee"), "cuda")
+        assert dino.media.device.type == "cuda"
+        mapa, resumen = red.rasgos(dino, torch.rand(1, 3, 256, 256), torch.rand(1, 3, 256, 256))
+    assert (mapa.device.type, resumen.device.type) == ("cpu", "cpu")
+    assert (mapa.shape, resumen.shape) == ((1, 768, 16, 16), (1, 768))
+
+
+def test_predecir_lleva_el_lote_al_dispositivo_de_las_redes(monkeypatch: pytest.MonkeyPatch) -> None:
+    destinos: list[str] = []
+    original = red.Lote.a
+    monkeypatch.setattr(red.Lote, "a", lambda lote, d: destinos.append(str(d)) or original(lote, "cpu"))
+    modelo = _red()
+    monkeypatch.setattr(red, "dispositivo_de", lambda m: torch.device("cuda", 0) if m is modelo else None)
+    monkeypatch.setattr(torch, "autocast", lambda tipo, _: destinos.append(tipo) or torch.no_grad())
+    red.predecir([modelo], _lote())
+    assert destinos[0] == "cuda:0" and set(destinos[1:]) == {"cuda"}
+
+
+def test_un_paso_de_entrenamiento_no_mezcla_dispositivos() -> None:
+    from torch._subclasses.fake_tensor import FakeTensorMode
+
+    with FakeTensorMode():
+        n, lado = 2, red.LADO
+        lote = red.Lote(
+            torch.rand(n, 3, lado, lado),
+            torch.rand(n, lado, lado),
+            torch.rand(n, 3, lado, lado),
+            torch.rand(n, 768, 16, 16),
+            torch.rand(n, 768),
+            torch.rand(n, lado, lado),
+        ).a("cuda")
+        with torch.device("cuda"):
+            modelo = red.RedPeriodica(8)
+        assert red.dispositivo_de(modelo).type == "cuda"
+        girado = red.aumentar(lote, np.random.default_rng(0))
+        cruda, previsto = modelo(*red.entradas(girado), girado.mapa, girado.resumen)
+        assert girado.altura is not None
+        assert red.perdida(cruda, previsto, girado.altura).device.type == "cuda"
+        assert all(red.transformar(lote, e, g).wls.device.type == "cuda" for e, g in red.SIMETRIAS)
+
+
+def test_los_pesos_publicados_se_reconocen_por_su_huella(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Se entrenaron antes de guardar el pliegue. Rehacerlos cambiaría las huellas del informe."""
+    from sky_claw.local.native_parallax.research import run_np_d2 as ensayo
+
+    _guardar_pliegues(tmp_path, [0, 1], pliegue=None, pliegues=None)
+    huellas = {r.name: ensayo._huella_archivo(r) for r in tmp_path.glob("*.pt")}
+    registro = tmp_path / "registro.json"
+    monkeypatch.setattr(ensayo, "REGISTRO", registro)
+    registro.write_text(json.dumps({"candidato": {"pesos": huellas}}), encoding="utf-8")
+    assert len(ensayo._cargar_redes(tmp_path, "cpu")[0]) == 2
+    registro.write_text(json.dumps({"candidato": {"pesos": huellas | {"pliegue-2.pt": "0" * 64}}}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="pliegues"):
         ensayo._cargar_redes(tmp_path, "cpu")

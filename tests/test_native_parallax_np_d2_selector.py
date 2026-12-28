@@ -121,6 +121,98 @@ def test_la_reserva_exige_el_candidato_congelado(tmp_path: Path, monkeypatch: py
         ensayo._orden_medir(_argumentos(tmp_path, congelado=otro))
 
 
+def _reserva_medible(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Un candidato apto y una reserva de dos materiales, sin torch. Devuelve qué materiales se leyeron."""
+    leidos: list[str] = []
+
+    def leer(ruta: Path) -> str:
+        leidos.append(ruta.stem)
+        return ruta.stem
+
+    monkeypatch.setattr(ensayo, "_cargar_redes", lambda *_: ([], {"pliegue-0.pt": "a" * 64}, True))
+    monkeypatch.setattr(ensayo, "_dino", lambda *_: None)
+    monkeypatch.setattr(corpus, "leer", leer)
+    medida = {k: v for k, v in _medicion(0, np.random.default_rng(0), dificil=-5).items() if k != "material"}
+    monkeypatch.setattr(ensayo, "medir_material", lambda *_, **__: medida)
+    columnas = ["nombre", "grupo", "bloque", "indice", "huella", "huella_4k"]
+    filas = [[n, "reserva", -1, -1, n * 64, n * 64] for n in "ab"]
+    (tmp_path / "registro.json").write_text(json.dumps({"materiales": {"columnas": columnas, "filas": filas}}))
+    for n in "ab":
+        (tmp_path / f"{n}.npz").touch()
+    selector = ensayo.ajustar_selector(ensayo._matriz(_muestra(40, 9)), np.arange(40) % 2)
+    for nombre, corte in (("uno", 0.9), ("dos", 0.8)):
+        candidato = {"pesos": {"pliegue-0.pt": "a" * 64}, "apto_para_reserva": True, "corte": corte}
+        (tmp_path / f"{nombre}.json").write_text(json.dumps(candidato | {"selector": selector}), encoding="utf-8")
+    return leidos
+
+
+def test_la_reserva_queda_atada_al_primer_candidato_que_la_abre(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Otro candidato, aunque solo cambie el corte, no la vuelve a leer con ningún nombre de salida ni carpeta."""
+    leidos = _reserva_medible(tmp_path, monkeypatch)
+    uno, dos = tmp_path / "uno.json", tmp_path / "dos.json"
+    ensayo._orden_medir(_argumentos(tmp_path, congelado=uno))
+    assert leidos == ["a", "b"]
+    marca = tmp_path / "registro.reserva-abierta.json"
+    assert json.loads(marca.read_text(encoding="utf-8"))["candidato"] == ensayo.huella_de(json.loads(uno.read_text()))
+    with pytest.raises(SystemExit, match="otro candidato"):
+        ensayo._orden_medir(_argumentos(tmp_path, congelado=dos, salida=tmp_path / "otra.json"))
+    assert leidos == ["a", "b"]
+    # El mismo candidato da los mismos números: puede retomar una medición cortada.
+    ensayo._orden_medir(_argumentos(tmp_path, congelado=uno, salida=tmp_path / "otra.json"))
+    marca.write_text("", encoding="utf-8")
+    with pytest.raises(SystemExit, match="ilegible"):
+        ensayo._orden_medir(_argumentos(tmp_path, congelado=uno, salida=tmp_path / "tercera.json"))
+
+
+def test_evaluar_exige_la_reserva_completa_y_el_mismo_candidato(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _reserva_medible(tmp_path, monkeypatch)
+    orden = ["--registro", str(tmp_path / "registro.json"), "evaluar", "--mediciones", str(tmp_path / "medicion.json")]
+    ensayo._orden_medir(_argumentos(tmp_path, congelado=tmp_path / "uno.json"))
+    ensayo.main([*orden, "--congelado", str(tmp_path / "uno.json")])
+    assert json.loads(capsys.readouterr().out.partition("\n")[2])["total"] == 2
+    with pytest.raises(SystemExit, match="candidato"):
+        ensayo.main([*orden, "--congelado", str(tmp_path / "dos.json")])
+    with pytest.raises(SystemExit, match="una vez cada material"):
+        ensayo.main([*orden, str(tmp_path / "medicion.json"), "--congelado", str(tmp_path / "uno.json")])
+
+
+@pytest.mark.parametrize(
+    ("cambio", "motivo"),
+    [
+        ({"pesos": {"pliegue-0.pt": "b" * 64}}, "pesos"),
+        ({"entradas": "np-d2.v1"}, "entradas"),
+        ({"grupo": "calibracion"}, "grupo"),
+        ({"filas": []}, "una vez cada material"),
+    ],
+)
+def test_congelar_rechaza_mediciones_de_otras_redes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cambio: dict[str, Any], motivo: str
+) -> None:
+    """Si las redes se reentrenan después de medir, el corte viejo no vale para las nuevas."""
+    monkeypatch.setattr(ensayo, "_cargar_redes", lambda *_: ([], {"pliegue-0.pt": "a" * 64}, True))
+    muestras = {"desarrollo": _muestra(300, 2), "calibracion": _muestra(60, 3, 5000)}
+    columnas = ["nombre", "grupo", "bloque", "indice", "huella", "huella_4k"]
+    filas = [[m["material"], g, -1, -1, m["material"], ""] for g, v in muestras.items() for m in v]
+    (tmp_path / "registro.json").write_text(json.dumps({"materiales": {"columnas": columnas, "filas": filas}}))
+    for grupo, muestra in muestras.items():
+        documento = {"entradas": ensayo.VERSION_DE_LAS_ENTRADAS, "grupo": grupo, "filas": muestra}
+        documento["pesos"] = {"pliegue-0.pt": "a" * 64}
+        (tmp_path / f"{grupo}.json").write_text(json.dumps(documento), encoding="utf-8")
+    orden = ["--registro", str(tmp_path / "registro.json"), "congelar", "--pesos", str(tmp_path)]
+    orden += [x for g in muestras for x in (f"--{g}", str(tmp_path / f"{g}.json"))]
+    ensayo.main([*orden, "--salida", str(tmp_path / "candidato.json")])
+    assert (tmp_path / "candidato.json").exists()
+    bueno = json.loads((tmp_path / "desarrollo.json").read_text(encoding="utf-8"))
+    (tmp_path / "desarrollo.json").write_text(json.dumps(bueno | cambio), encoding="utf-8")
+    with pytest.raises(SystemExit, match=motivo):
+        ensayo.main([*orden, "--salida", str(tmp_path / "otro.json")])
+    assert not (tmp_path / "otro.json").exists()
+
+
 def test_no_se_mide_dos_veces_la_misma_salida(tmp_path: Path) -> None:
     (tmp_path / "medicion.json").write_text("[]", encoding="utf-8")
     with pytest.raises(SystemExit, match="una sola vez"):
@@ -137,7 +229,7 @@ def _registro_con_mediciones(tmp_path: Path) -> Path:
 @pytest.mark.parametrize(("red", "codigo"), [(0.0405, None), (0.045, 1)])
 def test_comparar_con_lo_registrado(tmp_path: Path, red: float, codigo: int | None) -> None:
     medicion = tmp_path / "windows.json"
-    medicion.write_text(json.dumps([{"material": "A", "base": 0.1, "red": red}]), encoding="utf-8")
+    medicion.write_text(json.dumps({"filas": [{"material": "A", "base": 0.1, "red": red}]}), encoding="utf-8")
     orden = ["--registro", str(_registro_con_mediciones(tmp_path)), "comparar", "--mediciones", str(medicion)]
     if codigo is None:
         ensayo.main(orden)
@@ -149,7 +241,7 @@ def test_comparar_con_lo_registrado(tmp_path: Path, red: float, codigo: int | No
 
 def test_comparar_sin_materiales_en_comun_no_es_un_exito(tmp_path: Path) -> None:
     medicion = tmp_path / "windows.json"
-    medicion.write_text("[]", encoding="utf-8")
+    medicion.write_text('{"filas": []}', encoding="utf-8")
     with pytest.raises(SystemExit, match="Ningún material"):
         ensayo.main(["--registro", str(_registro_con_mediciones(tmp_path)), "comparar", "--mediciones", str(medicion)])
 

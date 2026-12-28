@@ -59,7 +59,9 @@ La política clean-room, `docs/design/research/native-parallax/` y
 - `research/np_d2_*.py` y `research/run_np_d2.py` (NP-D2) son el ensayo de la red correctora. Necesitan `torch` y
   `pyarrow`, que no son dependencias del proyecto, y el producto no los importa. **La reserva de NP-D2 no se mide ni
   se mira** hasta tener un candidato congelado con `apto_para_reserva: true`: sirve una sola vez. `medir` y `pareja`
-  la rechazan. `experiments/seleccion.py` elige el corte con cota de muestra finita y no publica umbrales.
+  la rechazan. Al abrirla, `medir` escribe junto al registro `np-d2-red-periodica.reserva-abierta.json`, que la ata a ese
+  candidato: se commitea y no se borra. Cada medición lleva las huellas de sus redes y `congelar` exige que coincidan.
+  `experiments/seleccion.py` elige el corte con cota de muestra finita y no publica umbrales.
   **No reduzcas una normal antes de integrarla**: integrá a la resolución original y reducí la altura (de 126 a 172
   aciertos sobre 390). Anclas en `test_native_parallax_np_d2_*.py`, `test_native_parallax_seleccion.py` y
   `test_native_parallax_ensayo_red.py`. [Informe](../../../docs/design/research/native-parallax/np-d2-red-periodica.md).

@@ -272,7 +272,24 @@ def _disponibles(registro: Path, datos: Path, grupo: str) -> list[corpus.Materia
     return hay
 
 
+def _identidad_del_pliegue(ruta: Path, documento: Mapping[str, Any]) -> tuple[int, int]:
+    """Qué pliegue quedó fuera al entrenar la red y cuántos había.
+
+    Los pesos publicados son anteriores a este dato: se reconocen por su huella exacta en el registro del ensayo.
+    """
+    if "pliegue" in documento and "pliegues" in documento:
+        return int(documento["pliegue"]), int(documento["pliegues"])
+    publicados = json.loads(REGISTRO.read_text(encoding="utf-8"))["candidato"]["pesos"]
+    if publicados.get(ruta.name) != _huella_archivo(ruta):
+        raise SystemExit(f"{ruta.name} no declara a cuál de los pliegues pertenece: hay que volver a entrenarla")
+    return int(ruta.stem.removeprefix("pliegue-")), len(publicados)
+
+
 def _cargar_redes(carpeta: Path, dispositivo: str) -> tuple[list[Any], dict[str, str], bool]:
+    """Las redes en el orden de su pliegue. Exige el juego completo.
+
+    Con uno parcial, un material de desarrollo se mediría con una red que lo vio al entrenar.
+    """
     import torch
 
     from sky_claw.local.native_parallax.research import np_d2_red as red
@@ -280,18 +297,25 @@ def _cargar_redes(carpeta: Path, dispositivo: str) -> tuple[list[Any], dict[str,
     rutas = sorted(carpeta.glob("pliegue-*.pt"))
     if not rutas:
         raise SystemExit(f"No hay redes en {carpeta}")
-    redes, color = [], set()
+    redes: dict[int, Any] = {}
+    color, cantidades = set(), set()
     for ruta in rutas:
         z = torch.load(ruta, map_location=dispositivo, weights_only=True)
         if z.get("entradas") != VERSION_DE_LAS_ENTRADAS:
             raise SystemExit(f"{ruta.name} se entrenó con otra versión de las entradas")
+        propio, cantidad = _identidad_del_pliegue(ruta, z)
+        if ruta.name != f"pliegue-{propio}.pt":
+            raise SystemExit(f"{ruta.name} contiene la red {propio}: los pliegues están cambiados de nombre")
         modelo = red.RedPeriodica(z["receta"]["ancho"]).to(dispositivo)
         modelo.load_state_dict(z["pesos"])
-        redes.append(modelo.eval())
+        redes[propio] = modelo.eval()
         color.add(z["receta"]["con_color"])
+        cantidades.add(cantidad)
+    if len(cantidades) != 1 or set(redes) != set(range(max(cantidades))):
+        raise SystemExit(f"Hay redes de los pliegues {sorted(redes)} y se entrenaron con {sorted(cantidades)} pliegues")
     if len(color) != 1:
         raise SystemExit("Las redes mezclan recetas con y sin color")
-    return redes, {r.name: _huella_archivo(r) for r in rutas}, color.pop()
+    return [redes[k] for k in sorted(redes)], {r.name: _huella_archivo(r) for r in rutas}, color.pop()
 
 
 def _dino(datos: Path, dispositivo: str) -> Any:
@@ -358,13 +382,36 @@ def _orden_entrenar(a: argparse.Namespace) -> None:
             dispositivo=a.dispositivo,
             avisar=lambda texto, k=k: print(f"pliegue {k}, {texto}", flush=True),  # type: ignore[misc]
         )
-        torch.save(salida | {"entradas": VERSION_DE_LAS_ENTRADAS}, a.pesos / f"pliegue-{k}.pt")
+        identidad = {"entradas": VERSION_DE_LAS_ENTRADAS, "pliegue": k, "pliegues": a.pliegues}
+        torch.save(salida | identidad, a.pesos / f"pliegue-{k}.pt")
+
+
+def _abrir_reserva(registro: Path, candidato: Mapping[str, Any]) -> str:
+    """Ata la reserva al primer candidato que la mide y devuelve su huella.
+
+    La marca queda junto al registro, que está versionado: no depende del nombre de la salida ni de la carpeta de
+    datos. El mismo candidato puede retomar una medición cortada, porque da los mismos números.
+    """
+    marca, huella = registro.with_name(f"{registro.stem}.reserva-abierta.json"), huella_de(candidato)
+    try:
+        with marca.open("x", encoding="utf-8") as archivo:
+            json.dump({"candidato": huella, "pesos": candidato["pesos"]}, archivo, indent=1)
+    except FileExistsError:
+        try:
+            anterior = json.loads(marca.read_text(encoding="utf-8"))["candidato"]
+        except (ValueError, KeyError, TypeError) as error:
+            raise SystemExit(f"{marca} es ilegible: la reserva se da por usada") from error
+        if anterior != huella:
+            raise SystemExit(f"La reserva ya la abrió otro candidato, según {marca}") from None
+    return huella
 
 
 def _orden_medir(a: argparse.Namespace) -> None:
     if a.salida.exists():
         raise SystemExit(f"{a.salida} ya existe: una muestra se mide una sola vez por candidato")
     redes, huellas, color = _cargar_redes(a.pesos, a.dispositivo)
+    documento: dict[str, Any] = {"entradas": VERSION_DE_LAS_ENTRADAS, "grupo": a.grupo, "pesos": huellas}
+    candidato = None
     if a.grupo == "reserva":
         if a.congelado is None:
             raise SystemExit("La reserva exige --congelado")
@@ -376,25 +423,41 @@ def _orden_medir(a: argparse.Namespace) -> None:
     from sky_claw.local.native_parallax.research import np_d2_red as red
 
     dino, filas = _dino(a.datos, a.dispositivo), []
-    for m in _disponibles(a.registro, a.datos, a.grupo)[a.parte :: a.partes]:
+    materiales = _disponibles(a.registro, a.datos, a.grupo)[a.parte :: a.partes]
+    if candidato is not None:
+        documento["candidato"] = _abrir_reserva(a.registro, candidato)
+    for m in materiales:
         propias = [redes[red.pliegue(corpus.familia(m.nombre), len(redes))]] if a.grupo == "desarrollo" else redes
         medida = medir_material(corpus.leer(a.datos / f"{m.nombre}.npz"), propias, dino, con_color=color)
         filas.append({"material": m.nombre, **medida})
-    a.salida.write_text(json.dumps(filas, allow_nan=False), encoding="utf-8")
+    a.salida.write_text(json.dumps(documento | {"filas": filas}, allow_nan=False), encoding="utf-8")
     dentro = sum(f["red"] <= TOLERANCIA for f in filas), sum(f["base"] <= TOLERANCIA for f in filas)
     print(f"{a.grupo}: {len(filas)} materiales. Dentro de tolerancia: red {dentro[0]}, integrador {dentro[1]}")
 
 
-def _leer_mediciones(rutas: Iterable[Path]) -> list[dict[str, Any]]:
-    return [m for r in rutas for m in json.loads(r.read_text(encoding="utf-8"))]
+def _leer_mediciones(rutas: Iterable[Path], registro: Path, **esperado: Any) -> list[dict[str, Any]]:
+    """Filas de un grupo completo. Exige que las hayan producido las redes y las entradas que se declaran."""
+    filas: list[dict[str, Any]] = []
+    esperado = {"entradas": VERSION_DE_LAS_ENTRADAS} | esperado
+    for ruta in rutas:
+        documento = json.loads(ruta.read_text(encoding="utf-8"))
+        distintos = [k for k, v in esperado.items() if documento.get(k) != v]
+        if distintos:
+            raise SystemExit(f"{ruta} es de otra medición. No coincide: {', '.join(distintos)}")
+        filas += documento["filas"]
+    grupo = sorted(m.nombre for m in corpus.leer_registro(registro) if m.grupo == esperado["grupo"])
+    if sorted(f["material"] for f in filas) != grupo:
+        raise SystemExit(f"Hace falta una vez cada material de {esperado['grupo']}: son {len(grupo)}, hay {len(filas)}")
+    return filas
 
 
 def _orden_congelar(a: argparse.Namespace) -> None:
     if a.salida.exists():
         raise SystemExit(f"{a.salida} ya existe")
-    desarrollo, calibracion = _leer_mediciones(a.desarrollo), _leer_mediciones(a.calibracion)
-    reserva = [m for m in corpus.leer_registro(a.registro) if m.grupo == "reserva"]
     _, huellas, color = _cargar_redes(a.pesos, "cpu")
+    desarrollo = _leer_mediciones(a.desarrollo, a.registro, grupo="desarrollo", pesos=huellas)
+    calibracion = _leer_mediciones(a.calibracion, a.registro, grupo="calibracion", pesos=huellas)
+    reserva = [m for m in corpus.leer_registro(a.registro) if m.grupo == "reserva"]
     candidato = congelar(desarrollo, calibracion, len(reserva)) | {"pesos": huellas, "con_color": color}
     a.salida.write_text(json.dumps(candidato, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"corte {candidato['corte']}  huella del candidato {huella_de(candidato)}")
@@ -402,7 +465,8 @@ def _orden_congelar(a: argparse.Namespace) -> None:
 
 def _orden_evaluar(a: argparse.Namespace) -> None:
     candidato = json.loads(a.congelado.read_text(encoding="utf-8"))
-    mediciones = _leer_mediciones(a.mediciones)
+    esperado = {"grupo": "reserva", "pesos": candidato["pesos"], "candidato": huella_de(candidato)}
+    mediciones = _leer_mediciones(a.mediciones, a.registro, **esperado)
     casos = _casos(mediciones, puntuar(candidato["selector"], _matriz(mediciones)))
     resultado = seleccion.evaluar(casos, corte=candidato["corte"], limites=LIMITES)
     print(json.dumps(asdict(resultado) | {"cumple": resultado.cumple}, ensure_ascii=False, indent=1))
@@ -412,7 +476,8 @@ def _orden_comparar(a: argparse.Namespace) -> None:
     """Contra lo publicado en el registro, para saber si otra máquina da los mismos números."""
     tablas = json.loads(a.registro.read_text(encoding="utf-8"))["mediciones"].values()
     publicado = {f[0]: f[1:3] for t in tablas for f in t["filas"]}
-    comunes = [m for m in _leer_mediciones(a.mediciones) if m["material"] in publicado]
+    filas = [f for r in a.mediciones for f in json.loads(r.read_text(encoding="utf-8"))["filas"]]
+    comunes = [m for m in filas if m["material"] in publicado]
     if not comunes:
         raise SystemExit("Ningún material medido está en el registro")
     diferencia = max(

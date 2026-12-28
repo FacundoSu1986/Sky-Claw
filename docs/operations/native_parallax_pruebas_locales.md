@@ -103,6 +103,9 @@ np-d2 medir --datos D:\np-d2\datos --pesos D:\np-d2\pesos --grupo calibracion --
 np-d2 congelar --desarrollo D:\np-d2\desarrollo.json --calibracion D:\np-d2\calibracion.json --pesos D:\np-d2\pesos --salida D:\np-d2\candidato.json
 ```
 
+`congelar` se detiene si falta algún pliegue o algún material de los dos grupos, o si las mediciones salieron de
+otras redes: al reentrenar, las mediciones anteriores dejan de servir.
+
 **Cómo leer `candidato.json`:**
 
 - `apto_para_reserva: false`: el candidato no llega a las dos metas. Parar acá. El programa se niega a
@@ -115,6 +118,10 @@ np-d2 adquirir --datos D:\np-d2\datos --grupo reserva
 np-d2 medir --datos D:\np-d2\datos --pesos D:\np-d2\pesos --grupo reserva --congelado D:\np-d2\candidato.json --dispositivo cuda --salida D:\np-d2\reserva.json
 np-d2 evaluar --mediciones D:\np-d2\reserva.json --congelado D:\np-d2\candidato.json
 ```
+
+Al empezar a medir, el programa escribe `np-d2-red-periodica.reserva-abierta.json` junto al registro del ensayo. Desde
+ahí solo acepta ese candidato, aunque cambien la salida o la carpeta de datos. Hay que commitear ese archivo y nunca
+borrarlo: es la constancia de que la reserva ya se usó. Si la medición se corta, repetir el mismo comando.
 
 **Pasa** si `cumple` es `true`: cota de errores de hasta 5 % con 95 % de confianza y revisión de hasta 15 %.
 Si no pasa, ese candidato queda descartado. No se puede ajustar algo y volver a medir sobre la misma reserva.

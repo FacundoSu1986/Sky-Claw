@@ -61,7 +61,10 @@ def _leer_safetensors(ruta: Path, sha256: str) -> dict[str, torch.Tensor]:
 
 
 class DinoV2Small:
-    """ViT-S/14 mínimo. Devuelve el resumen global y los rasgos por celda de cada imagen RGB en [0, 1]."""
+    """ViT-S/14 mínimo. Devuelve el resumen global y los rasgos por celda de cada imagen RGB en [0, 1].
+
+    Calcula en su propio dispositivo y devuelve en el de las imágenes.
+    """
 
     ANCHO, CAPAS, CABEZAS, CELDA = 384, 12, 6, 14
 
@@ -84,7 +87,7 @@ class DinoV2Small:
     @torch.no_grad()  # type: ignore[untyped-decorator]
     def __call__(self, imagenes: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         lado = CELDAS_DINO * self.CELDA
-        x = F.interpolate(imagenes, size=(lado, lado), mode="bilinear", antialias=True)
+        x = F.interpolate(imagenes.to(self.media.device), size=(lado, lado), mode="bilinear", antialias=True)
         x = (x - self.media) / self.desvio
         base = "embeddings.patch_embeddings.projection"
         x = F.conv2d(x, self.p[base + ".weight"], self.p[base + ".bias"], stride=self.CELDA).flatten(2).transpose(1, 2)
@@ -101,7 +104,7 @@ class DinoV2Small:
             x = x + self._lineal(y, capa + "attention.output.dense") * self.p[capa + "layer_scale1.lambda1"]
             y = F.gelu(self._lineal(self._norma(x, capa + "norm2"), capa + "mlp.fc1"))
             x = x + self._lineal(y, capa + "mlp.fc2") * self.p[capa + "layer_scale2.lambda1"]
-        x = self._norma(x, "layernorm")
+        x = self._norma(x, "layernorm").to(imagenes.device)
         return x[:, 0], x[:, 1:].reshape(b, CELDAS_DINO, CELDAS_DINO, self.ANCHO)
 
 
@@ -372,17 +375,22 @@ class Prediccion:
     rasgos: dict[str, float]
 
 
+def dispositivo_de(red: RedPeriodica) -> torch.device:
+    return next(red.parameters()).device
+
+
 @torch.no_grad()  # type: ignore[untyped-decorator]
 def predecir(redes: Sequence[RedPeriodica], lote: Lote, *, con_color: bool = True) -> Prediccion:
-    """Un material (B = 1). Promedia las ocho simetrías de cada red."""
+    """Un material (B = 1). Promedia las ocho simetrías de cada red, en el dispositivo de las redes."""
     crudas, previstos = [], []
-    dispositivo = lote.normal.device.type
+    dispositivo = dispositivo_de(redes[0])
+    lote = lote.a(str(dispositivo))
     for red in redes:
         red.eval()
         for espejo, giros in SIMETRIAS:
             girado = transformar(lote, espejo, giros)
             x, base = entradas(girado, con_color=con_color)
-            with torch.autocast(dispositivo, torch.bfloat16):
+            with torch.autocast(dispositivo.type, torch.bfloat16):
                 altura, previsto = red(x, base, girado.mapa, girado.resumen)
             crudas.append(deshacer(altura, espejo, giros)[0].double().cpu().numpy())
             previstos.append(float(previsto))
