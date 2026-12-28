@@ -379,3 +379,12 @@ def test_todo_llamador_de_producto_integra_con_la_ponderacion_del_producto() -> 
             # (``Ponderacion.NZ``) o un alias no cuentan: cambiar la del producto tiene que moverlos a todos a la vez.
             nombre = argumento.id if isinstance(argumento, ast.Name) else getattr(argumento, "attr", None)
             assert nombre == "PONDERACION_DEL_PRODUCTO", sitio
+            filtro = next((k.value for k in nodo.keywords if k.arg == "filtro"), None)
+            assert filtro is not None, sitio
+            assert (
+                ast.unparse(filtro)
+                == {
+                    ("lote.py", "_medir"): "parametros.filtro",
+                    ("experiments/medicion.py", "medir_textura"): "filtro",
+                }[sitio]
+            ), sitio

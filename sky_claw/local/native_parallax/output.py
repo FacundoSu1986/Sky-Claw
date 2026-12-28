@@ -676,14 +676,17 @@ class Observacion:
 
 @dataclass(frozen=True, slots=True)
 class SalidaDeseada:
-    """Una salida que el generador quiere tener: su ruta y la clave de caché de lo que la produciría."""
+    """Salida con fuente nueva o, con ``solo_conservar``, entrada previa que no se debe reconstruir ni retirar."""
 
     ruta: str
     clave_de_cache: str
+    solo_conservar: bool = False
 
     def __post_init__(self) -> None:
         validar_ruta_de_salida(self.ruta)
         _exigir_huella(self.clave_de_cache, "la clave de caché deseada", PlanInvalidoError)
+        if not isinstance(self.solo_conservar, bool):
+            raise PlanInvalidoError("solo_conservar debe ser booleano")
 
 
 @dataclass(frozen=True, slots=True)
@@ -731,6 +734,12 @@ class PlanDeSalida:
 def _decidir(
     deseada: SalidaDeseada | None, entrada: EntradaDeManifiesto | None, observacion: Observacion
 ) -> tuple[AccionDeSalida, MotivoDeSalida, str | None]:
+    if deseada is not None and deseada.solo_conservar:
+        if entrada is None or deseada.clave_de_cache != entrada.clave_de_cache:
+            raise PlanInvalidoError("solo se puede conservar una entrada vigente del manifiesto con su misma clave")
+        if observacion.tipo is TipoObservado.AUSENTE:
+            # No hay fuente para reconstruirla. Soltar la propiedad no toca el disco.
+            return AccionDeSalida.SOLTAR, MotivoDeSalida.HUERFANO_AUSENTE, None
     if entrada is None:  # nada es nuestro todavía: PRESERVE_EXISTING
         if observacion.tipo is TipoObservado.AUSENTE:
             return AccionDeSalida.CONSTRUIR, MotivoDeSalida.NUEVA, None

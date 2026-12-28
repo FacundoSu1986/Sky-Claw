@@ -44,7 +44,7 @@ from sky_claw.local.native_parallax.gates import (
     Umbrales,
     decidir_con,
 )
-from sky_claw.local.native_parallax.integrate import Bordes
+from sky_claw.local.native_parallax.integrate import Bordes, FiltroDeIntegracion
 
 __all__ = [
     "MOTIVOS_DEL_REGISTRO",
@@ -148,6 +148,8 @@ def _exigir_mediciones(mediciones: Iterable[Medicion]) -> tuple[Medicion, ...]:
             raise ParametroDeRevisionInvalidoError(f"cada elemento debe ser una Medicion, no {elemento!r}")
     # Un solo validador para los tres consumidores (derivar, simular, dejar un caso fuera): las métricas medidas con
     # bordes distintos no son comparables, y un límite derivado o evaluado sobre una mezcla no vale para ninguno.
+    if len({elemento.filtro for elemento in lista}) > 1:
+        raise ParametroDeRevisionInvalidoError("no se mezclan mediciones con filtros distintos")
     usados = sorted({elemento.bordes.value for elemento in lista})
     if len(usados) > 1:
         raise ParametroDeRevisionInvalidoError(
@@ -177,12 +179,15 @@ class Medicion:
     es_control_negativo: bool
     metricas: MetricasDeCalidad
     error_de_altura: float | None
+    filtro: FiltroDeIntegracion = FiltroDeIntegracion.NINGUNO
 
     def __post_init__(self) -> None:
         _exigir_texto(self.caso, "caso")
         _exigir_texto(self.escenario, "escenario")
         if not isinstance(self.bordes, Bordes):
             raise MedicionInvalidaError(f"bordes debe ser un miembro de Bordes, no {self.bordes!r}")
+        if not isinstance(self.filtro, FiltroDeIntegracion):
+            raise MedicionInvalidaError(f"filtro debe ser un miembro de FiltroDeIntegracion, no {self.filtro!r}")
         if not isinstance(self.es_control_negativo, bool):
             raise MedicionInvalidaError(f"es_control_negativo debe ser un bool, no {self.es_control_negativo!r}")
         if not isinstance(self.metricas, MetricasDeCalidad):
@@ -405,6 +410,7 @@ def simular_revision(
     *,
     bordes_de_los_limites: Bordes,
     tolerancia_de_altura: float,
+    filtro_de_los_limites: FiltroDeIntegracion = FiltroDeIntegracion.NINGUNO,
 ) -> ReporteDeRevision:
     """Aplica los límites de ``umbrales`` a ``mediciones`` y cuenta (ver el docstring del módulo).
 
@@ -415,7 +421,7 @@ def simular_revision(
     para una estimación sin fuga, ``simular_dejando_un_caso_fuera``.
 
     ``bordes_de_los_limites`` declara con qué bordes se derivaron los límites (``Umbrales`` no los guarda) y tiene que
-    coincidir con los de las mediciones: aplicar límites de un dominio a mediciones de otro no vale (Codex, #763).
+    coincidir con los de las mediciones. Lo mismo se exige del filtro, ausente en las calibraciones históricas.
     """
     tolerancia = _exigir_tolerancia(tolerancia_de_altura)
     if not isinstance(umbrales, Umbrales):
@@ -427,6 +433,8 @@ def simular_revision(
     lista = _exigir_mediciones(mediciones)
     if not lista:
         raise ParametroDeRevisionInvalidoError("se necesita al menos una medición")
+    if lista[0].filtro is not filtro_de_los_limites:
+        raise ParametroDeRevisionInvalidoError("los límites no corresponden al filtro de las mediciones")
     if lista[0].bordes is not bordes_de_los_limites:  # ya son homogéneas: alcanza con mirar la primera
         raise ParametroDeRevisionInvalidoError(
             f"los límites se derivaron con bordes {bordes_de_los_limites.value} y las mediciones usan "
