@@ -24,7 +24,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import aiohttp
 from pydantic import BaseModel, ConfigDict, Field
@@ -65,7 +65,7 @@ from sky_claw.local.mo2.version_de_mod import hay_version_mas_nueva, para_mostra
 _tracer = _get_tracer("sky_claw.sync_engine")
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable, Collection, Coroutine
+    from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Coroutine
 
     from sky_claw.app.db.async_registry import AsyncModRegistry
     from sky_claw.app.db.journal import OperationType
@@ -1254,6 +1254,52 @@ class SyncEngine:
 # El refresco es auxiliar: incluye la espera del candado y la lectura de metadatos.
 _PLAZO_RELECTURA = 10.0
 _PLAZO_CANCELACION = 2.0
+
+
+_Resultado = TypeVar("_Resultado")
+_cambios_pendientes: set[asyncio.Task[Any]] = set()
+
+
+def _recoger_cambio(tarea: asyncio.Task[Any]) -> None:
+    _cambios_pendientes.discard(tarea)
+    if not tarea.cancelled() and (error := tarea.exception()) is not None:
+        logger.warning("Falló el cambio de mods tras cancelar la solicitud", exc_info=error)
+
+
+async def cambiar_y_releer_mods(
+    cambio: Callable[[], Awaitable[_Resultado]], sync_engine: SyncEngine | None, profile: str | None
+) -> _Resultado:
+    """Cancela la operación pendiente, pero deja terminar el reemplazo y la relectura.
+
+    El chat o el panel sólo esperan hasta el plazo de cancelación. La tarea conserva
+    los candados durante el reemplazo en hilo y después relee con su propio plazo.
+    """
+    from sky_claw.local.mo2.vfs import esperar_reemplazo_de_modlist
+
+    releyendo = False
+
+    async def _ejecutar() -> _Resultado:
+        nonlocal releyendo
+        try:
+            with esperar_reemplazo_de_modlist():
+                return await cambio()
+        finally:
+            releyendo = True
+            if profile:
+                await releer_mods_de_mo2(sync_engine, profile)
+
+    tarea = asyncio.create_task(_ejecutar())
+    try:
+        await asyncio.wait({tarea})
+    except asyncio.CancelledError:
+        # No dejar viva una aprobación pendiente ni cancelar una importación ya iniciada.
+        if not releyendo:
+            tarea.cancel()
+        _cambios_pendientes.add(tarea)
+        tarea.add_done_callback(_recoger_cambio)
+        await asyncio.wait({tarea}, timeout=_PLAZO_CANCELACION)
+        raise
+    return tarea.result()
 
 
 async def releer_mods_de_mo2(sync_engine: SyncEngine | None, profile: str) -> None:

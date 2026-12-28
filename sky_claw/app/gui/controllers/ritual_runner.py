@@ -22,7 +22,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-from sky_claw.app.orchestrator.sync_engine import releer_mods_de_mo2
+from sky_claw.app.orchestrator.sync_engine import cambiar_y_releer_mods
 from sky_claw.app.security.hitl import (
     CATEGORIA_DYNDOLOD_CONFIGURACION_LISTA,
     CATEGORIA_DYNDOLOD_ETAPAS_PREVIAS_ASISTIDO,
@@ -1533,7 +1533,9 @@ async def run_ritual_install(
             activacion_ok = False
             motivo_activacion = ""
             que_hacer = "Reintentá o activá los mods a mano en MO2."
-            try:
+
+            async def _activar() -> None:
+                nonlocal activacion_ok, motivo_activacion, que_hacer
                 if not mods:
                     motivo_activacion = "el instalador no devolvió componentes"
                 elif mo2 is not None and profile:
@@ -1557,10 +1559,8 @@ async def run_ritual_install(
                         motivo_activacion = "falló la escritura en modlist.txt"
                 else:
                     motivo_activacion = "no hay MO2 o perfil en el contexto de esta sesión"
-            finally:
-                if profile:
-                    # Igual que la tool del chat: el panel lee la base, también si la activación quedó a medias.
-                    await releer_mods_de_mo2(getattr(app_context, "sync_engine", None), profile)
+
+            await cambiar_y_releer_mods(_activar, getattr(app_context, "sync_engine", None), profile)
 
             if persistencia_ok and activacion_ok:
                 store.set(
