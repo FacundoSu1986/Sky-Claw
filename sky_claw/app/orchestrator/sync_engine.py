@@ -278,6 +278,7 @@ class SyncEngine:
         # bandwidth, exhausting file descriptors, and triggering Nexus Mods
         # rate-limiting / IP bans.
         self._download_semaphore = asyncio.Semaphore(3)
+        self._cambios_pendientes: set[asyncio.Task[Any]] = set()
         self._shutdown_event = asyncio.Event()
         # Retry wait strategy; override in tests to avoid real sleeps
         self._fetch_retry_wait = (
@@ -297,6 +298,7 @@ class SyncEngine:
         logger.info("SyncEngine shutting down...")
         self._shutdown_event.set()
 
+        demora = await esperar_cambios_de_mods(self, 5.0)
         if self._download_tasks:
             logger.info("Cancelling %d background download tasks...", len(self._download_tasks))
             for task in self._download_tasks:
@@ -315,6 +317,8 @@ class SyncEngine:
                 len(self._rollback_cleanup_tasks),
             )
             await asyncio.gather(*self._rollback_cleanup_tasks, return_exceptions=True)
+        if demora is not None:
+            raise demora
 
         logger.info("SyncEngine shutdown complete.")
 
@@ -1257,11 +1261,22 @@ _PLAZO_CANCELACION = 2.0
 
 
 _Resultado = TypeVar("_Resultado")
-_cambios_pendientes: set[asyncio.Task[Any]] = set()
+_cambios_sin_motor: set[asyncio.Task[Any]] = set()
+
+
+async def esperar_cambios_de_mods(motor: SyncEngine | None, plazo: float) -> TimeoutError | None:
+    """Espera sólo los cambios de esta sesión. El cierre debe liberar los demás recursos aun si vence el plazo."""
+    if motor is None:
+        return None
+    tareas = {t for t in getattr(motor, "_cambios_pendientes", ()) if not t.done() and t is not asyncio.current_task()}
+    if tareas:
+        _, pendientes = await asyncio.wait(tareas, timeout=plazo)
+        if pendientes:
+            return TimeoutError(f"{len(pendientes)} cambio(s) de mods sin terminar tras {plazo:.3f}s durante el cierre")
+    return None
 
 
 def _recoger_cambio(tarea: asyncio.Task[Any]) -> None:
-    _cambios_pendientes.discard(tarea)
     if not tarea.cancelled() and (error := tarea.exception()) is not None:
         logger.warning("Falló el cambio de mods tras cancelar la solicitud", exc_info=error)
 
@@ -1289,13 +1304,16 @@ async def cambiar_y_releer_mods(
                 await releer_mods_de_mo2(sync_engine, profile)
 
     tarea = asyncio.create_task(_ejecutar())
+    # Registrar antes de ceder el control: stop() puede empezar mientras se propaga la cancelación.
+    pendientes = getattr(sync_engine, "_cambios_pendientes", _cambios_sin_motor)
+    pendientes.add(tarea)
+    tarea.add_done_callback(pendientes.discard)
     try:
         await asyncio.wait({tarea})
     except asyncio.CancelledError:
         # No dejar viva una aprobación pendiente ni cancelar una importación ya iniciada.
         if not releyendo:
             tarea.cancel()
-        _cambios_pendientes.add(tarea)
         tarea.add_done_callback(_recoger_cambio)
         await asyncio.wait({tarea}, timeout=_PLAZO_CANCELACION)
         raise

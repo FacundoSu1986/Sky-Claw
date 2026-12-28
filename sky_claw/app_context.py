@@ -53,7 +53,7 @@ from sky_claw.app.db.async_registry import AsyncModRegistry
 from sky_claw.app.db.journal import OperationJournal
 from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
-from sky_claw.app.orchestrator.sync_engine import SyncEngine
+from sky_claw.app.orchestrator.sync_engine import SyncEngine, esperar_cambios_de_mods
 from sky_claw.app.scraper.masterlist import MasterlistClient
 from sky_claw.app.scraper.nexus_downloader import NexusDownloader
 from sky_claw.app.security.agent_guardrail import construir_guardrail_del_agente
@@ -3506,6 +3506,10 @@ class AppContext:
                             )
                         await asyncio.gather(*done, return_exceptions=True)
                         self._background_tasks.difference_update(done)
+
+                    # El chat o el panel pueden haber terminado antes que el reemplazo y la relectura.
+                    mods_timeout = await esperar_cambios_de_mods(self.sync_engine, self._startup_shutdown_timeout_s)
+                    tasks_timeout = tasks_timeout or mods_timeout
 
                     try:
                         if (

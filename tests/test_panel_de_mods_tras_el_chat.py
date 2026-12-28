@@ -604,3 +604,20 @@ async def test_apagar_tras_cancelar_espera_antes_de_cerrar_sqlite(
         assert contexto.database.registry is None
         await sesion.registro.open()
         assert await sesion.en_la_base() == await sesion.en_mo2()
+
+
+async def test_shutdown_del_motor_espera_el_cambio_cancelado(sesion: _Sesion, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("sky_claw.app.orchestrator.sync_engine._PLAZO_CANCELACION", 0.05)
+    async with sesion.motor._candado_importacion:
+        tarea = asyncio.create_task(_herramientas(sesion).execute("toggle_mod", {"mod_name": "SkyUI", "enable": False}))
+        async with asyncio.timeout(5):
+            while (await sesion.en_mo2())["SkyUI"]:
+                await asyncio.sleep(0.01)
+        tarea.cancel("original")
+        with pytest.raises(asyncio.CancelledError, match="original"):
+            await asyncio.wait_for(tarea, 1)
+        cierre = asyncio.create_task(sesion.motor.shutdown())
+        hechas, _ = await asyncio.wait({cierre}, timeout=0.1)
+        assert not hechas
+    await asyncio.wait_for(cierre, 5)
+    assert await sesion.en_la_base() == await sesion.en_mo2()
