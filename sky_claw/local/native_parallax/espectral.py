@@ -82,6 +82,8 @@ def gradientes_espectrales(
     n_filas, n_cols = campo.shape
     wy, wx = ejes_de_frecuencia(np, n_filas, n_cols, muestras_por_unidad_filas, muestras_por_unidad_cols)
     h_hat = np.fft.fft2(campo)
-    p = np.real(np.fft.ifft2(1j * wx * h_hat))
-    q = np.real(np.fft.ifft2(1j * wy * h_hat))
+    # La vista real retendría también la mitad imaginaria de cada transformada durante la siguiente FFT.
+    # Conservamos el orden de memoria de la vista para no cambiar el recorrido de las reducciones.
+    p = np.real(np.fft.ifft2(1j * wx * h_hat)).copy(order="K")
+    q = np.real(np.fft.ifft2(1j * wy * h_hat)).copy(order="K")
     return p, q

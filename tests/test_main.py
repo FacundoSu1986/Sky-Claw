@@ -8,6 +8,8 @@ import contextlib
 import json
 import logging
 import pathlib
+import sys
+from collections.abc import Iterator
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
@@ -189,22 +191,15 @@ class TestAppContext:
 
     @pytest.mark.asyncio
     async def test_start_and_stop(self, args: MagicMock, tmp_path: pathlib.Path) -> None:
-        # Use a clean temp config to avoid reading real ~/.sky_claw/config.toml
+        # Una configuración de prueba evita consultar el perfil real.
         clean_config = tmp_path / "config.toml"
         clean_config.write_text("")
 
-        with (
-            patch.dict(
-                "os.environ",
-                {
-                    "ANTHROPIC_API_KEY": "test-key",
-                    "NEXUS_API_KEY": "",
-                    "TELEGRAM_BOT_TOKEN": "",
-                },
-                clear=False,
-            ),
-            patch.object(Config, "DEFAULT_CONFIG_FILE", clean_config),
-        ):
+        # Restaurar todo os.environ en Windows pierde las variables vacías heredadas por Git y rompe el control del paquete.
+        with pytest.MonkeyPatch.context() as entorno, patch.object(Config, "DEFAULT_CONFIG_FILE", clean_config):
+            entorno.setenv("ANTHROPIC_API_KEY", "test-key")
+            entorno.setenv("NEXUS_API_KEY", "")
+            entorno.setenv("TELEGRAM_BOT_TOKEN", "")
             ctx = AppContext(args)
             await ctx.start_minimal()
             await ctx.start_full()
@@ -314,10 +309,11 @@ class TestInstallVfsBridge:
         args = MagicMock(mo2_root=tmp_path)
         with (
             patch("sky_claw.__main__.sys.platform", "win32"),
-            patch.dict("sky_claw.__main__.os.environ", {"SKYCLAW_ALLOW_DEV_WORKER": ""}, clear=False),
+            pytest.MonkeyPatch.context() as entorno,
             patch("sky_claw.local.mo2.bridge_installer.MO2BridgeInstaller.install") as install,
             pytest.raises(VfsBrokerError, match="congelado"),
         ):
+            entorno.setenv("SKYCLAW_ALLOW_DEV_WORKER", "")
             await _install_vfs_bridge(args)
 
         install.assert_not_called()
@@ -328,12 +324,13 @@ class TestInstallVfsBridge:
         args = MagicMock(mo2_root=tmp_path)
         with (
             patch("sky_claw.__main__.sys.platform", "win32"),
-            patch.dict("sky_claw.__main__.os.environ", {"SKYCLAW_ALLOW_DEV_WORKER": "1"}, clear=False),
+            pytest.MonkeyPatch.context() as entorno,
             patch(
                 "sky_claw.local.mo2.bridge_installer.MO2BridgeInstaller.install",
                 return_value=tmp_path,
             ) as install,
         ):
+            entorno.setenv("SKYCLAW_ALLOW_DEV_WORKER", "1")
             result = await _install_vfs_bridge(args)
 
         install.assert_called_once()
@@ -861,6 +858,196 @@ def test_el_worker_que_falla_sale_con_codigo_1_sin_dialogo(flag: str, excepcion:
     assert str(excepcion).strip("'") in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("comando", "codigo"),
+    [("autoprueba", 0), ("generar", 1), ("perfil", 4), ("elegibilidad", 2), ("verificar", 3)],
+)
+def test_el_ejecutable_reutiliza_la_cli_de_parallax_sin_iniciar_la_gui(
+    monkeypatch: pytest.MonkeyPatch, comando: str, codigo: int
+) -> None:
+    from sky_claw import __main__ as app
+    from sky_claw.local.native_parallax import cli
+    from sky_claw.local.parallax_unattended import corrida
+
+    entrada = ["--parallax", comando, "dato con espacios"]
+    pasos = []
+
+    def generador(argv: list[str]) -> int:
+        pasos.append(("generador", argv))
+        return codigo
+
+    def verificador(argv: list[str]) -> int:
+        pasos.append(("verificador", argv))
+        return codigo
+
+    monkeypatch.setattr(app, "validate_stage6_entry", lambda argv: pasos.append(("stage6", argv)))
+    monkeypatch.setattr(app, "_parse_args", lambda argv: pytest.fail("no debe crear Config para la CLI de parallax"))
+    monkeypatch.setattr(cli, "main", generador)
+    monkeypatch.setattr(corrida, "main", verificador)
+    with pytest.raises(SystemExit) as fin:
+        app.main(entrada)
+    assert fin.value.code == codigo
+    esperado = ("verificador", entrada[2:]) if comando == "verificar" else ("generador", entrada[1:])
+    assert pasos == [("stage6", entrada), esperado]
+
+
+@contextlib.contextmanager
+def _sin_consola() -> Iterator[None]:
+    """El .exe sin ventana: Python arranca con stdout y stderr en ``None``.
+
+    Va dentro de la prueba y no en un fixture: pytest repone los flujos entre la preparación y la llamada.
+    """
+    anteriores = sys.stdout, sys.stderr
+    sys.stdout = sys.stderr = None
+    try:
+        yield
+    finally:
+        abiertos = {f for f in (sys.stdout, sys.stderr) if f is not None}
+        sys.stdout, sys.stderr = anteriores
+        for flujo in abiertos:
+            flujo.close()
+
+
+@pytest.fixture
+def texto_de_parallax(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> pathlib.Path:
+    from sky_claw import __main__ as app
+
+    monkeypatch.setattr(app, "default_log_dir", lambda: tmp_path / "logs")
+    monkeypatch.setattr(app, "validate_stage6_entry", lambda argv: None)
+    return tmp_path / "logs" / "parallax.txt"
+
+
+def test_el_ejecutable_sin_consola_deja_el_texto_de_parallax_en_un_archivo(texto_de_parallax: pathlib.Path) -> None:
+    """Con el .exe el operador solo veía un código de salida: los avisos y el veredicto se perdían."""
+    from sky_claw import __main__ as app
+
+    for argumento in ("anterior", "último → ñ"):
+        with _sin_consola(), pytest.raises(SystemExit) as fin:
+            app.main(["--parallax", "verificar", argumento, "no existe"])
+        assert fin.value.code not in (0, None)
+    crudo = texto_de_parallax.read_bytes()
+    assert crudo.startswith(b"\xef\xbb\xbf")  # el Bloc de notas y PowerShell 5.1 leen bien los acentos
+    assert "último → ñ" in crudo.decode("utf-8-sig") and "anterior" not in crudo.decode("utf-8-sig")
+
+
+def test_un_fallo_inesperado_de_parallax_sin_consola_deja_su_traceback(
+    texto_de_parallax: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sky_claw import __main__ as app
+    from sky_claw.local.native_parallax import cli
+
+    def romper(argv: list[str]) -> int:
+        print("antes del fallo")
+        raise RuntimeError("motivo del fallo")
+
+    monkeypatch.setattr(cli, "main", romper)
+    with _sin_consola(), pytest.raises(SystemExit) as fin:
+        app.main(["--parallax", "perfil"])
+    assert fin.value.code == app.EXIT_EXCEPCION_NO_MANEJADA
+    texto = texto_de_parallax.read_text(encoding="utf-8-sig")
+    assert "antes del fallo" in texto and "motivo del fallo" in texto
+
+
+def test_parallax_sin_consola_ni_archivo_conserva_el_codigo_de_salida(
+    texto_de_parallax: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sky_claw import __main__ as app
+    from sky_claw.local.native_parallax import cli
+
+    texto_de_parallax.parent.write_text("no es una carpeta", encoding="utf-8")
+    monkeypatch.setattr(cli, "main", lambda argv: print("texto") or 4)
+    with _sin_consola(), pytest.raises(SystemExit) as fin:
+        app.main(["--parallax", "perfil"])
+    assert fin.value.code == 4
+
+
+@pytest.mark.parametrize("comando", ["generar", "verificar"])
+@pytest.mark.parametrize("enlace", ["duro", "simbolico", "carpeta"])
+def test_el_texto_de_parallax_no_se_escribe_a_traves_de_enlaces(
+    texto_de_parallax: pathlib.Path, tmp_path: pathlib.Path, comando: str, enlace: str
+) -> None:
+    from sky_claw import __main__ as app
+    from sky_claw.local.parallax_unattended import corrida
+
+    ajeno = tmp_path / "ajeno"
+    ajeno.mkdir()
+    testigo = ajeno / texto_de_parallax.name
+    testigo.write_bytes(b"conservar")
+    if enlace == "duro":
+        texto_de_parallax.parent.mkdir()
+        texto_de_parallax.hardlink_to(testigo)
+    else:
+        try:
+            if enlace == "carpeta":
+                texto_de_parallax.parent.symlink_to(ajeno, target_is_directory=True)
+            else:
+                texto_de_parallax.parent.mkdir()
+                texto_de_parallax.symlink_to(testigo)
+        except OSError as exc:
+            pytest.skip(f"El equipo no admite enlaces simbólicos: {exc}")
+    with _sin_consola(), pytest.raises(SystemExit) as fin:
+        app.main(["--parallax", comando, "--help"])
+    assert fin.value.code == (0 if comando == "generar" else corrida.CODIGO_DE_USO_INCORRECTO)
+    assert testigo.read_bytes() == b"conservar"
+
+
+def test_parallax_revalida_el_archivo_abierto_antes_de_truncar(
+    texto_de_parallax: pathlib.Path, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Si el nombre termina abriendo otro archivo, no alcanza con verificar la ruta antes de abrir."""
+    from sky_claw import __main__ as app
+
+    testigo = tmp_path / "control"
+    testigo.write_bytes(b"conservar")
+    texto_de_parallax.parent.mkdir()
+    texto_de_parallax.write_bytes(b"anterior")
+    abrir = app.os.open
+    vistos = []
+
+    def sustituir(nombre: str, opciones: int, modo: int = 0o777) -> int:
+        if pathlib.Path(nombre) != texto_de_parallax:
+            return abrir(nombre, opciones, modo)
+        vistos.append(nombre)
+        return abrir(testigo, opciones, modo)
+
+    monkeypatch.setattr(app.os, "open", sustituir)
+    with _sin_consola(), pytest.raises(SystemExit) as fin:
+        app.main(["--parallax", "generar", "--help"])
+    assert fin.value.code == 0 and vistos
+    assert testigo.read_bytes() == b"conservar"
+    assert texto_de_parallax.read_bytes() == b"anterior"
+
+
+def test_un_punto_de_reanalisis_en_un_padre_impide_crear_el_registro(
+    texto_de_parallax: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """También cubre las uniones de Windows en equipos sin permiso para crear enlaces simbólicos."""
+    from sky_claw import __main__ as app
+
+    monkeypatch.setattr(app, "_es_reparse_o_enlace", lambda ruta: ruta == texto_de_parallax.parent.parent)
+    with _sin_consola(), pytest.raises(SystemExit) as fin:
+        app.main(["--parallax", "generar", "--help"])
+    assert fin.value.code == 0
+    assert not texto_de_parallax.parent.exists()
+
+
+def test_parallax_con_consola_no_escribe_el_archivo(
+    texto_de_parallax: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from sky_claw import __main__ as app
+    from sky_claw.local.native_parallax import cli
+
+    monkeypatch.setattr(cli, "main", lambda argv: print("en la consola") or 0)
+    with pytest.raises(SystemExit):
+        app.main(["--parallax", "perfil"])
+    assert "en la consola" in capsys.readouterr().out and not texto_de_parallax.exists()
+
+
+def test_la_ayuda_principal_dice_como_generar_y_verificar_parallax() -> None:
+    ayuda = " ".join(_build_parser().format_help().split())
+    assert "--parallax generar" in ayuda and "--parallax verificar" in ayuda
+
+
 def _despachos_del_ejecutable(arbol: ast.Module) -> list[tuple[str, str]]:
     """``(dónde, a quién)`` de cada ``_despachar_sin_dialogo(lambda: <punto de entrada>(...))`` del módulo.
 
@@ -905,6 +1092,7 @@ def test_todo_punto_de_entrada_del_ejecutable_pasa_por_la_guarda_sin_dialogo() -
         ("<módulo>", "_main_helper_driver"),
         ("<módulo>", "_main_helper_uia"),
         ("<módulo>", "arrancar_worker"),
+        ("main", "_ejecutar_parallax"),
         ("main", "arrancar_worker"),
     ]
     salidas_con_una_llamada = [

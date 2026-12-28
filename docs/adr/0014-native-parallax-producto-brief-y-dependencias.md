@@ -257,6 +257,22 @@ entonces y no se reescriben: sobre la licencia manda esta sección.
   trato como independientes, así que más recortes de los mismos materiales no sustituyen a más materiales: NP-D0b debe ampliar el
   subconjunto CC0 o dejar abiertos estos valores.
 
+### Ensayo NP-D0b del 27 de diciembre de 2026
+
+El [ensayo con MatSynth](../design/research/native-parallax/np-d0b-matsynth-2026-12-27.md) implementa la admisión,
+reducción y simulación descritas arriba. El manifiesto fija las fuentes, las imágenes reducidas y las mediciones.
+Se usaron 89 pares para derivar los límites y 145 separados para probarlos. El candidato no alcanzó el objetivo
+provisional. Se conserva la revisión de todas las salidas.
+
+### Ensayo NP-D2 del 28 de diciembre de 2026
+
+El [ensayo NP-D2](../design/research/native-parallax/np-d2-red-periodica.md) prueba una red correctora y un selector sobre
+1916 materiales CC0. Ningún corte cumple el objetivo provisional: `UMBRALES_VIGENTES` sigue en `None` y todas las salidas
+van a revisión. La reserva de prueba no se abrió. La red es experimental y no cambia la decisión de publicar sin IA.
+
+Corrige un supuesto de NP-D0b: reducir la normal a 1024 antes de integrar empeora la superficie. Las tasas de acierto de
+NP-D0b y NP-D1 subestiman al generador, que integra a la resolución del archivo.
+
 ### Actualización de NP-I0 (2026-10-20)
 
 NP-I0 entrega el integrador normal → altura. Verificado ejecutando en Linux (Python 3.11, numpy 2.4.6, Pillow

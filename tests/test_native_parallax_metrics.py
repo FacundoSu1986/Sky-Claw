@@ -25,7 +25,7 @@ import math
 import numpy as np
 import pytest
 
-from sky_claw.local.native_parallax import espectral
+from sky_claw.local.native_parallax import espectral, metrics
 from sky_claw.local.native_parallax.bench.sintetico import (
     IDS_CONTROLES,
     IDS_PERIODICOS,
@@ -211,6 +211,43 @@ def test_el_resultado_es_inmutable_y_con_tipos_nativos() -> None:
     assert type(resultado.signo) is int
     with pytest.raises(AttributeError):
         resultado.media_grados = 0.0  # type: ignore[misc]
+
+
+def test_las_dos_derivadas_no_retienen_el_buffer_complejo_de_la_transformada() -> None:
+    # Con 8192², cada vista de la parte real retendría otros 512 MiB de parte imaginaria.
+    campo = np.random.default_rng(17).standard_normal((63, 48))
+    p, q = espectral.gradientes_espectrales(np, campo)
+    for derivada in (p, q):
+        assert derivada.dtype == np.float64 and derivada.flags.owndata
+
+
+@pytest.mark.parametrize("bordes", list(Bordes), ids=lambda b: b.name.lower())
+def test_el_acuerdo_acota_los_vectores_y_conserva_las_estadisticas_globales(
+    bordes: Bordes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # El último bloque es más chico. Promediar por bloques o partir la derivada cambiaría el resultado.
+    azar = np.random.default_rng(651)
+    altura = azar.standard_normal((271, 37))
+    normal = _normal_desde_gradientes(azar.normal(size=altura.shape), azar.normal(size=altura.shape))
+    filas = []
+    cruzar = np.cross
+
+    def registrar(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        filas.append(a.shape[0])
+        return cruzar(a, b)
+
+    monkeypatch.setattr(np, "cross", registrar)
+    resultado = acuerdo_normal(normal, altura, bordes=bordes, escala_x=0.7, escala_y=1.4)
+    assert sum(filas) == len(altura) and max(filas) <= 128
+    # Referencia de una sola pasada con los mismos datos y las tres reducciones originales.
+    p, q = metrics._gradientes_de_altura(np, altura, bordes)
+    reconstruida = _normal_desde_gradientes(0.7 * resultado.escala * p, 1.4 * resultado.escala * q)
+    grados = np.degrees(
+        np.arctan2(np.linalg.norm(cruzar(reconstruida, normal), axis=-1), np.sum(reconstruida * normal, axis=-1))
+    )
+    assert resultado.media_grados == grados.mean()
+    assert resultado.mediana_grados == np.median(grados)
+    assert resultado.p95_grados == np.percentile(grados, 95)
 
 
 def test_las_estadisticas_son_coherentes_entre_si() -> None:
