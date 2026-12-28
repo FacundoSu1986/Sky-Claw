@@ -64,9 +64,19 @@ async def check_load_order(mo2: Any, *, profile: str) -> str:
     entries: list[dict[str, Any]] = []
     idx = 0
     async for mod_name, enabled in mo2.read_modlist(profile):
-        entries.append(
-            {"index": idx, "name": sanear_preservando_identidad(mod_name, max_length=256), "enabled": enabled}
-        )
+        # El nombre es la clave de las acciones posteriores. Un alias saneado podría señalar otra carpeta.
+        nombre = sanear_preservando_identidad(mod_name, max_length=256)
+        if nombre != mod_name:
+            return json.dumps(
+                {
+                    "success": False,
+                    "message": "No se puede mostrar la lista sin alterar un nombre. Revisá el perfil en MO2.",
+                    "profile": profile,
+                    "load_order": [],
+                },
+                ensure_ascii=False,
+            )
+        entries.append({"index": idx, "name": nombre, "enabled": enabled})
         idx += 1
     payload: dict[str, Any] = {"profile": profile, "load_order": entries}
     serializado = json.dumps(payload, ensure_ascii=False)
