@@ -1534,6 +1534,11 @@ class LLMRouter:
                             chat_id,
                         )
                         continue
+                # El resultado XML se guarda como texto de usuario. Tras inspeccionar
+                # tanto el original como su forma estricta, conservar los identificadores
+                # que sólo difieren por NFKC, igual que en la entrega inicial.
+                if raw_content.startswith("[Tool Result] "):
+                    sanitized = sanear_preservando_identidad(raw_content)
                 messages.append({"role": role, "content": sanitized})
                 continue
             messages.append({"role": role, "content": sanitize_for_prompt(raw_content)})

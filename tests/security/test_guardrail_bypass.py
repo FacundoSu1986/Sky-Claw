@@ -179,8 +179,14 @@ class TestRagContextSanitized:
         system_prompt_used: str = call_kwargs.get("system_prompt", "")
         mensajes = call_kwargs["messages"]
         assert mensajes
-        for texto in (system_prompt_used, *(m["content"] for m in mensajes)):
-            assert isinstance(texto, str)
+        textos = [system_prompt_used]
+        for mensaje in mensajes:
+            contenido = mensaje["content"]
+            if isinstance(contenido, str):
+                textos.append(contenido)
+            else:
+                textos.extend(bloque["text"] for bloque in contenido)
+        for texto in textos:
             assert "<tool_call>" not in texto
             assert "</tool_call>" not in texto
             assert "[INST]" not in texto
