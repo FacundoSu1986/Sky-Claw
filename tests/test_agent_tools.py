@@ -273,6 +273,18 @@ class TestInstallMod:
         assert row is not None
 
     @pytest.mark.asyncio
+    async def test_install_mod_no_renombra_un_mod_ya_registrado(
+        self, tool_registry: AsyncToolRegistry, adb: AsyncModRegistry
+    ) -> None:
+        """El nombre es el de la carpeta en MO2: sin él, el panel y el agente no encuentran el mod."""
+        await adb.upsert_mod(nexus_id=5555, name="Mi mod", version="1.0")
+
+        await tool_registry.execute("install_mod", {"nexus_id": 5555, "version": "1.2.3"})
+
+        (mod,) = await adb.search_mods("")
+        assert (mod["name"], mod["version"]) == ("Mi mod", "1.2.3")
+
+    @pytest.mark.asyncio
     async def test_install_mod_invalid_params(self, tool_registry: AsyncToolRegistry) -> None:
         with pytest.raises(pydantic.ValidationError):
             await tool_registry.execute("install_mod", {"nexus_id": -1, "version": "1.0"})

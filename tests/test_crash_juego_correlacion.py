@@ -16,7 +16,6 @@ import pytest
 from sky_claw.local.crash_juego import correlacion, leer_crash_log
 from sky_claw.local.crash_juego.correlacion import (
     Capa,
-    CarpetasDelPerfil,
     PerfilNoLeidoError,
     Proveedor,
     Ubicacion,
@@ -24,9 +23,10 @@ from sky_claw.local.crash_juego.correlacion import (
     plugin_de_form_id,
     plugins_de_objeto,
 )
-from sky_claw.local.crash_juego.modelos import CrashLog, OrigenDeObjeto, PluginDelJuego, RutaDeArchivo
+from sky_claw.local.crash_juego.modelos import CrashLog, DllDeSkse, OrigenDeObjeto, PluginDelJuego, RutaDeArchivo
 from sky_claw.local.mo2.grass_overlay import ganador_del_overlay
 from sky_claw.local.mo2.plugin_sources import resolve_plugin_sources
+from tests._instancia_de_mo2 import InstanciaDeMO2 as _Instancia
 from tests._symlink_guard import crear_junction, junction_guard, symlink_guard
 
 _FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures" / "crash_juego"
@@ -44,43 +44,6 @@ def _mod(nombre: str) -> Proveedor:
 
 def _lo_tiene(*proveedores: Proveedor) -> Ubicacion:
     return Ubicacion(proveedores=proveedores, sin_revisar=(), apagados=())
-
-
-class _Instancia:
-    """Una instancia de MO2 de mentira. ``modlist`` va como en el disco: la primera línea es la de mayor prioridad."""
-
-    def __init__(self, raiz: pathlib.Path) -> None:
-        self.raiz = raiz
-        self.carpetas = CarpetasDelPerfil(
-            perfil=raiz / "mo2" / "profiles" / "Default",
-            mods=raiz / "mo2" / "mods",
-            overwrite=raiz / "mo2" / "overwrite",
-            juego=raiz / "juego",
-        )
-        for carpeta in (self.carpetas.perfil, self.carpetas.mods, self.carpetas.overwrite):
-            carpeta.mkdir(parents=True)
-        self.poner(self.carpetas.juego, "SkyrimSE.exe", "Data/Skyrim.esm")
-        self.modlist()
-        self.plugins()
-
-    def poner(self, carpeta: pathlib.Path, *archivos: str) -> None:
-        for archivo in archivos:
-            ruta = carpeta / archivo
-            ruta.parent.mkdir(parents=True, exist_ok=True)
-            ruta.write_bytes(b"x")
-
-    def mod(self, nombre: str, *archivos: str) -> None:
-        (self.carpetas.mods / nombre).mkdir()
-        self.poner(self.carpetas.mods / nombre, *archivos)
-
-    def modlist(self, *lineas: str) -> None:
-        (self.carpetas.perfil / "modlist.txt").write_text("\n".join(("# MO2", *lineas, "")), encoding="utf-8")
-
-    def plugins(self, *lineas: str) -> None:
-        (self.carpetas.perfil / "plugins.txt").write_text("\n".join(("# MO2", *lineas, "")), encoding="cp1252")
-
-    def vista(self) -> VistaDelPerfil:
-        return VistaDelPerfil(self.carpetas)
 
 
 @pytest.fixture
@@ -235,6 +198,47 @@ def test_lo_que_el_juego_no_va_a_cargar_no_cuenta(instancia: _Instancia, archivo
     assert instancia.vista().ubicar_modulo("EjemploHUD.dll") == _NADIE
 
 
+@pytest.mark.parametrize("carpeta", ["Scripts", "scripts"])
+def test_un_script_es_del_mod_que_trae_su_pex(instancia: _Instancia, carpeta: str) -> None:
+    """El código fuente, ``.psc``, no se carga: que un mod lo traiga no dice nada."""
+    instancia.mod("Faros", f"{carpeta}/Ejemplo_Faro.pex")
+    instancia.mod("Fuentes", f"{carpeta}/Source/Ejemplo_Faro.psc", f"{carpeta}/Ejemplo_Faro.psc")
+    instancia.modlist("+Fuentes", "+Faros")
+
+    assert instancia.vista().ubicar_script("ejemplo_faro") == _lo_tiene(_mod("Faros"))
+    assert instancia.vista().ubicar_script("otro") == _NADIE
+
+
+@pytest.mark.parametrize("gana", ["+SKSE", "+Arreglos"])
+def test_un_script_que_trae_skse_no_es_de_ningun_mod(instancia: _Instancia, gana: str) -> None:
+    """``Actor`` y los demás del motor: los usan todos los scripts, aunque un mod traiga su versión. A SKSE lo delata ``skse.pex``."""
+    instancia.mod("SKSE", "Scripts/skse.pex", "Scripts/Actor.pex")
+    instancia.mod("Arreglos", "Scripts/Actor.pex", "Scripts/Ejemplo.pex")
+    instancia.modlist(gana, "+SKSE" if gana == "+Arreglos" else "+Arreglos")
+    vista = instancia.vista()
+
+    assert [vista.ubicar_script(nombre) for nombre in ("skse", "actor")] == [None, None]
+    assert vista.ubicar_script("Ejemplo") == _lo_tiene(_mod("Arreglos"))
+
+
+def test_un_script_que_esta_en_la_carpeta_del_juego_no_es_de_ningun_mod(instancia: _Instancia) -> None:
+    instancia.poner(instancia.carpetas.juego, "Data/Scripts/Actor.pex")
+    instancia.mod("Arreglos", "Scripts/Actor.pex")
+    instancia.modlist("+Arreglos")
+
+    assert instancia.vista().ubicar_script("Actor") is None
+
+
+def test_un_script_de_un_mod_apagado_se_sabe_salvo_que_sea_de_skse(instancia: _Instancia) -> None:
+    instancia.mod("Faros", "Scripts/Ejemplo_Faro.pex")
+    instancia.mod("SKSE", "Scripts/skse.pex", "Scripts/Actor.pex")
+    instancia.modlist("-Faros", "-SKSE")
+    vista = instancia.vista()
+
+    assert vista.ubicar_script("Ejemplo_Faro") == Ubicacion(proveedores=(), apagados=("Faros",))
+    assert vista.ubicar_script("Actor") is None
+
+
 # --- Mods apagados y mods que no se pudieron revisar -----------------------------------------------------------------
 
 
@@ -303,6 +307,24 @@ def test_lo_que_no_se_pudo_revisar_se_informa_este_donde_este(
     assert instancia.vista().ubicar_modulo("EjemploHUD.dll") == Ubicacion(
         proveedores=tuple(proveedor for proveedor, _ in capas), sin_revisar=(sin_abrir,)
     )
+
+
+def test_se_acuerda_de_todo_lo_que_no_pudo_revisar(instancia: _Instancia, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Así el aviso sale en la respuesta sin depender de qué regla lo buscó."""
+    for nombre in ("Uno", "Dos"):
+        instancia.mod(nombre, _DLL, "meshes/casco.nif")
+    instancia.modlist("+Uno", "+Dos")
+    carpetas = instancia.carpetas
+    for cerrada in (carpetas.mods / "Dos" / "SKSE", carpetas.mods / "Uno" / "meshes", carpetas.juego):
+        _no_dejar_abrir(monkeypatch, cerrada)
+    vista = instancia.vista()
+    assert vista.sin_revisar == ()
+
+    for _ in range(2):
+        vista.ubicar_modulo("otra_cosa.dll")
+        vista.ubicar_archivo(_ruta("meshes/casco.nif"))
+
+    assert vista.sin_revisar == (_mod("Uno"), _mod("Dos"), _JUEGO)  # del que gana al que pierde
 
 
 @pytest.mark.parametrize(
@@ -543,11 +565,24 @@ def test_los_plugins_de_un_objeto_van_del_que_lo_crea_al_que_gana(
     assert plugins_de_objeto(crash, objeto) == esperado
 
 
+@pytest.mark.parametrize("del_log", [(), ("Update.esm",)], ids=["no_nombra_a_ninguno", "nombra_a_uno"])
+def test_si_el_log_no_lista_los_plugins_un_form_id_no_dice_de_quien_es(del_log: tuple[str, ...]) -> None:
+    """Sin la numeración del log no hay a quién buscar: vale solo lo que el log diga del objeto con todas las letras."""
+    crash = replace(_crash(), plugins=None)
+    objeto = replace(crash.objetos[0], origen=OrigenDeObjeto.PILA, form_id=0x00000014, plugins=del_log)
+
+    assert plugins_de_objeto(crash, objeto) == del_log
+
+
 # --- Qué cambió en el perfil desde el crash --------------------------------------------------------------------------
 
 
-def _con_plugins(*nombres: str) -> CrashLog:
-    return replace(_crash(), plugins=tuple(PluginDelJuego(nombre, n, light=False) for n, nombre in enumerate(nombres)))
+def _con_plugins(*nombres: str, dlls: tuple[str, ...] = ()) -> CrashLog:
+    return replace(
+        _crash(),
+        plugins=tuple(PluginDelJuego(nombre, n, light=False) for n, nombre in enumerate(nombres)),
+        dlls_de_skse=tuple(DllDeSkse(dll, None) for dll in dlls),
+    )
 
 
 def test_si_el_perfil_es_el_mismo_no_hay_cambios(instancia: _Instancia) -> None:
@@ -572,6 +607,34 @@ def test_dice_que_plugins_cambiaron_desde_el_crash(instancia: _Instancia) -> Non
     assert cambios.nuevos == ("nuevo.esp",)
 
 
+def test_una_dll_que_ya_no_esta_tambien_es_un_cambio(instancia: _Instancia) -> None:
+    """Muchos mods son solo una DLL: apagarlos no cambia ``plugins.txt``."""
+    instancia.mod("Sigue", "SKSE/Plugins/Sigue.dll")
+    instancia.mod("Apagado", "SKSE/Plugins/Apagada.dll")
+    instancia.modlist("+Sigue", "-Apagado")
+
+    cambios = instancia.vista().cambios_desde(_con_plugins("Skyrim.esm", dlls=("sigue.DLL", "Apagada.dll")))
+
+    assert cambios.ya_no_estan == ("Apagada.dll",)
+
+
+@pytest.mark.parametrize("dll", ["Pre\ufffdmbulo.dll", "Pre?mbulo.dll"])
+def test_de_una_dll_que_el_log_no_escribe_bien_no_dice_que_falta(instancia: _Instancia, dll: str) -> None:
+    instancia.mod("Preámbulo", "SKSE/Plugins/Preámbulo.dll")
+    instancia.modlist("+Preámbulo")
+
+    assert instancia.vista().cambios_desde(_con_plugins("Skyrim.esm", dlls=(dll,))).ya_no_estan == ()
+
+
+@symlink_guard
+def test_de_una_dll_que_no_pudo_buscar_no_dice_que_falta(instancia: _Instancia) -> None:
+    instancia.mod("Enlazado")
+    (instancia.carpetas.mods / "Enlazado" / "SKSE").symlink_to(instancia.raiz, target_is_directory=True)
+    instancia.modlist("+Enlazado")
+
+    assert instancia.vista().cambios_desde(_con_plugins("Skyrim.esm", dlls=("X.dll",))).ya_no_estan == ()
+
+
 def test_si_el_juego_no_llego_a_cargar_los_plugins_no_son_nuevos(instancia: _Instancia) -> None:
     """Un crash al arrancar deja la lista vacía."""
     instancia.mod("Ejemplo", "Ejemplo.esp")
@@ -579,6 +642,19 @@ def test_si_el_juego_no_llego_a_cargar_los_plugins_no_son_nuevos(instancia: _Ins
     instancia.plugins("*Ejemplo.esp")
 
     assert instancia.vista().cambios_desde(_con_plugins()).nuevos == ()
+
+
+def test_si_el_log_no_lista_los_plugins_igual_se_nota_que_falta_una_dll(instancia: _Instancia) -> None:
+    """Que no los liste no dice nada de los plugins, pero de las DLL sí se sabe."""
+    instancia.mod("Ejemplo", "Ejemplo.esp", "SKSE/Plugins/Sigue.dll")
+    instancia.mod("Apagado", "SKSE/Plugins/Apagada.dll")
+    instancia.modlist("+Ejemplo", "-Apagado")
+    instancia.plugins("*Ejemplo.esp")
+    crash = replace(_con_plugins(dlls=("Sigue.dll", "Apagada.dll")), plugins=None)
+
+    cambios = instancia.vista().cambios_desde(crash)
+
+    assert (cambios.ya_no_estan, cambios.nuevos) == (("Apagada.dll",), ())
 
 
 @pytest.mark.parametrize("activo", ["*Falta.esp", "*Oficial que no compraste.esl"])

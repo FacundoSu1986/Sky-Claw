@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, NoReturn
 
 # Apply Python 3.14+ polyfills before importing sky_claw submodules that could
 # transitively pull NiceGUI / vbuild. Must run before the package imports below.
+from sky_claw.avisos_legales import AVISO_LEGAL_INGLES, URL_CODIGO, raiz_de_documentos, resolver_documento
 from sky_claw.compat import setup_python_compat
 
 setup_python_compat()
@@ -194,23 +195,7 @@ def _escribir_exclusivo(ruta: pathlib.Path, contenido: bytes, archivos_creados: 
 def _resolver_origen_licencias(origen_base: pathlib.Path | None) -> pathlib.Path:
     if origen_base is not None:
         return origen_base.resolve()
-    meipass = getattr(sys, "_MEIPASS", None)
-    if meipass:
-        return pathlib.Path(str(meipass)).resolve()
-    return pathlib.Path(__file__).resolve().parent.parent
-
-
-def _resolver_archivo_origen_licencia(raiz_origen: pathlib.Path, rel_str: str) -> pathlib.Path:
-    """Resuelve un documento legal: primero bajo ``sky_claw/legal`` (bundle), después en el árbol fuente.
-
-    En el bundle congelado y en un wheel instalado la raíz es ``sys._MEIPASS`` o ``site-packages``,
-    donde otro paquete puede dejar su propio ``LICENSE``: la carga legal propia gana siempre. En el
-    árbol fuente no existe ``sky_claw/legal`` y cada documento se resuelve por su ruta directa.
-    """
-    en_bundle = raiz_origen / "sky_claw" / "legal" / pathlib.Path(rel_str)
-    if en_bundle.is_file():
-        return en_bundle
-    return raiz_origen / pathlib.Path(rel_str)
+    return raiz_de_documentos()
 
 
 def exportar_licencias_terceros(
@@ -227,7 +212,7 @@ def exportar_licencias_terceros(
     if _contiene_reparse_en_cadena(raiz_origen):
         _escribir_flujo_seguro(sys.stderr, "Error: el directorio origen contiene enlaces simbólicos/reparse.")
         return 1
-    ruta_manifiesto = _resolver_archivo_origen_licencia(raiz_origen, "licenses/third_party/manifest.json")
+    ruta_manifiesto = resolver_documento(raiz_origen, "licenses/third_party/manifest.json")
     if not ruta_manifiesto.is_file() or _contiene_reparse_en_cadena(ruta_manifiesto):
         _escribir_flujo_seguro(sys.stderr, f"Error: manifiesto de licencias ausente o inválido: {ruta_manifiesto}")
         return 1
@@ -325,7 +310,7 @@ def exportar_licencias_terceros(
         if rel_str.startswith(_PREFIJO_TEXTOS_LEGALES):
             tiene_texto_legal = True
 
-        archivo_src = _resolver_archivo_origen_licencia(raiz_origen, rel_str)
+        archivo_src = resolver_documento(raiz_origen, rel_str)
         if not archivo_src.is_file() or _contiene_reparse_en_cadena(archivo_src):
             _escribir_flujo_seguro(sys.stderr, f"Error: documento faltante o reparse en origen: {rel_str}")
             return 1
@@ -531,6 +516,10 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="sky_claw",
         allow_abbrev=False,
         description="Sky-Claw — Autonomous Skyrim mod management agent",
+        epilog=(
+            f"{AVISO_LEGAL_INGLES} Source code: {URL_CODIGO} . To save the full license and third-party notices to a "
+            f"new folder, run this program with: {_FLAG_EXPORTAR_LICENCIAS} <NEW_DIRECTORY>"
+        ),
     )
     parser.add_argument(
         "--mode",
@@ -634,8 +623,9 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=list(ACCIONES_DEL_OPERADOR),
         default="status",
         help=(
-            "bodyslide-recovery: show the BodySlide journals and quarantine, release the quarantine, or confirm "
-            "that a launched run is over; the last two need --bodyslide-evidence (default: %(default)s)"
+            "bodyslide-recovery: show the BodySlide journals and quarantine, release the quarantine, confirm that a "
+            "launched run is over, or go back to the BodySlide config from before the run (keeps a copy of the "
+            "current one); the last three need --bodyslide-evidence (default: %(default)s)"
         ),
     )
     parser.add_argument(
@@ -697,6 +687,12 @@ def _build_parser() -> argparse.ArgumentParser:
         type=pathlib.Path,
         default=pathlib.Path(config.install_dir or str(SystemPaths.modding_root())),
         help="Directory for auto-installing tools like LOOT/SSEEdit",
+    )
+    parser.add_argument(
+        "--wait-pid",
+        type=int,
+        default=None,
+        help="GUI handoff: wait for the given parent PID to exit and local ports to free before binding",
     )
     parser.add_argument(
         "--verbose",
@@ -1014,11 +1010,12 @@ def _run_bodyslide_recovery(args: argparse.Namespace) -> InformeDelOperador:
         almacen=AlmacenDeJournal(),
         exe_dir=None if exe is None else pathlib.Path(exe).parent,
         evidencia=args.bodyslide_evidence,
+        exe=exe,
     )
     if informe.detalle:
         logger.info("%s", informe.detalle)
     logger.info("Recurso bodyslide-meshes %s", "EN CUARENTENA" if informe.cuarentena_activa else "sin cuarentena")
-    if not informe.journals:
+    if not informe.journals and not informe.publicaciones:
         logger.info("Sin journals de BodySlide pendientes")
     for visto in informe.journals:
         logger.warning(
@@ -1028,6 +1025,17 @@ def _run_bodyslide_recovery(args: argparse.Namespace) -> InformeDelOperador:
             visto.run_id or "?",
             " (esta instalación)" if visto.de_esta_instalacion else "",
         )
+        if visto.que_hacer:
+            logger.warning("Para volver a construir: %s", visto.que_hacer)
+    for publicacion in informe.publicaciones:
+        logger.warning(
+            "Publicación a medias %s: estado=%s, corrida=%s, carpeta de mods=%s",
+            publicacion.archivo,
+            publicacion.estado,
+            publicacion.run_id or "?",
+            publicacion.mods_dir or "?",
+        )
+        logger.warning("Para volver a construir: %s", publicacion.que_hacer)
     return informe
 
 
@@ -1083,7 +1091,10 @@ async def _main(argv_or_args: list[str] | argparse.Namespace | None = None) -> N
             sys.exit(1)
         return
     if args.mode == "bodyslide-recovery":
-        from sky_claw.local.tools.bodyslide_operador import AccionDelOperadorRechazadaError
+        from sky_claw.local.tools.bodyslide_operador import (
+            AccionDelOperadorRechazadaError,
+            AccionDelOperadorSinConfirmarError,
+        )
 
         try:
             await asyncio.to_thread(_run_bodyslide_recovery, args)
@@ -1091,6 +1102,9 @@ async def _main(argv_or_args: list[str] | argparse.Namespace | None = None) -> N
             # Rechazo ESPERADO (sin evidencia, dueño vivo, otra máquina): el estado no cambió y el operador
             # necesita el motivo, no un traceback.
             logger.error("BodySlide: no se cambió nada: %s", exc)
+            sys.exit(1)
+        except AccionDelOperadorSinConfirmarError as exc:
+            logger.error("BodySlide: %s", exc)
             sys.exit(1)
         return
     if args.mode == "oneshot" and not args.command:
@@ -1149,6 +1163,26 @@ def _ensure_std_streams() -> None:
     install_missing_std_stream_adapters()
 
 
+def _comprobar_parallax_nativo() -> int:
+    """Prueba los módulos opcionales del EXE con dos píxeles en memoria, sin abrir el juego."""
+    from PIL import Image
+
+    from sky_claw.local.native_parallax._extra import importar_numpy
+
+    np = importar_numpy()
+    with Image.frombytes("L", (2, 1), b"\x01\x02") as imagen:
+        muestras = np.frombuffer(imagen.tobytes(), dtype=np.uint8)
+    if (
+        not np.isfinite(1.0)
+        or not np.isnan(np.nan)
+        or not np.isinf(np.inf)
+        or np.isfinite([1.0, np.inf, np.nan]).tolist() != [True, False, False]
+        or np.fft.rfft(muestras).tolist() != [3 + 0j, -1 + 0j]
+    ):
+        raise RuntimeError("Falló la comprobación de cálculo del perfil native-parallax.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> None:
     """Unified entry point controller."""
     effective_argv = list(sys.argv[1:] if argv is None else argv)
@@ -1162,6 +1196,8 @@ def main(argv: list[str] | None = None) -> None:
     try:
         # Gate de Stage6 ANTES de Config/logging, pero DENTRO del try: un rechazo no puede abrir el diálogo de PyInstaller.
         validate_stage6_entry(effective_argv)
+        if effective_argv == ["--smoke-native-parallax"]:
+            _despachar_sin_dialogo(_comprobar_parallax_nativo)
         if effective_argv and effective_argv[0] == _FLAG_EXPORTAR_LICENCIAS:
             codigo_export = _despachar_export_licencias(effective_argv[1:])
             raise SystemExit(codigo_export)

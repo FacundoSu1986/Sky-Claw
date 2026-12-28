@@ -27,6 +27,7 @@ from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
 from sky_claw.local.tools.pandora_runner import PandoraConfig, PandoraRunner
+from sky_claw.local.tools.xedit_bridge_catalogo import CATALOGO as CATALOGO_XEDIT
 from tests._aprobacion_agente import GuardQueAprueba
 
 
@@ -152,8 +153,8 @@ def test_los_handlers_del_registry_aceptan_todos_los_campos_del_params_model(
 LAMBDAS_QUE_IGNORAN_UN_PARAMETRO: dict[str, set[str]] = {}
 
 #: TODAS las tools que el registro del agente cablea con ``fn=lambda``, congeladas
-#: por igualdad literal. Es el censo completo (hoy ninguna registra con una función
-#: con nombre), no una muestra: agregar una tool al registro rompe el ancla hasta
+#: por igualdad literal. Las de xEdit 1.6 usan partial y su reenvío se prueba
+#: con el proceso de tests/test_xedit_bridge_16.py. Una lambda nueva rompe el ancla hasta
 #: que alguien confirme que su lambda reenvía lo que declara.
 TOOLS_CON_LAMBDA_EN_EL_REGISTRY: set[str] = {
     # ADR 0018: xEdit Bridge (hermanas del dispatcher de la GUI; reenvían plugin y timeout).
@@ -165,6 +166,8 @@ TOOLS_CON_LAMBDA_EN_EL_REGISTRY: set[str] = {
     "check_load_order",
     "close_game",
     "detect_conflicts",
+    # Por qué se cerró Skyrim (hermano del dispatcher de la GUI).
+    "diagnosticar_crash",
     # NP-A0h: diagnóstico del perfil de MO2 para el generador nativo de parallax (hermano del dispatcher de la GUI).
     "diagnosticar_parallax_perfil",
     "download_mod",
@@ -275,7 +278,7 @@ def test_ningun_lambda_de_registro_acepta_un_parametro_que_no_reenvia() -> None:
 #: el hermano quede desincronizado — el patrón dominante del repo (AGENTS.md,
 #: "La regla que más se viola").
 SUPERFICIES_DE_REGISTRO: dict[str, set[str]] = {
-    "sky_claw/app/agent/tools/__init__.py": TOOLS_CON_LAMBDA_EN_EL_REGISTRY,
+    "sky_claw/app/agent/tools/__init__.py": TOOLS_CON_LAMBDA_EN_EL_REGISTRY | set(CATALOGO_XEDIT),
 }
 
 
@@ -299,6 +302,20 @@ def _censo_de_registros() -> dict[str, set[str]]:
             if not es_descriptor:
                 continue
             nombre = next((kw.value for kw in nodo.keywords if kw.arg == "name"), None)
+            if isinstance(nombre, ast.Name) and nombre.id == "nombre_xedit":
+                # Único registro dinámico. Exigir el bucle sobre el catálogo y el adaptador
+                # cuyo reenvío completo se comprueba sobre las dos superficies.
+                fn = next((kw.value for kw in nodo.keywords if kw.arg == "fn"), None)
+                assert isinstance(fn, ast.Call) and ast.unparse(fn.func) == "functools.partial"
+                assert [ast.unparse(a) for a in fn.args[:2]] == ["operar_xedit", "nombre_xedit"]
+                assert any(
+                    isinstance(bucle, ast.For)
+                    and ast.unparse(bucle.iter) == "CATALOGO_XEDIT.items()"
+                    and nodo in ast.walk(bucle)
+                    for bucle in ast.walk(arbol)
+                )
+                censo.setdefault(archivo.relative_to(_RAIZ_DEL_REPO).as_posix(), set()).update(CATALOGO_XEDIT)
+                continue
             if not (isinstance(nombre, ast.Constant) and isinstance(nombre.value, str)):
                 # Un registro cuyo ``name`` no es un literal no puede contrastarse
                 # contra el censo: se declara con el nombre del módulo para que el
@@ -575,63 +592,35 @@ async def test_run_pandora_tool_uses_injected_runner(
     injected.run_pandora.assert_awaited_once()
 
 
-@pytest.mark.asyncio
-async def test_run_bodyslide_tool_forwards_group_and_output(tmp_path: pathlib.Path) -> None:
-    """U-04: el destino físico ya no es el ``output_path`` que manda el LLM —
-    es el subárbol administrado por grupo (``bodyslide_output_target``). El
-    parámetro ``output_path`` se conserva en el contrato de la tool (no rompe
-    a callers existentes) pero deja de determinar dónde escribe BodySlide."""
-    from sky_claw.local.tools.output_targets import bodyslide_output_target
-
-    game = tmp_path / "game"
-    injected = MagicMock(spec=BodySlideRunner)
-    injected.config = BodySlideConfig(bodyslide_exe=tmp_path / "BodySlide.exe", game_path=game)
-    injected.run_batch = AsyncMock(return_value=_runner_result())
-    gestor = GestorDeTrabajosDeBodySlide()
-    reg = _make_registry(
-        tmp_path=tmp_path,
-        bodyslide_runner=injected,
-        lock_manager=MagicMock(),
-        snapshot_manager=MagicMock(),
-        bodyslide_jobs=gestor,
-    )
-
-    transaction = MagicMock()
-    transaction.lease_lost = False
-    transaction.__aenter__ = AsyncMock(return_value=transaction)
-    transaction.__aexit__ = AsyncMock(return_value=None)
-    # El gate que pregunta el preset (test_bodyslide_agente_pide_preset) se deja pasar: acá se prueba la
-    # mecánica del trabajo en segundo plano, no la elección.
-    with (
-        patch(
-            "sky_claw.app.db.locks.SnapshotTransactionLock",
-            return_value=transaction,
+@pytest.mark.parametrize(
+    ("argumentos", "esperado"),
+    [
+        # ``build_morphs=True`` por defecto también EN EL BORDE de la tool: es donde el default importa,
+        # porque es el que usa el agente LLM cuando no lo pide.
+        ({"group": "3BA"}, {"group": "3BA", "preset": None, "build_morphs": True}),
+        # Valores NO default a propósito: probar que el campo llega al servicio es lo único que distingue
+        # "el lambda acepta el parámetro" de "el lambda lo reenvía".
+        (
+            {"group": "3BA", "preset": "Zeroed Sliders", "build_morphs": False},
+            {"group": "3BA", "preset": "Zeroed Sliders", "build_morphs": False},
         ),
-        patch("sky_claw.app.agent.tools.respuesta_sin_construir_bodyslide", new=AsyncMock(return_value=None)),
-    ):
-        result = await _resultado_del_trabajo(
-            gestor, await reg.tools["run_bodyslide"].fn(group="3BA", output_path="out")
-        )
-
-    esperado = bodyslide_output_target(game=game, group="3BA")
-    assert result["success"] is True
-    # ``build_morphs=True`` por defecto también EN EL BORDE de la tool: es donde
-    # el default importa, porque es el que usa el agente LLM cuando no lo pide.
-    injected.run_batch.assert_awaited_once_with("3BA", str(esperado), preset=None, build_morphs=True)
-
-
-@pytest.mark.asyncio
-async def test_run_bodyslide_execute_despacha_preset_y_morphs(tmp_path: pathlib.Path) -> None:
-    """reg.execute valida BodySlideBatchParams y pasa TODOS los campos al runner.
+        # U-04: ``output_path`` se conserva en el contrato de la tool (no rompe a callers existentes) pero
+        # no determina dónde escribe BodySlide: ni siquiera llega al servicio.
+        ({"group": "3BA", "output_path": "out"}, {"group": "3BA", "preset": None, "build_morphs": True}),
+    ],
+    ids=["defaults", "preset-y-morfos", "output-path-se-ignora"],
+)
+async def test_run_bodyslide_execute_reenvia_todos_los_campos_al_servicio(
+    tmp_path: pathlib.Path, argumentos: dict[str, object], esperado: dict[str, object]
+) -> None:
+    """reg.execute valida BodySlideBatchParams y pasa TODOS los campos al servicio.
 
     El lambda de 2 args reventaba con TypeError('preset') en la superficie LLM.
     """
-    from sky_claw.local.tools.output_targets import bodyslide_output_target
+    from sky_claw.local.tools import bodyslide_service
 
-    game = tmp_path / "game"
     injected = MagicMock(spec=BodySlideRunner)
-    injected.config = BodySlideConfig(bodyslide_exe=tmp_path / "BodySlide.exe", game_path=game)
-    injected.run_batch = AsyncMock(return_value=_runner_result())
+    injected.config = BodySlideConfig(bodyslide_exe=tmp_path / "BodySlide.exe", game_path=tmp_path / "game")
     gestor = GestorDeTrabajosDeBodySlide()
     reg = _make_registry(
         tmp_path=tmp_path,
@@ -640,31 +629,22 @@ async def test_run_bodyslide_execute_despacha_preset_y_morphs(tmp_path: pathlib.
         snapshot_manager=MagicMock(),
         bodyslide_jobs=gestor,
     )
-
-    transaction = MagicMock()
-    transaction.lease_lost = False
-    transaction.__aenter__ = AsyncMock(return_value=transaction)
-    transaction.__aexit__ = AsyncMock(return_value=None)
+    publicado = bodyslide_service.ResultadoDelServicio(
+        estado=bodyslide_service.EstadoBodySlide.PUBLISHED, payload={"success": True, "message": ""}
+    )
     # El gate que pregunta el preset (test_bodyslide_agente_pide_preset) se deja pasar: acá se prueba la
     # mecánica del trabajo en segundo plano, no la elección.
     with (
-        patch(
-            "sky_claw.app.db.locks.SnapshotTransactionLock",
-            return_value=transaction,
-        ),
+        patch.object(
+            bodyslide_service.BodySlidePipelineService, "ejecutar", new=AsyncMock(return_value=publicado)
+        ) as ejecutar,
         patch("sky_claw.app.agent.tools.respuesta_sin_construir_bodyslide", new=AsyncMock(return_value=None)),
     ):
-        result = await _resultado_del_trabajo(
-            gestor,
-            await reg.execute("run_bodyslide", {"group": "3BA", "preset": "Zeroed Sliders", "build_morphs": False}),
-        )
+        result = await _resultado_del_trabajo(gestor, await reg.execute("run_bodyslide", argumentos))
 
-    esperado = bodyslide_output_target(game=game, group="3BA")
     assert result["success"] is True
-    # Valores NO default a propósito: probar que el campo llega al runner es lo
-    # único que distingue "el lambda acepta el parámetro" de "el lambda lo
-    # reenvía" — con los defaults, un lambda que los ignore produce el mismo await.
-    injected.run_batch.assert_awaited_once_with("3BA", str(esperado), preset="Zeroed Sliders", build_morphs=False)
+    assert result["estado_contrato"] == "PUBLISHED"
+    ejecutar.assert_awaited_once_with(**esperado)
 
 
 @pytest.mark.asyncio

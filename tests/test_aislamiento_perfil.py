@@ -38,7 +38,7 @@ from keyring.backend import KeyringBackend
 from keyring.backends import fail, null
 
 from sky_claw import aislamiento
-from sky_claw.aislamiento import ENV_PERFIL_AISLADO, aplicar_aislamiento, perfil_aislado
+from sky_claw.aislamiento import ENV_MAQUINA_AISLADA, ENV_PERFIL_AISLADO, aplicar_aislamiento, perfil_aislado
 from sky_claw.local.auto_detect import AutoDetector
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -123,9 +123,10 @@ def test_perfil_aislado_interpreta_cada_valor_y_un_valor_desconocido_enciende(
     assert perfil_aislado() is esperado
 
 
-def test_el_nombre_del_interruptor_es_estable() -> None:
-    """Lo escriben el runbook del rig y los arneses: renombrarlo en silencio los dejaría sin aislar."""
+def test_los_nombres_de_las_variables_del_perfil_aislado_son_estables() -> None:
+    """Los escriben los runbooks del rig y los arneses: renombrarlos en silencio los dejaría sin aislar o sin construir."""
     assert ENV_PERFIL_AISLADO == "SKYCLAW_ISOLATED"
+    assert ENV_MAQUINA_AISLADA == "SKYCLAW_ISOLATED_MACHINE_ID"
 
 
 # ---------------------------------------------------------------------------

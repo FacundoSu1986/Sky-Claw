@@ -37,6 +37,7 @@ from sky_claw.app.agent.tools.job_ids import nuevo_id_de_trabajo
 from sky_claw.app.agent.tools.schemas import TIMEOUT_MAXIMO_LLM
 from sky_claw.app.security.hitl import Decision, new_hitl_request_id
 from sky_claw.app.security.sanitize import sanitize_for_prompt
+from sky_claw.app.xedit_trabajos import TrabajosBridge
 from sky_claw.local.tools.xedit_bridge_client import nombre_visible, validar_plugin
 from sky_claw.local.tools.xedit_bridge_service import texto_una_linea
 
@@ -210,6 +211,7 @@ class GestorDeAdmisionesNativas:
     """
 
     def __init__(self, *, notificar: Callable[[str], Awaitable[None]] | None = None) -> None:
+        self.operaciones = TrabajosBridge()
         self._notificar = notificar
         self._actual: TrabajoDeAdmision | None = None
         # Toda tarea sin terminar, no solo la actual: una admisión queda en estado terminal ANTES de que
@@ -334,6 +336,7 @@ class GestorDeAdmisionesNativas:
 
     async def cerrar(self) -> None:
         """Shutdown: cancela TODA tarea sin terminar (la admisión viva y avisos pendientes) y las espera."""
+        await self.operaciones.cerrar()
         pendientes = [tarea for tarea in self._tareas if not tarea.done()]
         for tarea in pendientes:
             tarea.cancel()

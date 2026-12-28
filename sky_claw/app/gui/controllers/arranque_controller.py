@@ -131,7 +131,8 @@ def _varias_instancias_de_mo2(exc: BaseException) -> FallaDeArranque | None:
     return FallaDeArranque(
         causa="Hay más de una instancia de Mod Organizer 2 y no sé cuál usar.",
         que_hacer=(
-            "Poné arriba de todo esta línea y cambiá NOMBRE por el de la instancia que usás "
+            "Abrí Mod Organizer 2, elegí la instancia que usás, cerralo y volvé a abrir Sky-Claw. "
+            "Si sigue igual, poné arriba de todo esta línea y cambiá NOMBRE por el de la instancia que usás "
             f"({', '.join(exc.nombres)}). Así Sky-Claw abre, pero todavía no puede correr herramientas dentro de MO2. "
             f"{_SI_YA_HAY_UNA}"
         ),

@@ -47,6 +47,18 @@ Cerrar MO2 a mitad de una corrida también puede dejar la instancia en cuarenten
 worker durante el cierre, pero si el aviso no llega Sky-Claw no puede probar que el proceso terminó. Es lo esperado y se
 libera con el mismo comando, una vez que verificaste que no quedan procesos de la herramienta.
 
+## Licencia y avisos de terceros
+
+`--help` y el inicio de `--mode cli` muestran los derechos y la ausencia de garantía. Para guardar la licencia
+completa y los textos de cada componente en una carpeta nueva:
+
+```powershell
+SkyClawApp.exe --export-licenses C:\Licencias-SkyClaw
+```
+
+Desde el código fuente es `python -m sky_claw --export-licenses <CARPETA_NUEVA>`. Tiene que ser el primer argumento, y
+la carpeta no puede existir de antes.
+
 ## Salida y diagnóstico
 
 En el REPL (`--mode cli`), escribir `exit`, `quit` o `salir` cierra la sesión;
@@ -54,6 +66,9 @@ En el REPL (`--mode cli`), escribir `exit`, `quit` o `salir` cierra la sesión;
 igualdad exacta sobre el texto recortado (con `/` inicial opcional y sin
 distinguir mayúsculas), así que una frase como `salir del juego` se envía al
 agente en vez de cortar la sesión.
+
+`/nueva` borra lo que el asistente recuerda de la sesión y empieza otra. Cada
+`--mode oneshot` es una charla aparte: no recuerda lo que preguntaste en la corrida anterior.
 
 La CLI configura logging antes de ejecutar el modo. Usar `Ctrl+C` para que
 `AppContext.stop()` tenga oportunidad de cerrar recursos. Si una ejecución

@@ -120,6 +120,19 @@ class TestElRouterOcultaElRazonamiento:
 
         assert respuesta == _RESPUESTA_VISIBLE
 
+    @pytest.mark.parametrize("xml", [False, True], ids=["nativa", "xml"])
+    async def test_una_respuesta_sin_texto_muestra_un_aviso(
+        self, herramientas: AsyncToolRegistry, tmp_path: pathlib.Path, xml: bool
+    ) -> None:
+        """Un modelo puede negarse o quedarse sin tokens y responder 200 sin texto: Telegram rechaza el vacío."""
+        router = await _router(herramientas, tmp_path, xml=xml, respuestas=("",))
+        try:
+            respuesta = await router.chat("hola", MagicMock(spec=aiohttp.ClientSession), chat_id="razon-vacio")
+        finally:
+            await router.close()
+
+        assert respuesta == MENSAJE_SIN_RESPUESTA
+
     async def test_el_guardrail_de_salida_sigue_viendo_el_texto_crudo(
         self, herramientas: AsyncToolRegistry, tmp_path: pathlib.Path
     ) -> None:
@@ -203,13 +216,17 @@ class TestAnclaDeRetornosDeChat:
     #: filtrado (ruta nativa y ruta XML) por ``_texto_para_mostrar``, que quita el razonamiento y después
     #: recorta; ``loop_response`` es la respuesta fija del corte de bucle de herramientas;
     #: ``MENSAJE_SIN_PROVEEDOR`` es una constante de texto fijo del módulo (no hay proveedor, así que
-    #: tampoco hay texto del modelo que filtrar).
+    #: tampoco hay texto del modelo que filtrar). Las tres de «Nueva charla» son constantes de texto fijo de
+    #: ``nueva_charla.py``: el comando no llega al modelo y el aviso de charla llena sale antes de llamarlo.
     EXPRESIONES_CONGELADAS = frozenset(
         {
             "self._texto_para_mostrar(final_text)",
             "self._texto_para_mostrar(full_text)",
             "loop_response",
             "MENSAJE_SIN_PROVEEDOR",
+            "RESPUESTA_NUEVA_CHARLA",
+            "AVISO_NO_SE_PUDO_BORRAR",
+            "AVISO_CHARLA_LLENA",
         }
     )
 

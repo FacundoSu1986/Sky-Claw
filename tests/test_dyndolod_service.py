@@ -8818,6 +8818,42 @@ async def test_un_fallo_de_journal_posterior_al_runner_no_adjunta_logs_de_herram
 
 
 @pytest.mark.asyncio
+async def test_fallo_de_commit_restaura_la_salida_previa(
+    service: DynDOLODPipelineService,
+    tmp_path: pathlib.Path,
+) -> None:
+    """H-3: el cierre SIN handoff commitea ANTES de confirmar los move-aside, así que un
+    commit fallido revierte de verdad: el historial que diga «deshecha» no miente.
+
+    Por eso no usa ``commitear_o_avisar``. Los dos cierres CON handoff confirman el disco
+    primero y sí lo usan: ``test_dyndolod_handoff_durable.py``.
+    """
+    mods = tmp_path / "mods"
+    output_dir = mods / "DynDOLOD Output"
+    output_dir.mkdir(parents=True)
+    (output_dir / "old.esp").write_text("OLD", encoding="utf-8")
+    runner = _mock_runner_with_output(mods)
+
+    async def _pipeline_ok(**_kwargs: object) -> DynDOLODPipelineResult:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        (output_dir / "new.esp").write_text("NEW", encoding="utf-8")
+        return _make_success_result(run_texgen=False)
+
+    runner.run_full_pipeline = AsyncMock(side_effect=_pipeline_ok)
+    runner.validate_dyndolod_output = AsyncMock(return_value=True)
+    service._runner = runner
+    service._journal.commit_transaction = AsyncMock(side_effect=RuntimeError("journal caído"))
+
+    resultado = await service.execute(preset="Medium", run_texgen=False, create_snapshot=True)
+
+    assert resultado["success"] is False
+    # El fallo tiene que ser el del commit, con la salida nueva ya generada: si no, ``old.esp`` nunca se movió.
+    runner.run_full_pipeline.assert_awaited_once()
+    service._journal.commit_transaction.assert_awaited_once()
+    assert {p.name: p.read_text(encoding="utf-8") for p in output_dir.iterdir()} == {"old.esp": "OLD"}, resultado
+
+
+@pytest.mark.asyncio
 async def test_un_fallo_antes_del_spawn_no_adjunta_log(
     service: DynDOLODPipelineService,
     mock_event_bus: AsyncMock,

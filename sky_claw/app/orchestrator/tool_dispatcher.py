@@ -34,6 +34,7 @@ from sky_claw.app.orchestrator.tool_strategies.bodyslide import (
     ListarGruposBodySlideStrategy,
     RunBodySlideStrategy,
 )
+from sky_claw.app.orchestrator.tool_strategies.diagnosticar_crash import DiagnosticarCrashStrategy
 from sky_claw.app.orchestrator.tool_strategies.diagnosticar_perfil_parallax import DiagnosticarPerfilParallaxStrategy
 from sky_claw.app.orchestrator.tool_strategies.evaluar_elegibilidad_parallax import EvaluarElegibilidadParallaxStrategy
 from sky_claw.app.orchestrator.tool_strategies.execute_loot_sorting import (
@@ -78,6 +79,9 @@ from sky_claw.app.orchestrator.tool_strategies.scan_asset_conflicts import (
 from sky_claw.app.orchestrator.tool_strategies.validate_plugin_limit import (
     ValidatePluginLimitStrategy,
 )
+from sky_claw.app.orchestrator.tool_strategies.xedit_bridge import OperacionXEdit
+from sky_claw.app.xedit_trabajos import TrabajosBridge
+from sky_claw.local.tools.xedit_bridge_catalogo import CATALOGO, CON_APROBACION
 
 if TYPE_CHECKING:
     from sky_claw.app.orchestrator.dispatcher_dependencies import (
@@ -373,6 +377,18 @@ def build_orchestration_dispatcher(
         ),
     )
 
+    trabajos_xedit = TrabajosBridge()
+    for nombre in CATALOGO:
+        error, invalido = f"{nombre}Failed", f"{nombre}InvalidResult"
+        dispatcher.register(
+            OperacionXEdit(nombre, dependencies.xedit_bridge_service, trabajos_xedit),
+            middleware=(
+                _destructive_middleware(error_reason=error, invalid_result_reason=invalido, gate=gate)
+                if nombre in CON_APROBACION
+                else [ErrorWrappingMiddleware(error), DictResultGuardMiddleware(invalido)]
+            ),
+        )
+
     # Los callables explícitos conservan la resolución lazy del detector de
     # assets sin exponer el objeto que compone toda la aplicación.
     dispatcher.register(
@@ -411,7 +427,7 @@ def build_orchestration_dispatcher(
         ),
     )
 
-    # preview_chain is READ-ONLY (reverts everything) → no HITL gate. The
+    # preview_chain is READ-ONLY (writes nothing) → no HITL gate. The
     # ChainPreviewService is built lazily so registration never needs binaries.
     dispatcher.register(
         PreviewChainStrategy(
@@ -499,6 +515,18 @@ def build_orchestration_dispatcher(
             invalid_result_reason="InvalidBodySlideResult",
             gate=gate,
         ),
+    )
+
+    # Por qué se cerró Skyrim. Solo lee (sin gate); es la hermana de la tool homónima del agente LLM.
+    dispatcher.register(
+        DiagnosticarCrashStrategy(
+            rutas=dependencies.rutas_de_la_sesion,
+            default_profile_getter=dependencies.default_profile_getter,
+        ),
+        middleware=[
+            ErrorWrappingMiddleware("CrashDiagnosticFailed"),
+            DictResultGuardMiddleware("InvalidCrashDiagnosticResult"),
+        ],
     )
 
     return dispatcher

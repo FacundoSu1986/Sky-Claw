@@ -35,6 +35,8 @@ _CARPETAS = {
     "instancia_mo2": "Instancia de MO2",
 }
 _SIN_LECTURA = "Sin confirmar"
+#: Cada cuánto se consulta mientras hay un paso en marcha o esperando respuesta en Telegram.
+_SEGUNDOS_ENTRE_CONSULTAS = 10.0
 
 
 def _dato(etiqueta: str) -> ui.label:
@@ -83,6 +85,8 @@ def crear_tarjeta_cofre(
             version.text = ruta.text = steam.text = ruta_guardada.text = _SIN_LECTURA
             actualizacion.text = revision.text = ""
             return
+        if estado.aviso:
+            aviso.text = estado.aviso
         titulo.text = estado.estado
         detalle.text = estado.detalle
         revision.text = estado.revision
@@ -104,6 +108,18 @@ def crear_tarjeta_cofre(
         # El resultado de la última acción no describe lo que se está por leer.
         aviso.text = ""
         actualizar_botones()
+        try:
+            await leer_estado()
+        finally:
+            ocupado = False
+            actualizar_botones()
+
+    async def seguir() -> None:
+        """Consulta sola mientras hay algo en marcha, y una vez más al terminar."""
+        nonlocal ocupado
+        if ocupado or estado is None or not estado.en_curso:
+            return
+        ocupado = True
         try:
             await leer_estado()
         finally:
@@ -158,9 +174,9 @@ def crear_tarjeta_cofre(
             ui.label("Guardar en el cofre").props("role=heading aria-level=2").style(
                 "font-family:'Cinzel',serif; font-weight:700; font-size:18px; color:#ecd9a8;"
             )
-            ui.label("Steam puede actualizar Skyrim. Con el cofre sellado, MO2 sigue usando la versión guardada").style(
-                "color:#d7c9ac; font-size:15.5px; line-height:1.4;"
-            )
+            ui.label(
+                "Steam puede actualizar Skyrim. Con el cofre sellado, MO2 sigue usando la versión guardada."
+            ).style("color:#d7c9ac; font-size:15.5px; line-height:1.4;")
             with ui.column().classes("gap-0").props("role=status"):
                 titulo = ui.label("Consultando el cofre…" if consultar is not None else "Cofre sin configurar").style(
                     "font-family:'Cinzel',serif; font-size:14px; color:#ecd9a8;"
@@ -218,4 +234,5 @@ def crear_tarjeta_cofre(
         actualizar_botones()
         refrescar.set_visibility(consultar is not None)
         if consultar is not None:
+            ui.timer(_SEGUNDOS_ENTRE_CONSULTAS, seguir)
             ui.timer(0, actualizar, once=True)

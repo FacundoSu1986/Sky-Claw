@@ -107,7 +107,9 @@ def _mockear_py7zr_bcj2(monkeypatch: pytest.MonkeyPatch, *, miembros: list[str])
     ``extractall()`` la que lanza ``UnsupportedCompressionMethodError``.
     """
     szf = MagicMock()
-    szf.list.return_value = [MagicMock(filename=nombre, is_symlink=False) for nombre in miembros]
+    szf.list.return_value = [
+        MagicMock(filename=nombre, is_symlink=False, is_directory=False, uncompressed=1) for nombre in miembros
+    ]
     szf.__enter__ = MagicMock(return_value=szf)
     szf.__exit__ = MagicMock(return_value=False)
     szf.extractall.side_effect = py7zr.exceptions.UnsupportedCompressionMethodError(

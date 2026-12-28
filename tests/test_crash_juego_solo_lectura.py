@@ -38,6 +38,7 @@ _IMPORTS = {
         "sky_claw.local.mo2.vfs_attestation.read_enabled_plugins",
         f"{_PROPIO}.modelos",
     },
+    "diagnostico.py": {"__future__", "datetime", "enum", "pydantic", "typing", f"{_PROPIO}.modelos"},
     "formatos.py": {
         "__future__",
         "collections.abc",
@@ -47,6 +48,18 @@ _IMPORTS = {
         "re",
         "types",
         "typing",
+        f"{_PROPIO}.modelos",
+    },
+    "fuentes.py": {
+        "__future__",
+        "collections.abc",
+        "datetime",
+        "pathlib",
+        "typing",
+        "sky_claw.aislamiento.perfil_aislado",
+        "sky_claw.app.security.known_folders.resolver_known_folder",
+        f"{_PROPIO}.correlacion",
+        f"{_PROPIO}.lectura",
         f"{_PROPIO}.modelos",
     },
     "lectura.py": {
@@ -66,6 +79,41 @@ _IMPORTS = {
         f"{_PROPIO}.skse_log",
     },
     "modelos.py": {"__future__", "dataclasses", "datetime", "enum"},
+    "reglas.py": {
+        "__future__",
+        "collections.abc",
+        "types",
+        "typing",
+        "sky_claw.local.mo2.plugin_sources.OFFICIAL_MASTERS",
+        f"{_PROPIO}.correlacion",
+        f"{_PROPIO}.diagnostico",
+        f"{_PROPIO}.modelos",
+    },
+    "servicio.py": {
+        "__future__",
+        "collections.abc",
+        "logging",
+        "pathlib",
+        "typing",
+        f"{_PROPIO}.correlacion",
+        f"{_PROPIO}.diagnostico",
+        f"{_PROPIO}.fuentes",
+        f"{_PROPIO}.lectura",
+        f"{_PROPIO}.modelos",
+        f"{_PROPIO}.reglas",
+    },
+    "sesion.py": {
+        "__future__",
+        "logging",
+        "pathlib",
+        "typing",
+        f"{_PROPIO}.correlacion",
+        f"{_PROPIO}.diagnostico",
+        f"{_PROPIO}.fuentes",
+        f"{_PROPIO}.modelos",
+        f"{_PROPIO}.reglas",
+        f"{_PROPIO}.servicio",
+    },
     "skse_log.py": {"__future__", "collections.abc", "datetime", "re", "typing", f"{_PROPIO}.modelos"},
 }
 
@@ -73,7 +121,7 @@ _IMPORTS = {
 _DE_OS = {"fstat", "open", "scandir", "stat_result"}
 
 #: Métodos de ``Path`` o de un archivo abierto que cambian el disco, y ``Path.open``, que puede: acá se abre de una sola forma.
-#: ``replace`` va aparte, porque también es un método de ``str``.
+#: ``replace`` va aparte, porque también es un método de ``str`` y de ``datetime``.
 _ESCRIBEN = {
     "chmod",
     "hardlink_to",
@@ -132,7 +180,8 @@ def _escrituras(arbol: ast.Module) -> list[str]:
                 if not permitida:
                     halladas.append(ast.unparse(nodo))
             elif isinstance(funcion, ast.Attribute) and funcion.attr == "replace" and len(nodo.args) < 2:
-                halladas.append(ast.unparse(nodo))
+                if [k.arg for k in nodo.keywords] != ["tzinfo"]:
+                    halladas.append(ast.unparse(nodo))
     return halladas
 
 
@@ -177,4 +226,5 @@ def test_el_ancla_ve_un_import_disfrazado(codigo: str) -> None:
 
 
 def test_el_ancla_no_confunde_texto_con_archivos() -> None:
-    assert _escrituras(ast.parse("texto.replace('-', '.')\nos.fstat(3)\nopen(r, 'rb', opener=f)")) == []
+    inocente = "texto.replace('-', '.')\nhora.replace(tzinfo=None)\nos.fstat(3)\nopen(r, 'rb', opener=f)"
+    assert _escrituras(ast.parse(inocente)) == []

@@ -15,8 +15,7 @@ golden de ``tests/test_publicacion_de_mod.py``.
 
 **Cableado (2d-2c):** la recuperación corre en el arranque (consumidor ``bodyslide-publicacion``
 del reconciliador) y ``abrir_publicacion`` la llama la corrida del servicio
-(``BodySlidePipelineService._confirmar``, 2d-2c-2b), solo con la barrera productiva alta. Ancla
-del censo en ``tests/test_bodyslide_publicacion.py``.
+(``BodySlidePipelineService._confirmar``, 2d-2c-2b). Ancla del censo en ``tests/test_bodyslide_publicacion.py``.
 """
 
 from __future__ import annotations
@@ -31,6 +30,7 @@ from sky_claw.local.frozen_runtime.root_lock import OwnerLiveness, _check_proces
 from sky_claw.local.tools import publicacion_de_mod as _generico
 from sky_claw.local.tools.bodyslide_journal import (
     AlmacenDeJournal,
+    DiagnosticoDelPendiente,
     IdentidadDeProceso,
     InformeDeRecuperacion,
     JournalOcupadoError,
@@ -63,6 +63,8 @@ __all__ = [
     "PublicacionEnCurso",
     "TransicionNoAutorizadaError",
     "abrir_publicacion",
+    "diagnosticar_publicacion",
+    "leer_publicacion",
     "listar_publicaciones",
     "recuperar_publicacion",
     "recuperar_publicaciones",
@@ -93,6 +95,18 @@ PERFIL_BODYSLIDE: Final[PerfilDePublicacion] = PerfilDePublicacion(
 
 def listar_publicaciones(almacen: AlmacenDeJournal) -> list[pathlib.Path]:
     return _generico.listar(PERFIL_BODYSLIDE, almacen)
+
+
+def leer_publicacion(almacen: AlmacenDeJournal, ruta: pathlib.Path) -> DocumentoDePublicacion:
+    """El journal validado, para mostrarlo (``JournalCorruptoError`` u ``OSError`` si no se puede)."""
+    return _generico.leer(PERFIL_BODYSLIDE, almacen, ruta)
+
+
+def diagnosticar_publicacion(
+    ruta: pathlib.Path, *, almacen: AlmacenDeJournal, maquina: str | None, mods_dir: pathlib.Path | None = None
+) -> DiagnosticoDelPendiente:
+    """Qué cierra esta publicación y dónde queda la salida que se aparta. No escribe."""
+    return _generico.diagnosticar(PERFIL_BODYSLIDE, ruta, almacen=almacen, maquina=maquina, mods_dir=mods_dir)
 
 
 def abrir_publicacion(

@@ -651,6 +651,7 @@ async def test_con_una_publicacion_pendiente_no_se_publica_otra(
 
     assert resultado["estado"] == "PRECONDITION_FAILED"
     assert "sin recuperar" in resultado["message"]
+    assert "Para volver a publicar: cerrá Sky-Claw, MO2 y el juego" in resultado["message"]
     assert not mo2.mod.exists()
 
 
@@ -680,7 +681,7 @@ async def test_una_ruta_que_supera_max_path_no_se_publica(
     _nada_publicado(mo2, almacen)
 
 
-def test_la_ruta_mas_larga_considera_staging_backup_y_mod(tmp_path: pathlib.Path) -> None:
+def test_la_ruta_mas_larga_considera_staging_backup_rescate_y_mod(tmp_path: pathlib.Path) -> None:
     mods = tmp_path / "MO2" / "mods"
     rutas = gp.rutas_a_crear(mods_dir=mods, perfil=PERFIL, run_id=RUN_ID, relativas=("a/b.cgid", "c.cgid"))
     raiz = gp.raiz_de_grass(mods)
@@ -688,6 +689,10 @@ def test_la_ruta_mas_larga_considera_staging_backup_y_mod(tmp_path: pathlib.Path
     assert raiz / "staging" / RUN_ID / MOD / "grass" / "a" / "b.cgid" in rutas
     assert raiz / "backups" / RUN_ID / MOD / "grass" / "a" / "b.cgid" in rutas
     assert raiz / "staging" / RUN_ID / MOD / NOMBRE_MANIFIESTO_GRASS in rutas
+    # El arranque mueve ahí una salida sin confirmar: no puede exigir más que lo que ya entraba en MAX_PATH.
+    en_rescate = {r for r in rutas if r.is_relative_to(raiz / "rescate" / RUN_ID / MOD)}
+    assert raiz / "rescate" / RUN_ID / MOD / "grass" / "a" / "b.cgid" in en_rescate
+    assert max(len(str(r)) for r in en_rescate) <= max(len(str(r)) for r in set(rutas) - en_rescate)
 
 
 # --------------------------------------------------------------------------- guardarraíles 1 y 2
@@ -1291,6 +1296,9 @@ async def test_un_rollback_pendiente_con_el_journal_abierto_conserva_la_reserva(
 
     assert resultado["estado"] == "PUBLISH_ROLLBACK_PENDING"
     assert gp.COMANDO_LIBERAR_RESERVA in resultado["message"]
+    assert "Para volver a publicar: cerrá Sky-Claw, MO2 y el juego" in resultado["message"]
+    rescate = gp.raiz_de_grass(mo2.mods) / "rescate" / resultado["run_id"] / mo2.mod.name
+    assert str(rescate).casefold() in resultado["message"].casefold()
     assert len(gp.journals_de_grass(almacen)) == 1
     assert _reserva_load_order() == [(gp.AGENT_ID,)]
 
@@ -1321,6 +1329,9 @@ async def test_una_lease_perdida_con_el_journal_abierto_conserva_la_reserva(
     resultado = await _publicar(mo2, almacen, lock_manager, tmp_path, lock_factory=_fabrica)
 
     assert resultado["estado"] == "HOLD_LEASE_LOST"
+    assert "Para volver a publicar: cerrá Sky-Claw, MO2 y el juego" in resultado["message"]
+    rescate = gp.raiz_de_grass(mo2.mods) / "rescate" / resultado["run_id"] / mo2.mod.name
+    assert str(rescate).casefold() in resultado["message"].casefold()
     assert len(gp.journals_de_grass(almacen)) == 1
     assert _reserva_load_order() == [(gp.AGENT_ID,)]
 

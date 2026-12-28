@@ -106,6 +106,7 @@ from sky_claw.local.loot.outcome import (
 from sky_claw.local.loot.parser import LOOTResult
 from sky_claw.local.mo2.candado_de_mods import CandadoDeModsError, candado_de_mods
 from sky_claw.local.mo2.load_order import LoadOrderFileResolver, LoadOrderPaths
+from sky_claw.local.tools.cierre_historial import commitear_o_avisar
 from sky_claw.local.tools.loot_perfil import PerfilLoot
 from sky_claw.local.tools.stage_readiness import capturar_perfil
 
@@ -1307,6 +1308,7 @@ class LootSortingService:
         # (post-commit) corrompería el audit trail de una TX ya exitosa
         # (mark_transaction_rolled_back no valida el estado) — review Codex #249.
         journal_committed = False
+        aviso_historial: str | None = None
         try:
             async with self._mods_quietos(runner), coordinacion, tx:
                 tx.acreditar_cierre()
@@ -1532,6 +1534,28 @@ class LootSortingService:
                         ) from exc
                 else:
                     after_order = _read_plugin_order(_primary_load_order_file(target_files))
+                asentar = getattr(type(runner), "asentar_tras_sort", None)
+                if verdict.success and callable(asentar):
+                    await tx.assert_owned()
+                    try:
+                        if perfil_vfs:
+                            perfil_vfs.exigir_vigente()
+                        # La segunda sesión puede escribir y tiene su propio cierre.
+                        # Si se interrumpe, la primera no autoriza restaurar archivos.
+                        tx.iniciar_mutacion()
+                        asentado = await asentar(runner)
+                        tx.acreditar_cierre()
+                        if perfil_vfs:
+                            perfil_vfs.exigir_vigente(asentado_por_mo2=asentado is True)
+                    except Exception as exc:  # noqa: BLE001 — mantener el fallo dentro de los locks y TX
+                        logger.error("Falló el asentamiento de MO2 original tras LOOT: %s", exc, exc_info=True)
+                        raise _LootSortFailedError(
+                            result,
+                            LootSortVerdict.fail(
+                                LootSortFailureReason.STATE_UNOBSERVABLE,
+                                f"El sort de LOOT terminó, pero el asentamiento de MO2 original falló: {exc}",
+                            ),
+                        ) from exc
                 # T-21: validar DENTRO del lock — con el lock liberado, otro
                 # Ritual concurrente podría mutar el load order antes de la
                 # lectura y el reporte quedaría atribuido a este sort (review
@@ -1552,16 +1576,10 @@ class LootSortingService:
                 # commitean. El sort ya terminó y el lock se liberó; un fallo de
                 # commit del journal es de estado (el manifiesto ya quedó
                 # persistido), no debe romper el contrato "siempre devolver dict"
-                # (review Copilot PR #243). Best-effort: se loguea con traceback.
-                try:
-                    await self._journal.commit_transaction(journal_tx_id)
-                    journal_committed = True
-                except Exception:  # noqa: BLE001 — boundary best-effort del journal
-                    logger.error(
-                        "Fallo al commitear la transacción del journal %d tras el sort exitoso",
-                        journal_tx_id,
-                        exc_info=True,
-                    )
+                # (review Copilot PR #243). Se reintenta y, si no entra, el
+                # resultado lo avisa (H-3).
+                aviso_historial = await commitear_o_avisar(self._journal, journal_tx_id, herramienta="LOOT")
+                journal_committed = aviso_historial is None
                 # T-28 (ADR 0002): cerrar la caja negra con el informe
                 # post-vuelo. Va DESPUÉS del commit para leer el estado real
                 # de la TX; también best-effort — el sort ya fue exitoso.
@@ -1744,6 +1762,8 @@ class LootSortingService:
                 if telemetria is not None:
                     response["masterlist_telemetria"] = telemetria.to_dict()
         _aplicar_recuperacion(response, recuperacion)
+        if aviso_historial is not None:
+            response["aviso_historial"] = aviso_historial
         # Superficie de los warnings del preflight (T-30·3): un preflight no-verde
         # que NO bloquea (amarillo, p.ej. overwrite sucio) igual debe llegar al
         # operador. Sin esto solo se loguearía y el agente/GUI vería un success

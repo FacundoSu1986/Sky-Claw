@@ -38,8 +38,14 @@ sección. De la sección `[paths]` solo se leen `mo2_path` y `skyrim_path`
 (`sky_claw/config.py`); cualquier otra clave puesta ahí se descarta sin aviso y el escáner de la
 GUI no recibe la ruta.
 
+**Modelo del chat.** Con `{provider}_model` vacío, Sky-Claw usa el que recomienda para
+ese proveedor: `claude-sonnet-5` (Anthropic), `deepseek-flash` (DeepSeek) o `gpt-6-sol`
+(OpenAI). También lo usa si quedó guardado uno que recomendaba antes y que el proveedor
+cerró o va a cerrar. Cualquier otro nombre que escribas se respeta.
+
 `llm_model` es una clave legacy: se copia en memoria al campo del proveedor
 activo cuando éste está vacío; el archivo no se reescribe por esa migración.
+El asistente inicial la borra al guardar.
 
 ## Estado administrado
 
@@ -82,6 +88,10 @@ No publicar capturas, logs o ejemplos con tokens reales.
 puede completar variables no secretas después de su escaneo.
 
 ### Auditoría nativa con el xEdit Bridge
+
+Para usar todas las funciones, seguí la [guía de xEdit Bridge 1.6](xedit_bridge.md).
+Apuntá la variable a la carpeta que contiene `config.json` y `codex-mcp.example.toml`.
+Las dos acciones originales también funcionan con las instalaciones anteriores descritas a continuación.
 
 `auditar_plugin_nativo` y `admitir_plugin_nativo` ([ADR 0018](../adr/0018-auditoria-nativa-xedit-bridge.md))
 necesitan una instalación del xEdit Bridge 1.x (1.1.0 o posterior). Hay que

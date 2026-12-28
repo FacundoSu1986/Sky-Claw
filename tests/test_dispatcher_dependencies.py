@@ -42,6 +42,7 @@ _CAMPOS_DEPENDENCIAS = [
     "bodyslide_cableado",
     "lock_manager",
     "snapshot_manager",
+    "rutas_de_la_sesion",
 ]
 
 _TOOLS = [
@@ -57,6 +58,23 @@ _TOOLS = [
     # ADR 0018: xEdit Bridge (hermanas del AsyncToolRegistry).
     "auditar_plugin_nativo",
     "admitir_plugin_nativo",
+    "xedit_status",
+    "xedit_job",
+    "xedit_plugins",
+    "xedit_plugin_contents",
+    "xedit_query",
+    "xedit_record",
+    "xedit_element",
+    "xedit_references",
+    "xedit_check",
+    "xedit_conflict",
+    "xedit_conflicts",
+    "xedit_snapshot",
+    "xedit_proposal",
+    "xedit_patch_preview",
+    "xedit_patch_create",
+    "xedit_refresh",
+    "xedit_admit_snapshot",
     "scan_asset_conflicts",
     "scan_asset_conflicts_json",
     "generate_bashed_patch",
@@ -71,6 +89,7 @@ _TOOLS = [
     # PR 4c-2 (D-N7): guardar el outfit ganador de una clave en conflicto, sin gate (el clic confirma).
     "guardar_ganador_bodyslide",
     "run_bodyslide",
+    "diagnosticar_crash",
 ]
 
 
@@ -97,13 +116,13 @@ def test_modulos_de_la_frontera_no_conocen_supervisor_y_exponen_la_firma_nueva()
     ]
 
 
-def test_builder_registra_exactamente_las_veinte_tools() -> None:
+def test_builder_registra_exactamente_las_tools() -> None:
     dispatcher = build_orchestration_dispatcher(crear_dependencias_dispatcher())
     assert dispatcher.registered_tools() == _TOOLS
 
 
-def test_gate_hitl_envuelve_exactamente_las_siete_tools_destructivas() -> None:
-    """Verifica que HitlGateMiddleware envuelva sólo las siete tools destructivas y no generate_bashed_patch."""
+def test_gate_hitl_envuelve_exactamente_las_tools_destructivas() -> None:
+    """Verifica que HitlGateMiddleware envuelva solo las tools destructivas y no generate_bashed_patch."""
     from sky_claw.app.orchestrator.tool_strategies.middleware import (
         DictResultGuardMiddleware,
         ErrorWrappingMiddleware,
@@ -126,6 +145,9 @@ def test_gate_hitl_envuelve_exactamente_las_siete_tools_destructivas() -> None:
         "quick_auto_clean",
         "generate_grass_cache",
         "admitir_plugin_nativo",
+        "xedit_patch_create",
+        "xedit_refresh",
+        "xedit_admit_snapshot",
         # PR 4b2a: solo la corrida; la lectura de la elección y el guardado del preset van sin gate.
         "run_bodyslide",
     }

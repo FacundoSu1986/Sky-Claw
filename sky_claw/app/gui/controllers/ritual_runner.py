@@ -26,6 +26,7 @@ from sky_claw.app.security.hitl import (
     CATEGORIA_DYNDOLOD_CONFIGURACION_LISTA,
     CATEGORIA_DYNDOLOD_ETAPAS_PREVIAS_ASISTIDO,
 )
+from sky_claw.app.security.modo_local_del_pedido import pedido_del_chat_gui
 from sky_claw.config import GUI_MAX_PENDING_HITL
 from sky_claw.local.discovery.registry import (
     build_ritual_install_env,
@@ -35,12 +36,13 @@ from sky_claw.local.discovery.registry import (
 )
 from sky_claw.local.mo2.candado_de_mods import CandadoDeModsError, candado_de_mods
 from sky_claw.local.tools.dyndolod_uia_contrato import ModoDeInteraccion
-from sky_claw.local.tools.tool_result import es_etapa_pendiente, normalize_tool_result
+from sky_claw.local.tools.tool_result import aviso_de_historial, es_etapa_pendiente, normalize_tool_result
 from sky_claw.local.tools.wrye_bash_asistida import (
     BASHED_PATCH_NAME,
     FASE_VERIFICAR,
     parsear_testigo_de_payload,
 )
+from sky_claw.local.tools.xedit_bridge_catalogo import CATEGORIA_ESCRITURA_XEDIT
 from sky_claw.local.tools_installer import InstallVerification
 
 if TYPE_CHECKING:
@@ -751,6 +753,10 @@ def summarize_ritual_result(tool_key: str, result: dict[str, Any]) -> tuple[str,
     """
     normalized = normalize_tool_result(result)
     if normalized["success"]:
+        # H-3: salió bien, pero el historial no lo registró. Es un éxito con aviso, no un cartel verde.
+        aviso = aviso_de_historial(result)
+        if aviso is not None:
+            return (f"Ritual «{tool_key}» completado. {aviso}", "warning")
         return (f"Ritual «{tool_key}» completado.", "positive")
 
     if es_etapa_pendiente(result):
@@ -844,6 +850,11 @@ def make_gui_hitl_notify(
     cayera a ``delegate`` la pregunta se iría a Telegram, y si se auto-aprobara
     «Modo local» saltearía el guard por el operador.
 
+    Las escrituras de xEdit se confirman a mano en el canal de origen.
+    Los rituales traen la pestaña y los turnos del chat llevan una marca de
+    la entrada de la GUI independiente del «Modo local». Telegram y la API
+    conservan el canal del operador incluso cuando la ventana está abierta.
+
     Every other category falls through to ``delegate`` (the original Telegram
     closure), so scope approvals keep their existing behaviour.
 
@@ -876,7 +887,14 @@ def make_gui_hitl_notify(
                 )
                 _gui_pending_request_id.set(req.request_id)
             return
-        if category == "sandbox_promotion":
+        if category == CATEGORIA_ESCRITURA_XEDIT and tab_id is None and not pedido_del_chat_gui():
+            if delegate is None:
+                await respond(req.request_id, False)
+            else:
+                await delegate(req)
+            return
+        if category in ("sandbox_promotion", CATEGORIA_ESCRITURA_XEDIT):
+            # Una escritura del bridge puede reemplazar un parche o retirar copias anteriores.
             # Promoción post-run del sandbox (T-27b·2): siempre modal, nunca
             # auto-aprobada — el operador decide sobre el diff real.
             set_pending(
@@ -1734,7 +1752,10 @@ def lineas_del_diagnostico_parallax(resultado: Any) -> list[str]:
         hallazgos = resultado.get("hallazgos") or []
         lineas.append(f"Mod «{mod}» en el perfil «{perfil}»: {n_textura} textura(s) de entrada revisadas.")
         if n_total == 0:
-            lineas.append("Sin hallazgos: nada tapa lo que el generador mediría ni lo que publicaría.")
+            lineas.append(
+                "Sin hallazgos: nada tapa lo que el generador mediría ni lo que publicaría, y en estas texturas la salida no tapa el "
+                "parallax de otro mod."
+            )
         else:
             if resultado.get("impide_medir"):
                 lineas.append("Hay entradas tapadas o fuera del overlay: eso impide medir esas texturas.")
@@ -1814,10 +1835,10 @@ def _guardar_eleccion(store: ReactiveStore, tab_id: str, entrada: dict[str, Any]
 
 
 def construccion_bodyslide_habilitada() -> bool:
-    """``True`` solo con la barrera de contención alta: el único camino que construye con ``-p`` verificado.
+    """``True`` solo con la barrera de contención alta, el único caso en que el servicio construye.
 
-    Con la barrera baja, el runner rechaza un preset explícito antes del spawn (camino legacy, brief PR 4 §3 «Alcance de
-    D-I»): la vista no le pide al operador una aprobación que la corrida no puede honrar, y solo ofrece guardar.
+    Con la barrera baja el servicio no lanza nada: la vista no le pide al operador una aprobación que la corrida no puede
+    honrar, y solo ofrece guardar.
     """
     from sky_claw.local.tools import bodyslide_service
 
@@ -1841,7 +1862,13 @@ def _precondiciones_de_lanzamiento(supervisor: Any, store: ReactiveStore, tab_id
 async def _despachar_bodyslide(
     supervisor: Any, store: ReactiveStore, tab_id: str, nombre: str, payload: dict[str, Any]
 ) -> dict[str, Any]:
-    """Despacha una tool de BodySlide con el dueño de pestaña armado; devuelve ``success``/``message``. Nunca levanta.
+    return await _despachar_con_dueno(supervisor, store, tab_id, nombre, payload, de="BodySlide")
+
+
+async def _despachar_con_dueno(
+    supervisor: Any, store: ReactiveStore, tab_id: str, nombre: str, payload: dict[str, Any], *, de: str
+) -> dict[str, Any]:
+    """Despacha una tool de ``de`` con el dueño de pestaña armado; devuelve ``success``/``message``. Nunca levanta.
 
     Mismo trato que todo lanzador de este módulo (P1-7): la identidad de pestaña y el seguimiento de la aprobación
     pendiente se arman por task. Hoy estas tools no piden aprobación, pero si algún día se las gateara, la aprobación
@@ -1856,8 +1883,8 @@ async def _despachar_bodyslide(
             reset_guardrail()
         resultado = await supervisor.dispatch_tool(nombre, payload)
     except Exception as exc:  # noqa: BLE001 — task fire-and-forget: no puede tumbar el loop
-        logger.exception("BodySlide: la tool %s falló", nombre)
-        return {"success": False, "message": f"La operación de BodySlide falló: {type(exc).__name__}"}
+        logger.exception("%s: la tool %s falló", de, nombre)
+        return {"success": False, "message": f"La operación de {de} falló: {type(exc).__name__}"}
     finally:
         pending_request_id = _gui_pending_request_id.get()
         _gui_pending_request_id.reset(pending_token)
@@ -1865,9 +1892,62 @@ async def _despachar_bodyslide(
         if pending_request_id is not None:
             clear_owned_hitl(store, tab_id, request_id=pending_request_id)
     if not isinstance(resultado, dict):
-        return {"success": False, "message": "BodySlide devolvió una respuesta inválida."}
+        return {"success": False, "message": f"{de} devolvió una respuesta inválida."}
     normalizado = normalize_tool_result(resultado)
     return {**resultado, "success": normalizado["success"], "message": normalizado["message"]}
+
+
+# ── «¿Por qué se cerró Skyrim?» ──────────────────────────────────────────────────────────────────────────────────────
+# Solo lectura: no pide aprobación ni usa el single-flight de los rituales. El estado es por PESTAÑA, igual que el de arriba.
+STORE_KEY_DIAGNOSTICO_CRASH = "crash_diagnostico"
+
+#: Se llama igual que en el agente (``tests/test_crash_juego_superficies_invariant.py``).
+NOMBRE_TOOL_DIAGNOSTICO_CRASH = "diagnosticar_crash"
+
+
+def diagnostico_crash_de(store: ReactiveStore, tab_id: str | None) -> dict[str, Any] | None:
+    """``{"resultado": …}`` de esta pestaña, con ``None`` adentro mientras se está mirando. ``None`` si no pidió nada."""
+    return (store.get(STORE_KEY_DIAGNOSTICO_CRASH) or {}).get(tab_id)
+
+
+def _guardar_diagnostico_crash(store: ReactiveStore, tab_id: str | None, entrada: dict[str, Any] | None) -> None:
+    """ÚNICO punto que escribe ``STORE_KEY_DIAGNOSTICO_CRASH``. ``None`` lo cierra."""
+    de_las_demas = {
+        clave: valor for clave, valor in (store.get(STORE_KEY_DIAGNOSTICO_CRASH) or {}).items() if clave != tab_id
+    }
+    store.set(STORE_KEY_DIAGNOSTICO_CRASH, {**de_las_demas, tab_id: entrada} if entrada else de_las_demas)
+
+
+def limpiar_diagnostico_crash(store: ReactiveStore, tab_id: str | None) -> None:
+    _guardar_diagnostico_crash(store, tab_id, None)
+
+
+async def run_diagnostico_crash(
+    crash_id: str | None = None, *, supervisor: Any, store: ReactiveStore, tab_id: str | None = None
+) -> None:
+    """Averigua por qué se cerró Skyrim: el último crash, o el de ``crash_id``. Nunca levanta."""
+    if not _precondiciones_de_lanzamiento(supervisor, store, tab_id) or tab_id is None:
+        return
+    anterior = diagnostico_crash_de(store, tab_id)
+    if anterior is not None and anterior["resultado"] is None:
+        return  # Ya está mirando: el segundo clic no abre otra lectura.
+    mirando: dict[str, Any] = {"resultado": None}
+    _guardar_diagnostico_crash(store, tab_id, mirando)
+    entrada = None
+    try:
+        entrada = {
+            "resultado": await _despachar_con_dueno(
+                supervisor,
+                store,
+                tab_id,
+                NOMBRE_TOOL_DIAGNOSTICO_CRASH,
+                {} if crash_id is None else {"crash_id": crash_id},
+                de="Sky-Claw",
+            )
+        }
+    finally:
+        # Con ``finally``: si cancelan la tarea, la tarjeta no puede quedar «mirando» para siempre.
+        _guardar_diagnostico_crash(store, tab_id, entrada)
 
 
 async def run_eleccion_bodyslide(

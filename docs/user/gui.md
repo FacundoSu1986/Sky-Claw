@@ -39,7 +39,7 @@ los 15 segundos.
 | Mods | Inventario y selección |
 | Conflictos | Conflictos detectados y resoluciones |
 | Descargas | Pedir un mod de Nexus por número o enlace, aprobaciones pendientes e historial |
-| Ajustes | Configuración visible de la aplicación |
+| Ajustes | Apariencia (Forja o Hielo y fuego), configuración visible de la aplicación y «Acerca de Sky-Claw»: versión, licencia y componentes de terceros |
 
 La disponibilidad de un ritual deriva del escaneo real; no se debe interpretar
 una tarjeta visible como prueba de que el ejecutable o el perfil sean válidos.
@@ -62,6 +62,46 @@ Si en tu sistema pediste menos movimiento, el fuego queda quieto.
 instalado. Tocá «Revisar» y te dice qué está listo, qué falta y cómo arreglarlo. Si algo
 falta, el botón de la tarjeta queda frenado hasta que lo resuelvas. Durante la corrida, el
 paso actual se lee arriba de los rituales.
+
+## Empezar una charla nueva
+
+El asistente recuerda lo último que hablaron, aunque cierres y vuelvas a abrir Sky-Claw. Para
+empezar de cero, tocá **Nueva charla**, arriba a la derecha del chat, o escribí `/nueva`. Eso
+borra la charla anterior y no se puede deshacer. No toca tus mods, tus ajustes ni las
+aprobaciones pendientes.
+
+Mientras el asistente responde, el botón queda apagado: esperá a que termine. Si la charla se
+hizo demasiado larga para seguir, el chat te avisa y te dice cómo empezar otra.
+
+Lo que hablaste hace más de 30 días se borra solo al abrir Sky-Claw. La charla de Telegram es
+otra: se borra desde Telegram.
+
+## Si Skyrim se cierra solo
+
+En **Panel → ¿Por qué se cerró Skyrim?**, tocá **Averiguar**. Sky-Claw lee el registro del
+último crash y tus mods, y te dice qué pasó, qué tan seguro es y qué podés probar. Solo mira:
+no desactiva ni borra nada. También se lo podés preguntar al asistente: «¿por qué se cerró
+Skyrim?».
+
+Hace falta un mod que guarde ese registro: Crash Logger, Trainwreck o .NET Script Framework.
+Sin ninguno, la tarjeta te lo avisa. Si vas a instalar uno, elegí Crash Logger SSE AE VR.
+
+Con Trainwreck, Sky-Claw puede decirte si falló la DLL de un mod, pero no si fue un plugin
+(`.esp`, `.esm` o `.esl`): Trainwreck no anota cuáles tenías cargados. Cuando eso importa, la
+respuesta te lo dice.
+
+Si Skyrim se cerró al cargar un script, te nombra el mod que lo trae. Solo encuentra los scripts
+sueltos, los `.pex` de la carpeta `Scripts` del mod: si vienen empaquetados en un `.bsa` no
+los ve, y en ese caso no señala a nadie. El nombre del script puede estar en el detalle técnico.
+
+| Lo que dice | Cómo tomarlo |
+|---|---|
+| «Es lo más probable» | El registro dice dónde falló. Empezá por ahí |
+| «Es solo una pista» | Ese mod pudo estar de paso. Probá, pero no lo des por culpable |
+| No señala a ninguno | No alcanza para saberlo. Te dice por qué y qué hacer para la próxima |
+
+**Ver detalle técnico** tiene lo que te van a pedir si buscás ayuda en un foro. Si hubo otros
+crashes, podés abrirlos por su fecha.
 
 ## Guardar Skyrim en el cofre
 
@@ -125,9 +165,9 @@ Nexus. El número de archivo es opcional: sin él se baja el archivo principal.
 1. Seleccionar una acción.
 2. Revisar el preflight y la tool detectada.
 3. Examinar el preview cuando exista.
-4. Si la ruta incluye un gate HITL, aprobar o denegar la solicitud. Los cinco
-   rituales cableados al dispatcher —LOOT, xEdit, Wrye Bash, Pandora y
-   DynDOLOD— pasan por ese gate; si el gate no está disponible, fallan
+4. Si la ruta incluye un gate HITL, aprobar o denegar la solicitud. Los
+   rituales cableados al dispatcher —LOOT, xEdit, Wrye Bash, Pandora, DynDOLOD y
+   [BodySlide](bodyslide.md)— pasan por ese gate; si el gate no está disponible, fallan
    cerrados. El Panel expone además tarjetas que sólo instalan y no ejecutan.
 5. Esperar el resultado normalizado y revisar la evidencia.
 
@@ -137,7 +177,7 @@ artefactos cuando la operación cambia archivos.
 
 La ruta LLM general es `lock-only` y no muestra este gate por herencia; sólo los
 handlers que inyectan `HITLGuard` solicitan aprobación propia: ciertas descargas
-e instalaciones, y LOOT, Pandora y BodySlide cuando los pide el agente. Si se los
+e instalaciones, y LOOT, Pandora, BodySlide y los LODs cuando los pide el agente. Si se los
 pedís al agente desde el chat de esta ventana con «Modo local» prendido, corren sin
 preguntar; si los pedís por Telegram, o con «Modo local» apagado, aparece el modal.
 Desinstalar un mod pregunta siempre, también con «Modo local», y se puede deshacer: ver

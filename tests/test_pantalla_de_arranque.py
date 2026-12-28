@@ -55,6 +55,8 @@ from sky_claw.app.gui.state.reactive_store import ReactiveStore, get_store, rese
 from sky_claw.app.gui.views.sections import arranque as vista
 from sky_claw.app.security.path_validator import PathValidator
 from sky_claw.app_context import AppContext, start_full
+from sky_claw.local.frozen_runtime.effective_runtime import mo2_instance
+from sky_claw.local.frozen_runtime.effective_runtime.models import Mo2RegistryObservation, Mo2RegistryState
 from sky_claw.local.mo2.vfs_broker import VfsBrokerError, VfsExecutionBroker
 from sky_claw.logging_config import default_log_dir
 
@@ -94,6 +96,9 @@ async def _varias_instancias_de_mo2(tmp_path: pathlib.Path, monkeypatch: pytest.
         (instancia / "ModOrganizer.ini").write_text("[General]\n", encoding="utf-8")
     monkeypatch.delenv("MO2_PATH", raising=False)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(
+        mo2_instance, "leer_instancia_seleccionada", lambda: Mo2RegistryObservation(state=Mo2RegistryState.ABSENT)
+    )
     with pytest.raises(RuntimeError) as falla:
         descubrir_metadata_instancia_mo2(None)
     return falla.value

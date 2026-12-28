@@ -1613,12 +1613,16 @@ _CONSTANTES_SVG_PROPIAS = frozenset(
 )
 _INICIO_DE_LOS_DIBUJOS_PROPIOS = "The remaining inline SVGs are Sky-Claw's own drawings:"
 
-#: Sitios de SVG inline (``<svg`` crudo o ``%3Csvg`` dentro de un data URI) por archivo trackeado bajo
+#: SVG en archivos independientes o inline (``<svg`` crudo o ``%3Csvg`` en un data URI) por archivo trackeado bajo
 #: ``sky_claw/``, que es lo que viaja en el wheel y en ambos ``.exe``. Igualdad literal: un SVG nuevo
 #: rompe el test hasta que se decide su procedencia. Si copia geometría de Lucide o Feather, se nombra
 #: en la §8 de THIRD_PARTY_NOTICES.md y su archivo entra en ``_ARCHIVOS_CON_GEOMETRIA_DE_TERCEROS``;
 #: si es un dibujo propio, alcanza con actualizar el conteo.
 _SITIOS_SVG_POR_ARCHIVO: dict[str, int] = {
+    # Hielo y fuego: dibujos propios en archivos SVG, documentados en la §8 del aviso.
+    "sky_claw/app/gui/assets/dragon_hielo.svg": 1,
+    "sky_claw/app/gui/assets/esquina.svg": 1,
+    "sky_claw/app/gui/assets/medallas.svg": 1,
     # Las cinco constantes _ICON_* de Lucide / Feather y las cuatro propias de la pantalla de arranque.
     "sky_claw/app/gui/icons.py": 9,
     # Renderer de EMBLEMAS: once dibujos propios y cuatro generados por el propietario (§7 del aviso).
@@ -1725,7 +1729,7 @@ def test_constantes_svg_de_icons_py_congeladas_y_nombradas_en_notices() -> None:
 
 
 def test_sitios_svg_de_lo_que_se_distribuye_enumerados_por_archivo() -> None:
-    """Cada SVG inline que viaja en el paquete está contado: uno nuevo obliga a declarar su procedencia."""
+    """Cada SVG que viaja en el paquete está contado: uno nuevo obliga a declarar su procedencia."""
     contenidos = _contenido_de_archivos_trackeados("sky_claw")
 
     encontrados = {rel: len(_SITIO_SVG.findall(datos)) for rel, datos in contenidos.items()}

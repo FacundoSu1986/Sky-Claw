@@ -13,9 +13,9 @@ rollback": el rollback de la salida lo hace el **move-aside** de
 ``dyndolod_service``. La salida de Pandora es un ÁRBOL de behavior graphs, no un
 archivo único, así que el snapshot copy-based del lock es la primitiva equivocada.
 
-Pandora se spawnea directo con ``cwd=game_path`` y ``--output`` explícito. Su único
-artefacto administrado es ``game.resolve() / Pandora_Output``: esa misma ruta se
-declara en el manifiesto y se protege con rollback. El preflight sondea el output si
+Pandora se lanza con ``cwd=game_path`` y ``--output`` explícito: suelta, o dentro de MO2
+si se pidió ``pandora_backend = "brokered"`` (T-27, ``pandora_lanzador``). Su único
+artefacto administrado es ``game.resolve() / Pandora_Output``: esa misma ruta se declara en el manifiesto y se protege con rollback. El preflight sondea el output si
 ya existe o su padre existente en el primer run, porque el checker omite inexistentes.
 """
 
@@ -40,6 +40,7 @@ from sky_claw.app.security.links import (
     same_file_identity,
 )
 from sky_claw.local.tools._dir_rollback import DirectoryRollback, mutar_hasta_terminal
+from sky_claw.local.tools.cierre_historial import commitear_o_avisar
 from sky_claw.local.tools.output_targets import pandora_output_target
 from sky_claw.local.tools.pandora_runner import (
     VETO_DE_RESTAURAR_SETTINGS,
@@ -53,6 +54,7 @@ if TYPE_CHECKING:
     from sky_claw.app.core.path_resolver import PathResolutionService
     from sky_claw.app.db.journal import OperationJournal
     from sky_claw.app.db.snapshot_manager import FileSnapshotManager
+    from sky_claw.local.tools.pandora_lanzador import LanzadorDePandora
     from sky_claw.local.validators.preflight import PreflightReport, PreflightService
 
 logger = logging.getLogger(__name__)
@@ -90,6 +92,14 @@ def _lista_no_copiable(origen: pathlib.Path, causa: str) -> str:
         "Sin ella Pandora activaría los mods que apagaste, así que no se corre; la generación anterior "
         "quedó como estaba. Revisá ese archivo y volvé a intentar."
     )
+
+
+#: Se suma al aviso de ``Settings.json`` cuando la TX queda PENDING a propósito (#1215): el historial tampoco la
+#: registró y el operador tiene que saberlo (H-3).
+_SIN_REGISTRAR = (
+    "Por eso esta corrida no quedó anotada en el historial: más adelante puede figurar como deshecha "
+    "aunque siga aplicada."
+)
 
 
 def _aviso_de_settings(runner: object) -> str | None:
@@ -165,12 +175,16 @@ class PandoraPipelineService:
         pandora_runner: PandoraRunner | None = None,
         preflight: PreflightService | None = None,
         journal: OperationJournal | None = None,
+        lanzador: LanzadorDePandora | None = None,
     ) -> None:
         self._lock_manager = lock_manager
         self._snapshot_manager = snapshot_manager
         self._path_resolver = path_resolver
         self._pandora_exe = pandora_exe
         self._pandora_runner = pandora_runner
+        # T-27: quién lanza a Pandora cuando el runner se arma acá (path GUI). Un runner
+        # inyectado (path del agente) ya trae el suyo en su config, y ése es el que vale.
+        self._lanzador = lanzador
         # Preflight inyectable (tests) o construido perezosamente en el primer uso.
         self._preflight = preflight
         # T-26/T-28 (ADR 0002): cuando el journal está cableado (path GUI/dispatcher),
@@ -222,6 +236,13 @@ class PandoraPipelineService:
         raw_game = raw_game or game
         raw_mo2 = raw_mo2 or mo2
         return game, mo2, exe, raw_game, raw_mo2
+
+    def _lanzador_efectivo(self) -> LanzadorDePandora | None:
+        """El lanzador que va a usar la corrida; ``None`` = suelta, contra el ``Data`` físico."""
+        if self._pandora_runner is None:
+            return self._lanzador
+        config = getattr(self._pandora_runner, "config", None)
+        return config.lanzador if isinstance(config, PandoraConfig) else None
 
     def _ensure_preflight(self) -> PreflightService | None:
         """Construye perezosamente el preflight de Pandora (T-16c·4, STAGE 4).
@@ -284,18 +305,24 @@ class PandoraPipelineService:
         # ningún plugin del perfil se ve en Data, tampoco se ven los mods de
         # animación, y Pandora regeneraría behavior graphs del juego base.
         # Requiere game + MO2 (sin perfil resoluble el builder devuelve None).
-        visibility_check = build_vfs_visibility_sensor(
-            game=game,
-            sources_resolver=(
-                build_mo2_profile_sources_resolver(
-                    game=game,
-                    mo2=mo2,
-                    profile=self._path_resolver.get_active_profile(),
-                    mods_dir=mods_dir,
-                )
-                if game is not None and mo2 is not None and self._path_resolver is not None
-                else None
-            ),
+        # Dentro de MO2 no aplica: Pandora no lee el Data físico, y medirlo daría un rojo
+        # falso. Ahí la prueba es del worker (atestación y ``expected_plugins``).
+        visibility_check = (
+            build_vfs_visibility_sensor(
+                game=game,
+                sources_resolver=(
+                    build_mo2_profile_sources_resolver(
+                        game=game,
+                        mo2=mo2,
+                        profile=self._path_resolver.get_active_profile(),
+                        mods_dir=mods_dir,
+                    )
+                    if game is not None and mo2 is not None and self._path_resolver is not None
+                    else None
+                ),
+            )
+            if self._lanzador_efectivo() is None
+            else None
         )
 
         self._preflight = PreflightService(
@@ -545,7 +572,7 @@ class PandoraPipelineService:
             raise PandoraExecutionError("Cannot run Pandora: PANDORA_EXE is not configured.")
 
         self._pandora_runner = PandoraRunner(
-            PandoraConfig(pandora_exe=pandora_exe, game_path=game_path),
+            PandoraConfig(pandora_exe=pandora_exe, game_path=game_path, lanzador=self._lanzador),
         )
         return self._pandora_runner
 
@@ -682,6 +709,20 @@ class PandoraPipelineService:
                 {"status": "error", "success": False, "message": str(exc), "logs": str(exc)}, preflight_report
             )
 
+        # Antes del lock, el journal y el move-aside: lo que no se va a lanzar no muta nada.
+        lanzador = self._lanzador_efectivo()
+        if lanzador is not None:
+            motivo = await asyncio.to_thread(
+                lanzador.motivo_para_no_lanzar, runner.config.pandora_exe, runner.config.game_path
+            )
+            if motivo is not None:
+                logger.error(
+                    "Pandora no se lanza: %s", motivo, extra={"pipeline_stage": ETAPA_DE_PANDORA, "tx_id": None}
+                )
+                return _attach_preflight(
+                    {"status": "error", "success": False, "message": motivo, "logs": motivo}, preflight_report
+                )
+
         managed_output = self._managed_output()
         if managed_output is None:
             detail = "Cannot run Pandora: SKYRIM_PATH is not configured."
@@ -705,6 +746,7 @@ class PandoraPipelineService:
         # una cancelación mientras se compone/persiste el informe (post-commit)
         # corrompería el audit trail de una TX ya exitosa (review Codex #249/#318).
         journal_committed = False
+        aviso_historial: str | None = None
         # U-04: se rastrean para leer el resultado REAL del rollback
         # (dr.rollback_completed) en vez de asumir que hubo excepción ⇒ se revirtió.
         # El AsyncExitStack corre los __aexit__ (restore) ANTES que los except
@@ -798,19 +840,16 @@ class PandoraPipelineService:
                     aviso_tras_exito,
                     extra={"pipeline_stage": ETAPA_DE_PANDORA, "tx_id": journal_tx_id},
                 )
+                aviso_historial = aviso_tras_exito
+                if journal_tx_id is not None:
+                    aviso_historial = f"{aviso_tras_exito} {_SIN_REGISTRAR}"
             elif journal_tx_id is not None and self._journal is not None:
                 # El run ya terminó y el lock se liberó; un fallo de commit es de
-                # estado (el manifiesto ya quedó persistido), best-effort (no rompe
-                # el contrato "siempre devolver dict"). Espejo de loot_service.
-                try:
-                    await self._journal.commit_transaction(journal_tx_id)
-                    journal_committed = True
-                except Exception:  # noqa: BLE001 — boundary best-effort del journal
-                    logger.error(
-                        "Fallo al commitear la TX del journal %d tras Pandora exitoso",
-                        journal_tx_id,
-                        exc_info=True,
-                    )
+                # estado (el manifiesto ya quedó persistido) y no rompe el contrato
+                # "siempre devolver dict": se reintenta y, si no entra, el resultado
+                # lo avisa (H-3). Espejo de loot_service.
+                aviso_historial = await commitear_o_avisar(self._journal, journal_tx_id, herramienta="Pandora")
+                journal_committed = aviso_historial is None
                 # T-28: cerrar la caja negra con el informe post-vuelo (best-effort).
                 await self._emit_flight_report(journal_tx_id)
         except LockAcquisitionError as exc:
@@ -898,4 +937,7 @@ class PandoraPipelineService:
                 {"status": "error", "success": False, "message": detalle, "logs": detalle}, preflight_report
             )
 
-        return _attach_preflight(self._dict_de_resultado(result), preflight_report)
+        exito = self._dict_de_resultado(result)
+        if aviso_historial is not None:
+            exito["aviso_historial"] = aviso_historial
+        return _attach_preflight(exito, preflight_report)

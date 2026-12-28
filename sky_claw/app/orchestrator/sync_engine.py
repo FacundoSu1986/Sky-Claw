@@ -20,8 +20,9 @@ import contextlib
 import logging
 import pathlib
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import aiohttp
@@ -43,7 +44,9 @@ from sky_claw.app.core.metrics import (
     record_sync_success,
 )
 from sky_claw.app.core.tracing import get_tracer as _get_tracer
+from sky_claw.app.db.async_registry import ModDeMO2
 from sky_claw.app.scraper.masterlist import (
+    SKYRIM_SE_DOMAIN,
     CircuitOpenError,
     MasterlistClient,
     MasterlistFetchError,
@@ -55,12 +58,13 @@ from sky_claw.app.security.path_validator import (
     PathViolationError,
     assert_safe_component,
 )
-from sky_claw.config import SystemPaths
+from sky_claw.local.auto_detect import run_off_loop
+from sky_claw.local.mo2.version_de_mod import hay_version_mas_nueva, para_mostrar, se_puede_comparar
 
 _tracer = _get_tracer("sky_claw.sync_engine")
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Coroutine
+    from collections.abc import AsyncIterator, Callable, Collection, Coroutine
 
     from sky_claw.app.db.async_registry import AsyncModRegistry
     from sky_claw.app.db.journal import OperationType
@@ -75,6 +79,25 @@ _POISON = None
 # because all workers died without consuming, the put would block forever
 # without this bound.
 _POISON_DELIVERY_TIMEOUT: float = 5.0
+
+#: Los IDs de Nexus tienen seis dígitos. Un número larguísimo no entra en SQLite y cortaría todo el import.
+_MAX_DIGITOS_NEXUS_ID = 10
+
+#: ``gameName`` del ``meta.ini``, sin espacios → página del juego en Nexus. Skyrim VR no tiene una propia: usa la de Special Edition.
+_PAGINA_DEL_JUEGO = {
+    "": SKYRIM_SE_DOMAIN,
+    "skyrimse": SKYRIM_SE_DOMAIN,
+    "skyrimvr": SKYRIM_SE_DOMAIN,
+    "skyrimspecialedition": SKYRIM_SE_DOMAIN,
+    "skyrim": "skyrim",
+    "enderal": "enderal",
+    "enderalse": "enderalspecialedition",
+    "enderalspecialedition": "enderalspecialedition",
+}
+
+#: ``nexusFileStatus`` de los archivos opcionales y misceláneos. El autor los numera aparte: un parche en su versión 1.0
+#: no está atrasado porque la página del mod diga 5.2. MO2 tampoco los compara con ella.
+_ARCHIVOS_NUMERADOS_APARTE = ("3", "5")
 
 
 def _should_retry_masterlist_fetch(exc: BaseException) -> bool:
@@ -146,6 +169,7 @@ class UpdatePayload(BaseModel):
     updated_mods: list[dict[str, Any]] = Field(default_factory=list)
     failed_mods: list[dict[str, Any]] = Field(default_factory=list)
     up_to_date_mods: list[str] = Field(default_factory=list)
+    unknown_mods: list[str] = Field(default_factory=list)
     rollback_performed: bool = False
     rollback_transaction_id: int | None = None
 
@@ -154,29 +178,19 @@ class UpdateScanResult(BaseModel):
     """Resultado de un chequeo READ-ONLY de actualizaciones (badge pending_updates).
 
     A diferencia de :class:`UpdatePayload` (ciclo completo que descarga+aplica),
-    esto solo detecta: cuántos mods se consultaron, cuáles tienen una versión más
-    nueva en Nexus (``updates``) y cuáles no se pudieron consultar (``failed``).
+    esto solo detecta: cuántos mods se consultaron, cuántos se compararon y están al
+    día (``up_to_date``), cuáles tienen una versión más nueva en Nexus (``updates``),
+    cuáles no se pudieron consultar (``failed``) y cuáles no se pueden comparar
+    (``unknown``).
     """
 
     model_config = ConfigDict(strict=True)
 
     checked: int = 0
+    up_to_date: int = 0
     updates: list[dict[str, Any]] = Field(default_factory=list)
     failed: list[dict[str, Any]] = Field(default_factory=list)
-
-
-def _update_available(local_version: str | None, nexus_version: str | None) -> bool:
-    """Seam puro: ¿hay update? La versión de Nexus existe y difiere de la local.
-
-    Misma regla que ``_check_and_update_mod`` (no inventar updates cuando Nexus no
-    devuelve versión). Comparación por string exacto — la fuente de verdad es que
-    Nexus publicó una etiqueta distinta a la instalada.
-
-    Una versión local vacía/ausente es "desconocida" (fila importada en modo
-    degradado sin Nexus), no un update disponible: sin saber qué está instalado no
-    se puede afirmar que esté desactualizada.
-    """
-    return bool(nexus_version) and bool(local_version) and nexus_version != local_version
+    unknown: list[str] = Field(default_factory=list)
 
 
 # BUG-001 FIX: SyncMetrics refactorizado como dataclass con asyncio.Lock
@@ -521,6 +535,27 @@ class SyncEngine:
         """
         self._masterlist.set_api_key(api_key)
 
+    async def _instalados_de_nexus(self) -> tuple[list[dict[str, Any]], list[str]]:
+        """Los mods de Nexus que están en MO2: los que se pueden comparar con él y los nombres de los que no.
+
+        La versión instalada se lee de MO2 en el momento: la base se pone al día recién en el próximo arranque.
+        """
+        instalados = [mod for mod in await self._registry.search_mods("") if mod.get("installed")]
+        metas = await run_off_loop(partial(_metas_de_mo2, [mod["name"] for mod in instalados], self._mo2.mods_dir))
+        comparables: list[dict[str, Any]] = []
+        sin_comparar: list[str] = []
+        for mod, meta in zip(instalados, metas, strict=True):
+            nexus_id = meta.nexus_id or mod.get("nexus_id")
+            if not nexus_id:
+                continue
+            # Lo guardado solo vale si la carpeta sigue siendo del mismo mod.
+            version = meta.version or (mod.get("version") if nexus_id == mod.get("nexus_id") else None)
+            if meta.pagina is None or meta.numerado_aparte or not se_puede_comparar(version):
+                sin_comparar.append(mod["name"])
+            else:
+                comparables.append({**mod, "nexus_id": nexus_id, "version": version, "game_domain": meta.pagina})
+        return comparables, sin_comparar
+
     async def detect_pending_updates(self, session: aiohttp.ClientSession) -> UpdateScanResult:
         """Chequeo READ-ONLY: cuántos mods trackeados tienen update en Nexus.
 
@@ -531,8 +566,8 @@ class SyncEngine:
         circuit breaker + backoff), aislando fallos por-mod para no abortar el
         escaneo completo.
         """
-        tracked = [m for m in await self._registry.search_mods("") if m.get("installed")]
-        result = UpdateScanResult(checked=len(tracked))
+        tracked, sin_comparar = await self._instalados_de_nexus()
+        result = UpdateScanResult(checked=len(tracked), unknown=sin_comparar)
         if not tracked:
             return result
 
@@ -541,7 +576,7 @@ class SyncEngine:
 
         async def _detect(idx: int, mod: dict[str, Any]) -> None:
             try:
-                info = await self._safe_fetch_info(mod["nexus_id"], session, api_semaphore)
+                info = await self._safe_fetch_info(mod["nexus_id"], session, api_semaphore, mod["game_domain"])
             except (
                 MasterlistFetchError,
                 CircuitOpenError,
@@ -571,20 +606,26 @@ class SyncEngine:
             # `or ""` normaliza version: null / ausente → sin versión (str(None)
             # sería "None", truthy, y marcaría un falso update — review Copilot #228).
             nexus_version = str(outcome.get("version") or "")
-            if _update_available(mod.get("version"), nexus_version):
+            mas_nueva = hay_version_mas_nueva(mod["version"], nexus_version)
+            if mas_nueva is None:
+                result.unknown.append(mod["name"])
+            elif mas_nueva:
                 result.updates.append(
                     {
                         "name": mod["name"],
                         "nexus_id": mod["nexus_id"],
-                        "local_version": mod.get("version"),
+                        "local_version": para_mostrar(mod["version"]),
                         "nexus_version": nexus_version,
                     }
                 )
+            else:
+                result.up_to_date += 1
         logger.info(
-            "Chequeo de updates: %d consultados, %d con update, %d fallidos.",
+            "Chequeo de updates: %d consultados, %d con update, %d fallidos, %d sin comparar.",
             result.checked,
             len(result.updates),
             len(result.failed),
+            len(result.unknown),
         )
         return result
 
@@ -596,9 +637,8 @@ class SyncEngine:
         per-task so a single mod failure never aborts the entire cycle.
         Returns a structured payload safe for Telegram notifications.
         """
-        all_mods = await self._registry.search_mods("")
-        tracked_mods = [m for m in all_mods if m.get("installed")]
-        payload = UpdatePayload(total_checked=len(tracked_mods))
+        tracked_mods, sin_comparar = await self._instalados_de_nexus()
+        payload = UpdatePayload(total_checked=len(tracked_mods), unknown_mods=sin_comparar)
         if not tracked_mods:
             logger.info("No tracked mods found for updates.")
             return payload
@@ -667,14 +707,17 @@ class SyncEngine:
                     payload.updated_mods.append(result)
                 elif status == "up_to_date":
                     payload.up_to_date_mods.append(result["name"])
+                elif status == "unknown":
+                    payload.unknown_mods.append(result["name"])
                 elif status == "error":
                     payload.failed_mods.append(result)
 
         logger.info(
-            "Ciclo de actualización completado: %d actualizados, %d al día, %d fallidos.",
+            "Ciclo de actualización completado: %d actualizados, %d al día, %d fallidos, %d sin comparar.",
             len(payload.updated_mods),
             len(payload.up_to_date_mods),
             len(payload.failed_mods),
+            len(payload.unknown_mods),
         )
         return payload
 
@@ -693,8 +736,9 @@ class SyncEngine:
         so the TaskGroup can perform cooperative cancellation.
         """
         nexus_id = mod["nexus_id"]
-        local_version = mod["version"]
+        local_version = para_mostrar(mod["version"])
         mod_name = mod["name"]
+        game_domain = mod.get("game_domain", SKYRIM_SE_DOMAIN)
         rm = self._rollback_manager
         transaction_id: int | None = None
         # M-2: rastrear el archivo descargado para poder limpiarlo si un error
@@ -716,7 +760,7 @@ class SyncEngine:
                 )
 
             # 1. Fetch metadata with Semaphore + exponential backoff
-            info = await self._safe_fetch_info(nexus_id, session, semaphore)
+            info = await self._safe_fetch_info(nexus_id, session, semaphore, game_domain)
             if not info:
                 if rm is not None and transaction_id is not None:
                     await rm.commit_transaction(transaction_id)  # no-op: no file ops recorded
@@ -727,23 +771,26 @@ class SyncEngine:
                     "error": "No metadata returned",
                 }
 
-            nexus_version = str(info.get("version", ""))
-            # 2. Version comparison. Una versión local vacía es "desconocida"
-            # (fila importada en modo degradado): sin ella no se puede afirmar que
-            # haya update, así que se trata como al-día en vez de re-descargar.
-            if not nexus_version or not local_version or nexus_version == local_version:
+            nexus_version = str(info.get("version") or "")
+            # 2. Version comparison. Sin conocer las dos versiones no se puede
+            # afirmar que haya update ni que esté al día: no se descarga y se dice.
+            mas_nueva = hay_version_mas_nueva(mod["version"], nexus_version)
+            if not mas_nueva:
                 if rm is not None and transaction_id is not None:
                     await rm.commit_transaction(transaction_id)
-                return {"status": "up_to_date", "name": mod_name}
+                return {"status": "unknown" if mas_nueva is None else "up_to_date", "name": mod_name}
 
-            if self._downloader is None:
+            # El descargador sólo conoce la página de Special Edition: con el ID de otro juego bajaría otro mod.
+            if self._downloader is None or game_domain != SKYRIM_SE_DOMAIN:
                 if rm is not None and transaction_id is not None:
                     await rm.commit_transaction(transaction_id)  # no-op: no file ops recorded
                 return {
                     "status": "error",
                     "name": mod_name,
                     "nexus_id": nexus_id,
-                    "error": "Downloader not configured",
+                    "error": "Downloader not configured"
+                    if self._downloader is None
+                    else f"Hay una versión nueva ({nexus_version}), pero es de otro juego: bajala desde MO2",
                 }
 
             logger.info(
@@ -796,7 +843,7 @@ class SyncEngine:
             #    (M-2: si upsert/log falla, el except limpia download_path.)
             await self._registry.upsert_mod(
                 nexus_id=nexus_id,
-                name=info.get("name", mod_name),
+                name=mod_name,
                 version=nexus_version,
                 author=str(info.get("author", "")),
                 category=str(info.get("category_id", "")),
@@ -886,6 +933,7 @@ class SyncEngine:
         nexus_id: int,
         session: aiohttp.ClientSession,
         semaphore: asyncio.Semaphore,
+        game_domain: str = SKYRIM_SE_DOMAIN,
     ) -> dict[str, Any] | None:
         """Envuelve la consulta a Nexus API con semáforo y retry explícito."""
         result: dict[str, Any] | None = None
@@ -897,7 +945,7 @@ class SyncEngine:
         ):
             with attempt:
                 async with semaphore:
-                    result = await self._masterlist.fetch_mod_info(nexus_id, session)
+                    result = await self._masterlist.fetch_mod_info(nexus_id, session, game_domain=game_domain)
         # P1 R-05: explicit None on fall-through honors declared dict|None contract
         # and avoids UnboundLocalError if AsyncRetrying ever yields zero attempts.
         return result
@@ -906,23 +954,37 @@ class SyncEngine:
     # Sync Local Load Order (Legacy Logic)
     # ------------------------------------------------------------------
 
+    async def _mods_de_mo2(self, profile: str) -> AsyncIterator[tuple[str, bool]]:
+        """Los mods del perfil. Los separadores de MO2 son los títulos con los que se agrupa la lista, no mods."""
+        async for mod_name, enabled in self._mo2.read_modlist(profile):
+            if not mod_name.endswith("_separator"):
+                yield mod_name, enabled
+
+    async def importar_lista(self, profile: str) -> None:
+        """Pone la lista de mods de la base al día con la de MO2, sin consultar a Nexus."""
+        mods = [mod async for mod in self._mods_de_mo2(profile)]
+        metas = await run_off_loop(partial(_metas_de_mo2, [nombre for nombre, _ in mods], self._mo2.mods_dir))
+        await self._registry.sincronizar_con_mo2(
+            [
+                ModDeMO2(nombre, meta.nexus_id, activo, para_mostrar(meta.version))
+                for (nombre, activo), meta in zip(mods, metas, strict=True)
+            ]
+        )
+
     async def run(
         self,
         session: aiohttp.ClientSession,
         profile: str = "Default",
         *,
-        enrich_remote: bool = True,
+        solo: Collection[int] | None = None,
     ) -> SyncResult:
-        """Sincroniza el load order local y opcionalmente consulta Nexus.
+        """Completa con Nexus los datos de los mods del perfil.
 
-        ``enrich_remote=False`` importa identidad MO2 sin requests Masterlist.
-        Los callers existentes conservan el enriquecimiento remoto por default.
+        ``solo`` limita la corrida a esos IDs de Nexus; ``None`` los recorre todos.
         """
         queue: asyncio.Queue[list[tuple[str, bool]] | None] = asyncio.Queue(maxsize=self._cfg.queue_maxsize)
         semaphore = asyncio.Semaphore(self._cfg.api_semaphore_limit)
         result = SyncResult()
-        if not enrich_remote:
-            logger.warning("Nexus enrichment disabled; importing local MO2 identity only")
 
         async def _produce_then_poison() -> None:
             """Produce batches then send POISON pills — even on producer failure."""
@@ -960,7 +1022,7 @@ class SyncEngine:
                         session,
                         semaphore,
                         result,
-                        enrich_remote=enrich_remote,
+                        solo=solo,
                     ),
                     name=f"sync-worker-{i}",
                 )
@@ -1040,7 +1102,7 @@ class SyncEngine:
         more are enqueued.  A timeout detects deadlock if all workers have died.
         """
         batch: list[tuple[str, bool]] = []
-        async for mod_name, enabled in self._mo2.read_modlist(profile):
+        async for mod_name, enabled in self._mods_de_mo2(profile):
             batch.append((mod_name, enabled))
             if len(batch) >= self._cfg.batch_size:
                 await asyncio.wait_for(
@@ -1061,7 +1123,7 @@ class SyncEngine:
         semaphore: asyncio.Semaphore,
         result: SyncResult,
         *,
-        enrich_remote: bool = True,
+        solo: Collection[int] | None = None,
     ) -> None:
         while True:
             batch = await queue.get()
@@ -1077,7 +1139,7 @@ class SyncEngine:
                         session,
                         semaphore,
                         result,
-                        enrich_remote=enrich_remote,
+                        solo=solo,
                     )
             except asyncio.CancelledError:
                 raise
@@ -1106,7 +1168,7 @@ class SyncEngine:
         semaphore: asyncio.Semaphore,
         result: SyncResult,
         *,
-        enrich_remote: bool = True,
+        solo: Collection[int] | None = None,
     ) -> None:
         with _tracer.start_as_current_span("sync.batch", attributes={"batch_size": len(batch)}):
             await self._process_batch_inner(
@@ -1114,7 +1176,7 @@ class SyncEngine:
                 session,
                 semaphore,
                 result,
-                enrich_remote=enrich_remote,
+                solo=solo,
             )
 
     async def _process_batch_inner(
@@ -1124,55 +1186,50 @@ class SyncEngine:
         semaphore: asyncio.Semaphore,
         result: SyncResult,
         *,
-        enrich_remote: bool = True,
+        solo: Collection[int] | None = None,
     ) -> None:
         mod_rows: list[tuple[int, str, str, str, str, str, bool, bool]] = []
         log_rows: list[tuple[int | None, str, str, str]] = []
         batch_success_count = 0
 
-        for mod_name, enabled in batch:
+        # Un ``meta.ini`` por mod: fuera del event loop y en un hilo que un disco colgado no puede retener al cerrar.
+        metas = await run_off_loop(partial(_metas_de_mo2, [mod_name for mod_name, _ in batch], self._mo2.mods_dir))
+
+        for (mod_name, enabled), meta in zip(batch, metas, strict=True):
+            nexus_id = meta.nexus_id
             with _tracer.start_as_current_span("sync.mod", attributes={"mod_name": mod_name}):
-                nexus_id = _extract_nexus_id(mod_name)
-                if nexus_id is None:
+                if nexus_id is None or meta.pagina is None or (solo is not None and nexus_id not in solo):
                     result.skipped += 1
                     continue
 
-                if enrich_remote:
-                    try:
-                        info = await self._safe_fetch_info(nexus_id, session, semaphore)
-                    except (
-                        MasterlistFetchError,
-                        CircuitOpenError,
-                        RetryError,
-                        aiohttp.ClientError,
-                        NetworkGatewayTimeoutError,
-                        OSError,
-                        TimeoutError,
-                    ) as exc:
-                        logger.warning("Skipping mod %r: %s", mod_name, exc)
-                        result.failed += 1
-                        record_sync_failure(1)
-                        result.errors.append(f"{mod_name}: {exc}")
-                        log_rows.append((None, "sync", "error", f"{mod_name}: {exc}"))
-                        continue
-                    if not info or "mod_id" not in info:
-                        result.skipped += 1
-                        continue
-                    sync_status = "ok"
-                    sync_detail = mod_name
-                else:
-                    info = {
-                        "mod_id": nexus_id,
-                        "name": mod_name,
-                    }
-                    sync_status = "degraded"
-                    sync_detail = f"{mod_name}: identidad local importada sin metadatos Nexus"
+                try:
+                    info = await self._safe_fetch_info(nexus_id, session, semaphore, meta.pagina)
+                except (
+                    MasterlistFetchError,
+                    CircuitOpenError,
+                    RetryError,
+                    aiohttp.ClientError,
+                    NetworkGatewayTimeoutError,
+                    OSError,
+                    TimeoutError,
+                ) as exc:
+                    logger.warning("Skipping mod %r: %s", mod_name, exc)
+                    result.failed += 1
+                    record_sync_failure(1)
+                    result.errors.append(f"{mod_name}: {exc}")
+                    log_rows.append((None, "sync", "error", f"{mod_name}: {exc}"))
+                    continue
+                if not info or "mod_id" not in info:
+                    result.skipped += 1
+                    continue
 
                 mod_rows.append(
                     (
                         int(info["mod_id"]),
-                        str(info.get("name", mod_name)),
-                        str(info.get("version", "")),
+                        # El de la carpeta, no el título de Nexus: con él actúan sobre MO2 el panel y el agente.
+                        mod_name,
+                        # La instalada, no la última de Nexus: con ésa, un mod viejo pasaba por actualizado.
+                        para_mostrar(meta.version),
                         str(info.get("author", "")),
                         str(info.get("category_id", "")),
                         str(info.get("download_url", "")),
@@ -1180,10 +1237,9 @@ class SyncEngine:
                         bool(enabled),
                     )
                 )
-                log_rows.append((None, "sync", sync_status, sync_detail))
+                log_rows.append((None, "sync", "ok", mod_name))
                 result.processed += 1
-                if enrich_remote:
-                    batch_success_count += 1
+                batch_success_count += 1
 
         await self._registry.upsert_mods_batch(mod_rows)
         await self._registry.log_tasks_batch(log_rows)
@@ -1191,31 +1247,68 @@ class SyncEngine:
             record_sync_success(batch_success_count)
 
 
-def _extract_nexus_id(mod_name: str) -> int | None:
+@dataclass(frozen=True)
+class _MetaDeMO2:
+    """Lo que dice MO2 de un mod. ``pagina`` es la de su juego en Nexus; ``None`` si no se conoce."""
+
+    nexus_id: int | None = None
+    version: str = ""
+    pagina: str | None = SKYRIM_SE_DOMAIN
+    numerado_aparte: bool = False
+
+
+def _metas_de_mo2(mod_names: list[str], mods_dir: pathlib.Path) -> list[_MetaDeMO2]:
+    return [_meta_de_mo2(mod_name, mods_dir) for mod_name in mod_names]
+
+
+def _meta_de_mo2(mod_name: str, mods_dir: pathlib.Path) -> _MetaDeMO2:
+    """Los datos que MO2 guardó en el ``meta.ini`` del mod. Si no tiene el ID, vale el del nombre de la carpeta.
+
+    El del ``meta.ini`` va primero porque un número del nombre puede ser un año o una versión.
+    """
     try:
         assert_safe_component(mod_name, field="mod_name")
     except PathViolationError as exc:
-        logger.warning("_extract_nexus_id: rejected unsafe mod_name %r — %s", mod_name, exc)
-        return None
+        logger.warning("_meta_de_mo2: rejected unsafe mod_name %r — %s", mod_name, exc)
+        return _MetaDeMO2()
 
-    parts = mod_name.split("-")
-    for part in parts:
+    meta = _leer_meta_ini(mods_dir / mod_name / "meta.ini")
+    if meta.nexus_id is not None:
+        return meta
+
+    for part in mod_name.split("-"):
         stripped = part.strip()
-        if stripped.isdigit() and len(stripped) >= 2:
-            return int(stripped)
+        if len(stripped) >= 2:
+            nexus_id = _a_nexus_id(stripped)
+            if nexus_id is not None:
+                return replace(meta, nexus_id=nexus_id)
+    return meta
 
-    # Use SystemPaths to resolve the mods directory dynamically
-    meta_path = SystemPaths.modding_root() / "MO2/mods" / mod_name / "meta.ini"
 
-    if meta_path.exists():
-        try:
-            config = configparser.ConfigParser()
-            config.read(str(meta_path), encoding="utf-8")
-            if "General" in config and "modid" in config["General"]:
-                modid = config["General"]["modid"]
-                if modid.isdigit() and modid != "0":
-                    return int(modid)
-        except (OSError, PermissionError, configparser.Error) as exc:
-            logger.debug("Failed to read meta.ini for %s: %s", mod_name, exc)
+def _leer_meta_ini(meta_path: pathlib.Path) -> _MetaDeMO2:
+    config = configparser.ConfigParser(strict=False, interpolation=None)
+    try:
+        # ``replace``: un comentario en otra codificación no puede tapar el ``modid`` ni cortar el import.
+        config.read_string(meta_path.read_text(encoding="utf-8-sig", errors="replace"))
+    except FileNotFoundError:
+        return _MetaDeMO2()
+    except (OSError, configparser.Error) as exc:
+        logger.debug("Failed to read %s: %s", meta_path, exc)
+        return _MetaDeMO2()
 
-    return None
+    def valor(clave: str) -> str:
+        return config.get("General", clave, fallback="").strip('"')
+
+    return _MetaDeMO2(
+        nexus_id=_a_nexus_id(valor("modid")),
+        version=valor("version"),
+        pagina=_PAGINA_DEL_JUEGO.get(valor("gameName").lower().replace(" ", "")),
+        numerado_aparte=valor("nexusFileStatus") in _ARCHIVOS_NUMERADOS_APARTE,
+    )
+
+
+def _a_nexus_id(texto: str) -> int | None:
+    """``None`` si no es un ID posible: cero, algo que no es un número o uno que no entra en la base."""
+    if not (texto.isascii() and texto.isdigit() and len(texto) <= _MAX_DIGITOS_NEXUS_ID):
+        return None
+    return int(texto) or None

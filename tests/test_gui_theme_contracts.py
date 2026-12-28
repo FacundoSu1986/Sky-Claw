@@ -96,10 +96,15 @@ def test_sc_scroll_tiene_scrollbar_tallada_y_fallback_estandar() -> None:
 
 
 def test_sc_scroll_enumera_todos_sus_consumidores() -> None:
-    """Los 3 contenedores scrolleables del shell (contenido principal, Orden de
-    Carga, chat) deben seguir usando la clase: quien quite una, vuelve a la
+    """Los 4 contenedores scrolleables del shell (contenido principal, Orden de
+    Carga, chat, texto legal) deben seguir usando la clase: quien quite una, vuelve a la
     scrollbar nativa gris. Enumeración exhaustiva, no muestreo."""
-    assert _funciones_que_usan_sc_scroll() == {"render_forge_dashboard", "_orden_carga", "_asistente"}
+    assert _funciones_que_usan_sc_scroll() == {
+        "render_forge_dashboard",
+        "_orden_carga",
+        "_asistente",
+        "_open_documento_legal_dialog",
+    }
 
 
 def test_cinzel_ambas_caras_declaran_hasta_900() -> None:
@@ -1197,6 +1202,8 @@ _CONSUMIDORES_C2: dict[str, str] = {
     "_ritual_feedback_panel:r": "gold",
     "_ritual_card:fase2": "gold",
     "_hero:btn": "gold",
+    # «Nueva charla», en la cabecera del chat.
+    "_asistente:nueva": "ghost",
     "_mods_screen:upd_btn": "gold",
     "_conflicts_screen:scan_btn": "gold",
     # Escaneo profundo (xEdit): secundario del escaneo liviano. Antes copiaba la receta en línea.
@@ -1205,7 +1212,8 @@ _CONSUMIDORES_C2: dict[str, str] = {
     "_open_resolve_dialog:cancel": "ghost",
     "_open_resolve_dialog:ok": "gold",
     # Rig MVP 2026-12-07 (P12): «Liberar cuarentena» del lock huérfano y su modal de evidencia.
-    "_etapa9_estado_panel:boton": "gold",
+    # Lo dibujan el panel de la etapa 9 y «Forjar Cuerpos».
+    "_boton_liberar_cuarentena:boton": "gold",
     "_open_liberar_cuarentena_dialog:cancel": "ghost",
     "_open_liberar_cuarentena_dialog:ok": "gold",
     "_settings_screen:btn": "gold",
@@ -1216,6 +1224,11 @@ _CONSUMIDORES_C2: dict[str, str] = {
     # D-N7: un botón por outfit en conflicto; dorado el ganador guardado, fantasma el resto.
     "_bodyslide_choques:ganador": "gold",
     "_bodyslide_choques:candidato": "ghost",
+    # «Volver a la configuración anterior» de BodySlide, cerrar su aviso y el modal de confirmación.
+    "_bodyslide_traba:restaurar": "gold",
+    "_bodyslide_traba:entendido": "ghost",
+    "_open_restaurar_bodyslide_dialog:cancel": "ghost",
+    "_open_restaurar_bodyslide_dialog:ok": "gold",
     # P11 (rig MVP 2026-12-07): «Habilitar orden de carga» del resultado de LOOT y su modal de confirmación.
     "_ritual_loot_result_panel:habilitar": "gold",
     "_open_habilitar_orden_dialog:cancel": "ghost",
@@ -1226,6 +1239,7 @@ _CONSUMIDORES_C2: dict[str, str] = {
     "_open_recuperar_orden_dialog:ok": "gold",
     "_sidebar:cerrar": "ghost",
     "_open_cerrar_dialog:cancel": "ghost",
+    "_open_documento_legal_dialog:cerrar": "ghost",
     "_open_cerrar_dialog:ok": "danger",
 }
 
@@ -1740,6 +1754,8 @@ _CONSUMIDORES_FRAGMENTO = frozenset(
         "_fragua_panel",
         # P-3c-2: el panel de progreso/cuarentena de la etapa 9.
         "_etapa9_estado_panel",
+        # La cabecera del chat: emblema, título y «Nueva charla» en la misma fila.
+        "_asistente",
     }
 )
 

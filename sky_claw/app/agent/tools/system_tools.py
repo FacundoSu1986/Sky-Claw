@@ -28,6 +28,7 @@ from sky_claw.local.mo2.grass_consumo import GCH_DLL_REL, GrassCacheHelperSinCac
 from sky_claw.local.mo2.papelera import resumir
 from sky_claw.local.mo2.vfs import ModADesinstalar
 from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID  # noqa: F401 — re-export público
+from sky_claw.local.tools.tool_result import aviso_de_historial
 from sky_claw.local.tools.wrye_bash_asistida import FASE_PREPARAR
 
 logger = logging.getLogger(__name__)
@@ -48,6 +49,7 @@ _CLAVES_DEL_SERVICIO: tuple[str, ...] = (
     "masterlist_telemetria",
     "cutover_requerido",
     "reserva_pendiente",
+    "aviso_historial",
 )
 
 
@@ -134,6 +136,9 @@ async def run_loot_sort(loot_service: Any | None, *, profile: str, aprobar: Apro
         # Contrato success/message (AGENTS.md): el canónico del servicio,
         # vacío en éxito. Antes faltaba y el FAIL tipado llegaba sin mensaje.
         "message": res.get("message", ""),
+        # H-3: antes de las listas, porque el router corta el JSON por posición (``MAX_TOOL_RESULT_CHARS``). El bucle de
+        # abajo vuelve a escribir la misma clave y no la mueve de lugar.
+        **({"aviso_historial": aviso} if (aviso := aviso_de_historial(res)) is not None else {}),
         "return_code": res.get("return_code", -1),
         "sorted_plugins": res.get("sorted_plugins", []),
         "warnings": res.get("warnings", []),
@@ -572,6 +577,11 @@ def _fallo_de_papelera(exc: Exception) -> str:
     return json.dumps({"success": False, "message": sanitize_for_prompt(str(exc), max_length=512)})
 
 
+def _mod_fuera_del_perfil(mod_name: str, profile: str) -> str:
+    mensaje = f"No se cambió nada: el perfil '{profile}' no tiene ningún mod '{mod_name}'."
+    return json.dumps({"success": False, "message": sanitize_for_prompt(mensaje, max_length=512)})
+
+
 def _detalle_de_desinstalacion(mod: ModADesinstalar) -> str:
     """Lo que el operador lee antes de aprobar: qué usa el mod, qué riesgo tiene y que se puede deshacer."""
     lineas = [f"Activo en: {resumir(mod.activo_en)}." if mod.activo_en else "No está activo en ningún perfil."]
@@ -695,8 +705,16 @@ async def restore_mod(mo2: Any, mod_name: str, *, lock_manager: Any | None) -> s
     )
 
 
-async def toggle_mod(mo2: Any, mod_name: str, enable: bool, *, profile: str, lock_manager: Any | None) -> str:
-    """Enable or disable an installed mod in the session's MO2 profile load order.
+async def toggle_mod(
+    mo2: Any,
+    mod_name: str,
+    enable: bool,
+    *,
+    profile: str,
+    lock_manager: Any | None,
+    crear_aprobador_de: Callable[[str, str], Aprobador],
+) -> str:
+    """Activa o desactiva un mod en el perfil de la sesión, con la aprobación del operador.
 
     Args are pre-validated by AsyncToolRegistry.execute() via ToggleModParams.
 
@@ -704,22 +722,42 @@ async def toggle_mod(mo2: Any, mod_name: str, enable: bool, *, profile: str, loc
     estas tools editaran el perfil equivocado. El perfil sale de ``AsyncToolRegistry(mo2_profile=…)``; un
     caller que no lo pase falla al invocar, no en producción. ``lock_manager`` tampoco tiene default: el
     cambio va bajo :func:`candado_de_mods`, el que LOOT toma mientras ordena.
+
+    El orden es el de :func:`uninstall_mod`: precondiciones → aprobación → candado → mutación. Si el mod no está en
+    el perfil o ya está como se pide, contesta sin preguntar. El perfil se vuelve a mirar con el candado tomado,
+    porque pudo cambiar durante la espera.
     """
+    if lock_manager is None:
+        return _sin_cambios(SIN_CANDADO)
+    respuesta = {"success": True, "message": "", "status": "enabled" if enable else "disabled", "profile": profile}
     try:
+        cambio = await mo2.inspeccionar_cambio_de_estado(mod_name, profile, enable)
+        if cambio is None:
+            return _mod_fuera_del_perfil(mod_name, profile)
+        if cambio.ya_esta:
+            return json.dumps({**respuesta, "mod_name": cambio.nombre, "sin_cambios": True})
+
+        accion = "Activar" if enable else "Desactivar"
+        rechazo = await crear_aprobador_de(
+            f"{accion} el mod '{cambio.nombre}'",
+            f"Perfil de Mod Organizer: {profile}.\nNo se borra ni se instala nada: se deshace con el cambio contrario.",
+        )()
+        if rechazo is not None:
+            return rechazo
+
         async with candado_de_mods(lock_manager, mo2.mods_dir):
-            await mo2.toggle_mod_in_modlist(mod_name, profile, enable)
-        state_str = "enabled" if enable else "disabled"
-        return json.dumps(
-            {
-                "mod_name": mod_name,
-                "status": state_str,
-                "profile": profile,
-            }
-        )
+            ahora = await mo2.inspeccionar_cambio_de_estado(cambio.nombre, profile, enable)
+            if ahora is None:
+                return _mod_fuera_del_perfil(cambio.nombre, profile)
+            if ahora.ya_esta:
+                return json.dumps({**respuesta, "mod_name": ahora.nombre, "sin_cambios": True})
+            await mo2.toggle_mod_in_modlist(cambio.nombre, profile, enable)
     except CandadoDeModsError as exc:
         return _sin_cambios(exc)
-    except Exception as exc:
-        return json.dumps({"error": str(exc)})
+    except Exception as exc:  # frontera deliberada: JSON para el LLM, nunca propagar crudo
+        logger.warning("No se cambió el estado de '%s': %s", mod_name, exc)
+        return json.dumps({"success": False, "message": sanitize_for_prompt(str(exc), max_length=512)})
+    return json.dumps({**respuesta, "mod_name": cambio.nombre})
 
 
 async def launch_game(mo2: Any, *, profile: str) -> str:
@@ -959,6 +997,9 @@ async def run_pandora(
     out: dict[str, Any] = {
         "success": res.get("success", False),
         "message": sanitize_for_prompt(raw_message) if raw_message else "",
+        # H-3: antes de ``stdout``, que en una corrida real supera los 50.000 caracteres: el router corta el JSON por
+        # posición. Se sanea porque el de ``Settings.json`` trae una ruta y un error del sistema.
+        **({"aviso_historial": sanitize_for_prompt(aviso)} if (aviso := aviso_de_historial(res)) is not None else {}),
         "return_code": res.get("return_code", -1),
         "stdout": sanitize_for_prompt(str(res.get("stdout", ""))) if res.get("stdout") else "",
         "stderr": sanitize_for_prompt(str(res.get("stderr", ""))) if res.get("stderr") else "",
@@ -976,8 +1017,8 @@ def destino_de_bodyslide(mo2: Any, perfil: str) -> Any:
     """``DestinoDePublicacion`` de la instancia MO2 del registry (BodySlide 2d-2c-2c). Bloqueante.
 
     Vive acá, el único módulo de la capa del agente que importa el servicio (censo
-    ``MODULOS_QUE_IMPORTAN_EL_SERVICIO``). Sin instancia no hay destino: con la barrera alta el
-    servicio falla cerrado (``PROTECTION_MISSING``); con la baja corre el camino legacy.
+    ``MODULOS_QUE_IMPORTAN_EL_SERVICIO``). Sin instancia no hay destino y el servicio falla cerrado
+    (``PROTECTION_MISSING``).
     """
     if mo2 is None:
         return None
@@ -986,7 +1027,7 @@ def destino_de_bodyslide(mo2: Any, perfil: str) -> Any:
     return destino_de_instancia(mods_dir=mo2.mods_dir, data_root=mo2.data_root, perfil=perfil)
 
 
-#: Lo que el agente hace con un preset explícito mientras la barrera está baja (igual que la GUI).
+#: Lo que el agente hace con un preset explícito si se baja la barrera (igual que la GUI).
 MOTIVO_CONSTRUCCION_NO_HABILITADA = (
     "Construir BodySlide desde Sky-Claw con un preset elegido todavía no está habilitado. "
     "No se construyó nada: guardá la elección del operador con save_bodyslide_preset."
@@ -1007,7 +1048,7 @@ async def respuesta_sin_construir_bodyslide(
     """El gate de ``run_bodyslide`` del agente, igual que la GUI. ``None`` = se puede construir.
 
     - Sin preset: no lanza nada y devuelve la elección del grupo para preguntarle al operador.
-    - Con preset y la barrera baja: no construye (la corrida no puede honrarlo); se guarda con
+    - Con preset y la barrera baja: no construye (el servicio no lanza nada); se guarda con
       ``save_bodyslide_preset``, como el botón «Guardar elección» de la GUI.
     """
     from sky_claw.local.tools.bodyslide_service import construccion_con_preset_habilitada
@@ -1117,19 +1158,17 @@ async def run_bodyslide_batch(
 
     Args are pre-validated by AsyncToolRegistry.execute() via BodySlideBatchParams.
 
-    PR 2a: la orquestación (lock ``bodyslide-meshes`` + ``SnapshotTransactionLock``,
-    validación Win32 del grupo antes del move-aside, ``DirectoryRollback`` del
-    target por grupo y puente fallo→rollback) vive en
+    La orquestación (lock ``bodyslide-meshes``, validación del grupo, staging y publicación
+    journaleada al mod de salida) vive en
     :class:`~sky_claw.local.tools.bodyslide_service.BodySlidePipelineService`, el
-    MISMO servicio que construirá la GUI de PR 4 — el lock cross-process sólo
-    protege si TODOS los mutadores participan (Codex #213). Esta tool sólo delega
-    y serializa el dict; su contrato de salida no cambia.
+    MISMO servicio que usa la GUI — el lock cross-process sólo protege si TODOS los
+    mutadores participan (Codex #213). Esta tool sólo delega y serializa el dict.
 
     ``output_path`` se conserva en la firma por compatibilidad de contrato pero no
-    determina dónde escribe BodySlide (U-04: destino administrado por grupo).
+    determina dónde escribe BodySlide (se publica siempre al mod de salida).
 
     ``publicacion`` (2d-2c-2c) es el ``DestinoDePublicacion`` de la instancia MO2: lo arma el
-    registry, nunca el LLM. Con la barrera baja el servicio lo ignora.
+    registry, nunca el LLM. Sin él el servicio falla cerrado.
 
     ``presets`` (PR 4a, D-I) lee los presets que eligió el operador; lo arma el registry. La resolución
     del preset vive en el servicio, no acá: esta tool solo reenvía el ``preset`` que pidió el LLM.
@@ -1140,9 +1179,9 @@ async def run_bodyslide_batch(
         runner=bodyslide_runner,
         lock_manager=lock_manager,
         snapshot_manager=snapshot_manager,
-        # 2d-2c-2c: el destino viene de la instancia MO2 del registry; solo se usa con la barrera alta.
+        # 2d-2c-2c: el destino viene de la instancia MO2 del registry, nunca del LLM.
         publicacion=publicacion,
-        # PR 4a: el lector de los presets guardados; solo se usa con la barrera alta.
+        # PR 4a: el lector de los presets guardados.
         presets=presets,
         ganadores=ganadores,
     )

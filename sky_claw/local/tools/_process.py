@@ -35,6 +35,9 @@ logger = logging.getLogger("SkyClaw.Process")
 #: Windows ``CREATE_NO_WINDOW`` — suppress console popups for GUI tools.
 _CREATE_NO_WINDOW = 0x08000000
 
+#: Windows ``CREATE_SUSPENDED``: el hijo nace en pausa y no ejecuta nada hasta que se lo reanude.
+_CREATE_SUSPENDED = 0x00000004
+
 #: Default grace period (seconds) to reap a killed process before giving up.
 _REAP_TIMEOUT = 3.0
 
@@ -43,6 +46,10 @@ _TASKKILL_TIMEOUT = 5.0
 
 #: Bloque máximo de lectura por iteración cuando ``max_output_bytes`` está activo.
 _TAMANO_BLOQUE_LECTURA = 65536
+
+
+class IncompleteOutputError(OSError):
+    """El proceso cerró stdout a mitad de una línea del protocolo."""
 
 
 class OutputLimitExceededError(OSError):
@@ -131,6 +138,7 @@ async def _capturar_acotado(
     *,
     input_bytes: bytes | None,
     max_output_bytes: int,
+    on_stdout_line: Callable[[bytes], bytes | None] | None = None,
 ) -> tuple[bytes, bytes]:
     """Lee stdout y stderr por bloques acotados y falla si la suma supera ``max_output_bytes``."""
     chunks_out: list[bytes] = []
@@ -144,6 +152,9 @@ async def _capturar_acotado(
             if input_bytes:
                 proc.stdin.write(input_bytes)
                 await proc.stdin.drain()
+            if on_stdout_line is not None:
+                # La conversación queda a cargo del lector de stdout.
+                return
             proc.stdin.close()
             if hasattr(proc.stdin, "wait_closed"):
                 await proc.stdin.wait_closed()
@@ -151,13 +162,15 @@ async def _capturar_acotado(
             # Si el hijo cerró stdin/salió antes, los pipes de salida y returncode informan la causa.
             pass
         finally:
-            with contextlib.suppress(BrokenPipeError, ConnectionResetError, OSError):
-                proc.stdin.close()
+            if on_stdout_line is None:
+                with contextlib.suppress(BrokenPipeError, ConnectionResetError, OSError):
+                    proc.stdin.close()
 
     async def _leer(stream: asyncio.StreamReader | None, destino: list[bytes]) -> None:
         nonlocal total
         if stream is None:
             return
+        pendiente = bytearray()
         while True:
             restante = max_output_bytes - total
             # Limitar la lectura evita acumular bloques enormes en StreamReader antes de comprobar el tope.
@@ -169,6 +182,20 @@ async def _capturar_acotado(
             if total > max_output_bytes:
                 raise OutputLimitExceededError(f"la salida del proceso excedió el límite de {max_output_bytes} bytes")
             destino.append(chunk)
+            if on_stdout_line is not None and destino is chunks_out and proc.stdin is not None:
+                # No usar readline: una respuesta válida puede superar los 64 KiB.
+                partes = chunk.split(b"\n")
+                pendiente.extend(partes[0])
+                for parte in partes[1:]:
+                    siguiente = on_stdout_line(bytes(pendiente))
+                    pendiente = bytearray(parte)
+                    if siguiente is None:
+                        proc.stdin.close()
+                    elif siguiente:
+                        proc.stdin.write(siguiente)
+                        await proc.stdin.drain()
+        if pendiente.strip():
+            raise IncompleteOutputError("respuesta parcial al cerrar el proceso")
 
     tareas: list[asyncio.Task[Any]] = [
         asyncio.create_task(_leer(proc.stdout, chunks_out)),
@@ -202,6 +229,7 @@ async def run_capture(
     env: Mapping[str, str] | None = None,
     require_job: bool = False,
     max_output_bytes: int | None = None,
+    on_stdout_line: Callable[[bytes], bytes | None] | None = None,
     on_process_started: Callable[[int], None] | None = None,
 ) -> tuple[bytes, bytes, int]:
     """Run *args* to completion, capturing stdout/stderr under *timeout*.
@@ -228,12 +256,15 @@ async def run_capture(
         previo: el hijo hereda el entorno de Sky-Claw.
     require_job:
         Si es ``True`` en Windows, exige que el hijo quede asignado a un Job Object
-        ``KILL_ON_JOB_CLOSE`` o mata el proceso y eleva ``OSError``. No elimina la
-        micro-ventana de ``create_subprocess_exec`` antes de asignar el PID.
+        ``KILL_ON_JOB_CLOSE`` o mata el proceso y eleva ``OSError``. El hijo nace en pausa y
+        arranca ya adentro: ni termina antes de que lo aten ni deja un nieto afuera.
     max_output_bytes:
         Tope opcional sobre los bytes combinados de ``stdout`` y ``stderr``. Si se
         supera, se mata y cosecha el proceso y se eleva ``OutputLimitExceededError``
         (subclase de ``OSError``) sin entregar salida truncada.
+    on_stdout_line:
+        Con captura acotada, responde a cada línea de stdout por stdin. None
+        como respuesta cierra la entrada. El plazo y el tope cubren todo el diálogo.
     on_process_started:
         Hook opcional que recibe el PID del hijo apenas lanzado (ya dentro de su Job
         Object) y ANTES de esperarlo. Lo usa el monitor de SSEEdit en modo script de
@@ -259,12 +290,14 @@ async def run_capture(
     ValueError
         If *max_output_bytes* is not a strictly positive integer.
     """
+    if on_stdout_line is not None and (max_output_bytes is None or input_bytes is None):
+        raise ValueError("el diálogo requiere entrada inicial y límite de salida")
     if max_output_bytes is not None and (isinstance(max_output_bytes, bool) or max_output_bytes <= 0):
         raise ValueError(f"max_output_bytes debe ser un entero > 0 (recibido: {max_output_bytes!r})")
 
     kwargs: dict[str, Any] = {}
     if sys.platform == "win32":
-        kwargs["creationflags"] = _CREATE_NO_WINDOW
+        kwargs["creationflags"] = _CREATE_NO_WINDOW | (_CREATE_SUSPENDED if require_job else 0)
     if cwd is not None:
         kwargs["cwd"] = cwd
     if input_bytes is not None:
@@ -288,7 +321,7 @@ async def run_capture(
         # que una muerte dura no ejecuta (F1). Con el job, el propio Windows mata
         # el árbol al cerrar los handles del proceso, incluso si Python nunca
         # llega a este `finally`. No-op fuera de Windows.
-        job = assign_kill_on_close_job(proc.pid)
+        job = assign_kill_on_close_job(proc.pid, reanudar=require_job)
         if require_job and sys.platform == "win32" and job is None:
             raise OSError(f"{args[0]}: no se pudo asignar Job Object KILL_ON_JOB_CLOSE al subproceso")
         if on_process_started is not None:
@@ -296,7 +329,9 @@ async def run_capture(
             on_process_started(proc.pid)
         if max_output_bytes is not None:
             stdout, stderr = await asyncio.wait_for(
-                _capturar_acotado(proc, input_bytes=input_bytes, max_output_bytes=max_output_bytes),
+                _capturar_acotado(
+                    proc, input_bytes=input_bytes, max_output_bytes=max_output_bytes, on_stdout_line=on_stdout_line
+                ),
                 timeout=timeout,
             )
         else:
@@ -375,7 +410,7 @@ async def spawn_detached(
     return await asyncio.create_subprocess_exec(*args, **kwargs)
 
 
-def assign_kill_on_close_job(pid: int) -> int | None:
+def assign_kill_on_close_job(pid: int, *, reanudar: bool = False) -> int | None:
     """Windows: mete *pid* en un Job Object con ``KILL_ON_JOB_CLOSE`` y devuelve su handle.
 
     Cerrar ese handle (:func:`close_job`) mata el árbol completo — **incluidos
@@ -392,9 +427,13 @@ def assign_kill_on_close_job(pid: int) -> int | None:
     del bridge MO2; no se puede importar ese porque el bundle debe ser autocontenido
     (se copia dentro de MO2) y su ``assign`` toma un HANDLE, no un pid.
 
-    Caveat: hay una micro-ventana entre el spawn y esta asignación donde el hijo
-    podría crear descendientes antes de entrar al job (lo ideal sería spawn
-    suspendido, que asyncio no expone). Aceptable para el uso actual.
+    *reanudar* es para un hijo creado con ``CREATE_SUSPENDED``: lo pone a correr recién
+    cuando ya está en el job. Es todo o nada: si no se pudo reanudar, el job se cierra
+    —lo que mata al hijo— y devuelve ``None``.
+
+    Caveat: sin *reanudar* hay una micro-ventana entre el spawn y esta asignación. El hijo
+    puede crear descendientes antes de entrar al job, o terminar, y a un proceso terminado
+    Windows no lo deja entrar. Aceptable donde el job es best-effort.
     """
     if sys.platform != "win32":
         return None
@@ -412,6 +451,7 @@ def assign_kill_on_close_job(pid: int) -> int | None:
     extended_limit_class = 9  # JobObjectExtendedLimitInformation
     process_terminate = 0x0001
     process_set_quota = 0x0100
+    process_suspend_resume = 0x0800
 
     class _BasicLimit(ctypes.Structure):
         _fields_ = [
@@ -470,7 +510,8 @@ def assign_kill_on_close_job(pid: int) -> int | None:
             logger.debug("assign_kill_on_close_job: SetInformationJobObject falló (err=%s)", ctypes.get_last_error())
             k32.CloseHandle(job)
             return None
-        hproc = k32.OpenProcess(process_terminate | process_set_quota, False, pid)
+        acceso = process_terminate | process_set_quota | (process_suspend_resume if reanudar else 0)
+        hproc = k32.OpenProcess(acceso, False, pid)
         if not hproc:
             logger.debug("assign_kill_on_close_job: OpenProcess(PID %s) falló (err=%s)", pid, ctypes.get_last_error())
             k32.CloseHandle(job)
@@ -482,6 +523,16 @@ def assign_kill_on_close_job(pid: int) -> int | None:
                 )
                 k32.CloseHandle(job)
                 return None
+            if reanudar:
+                # ``ResumeThread`` pide el handle del hilo principal, que ``subprocess`` ya cerró.
+                ntdll = ctypes.WinDLL("ntdll")
+                ntdll.NtResumeProcess.argtypes = [wintypes.HANDLE]
+                ntdll.NtResumeProcess.restype = wintypes.LONG
+                estado = ntdll.NtResumeProcess(hproc)
+                if estado < 0:
+                    logger.debug("assign_kill_on_close_job: NtResumeProcess falló (estado=%#x)", estado & 0xFFFFFFFF)
+                    k32.CloseHandle(job)
+                    return None
         finally:
             k32.CloseHandle(hproc)
         return int(job)

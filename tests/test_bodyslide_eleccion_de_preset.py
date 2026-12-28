@@ -351,6 +351,12 @@ def test_el_modulo_de_la_sugerencia_no_tiene_operaciones_de_escritura() -> None:
     assert abre == []
 
 
-def test_la_barrera_no_cambia_las_lecturas() -> None:
-    """4b1 no toca el camino de la corrida: sigue dormido detrás de la barrera."""
-    assert bodyslide_service._CONTENCION_BODYSLIDE_VERIFICADA is False
+@pytest.mark.parametrize("barrera", [False, True], ids=["barrera_baja", "barrera_alta"])
+async def test_la_barrera_no_cambia_las_lecturas(
+    instancia: Instancia, monkeypatch: pytest.MonkeyPatch, barrera: bool
+) -> None:
+    """La elección se puede leer (y guardar) también con la construcción apagada."""
+    monkeypatch.setattr(bodyslide_service, "_CONTENCION_BODYSLIDE_VERIFICADA", barrera)
+    eleccion = await _servicio(instancia, guardados={"CBBE": preset_base("CBBE")}).eleccion_de_preset("CBBE")
+    assert eleccion.verificados == (preset_base("CBBE"),)
+    assert eleccion.guardado == preset_base("CBBE")

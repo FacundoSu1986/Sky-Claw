@@ -359,6 +359,7 @@ def test_los_tres_textos_piden_verificar_la_misma_lista() -> None:
     estado = AppContext.estado_de_cuarentena_vfs(_contexto(liberable))
     assert estado is not None
     assert "--vfs-worker" in QUE_PUDO_QUEDAR_VIVO
+    assert "BodySlide" in QUE_PUDO_QUEDAR_VIVO, "«Forjar Cuerpos» muestra este mismo botón"
     assert QUE_PUDO_QUEDAR_VIVO in texto_de_cuarentena(estado)
     assert QUE_PUDO_QUEDAR_VIVO in como_liberar(sin_trabajo=True)
 

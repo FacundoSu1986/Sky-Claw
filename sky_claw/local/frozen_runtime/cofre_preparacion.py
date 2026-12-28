@@ -52,7 +52,7 @@ from sky_claw.local.frozen_runtime.storage import (
     initialize_frozen_runtime_storage,
 )
 from sky_claw.local.frozen_runtime.storage_models import RuntimeCloneLifecycle
-from sky_claw.local.runtime_vault.inventory import inventory_tree
+from sky_claw.local.runtime_vault.inventory import inventory_tree, lecturas_compartidas
 from sky_claw.local.runtime_vault.models import InventoryError
 from sky_claw.local.runtime_vault.verification import tree_digest_from_files
 
@@ -362,9 +362,11 @@ class CofrePreparacion:
             paso, resumen, self._alcance(paso, referencia.reference_digest, rutas), referencia, copia
         )
 
+    @lecturas_compartidas()
     def proponer(self, paso: str) -> PropuestaPreparacion:
         return self._proponer(paso, self._rutas_admitidas())
 
+    @lecturas_compartidas()
     def ejecutar(
         self,
         propuesta: PropuestaPreparacion,

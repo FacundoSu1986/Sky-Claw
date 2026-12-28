@@ -3,10 +3,11 @@
 No confundir con ``crash.log``, que es el registro de errores **de Sky-Claw**: acá solo se leen los que escriben Crash Logger,
 Trainwreck, .NET Script Framework y SKSE.
 
-- ``lectura``: encuentra y lee los archivos; es la entrada del paquete.
-- ``formatos`` y ``skse_log``: del texto a datos, sin tocar el disco.
+- ``servicio``: por qué se cerró Skyrim. Es la entrada para la GUI y para el agente, y ``diagnostico`` es lo que contesta.
+- ``fuentes``: dónde están los logs y si el que se encontró es de la última partida.
+- ``lectura``: lee un archivo entero, o dice por qué no. ``formatos`` y ``skse_log`` pasan ese texto a datos (``modelos``).
 - ``correlacion``: de qué mod de MO2 es cada cosa que nombra el log.
-- ``modelos``: qué se puede afirmar y por qué motivos no.
+- ``reglas``: a quién señala, y con cuánta confianza.
 
 **Diagnosticar no puede modificar nada**, porque ningún módulo de este paquete puede escribir: lo congela
 ``tests/test_crash_juego_solo_lectura.py``. La decisión y la evidencia de cada formato están en el ADR 0021.

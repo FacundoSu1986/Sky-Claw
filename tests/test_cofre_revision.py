@@ -12,6 +12,7 @@ import builtins
 import io
 import os
 import threading
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -30,6 +31,7 @@ from sky_claw.local.frozen_runtime.storage_models import (
     GenerationVerificationResult,
     GenerationVerificationState,
 )
+from sky_claw.local.runtime_vault import inventory
 from tests.test_cofre_preparacion import _PASOS, preparacion, propietario  # noqa: F401
 from tests.test_frozen_runtime_p7_provisioning import parche_identidad  # noqa: F401
 
@@ -52,7 +54,11 @@ def armado(preparacion, propietario, tmp_path, monkeypatch):  # noqa: F811
     )
     monkeypatch.setattr(cofre, "_version_steam", lambda _: None)
     telegram = SimpleNamespace(
-        cofre_disponible=True, tiene_solicitud_abierta=False, solicitar_desde_cofre=AsyncMock(return_value="ok")
+        cofre_disponible=True,
+        tiene_solicitud_abierta=False,
+        trabajando=False,
+        desenlace_cofre="",
+        solicitar_desde_cofre=AsyncMock(return_value="ok"),
     )
     controlador = cofre.ControladorCofre(lambda: objetivo, lambda: telegram, lambda: preparacion)
     return SimpleNamespace(objetivo=objetivo, controlador=controlador, telegram=telegram, preparacion=preparacion)
@@ -338,3 +344,45 @@ async def test_una_copia_para_jugar_danada_se_puede_verificar_y_no_sellar(armado
     lanzador.write_bytes(original)
     assert "intacto" in await controlador.solicitar("verificar")
     assert (await controlador.estado()).version_cofre
+
+
+async def test_un_paso_aprobado_que_sigue_trabajando_no_deja_tocar_nada(armado):
+    """Prueba real 2026-12-24: al aprobar ya no hay solicitud abierta y la tarjeta ofrecía el paso siguiente."""
+    armado.telegram.trabajando = True
+    visual = await armado.controlador.estado()
+    assert not {"verificar", "sellar", "preparar"} & set(visual.acciones)
+    assert visual.en_curso
+    assert "trabajando" in visual.detalle
+    await armado.controlador.solicitar("sellar")
+    armado.telegram.solicitar_desde_cofre.assert_not_awaited()
+
+    armado.telegram.trabajando = False
+    armado.telegram.desenlace_cofre = "Paso completado."
+    visual = await armado.controlador.estado()
+    assert "sellar" in visual.acciones
+    assert not visual.en_curso
+    assert visual.aviso == "Paso completado."
+
+
+async def test_una_solicitud_abierta_se_sigue_consultando(armado):
+    armado.telegram.tiene_solicitud_abierta = True
+    assert (await armado.controlador.estado()).en_curso
+
+
+@pytest.mark.parametrize("paso", ["A4a", "A4b"])
+def test_copiar_skyrim_lee_cada_carpeta_una_vez_antes_de_copiar(preparacion, propietario, monkeypatch, paso):  # noqa: F811
+    """Con la referencia A4a leía el origen 3 veces y A4b el cofre 4 veces por aprobación."""
+    monkeypatch.setattr(inventory, "_MARGEN_MTIME_NS", 0)
+    for anterior in _PASOS[: _PASOS.index(paso)]:
+        preparacion.ejecutar(preparacion.proponer(anterior), propietario)
+    propuesta = preparacion.proponer(paso)
+    leidos: Counter[str] = Counter()
+    digest = inventory._digest_estable
+    monkeypatch.setattr(
+        inventory, "_digest_estable", lambda ruta, sello: leidos.update([str(ruta)]) or digest(ruta, sello)
+    )
+    preparacion.ejecutar(propuesta, propietario)
+
+    juego = {ruta: veces for ruta, veces in leidos.items() if ruta.endswith(_JUEGO)}
+    assert juego
+    assert set(juego.values()) == {1}, juego

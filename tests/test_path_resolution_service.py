@@ -24,6 +24,8 @@ from sky_claw.app.core.path_resolver import (
     resolver_mods_dir_de_instancia_mo2,
 )
 from sky_claw.app.security.path_validator import PathValidator
+from sky_claw.local.frozen_runtime.effective_runtime import mo2_instance
+from sky_claw.local.frozen_runtime.effective_runtime.models import Mo2RegistryObservation, Mo2RegistryState
 from tests._symlink_guard import symlink_guard
 
 if TYPE_CHECKING:
@@ -843,6 +845,11 @@ class TestGetMo2ModsPathDeInstancia:
                 {"MO2_PATH": str(exe_dir), "LOCALAPPDATA": str(local_app_data)},
                 clear=True,
             ),
+            patch.object(
+                mo2_instance,
+                "leer_instancia_seleccionada",
+                return_value=Mo2RegistryObservation(state=Mo2RegistryState.ABSENT),
+            ),
             pytest.raises(RuntimeError, match="instancias globales de MO2"),
         ):
             path_resolver.get_mo2_mods_path()
@@ -1570,7 +1577,19 @@ class TestAnclaConstructoresManualesDeMods:
         # Origen privado del anexo de datos, sin instalación ni perfil de MO2.
         # El destino y la relectura se obtienen de wrye_mutation_targets.
         ("sky_claw/local/mo2/wb315_candidate_lab.py", "_instalar_entradas_ampliadas"): 1,
-        ("sky_claw/local/mo2/wb315_candidate_lab.py", "resolve_prepared"): 1,
+        # La comprobación del INI se comparte entre ambas rutas y conserva la única raíz portable admitida.
+        ("sky_claw/local/mo2/wb315_candidate_lab.py", "exigir_ini_preparado"): 1,
+        # G54 contrasta esa raíz con el inventario sellado, la atestación y la vista exportada por MO2.
+        ("sky_claw/local/mo2/wb315_stock.py", "receta"): 2,
+        ("sky_claw/local/mo2/wb315_stock.py", "_consultar"): 2,
+        ("sky_claw/local/mo2/wb315_vista.py", "resolver"): 1,
+        # G57/G58: el asistente opera sobre bibliotecas y copias aisladas explícitas, no sobre la instancia activa.
+        ("sky_claw/local/mo2/wb315_preparacion.py", "registrar_biblioteca"): 1,
+        ("sky_claw/local/mo2/wb315_preparacion.py", "_seleccion"): 3,
+        ("sky_claw/local/mo2/wb315_preparacion.py", "_validar_copia"): 1,
+        ("sky_claw/local/mo2/wb315_sesion.py", "entorno_sesion_aislada"): 1,
+        # sOblivionMods apunta al directorio privado vacío del motor, no a los mods de una instancia.
+        ("sky_claw/local/mo2/wb315_copia.py", "preparar"): 1,
         ("sky_claw/local/mo2/wb315_candidate_lab.py", "execute"): 2,
         ("sky_claw/local/mo2/wb315_candidate_lab.py", "_execute_owned"): 6,
         # La selección del destino comprueba la raíz explícita data / "mods" antes de admitir el paquete.

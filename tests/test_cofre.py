@@ -28,7 +28,12 @@ def tarjeta(tmp_path, monkeypatch):
     objetivo = ObjetivoTransicionGoldenMaster(tmp_path / "cofre", tmp_path, "guardada", config_path=config)
     (tmp_path / "modorganizer.ini").write_text("[General]\ngamePath=E:/mi-skyrim\n", encoding="utf-8")
     telegram = SimpleNamespace(
-        cerrado=False, cofre_disponible=True, tiene_solicitud_abierta=False, solicitar_desde_cofre=AsyncMock()
+        cerrado=False,
+        cofre_disponible=True,
+        tiene_solicitud_abierta=False,
+        trabajando=False,
+        desenlace_cofre="",
+        solicitar_desde_cofre=AsyncMock(),
     )
     diagnostico = SimpleNamespace(estado=EstadoDurable.LIMPIO, transicion_en_curso="pendiente")
     monkeypatch.setattr(cofre, "diagnosticar_estado_durable", lambda _: diagnostico)
@@ -100,7 +105,9 @@ async def test_sellar_solo_tras_verificar_copia_y_evidencia(tarjeta, monkeypatch
     assert "sellar" in (await controlador.estado()).acciones
     await controlador.solicitar("sellar")
     evidencia.assert_called_once_with(**objetivo.to_sesion_kwargs())
-    telegram.solicitar_desde_cofre.assert_awaited_once_with("sellar")
+    telegram.solicitar_desde_cofre.assert_awaited_once()
+    assert telegram.solicitar_desde_cofre.await_args.args == ("sellar",)
+    assert telegram.solicitar_desde_cofre.await_args.kwargs["lecturas"] is not None
 
 
 def _identidad_mo2(monkeypatch, estado: Mo2InstanceIdentityState) -> None:
@@ -307,6 +314,8 @@ async def test_la_preparacion_arranca_sobre_disco_nuevo(tmp_path, monkeypatch, e
     coordinador = SimpleNamespace(
         cofre_disponible=True,
         tiene_solicitud_abierta=False,
+        trabajando=False,
+        desenlace_cofre="",
         solicitar_desde_cofre=AsyncMock(),
     )
     preparacion = SimpleNamespace(siguiente_paso=lambda: "A3")

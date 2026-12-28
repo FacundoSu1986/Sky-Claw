@@ -16,6 +16,7 @@ import aiosqlite
 
 from sky_claw.app.core.bootstrap_lock import async_bootstrap_lock
 from sky_claw.app.core.db_lifecycle import BUSY_TIMEOUT_POR_DEFECTO_MS, convertir_a_wal
+from sky_claw.app.db.async_registry import _SCHEMA_SQL, _UPSERT_MOD_SQL, migrar_identidad_por_carpeta
 from sky_claw.config import DB_PATH
 
 if TYPE_CHECKING:
@@ -29,43 +30,6 @@ logger = logging.getLogger(__name__)
 #: presupuesto amplio sólo se consume cuando OTRO PROCESO inicializa la misma
 #: base, y en ese caso esperar es lo correcto.
 _TIMEOUT_BOOTSTRAP_S: float = 30.0
-
-_SCHEMA_SQL = """\
-CREATE TABLE IF NOT EXISTS mods (
-    mod_id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    nexus_id        INTEGER UNIQUE NOT NULL,
-    name            TEXT    NOT NULL,
-    version         TEXT    NOT NULL DEFAULT '',
-    author          TEXT    NOT NULL DEFAULT '',
-    category        TEXT    NOT NULL DEFAULT '',
-    download_url    TEXT    NOT NULL DEFAULT '',
-    installed       INTEGER NOT NULL DEFAULT 0,   -- boolean flag
-    enabled_in_vfs  INTEGER NOT NULL DEFAULT 0,   -- boolean flag
-    install_path    TEXT    NOT NULL DEFAULT '',
-    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
-    updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
-);
-
-CREATE INDEX IF NOT EXISTS idx_mods_name ON mods (name);
-
-CREATE TABLE IF NOT EXISTS dependencies (
-    dep_id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    mod_id          INTEGER NOT NULL REFERENCES mods(mod_id) ON DELETE CASCADE,
-    depends_on_nexus_id INTEGER NOT NULL,
-    dep_name        TEXT    NOT NULL DEFAULT '',
-    resolved        INTEGER NOT NULL DEFAULT 0,   -- boolean
-    UNIQUE(mod_id, depends_on_nexus_id)
-);
-
-CREATE TABLE IF NOT EXISTS task_log (
-    log_id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    mod_id          INTEGER REFERENCES mods(mod_id) ON DELETE SET NULL,
-    action          TEXT    NOT NULL,               -- e.g. 'download', 'install', 'enable'
-    status          TEXT    NOT NULL DEFAULT 'pending',
-    detail          TEXT    NOT NULL DEFAULT '',
-    created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
-);
-"""
 
 
 class ModRegistry:
@@ -125,6 +89,7 @@ class ModRegistry:
                             row = await cur.fetchone()
                             if row is None or str(row[0]).lower() != "ok":
                                 raise RuntimeError(f"SQLite integrity check failed for {self._db_path}")
+                        await migrar_identidad_por_carpeta(conn)
                         await conn.executescript(_SCHEMA_SQL)
                     except BaseException as interno:
                         # #474 / F01: ``BaseException`` (no ``Exception``): una
@@ -221,29 +186,17 @@ class ModRegistry:
     ) -> int:
         """Insert or update a mod record.  Returns the ``mod_id``."""
         async with self.transaction() as cur:
-            await cur.execute(
-                """
-                INSERT INTO mods (nexus_id, name, version, author, category, download_url)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(nexus_id) DO UPDATE SET
-                    name         = excluded.name,
-                    version      = excluded.version,
-                    author       = excluded.author,
-                    category     = excluded.category,
-                    download_url = excluded.download_url,
-                    updated_at   = datetime('now')
-                """,
-                (nexus_id, name, version, author, category, download_url),
-            )
-            await cur.execute("SELECT mod_id FROM mods WHERE nexus_id = ?", (nexus_id,))
+            await cur.execute(_UPSERT_MOD_SQL, (nexus_id, name, version, author, category, download_url))
             row = await cur.fetchone()
             assert row is not None
             return int(row["mod_id"])
 
     async def get_mod(self, nexus_id: int) -> aiosqlite.Row | None:
-        """Return the mod row for *nexus_id*, or ``None``."""
+        """Return the mod row for *nexus_id*, or ``None``. If several folders share it, an installed one."""
         assert self._conn is not None, "Database is not open"
-        async with self._conn.execute("SELECT * FROM mods WHERE nexus_id = ?", (nexus_id,)) as cur:
+        async with self._conn.execute(
+            "SELECT * FROM mods WHERE nexus_id = ? ORDER BY installed DESC, mod_id LIMIT 1", (nexus_id,)
+        ) as cur:
             return await cur.fetchone()
 
     async def set_vfs_status(self, nexus_id: int, *, installed: bool, enabled: bool) -> None:

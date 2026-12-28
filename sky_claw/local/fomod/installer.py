@@ -31,6 +31,7 @@ from sky_claw.app.security.path_validator import (
     assert_safe_component,
     safe_join,
 )
+from sky_claw.local.espacio_extraccion import EspacioInsuficienteError, copiar_si_entra, extraccion_acotada
 from sky_claw.local.fomod.models import CompositeDependency
 from sky_claw.local.fomod.parser import FomodParseError, parse_fomod
 from sky_claw.local.fomod.plugin_state import FileStateProvider
@@ -43,7 +44,7 @@ if TYPE_CHECKING:
 
 async def async_copy2(src: pathlib.Path, dst: pathlib.Path) -> None:
     """Copia sin propagar cancelación mientras el hilo siga mutando."""
-    await esperar_hilo_ininterrumpible(shutil.copy2, str(src), str(dst))
+    await esperar_hilo_ininterrumpible(copiar_si_entra, src, dst)
 
 
 def _promover_staging(staging: pathlib.Path, destino: pathlib.Path) -> None:
@@ -66,6 +67,9 @@ def _promover_staging(staging: pathlib.Path, destino: pathlib.Path) -> None:
 
 
 logger = logging.getLogger(__name__)
+
+#: Los ``ModuleConfig.xml`` reales más grandes rondan unos pocos MB; se cargan enteros en memoria.
+MAX_FOMOD_XML_BYTES = 32 * 1024 * 1024
 
 
 # ------------------------------------------------------------------
@@ -146,12 +150,16 @@ def _serialize_dependency(dependency: CompositeDependency | None) -> dict[str, A
     }
 
 
+def _exigir_xml_razonable(tamano: int) -> None:
+    if tamano > MAX_FOMOD_XML_BYTES:
+        raise FomodParseError(f"El fomod/ModuleConfig.xml es demasiado grande ({tamano} bytes): no se abre.")
+
+
 def _extract_zip(archive: pathlib.Path, dest: pathlib.Path) -> None:
     dest_resolved = dest.resolve()
     with zipfile.ZipFile(archive, "r") as zf:
-        for info in zf.infolist():
-            if info.is_dir():
-                continue
+        miembros = [info for info in zf.infolist() if not info.is_dir()]
+        for info in miembros:
             if not _is_safe_path(info.filename):
                 raise PathViolationError(f"Zip-slip detected: {info.filename!r}")
             # Symlink metadata (Unix external_attr). En Windows zipfile no materializa
@@ -161,9 +169,13 @@ def _extract_zip(archive: pathlib.Path, dest: pathlib.Path) -> None:
             target_path = (dest_resolved / info.filename).resolve()
             if not target_path.is_relative_to(dest_resolved):
                 raise PathViolationError(f"Path traversal detected: {info.filename!r} escapes sandbox")
-            target_path.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(info) as src, open(target_path, "wb") as dst:
-                shutil.copyfileobj(src, dst)
+        nombres = [info.filename for info in miembros]
+        with extraccion_acotada(archive, dest_resolved, nombres, sum(info.file_size for info in miembros)):
+            for info in miembros:
+                target_path = dest_resolved / info.filename
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info) as src, open(target_path, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
 
 
 def _extract_7z(archive: pathlib.Path, dest: pathlib.Path) -> None:
@@ -174,7 +186,8 @@ def _extract_7z(archive: pathlib.Path, dest: pathlib.Path) -> None:
 
     dest_resolved = dest.resolve()
     with py7zr.SevenZipFile(archive, "r") as szf:
-        for member in szf.list():
+        miembros = szf.list()
+        for member in miembros:
             name = member.filename
             if not _is_safe_path(name):
                 raise PathViolationError(f"Zip-slip detected in 7z: {name!r}")
@@ -191,7 +204,9 @@ def _extract_7z(archive: pathlib.Path, dest: pathlib.Path) -> None:
         # py7zr's SevenZipFile is a sequential reader — calling extract() once
         # per name re-reads the compressed stream and raises CrcError on
         # py7zr >= 1.0 (the version the CVE-2026-23879 fix forces us onto).
-        szf.extractall(path=dest_resolved)
+        nombres = [str(member.filename) for member in miembros]
+        with extraccion_acotada(archive, dest_resolved, nombres, sum(member.uncompressed for member in miembros)):
+            szf.extractall(path=dest_resolved)
 
 
 def _extract_rar(archive: pathlib.Path, dest: pathlib.Path) -> None:
@@ -202,9 +217,8 @@ def _extract_rar(archive: pathlib.Path, dest: pathlib.Path) -> None:
 
     dest_resolved = dest.resolve()
     with rarfile.RarFile(archive, "r") as rf:
-        for info in rf.infolist():
-            if info.is_dir():
-                continue
+        miembros = [info for info in rf.infolist() if not info.is_dir()]
+        for info in miembros:
             if not _is_safe_path(info.filename):
                 raise PathViolationError(f"Zip-slip detected in rar: {info.filename!r}")
             if getattr(info, "is_symlink", lambda: False)():
@@ -212,9 +226,13 @@ def _extract_rar(archive: pathlib.Path, dest: pathlib.Path) -> None:
             target_path = (dest_resolved / info.filename).resolve()
             if not target_path.is_relative_to(dest_resolved):
                 raise PathViolationError(f"Path traversal detected in rar: {info.filename!r} escapes sandbox")
-            target_path.parent.mkdir(parents=True, exist_ok=True)
-            with rf.open(info) as src, open(target_path, "wb") as dst:
-                shutil.copyfileobj(src, dst)
+        nombres = [info.filename for info in miembros]
+        with extraccion_acotada(archive, dest_resolved, nombres, sum(info.file_size for info in miembros)):
+            for info in miembros:
+                target_path = dest_resolved / info.filename
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                with rf.open(info) as src, open(target_path, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
 
 
 _EXTRACTORS: dict[str, Any] = {
@@ -356,7 +374,7 @@ class FomodInstaller:
             # Extract — RND-03: Delegar extracción síncrona a thread pool
             try:
                 await esperar_hilo_ininterrumpible(extractor, archive_path, tmp_dir)
-            except PathViolationError:
+            except (PathViolationError, EspacioInsuficienteError):
                 raise
             except Exception as exc:
                 return InstallResult(
@@ -381,6 +399,9 @@ class FomodInstaller:
                     mo2_mods_dir,
                     mod_name,
                 )
+        except EspacioInsuficienteError as exc:
+            # Al extraer o al copiar a ``mods/``, que puede estar en otro disco.
+            return InstallResult(mod_name=mod_name, errors=[str(exc)])
         finally:
             # El dir es propio (`mkdtemp`) pero su CONTENIDO salió de extraer un
             # archive no confiable, así que un enlace ahí adentro no es
@@ -420,9 +441,12 @@ class FomodInstaller:
         """Read FOMOD XML directly from a zip without extracting."""
         try:
             with zipfile.ZipFile(archive_path, "r") as zf:
-                for name in zf.namelist():
-                    if _is_fomod_xml_name(name):
-                        return zf.read(name).decode("utf-8", errors="replace")
+                for info in zf.infolist():
+                    if _is_fomod_xml_name(info.filename):
+                        # Con nombres repetidos, al instalar queda la última entrada: se mide y se lee esa.
+                        ultima = zf.getinfo(info.filename)
+                        _exigir_xml_razonable(ultima.file_size)
+                        return zf.read(ultima).decode("utf-8", errors="replace")
         except (zipfile.BadZipFile, KeyError, OSError):
             pass
         return None
@@ -459,6 +483,7 @@ class FomodInstaller:
                 # py7zr no tiene stubs: filename es Any. Forzamos str para que
                 # Path / target sea Path y read_text() sea str (evita no-any-return).
                 target = str(candidatos[0].filename)
+                _exigir_xml_razonable(candidatos[0].uncompressed)
                 with tempfile.TemporaryDirectory(prefix="skyclaw_preview_") as tmp:
                     szf.extract(path=tmp, targets=[target])
                     xml_path = pathlib.Path(tmp) / target
@@ -483,6 +508,8 @@ class FomodInstaller:
             with rarfile.RarFile(archive_path, "r") as rf:
                 for info in rf.infolist():
                     if _is_fomod_xml_name(info.filename):
+                        # Con nombres repetidos, read() abre la última entrada: se mide esa.
+                        _exigir_xml_razonable(rf.getinfo(info.filename).file_size)
                         # rarfile es import dinámico: bytes() estrecha Any a bytes.
                         data = bytes(rf.read(info.filename))
                         return data.decode("utf-8", errors="replace")
@@ -510,6 +537,7 @@ class FomodInstaller:
     ) -> InstallResult:
         """Install using FOMOD configuration."""
         try:
+            _exigir_xml_razonable(fomod_xml_path.stat().st_size)
             config = parse_fomod(fomod_xml_path)
         except FomodParseError as exc:
             return InstallResult(
@@ -540,6 +568,7 @@ class FomodInstaller:
                     shutil.copytree,
                     mod_dest,
                     staging,
+                    copy_function=copiar_si_entra,
                     dirs_exist_ok=True,
                     symlinks=True,
                 )
@@ -587,6 +616,7 @@ class FomodInstaller:
                     shutil.copytree,
                     mod_dest,
                     staging,
+                    copy_function=copiar_si_entra,
                     dirs_exist_ok=True,
                     symlinks=True,
                 )

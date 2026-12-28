@@ -29,6 +29,7 @@ from sky_claw.app.db.locks import (
     SnapshotTransactionLock,
 )
 from sky_claw.local.ai.patch_advisor_llm import LLMCallable, PatchAdvisorLLM
+from sky_claw.local.tools.cierre_historial import commitear_o_avisar
 from sky_claw.local.xedit.conflict_analyzer import ConflictReport
 from sky_claw.local.xedit.patch_orchestrator import (
     PatchingError,
@@ -287,6 +288,7 @@ class XEditPipelineService:
         result: PatchResult | None = None
         rolled_back = False
         tx_id: int | None = None
+        aviso_historial: str | None = None
         # M-7: bindear el lock para reportar el resultado REAL del rollback
         # (tx_lock.rollback_completed) en vez de hardcodear rolled_back=True.
         tx_lock: SnapshotTransactionLock | None = None
@@ -393,17 +395,15 @@ class XEditPipelineService:
                     # ``except XEditWriteError``.
                     raise PatchingError(result.error or "El advisor de IA no pudo producir recomendaciones.")
 
-            # Normal exit — lock context exited without error. El commit del
-            # journal es best-effort (el patch ya mutó): un fallo puntual de
-            # IO/SQLite no debe convertir un Ritual exitoso en error (misma
-            # disciplina que loot_service, review Copilot #303). El informe se
-            # emite igual y reflejará el estado REAL de la TX (pending si el
-            # commit falló) — no se pierde el cierre de la caja negra.
+            # Normal exit — lock context exited without error. El patch ya mutó:
+            # un fallo puntual de IO/SQLite en el commit del journal no debe
+            # convertir un Ritual exitoso en error (misma disciplina que
+            # loot_service, review Copilot #303); se reintenta y, si no entra, el
+            # resultado lo avisa (H-3). El informe se emite igual y reflejará el
+            # estado REAL de la TX (pending si el commit falló) — no se pierde el
+            # cierre de la caja negra.
             if tx_id is not None:
-                try:
-                    await self._journal.commit_transaction(tx_id)
-                except Exception:  # noqa: BLE001 — boundary best-effort del journal
-                    logger.error("Fallo al commitear la TX %d del patch xEdit", tx_id, exc_info=True)
+                aviso_historial = await commitear_o_avisar(self._journal, tx_id, herramienta="Parche de xEdit")
                 await self._emit_flight_report(tx_id)
 
         except _ActionManifestError as exc:
@@ -569,7 +569,10 @@ class XEditPipelineService:
                 duration,
             )
 
-        return self._result_to_dict(result)
+        salida = self._result_to_dict(result)
+        if aviso_historial is not None:
+            salida["aviso_historial"] = aviso_historial
+        return salida
 
     # ------------------------------------------------------------------
     # AI advisor (Fase 1) — recomendaciones advisory para conflictos críticos
@@ -808,6 +811,7 @@ class XEditPipelineService:
 
         cleaned: list[str] = []
         tx_id: int | None = None
+        aviso_historial: str | None = None
         tx_lock: SnapshotTransactionLock | None = None
         try:
             async with SnapshotTransactionLock(
@@ -842,15 +846,12 @@ class XEditPipelineService:
                                 f"(pasada {n_pasada + 1}/{total_pasadas}, exit {result.exit_code})."
                             )
                     cleaned.append(path.name)
-            # Éxito: cerrar la caja negra (best-effort — la limpieza ya ocurrió).
-            # El commit y el informe van SEPARADOS: si el commit falla, el
-            # FlightReport se emite igual y refleja el estado REAL de la TX
-            # (pending) — no se pierde el cierre por un fallo puntual del commit
+            # Éxito: cerrar la caja negra (la limpieza ya ocurrió). El commit y el
+            # informe van SEPARADOS: si el commit falla dos veces, el resultado lo
+            # avisa (H-3) y el FlightReport se emite igual con el estado REAL de la
+            # TX (pending) — no se pierde el cierre por un fallo puntual del commit
             # (misma disciplina que loot_service, review Copilot #303).
-            try:
-                await self._journal.commit_transaction(tx_id)
-            except Exception:  # noqa: BLE001 — boundary best-effort del journal
-                logger.error("Fallo al commitear la TX %s de QuickAutoClean", tx_id, exc_info=True)
+            aviso_historial = await commitear_o_avisar(self._journal, tx_id, herramienta="QuickAutoClean")
             await self._emit_flight_report(tx_id)
         except _ActionManifestError as exc:
             # La caja negra no se pudo emitir: no se limpió nada. El journal sólo
@@ -931,6 +932,8 @@ class XEditPipelineService:
             "message": "",
             "cleaned": cleaned,
         }
+        if aviso_historial is not None:
+            exito["aviso_historial"] = aviso_historial
         if any(nombre.casefold() == _DAWNGUARD_MASTER.casefold() for nombre in cleaned):
             # SOP §2.1 (anomalía Dawnguard): las dos pasadas automáticas NO cierran
             # el master — falta la limpieza MANUAL de tres celdas. Sin este campo

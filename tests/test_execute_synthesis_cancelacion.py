@@ -203,3 +203,38 @@ class TestDrainDePendientes:
         await dispatcher.drain()
 
         assert drenados == ["con_drain"]
+
+
+class _FlowQuePromueve(_FlowCanceladoEnPromote):
+    """El promote terminó y ``run`` volvió: la cancelación llega después, en el commit del historial."""
+
+    async def run(self, *, ritual_name: str, ritual: Any) -> dict[str, Any]:
+        return {**await ritual(self._clone), "sandbox": {"promoted": True, "decision": "approved"}}
+
+
+async def test_cancelar_durante_el_commit_posterior_al_promote_igual_lo_registra(tmp_path: pathlib.Path) -> None:
+    """H-3: con los cambios ya en el perfil real, cortar justo en el commit no puede dejar la TX sin cerrar."""
+    from sky_claw.app.db.journal import OperationJournal, TransactionStatus
+
+    journal = OperationJournal(tmp_path / "historial.db")
+    await journal.open()
+    real = journal.commit_transaction
+    en_el_commit = asyncio.Event()
+
+    async def _se_queda_esperando(_tx_id: int) -> None:
+        journal.commit_transaction = real  # type: ignore[method-assign]
+        en_el_commit.set()
+        await asyncio.Event().wait()
+
+    journal.commit_transaction = _se_queda_esperando  # type: ignore[method-assign]
+    try:
+        flujo = _FlowQuePromueve(_fake_clone(tmp_path), desenlace="aplicada")
+        corrida = asyncio.create_task(_strategy(journal, flujo).execute({}))  # type: ignore[arg-type]
+        await asyncio.wait_for(en_el_commit.wait(), timeout=10)
+        corrida.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await corrida
+        (tx,) = await journal.list_recent_transactions(limit=5)
+        assert tx.status is TransactionStatus.COMMITTED
+    finally:
+        await journal.close()

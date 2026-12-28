@@ -40,6 +40,7 @@ __all__ = [
 
 #: Donde SKSE busca sus DLL. Las que están en una subcarpeta no las carga.
 _CARPETA_DE_DLLS: Final = ("SKSE", "Plugins")
+_CARPETA_DE_SCRIPTS: Final = "Scripts"
 
 #: Primer byte de un FormID. Los objetos de los plugins light comparten uno; los que se crean durante la partida, otro.
 _LIGHT: Final = 0xFE
@@ -81,10 +82,10 @@ class Ubicacion:
 
 @dataclass(frozen=True, slots=True)
 class CambiosDelPerfil:
-    """En qué difieren los plugins de ahora de los que el juego tenía cargados cuando se cerró."""
+    """En qué difiere lo activado ahora de lo que el juego tenía cargado cuando se cerró."""
 
-    ya_no_estan: tuple[str, ...]
-    nuevos: tuple[str, ...]
+    ya_no_estan: tuple[str, ...]  #: Plugins y DLL de SKSE.
+    nuevos: tuple[str, ...]  #: Solo plugins: que una DLL no figure en el log puede ser que SKSE la rechazó.
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +105,8 @@ class VistaDelPerfil:
         self._perfil = carpetas.perfil
         self._juego = carpetas.juego
         self._listados: dict[pathlib.Path, Mapping[str, str] | None] = {}
+        self._sin_revisar: set[Proveedor] = set()
+        self._scripts_de_skse: Ubicacion | None = None
         try:
             # De menor a mayor prioridad.
             activos = read_enabled_mods(carpetas.perfil / "modlist.txt")
@@ -124,12 +127,27 @@ class VistaDelPerfil:
         )
         self._mods = [(nombre, carpetas.mods / nombre) for nombre in sorted(mods.values())]
 
+    @property
+    def sin_revisar(self) -> tuple[Proveedor, ...]:
+        """Dónde no se pudo mirar en alguna de las búsquedas hechas hasta ahora."""
+        return tuple(proveedor for proveedor, _ in self._capas if proveedor in self._sin_revisar)
+
     def ubicar_plugin(self, nombre: str) -> Ubicacion:
         return self._ubicar((nombre,))
 
     def ubicar_archivo(self, ruta: RutaDeArchivo) -> Ubicacion | None:
         """Una malla o textura suelta. ``None`` si la ruta es un pedazo: no alcanza para buscarla. No mira dentro de los ``.bsa``."""
         return self._ubicar(tuple(ruta.ruta.split("/"))) if ruta.exacta else None
+
+    def ubicar_script(self, nombre: str) -> Ubicacion | None:
+        """Un script suelto; ``None`` si también lo trae el juego o SKSE: son los que usan todos los demás. No mira dentro de los ``.bsa``."""
+        if self._scripts_de_skse is None:
+            # Muchos los instalan como un mod más: lo delata ``skse.pex``.
+            self._scripts_de_skse = self._ubicar((_CARPETA_DE_SCRIPTS, "skse.pex"))
+        ubicacion, skse = self._ubicar((_CARPETA_DE_SCRIPTS, f"{nombre}.pex")), self._scripts_de_skse
+        de_todos = {Proveedor(Capa.JUEGO), *skse.proveedores}
+        es_de_todos = not de_todos.isdisjoint(ubicacion.proveedores)
+        return None if es_de_todos or not set(skse.apagados).isdisjoint(ubicacion.apagados) else ubicacion
 
     def ubicar_modulo(self, nombre: str) -> Ubicacion:
         """Una DLL de SKSE o, si no hay ninguna con ese nombre, lo que esté junto a ``SkyrimSE.exe``: el propio juego o ENB."""
@@ -139,14 +157,16 @@ class VistaDelPerfil:
             return ubicacion
         juego = Proveedor(Capa.JUEGO)
         if junto_al_juego is None:
+            self._sin_revisar.add(juego)
             return replace(ubicacion, sin_revisar=(*ubicacion.sin_revisar, juego))
         return Ubicacion(proveedores=(juego,), sin_revisar=ubicacion.sin_revisar)
 
     def cambios_desde(self, crash: CrashLog) -> CambiosDelPerfil:
-        """Compara los plugins que el juego cargaría ahora con los que tenía cargados cuando se cerró.
+        """Compara lo que el juego cargaría ahora con lo que tenía cargado cuando se cerró.
 
-        Carga los activados que están en el disco. Los masters oficiales y los que declara ``Skyrim.ccc`` están siempre activados,
-        aunque MO2 no los escriba en ``plugins.txt``. Si se cerró antes de cargar ninguno, no hay con qué comparar.
+        De los plugins, carga los activados que están en el disco. Los masters oficiales y los que declara ``Skyrim.ccc`` están
+        siempre activados, aunque MO2 no los escriba en ``plugins.txt``. Si se cerró antes de cargar ninguno, o el log no los
+        lista, no hay con qué comparar. De las DLL de SKSE solo dice cuáles ya no están.
         """
         try:
             if "plugins.txt" not in (self._listar(self._perfil) or {}):
@@ -162,15 +182,29 @@ class VistaDelPerfil:
             for nombre in activos
             if nombre.lower() in en_el_disco or None in capas or not nombre.isascii()
         }
-        del_crash = {_comparable(plugin.nombre) for plugin in crash.plugins}
+        plugins = crash.plugins or ()
+        del_crash = {_comparable(plugin.nombre) for plugin in plugins}
         return CambiosDelPerfil(
-            ya_no_estan=tuple(plugin.nombre for plugin in crash.plugins if _comparable(plugin.nombre) not in de_ahora),
+            ya_no_estan=(
+                *(plugin.nombre for plugin in plugins if _comparable(plugin.nombre) not in de_ahora),
+                *(dll.nombre for dll in crash.dlls_de_skse or () if self._ya_no_esta(dll.nombre)),
+            ),
             nuevos=tuple(
                 nombre
                 for nombre in activos
                 if del_crash and _comparable(nombre) not in del_crash and nombre.lower() in en_el_disco
             ),
         )
+
+    def dlls_sin_anotar(self, crash: CrashLog) -> tuple[str, ...]:
+        """Las DLL de mods que el juego tenía cargadas y el log no llegó a listar: si hay alguna, le falta el final."""
+        donde = [(dll, self._ubicar((*_CARPETA_DE_DLLS, dll))) for dll in crash.sin_anotar]
+        return tuple(dll for dll, ubicacion in donde if ubicacion.proveedores or ubicacion.apagados)
+
+    def _ya_no_esta(self, dll: str) -> bool:
+        ubicacion = self.ubicar_modulo(dll)
+        # De un nombre que el log no pudo escribir bien no se sabe si está.
+        return not ubicacion.proveedores and not ubicacion.sin_revisar and "?" not in _comparable(dll)
 
     def _ubicar(self, partes: tuple[str, ...]) -> Ubicacion:
         proveedores: list[Proveedor] = []
@@ -181,6 +215,7 @@ class VistaDelPerfil:
                 proveedores.append(proveedor)
             elif lo_tiene is None:
                 sin_revisar.append(proveedor)
+        self._sin_revisar.update(sin_revisar)
         # Si no lo tiene ninguno activado, el que lo tenga está apagado.
         apagados = () if proveedores else tuple(mod for mod, raiz in self._mods if self._tiene(raiz, partes))
         return Ubicacion(tuple(proveedores), tuple(sin_revisar), apagados)
@@ -221,7 +256,7 @@ def plugin_de_form_id(plugins: Iterable[PluginDelJuego], form_id: int) -> str | 
 
 def plugins_de_objeto(crash: CrashLog, objeto: ObjetoDelJuego) -> tuple[str, ...]:
     """Los plugins que tocan un objeto, del que lo crea al que gana. El log puede nombrar solo al último: al primero lo dice el FormID."""
-    creador = None if objeto.form_id is None else plugin_de_form_id(crash.plugins, objeto.form_id)
+    creador = None if objeto.form_id is None else plugin_de_form_id(crash.plugins or (), objeto.form_id)
     if creador is None or creador.lower() in {nombre.lower() for nombre in objeto.plugins}:
         return objeto.plugins
     return (creador, *objeto.plugins)

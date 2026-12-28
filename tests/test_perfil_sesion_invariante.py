@@ -40,6 +40,7 @@ import pytest
 from sky_claw.app.agent.tools import AsyncToolRegistry, system_tools
 from sky_claw.app.security.path_validator import PathViolationError
 from sky_claw.local.fomod.installer import InstallResult
+from sky_claw.local.mo2.vfs import CambioDeEstado
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
 from tests._candado_libre import GestorQueConcede
 
@@ -147,6 +148,10 @@ class _FakeMO2:
 
     async def add_mod_to_modlist(self, mod_name: str, profile: str = "Default") -> None:
         self.perfiles_vistos.append(("add_mod_to_modlist", profile))
+
+    async def inspeccionar_cambio_de_estado(self, mod_name: str, profile: str, enable: bool) -> CambioDeEstado:
+        self.perfiles_vistos.append(("inspeccionar_cambio_de_estado", profile))
+        return CambioDeEstado(nombre=mod_name, ya_esta=False)
 
     async def toggle_mod_in_modlist(self, mod_name: str, profile: str, enable: bool) -> None:
         self.perfiles_vistos.append(("toggle_mod_in_modlist", profile))

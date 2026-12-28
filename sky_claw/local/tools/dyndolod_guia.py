@@ -333,6 +333,21 @@ async def checklist_temprano(servicio: object, *, run_texgen: bool) -> Checklist
     return obtenido if isinstance(obtenido, ChecklistDeEtapa9) else None
 
 
+def efecto_sobre_los_mods_de_lod(*, create_snapshot: bool) -> str:
+    """Qué les pasa a los mods de LOD anteriores: lo que el operador lee antes de aprobar la etapa 9.
+
+    Lo usan los dos pedidos (el asistido del agente y el desatendido) para que no digan cosas distintas. El
+    snapshot solo cubre una corrida que FALLA: al terminar bien, el servicio descarta los backups
+    (``_commit_directory_rollbacks``), así que en ningún caso se promete deshacer una corrida exitosa.
+    """
+    si_falla = (
+        "con snapshot: si la corrida falla, se intenta volver a los mods de LOD anteriores"
+        if create_snapshot
+        else "SIN snapshot: si la corrida falla, puede que los mods de LOD anteriores no se recuperen"
+    )
+    return f"{si_falla}; si termina bien, los nuevos los reemplazan y no queda copia para volver atrás"
+
+
 def texto_de_corte_temprano(checklist: ChecklistDeEtapa9) -> str:
     """Una línea para el cartel cuando un lanzador corta antes de preguntar: criollo primero, técnico al final."""
     explicada = checklist.guia()

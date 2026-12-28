@@ -212,3 +212,24 @@ def test_los_botones_de_quasar_muestran_el_foco(selector: str) -> None:
     ]
 
     assert reglas and all("box-shadow: inset" in cuerpo for cuerpo in reglas)
+
+
+# ── La hoja de estilos ──────────────────────────────────────────────────────────
+def test_ninguna_regla_queda_atrapada_dentro_de_otra() -> None:
+    """Una llave sin cerrar anida todo lo que sigue y el navegador lo ignora sin avisar.
+
+    Pasó al integrar el tema Hielo y fuego: la última regla de esta sección quedó abierta, el tema entero dejó de
+    aplicarse y los contratos, que buscan texto, seguían en verde.
+    """
+    sin_textos = re.sub(r"\"[^\"\n]*\"|'[^'\n]*'", "", _STYLES)
+    contenedores: list[str] = []
+    for previo, llave in re.findall(r"([^{};]*)([{};])", sin_textos):
+        if llave == "{":
+            assert all(c.startswith("@") for c in contenedores), (
+                f"«{previo.strip()[:60]}» quedó dentro de {contenedores}"
+            )
+            contenedores.append(previo.strip())
+        elif llave == "}":
+            contenedores.pop()
+
+    assert contenedores == []

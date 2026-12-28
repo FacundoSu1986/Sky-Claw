@@ -26,10 +26,12 @@ _ARBOL = ast.parse(_FORGE)
 _MODALES = frozenset(
     {
         "_open_cerrar_dialog",
+        "_open_documento_legal_dialog",
         "_open_liberar_cuarentena_dialog",
         "_open_habilitar_orden_dialog",
         "_open_recuperar_orden_dialog",
         "_open_resolve_dialog",
+        "_open_restaurar_bodyslide_dialog",
     }
 )
 
@@ -156,14 +158,20 @@ def test_materiales_de_la_forja_congelados() -> None:
     """Cada superficie de la Forja es de metal o de pergamino, y se sabe cuál.
 
     El metal es lo que se opera (KPIs, cofre, rituales, listas, ajustes, avisos y modales); el pergamino, lo que
-    se lee antes de decidir (la guía de DynDOLOD, lo que pasa con su corrida y la solicitud de aprobación).
+    se lee antes de decidir (la guía de DynDOLOD, lo que pasa con su corrida, por qué se cerró Skyrim
+    y la solicitud de aprobación).
     """
 
     # Arrange
     def _que_nombran(clase: str) -> set[str]:
         return {
             nodo.name
-            for modulo in ("views/forge_dashboard.py", "views/sections/cofre.py", "views/sections/guia_etapa9.py")
+            for modulo in (
+                "views/forge_dashboard.py",
+                "views/sections/cofre.py",
+                "views/sections/crash_juego.py",
+                "views/sections/guia_etapa9.py",
+            )
             for nodo in ast.walk(ast.parse((_GUI_DIR / modulo).read_text(encoding="utf-8")))
             if isinstance(nodo, ast.FunctionDef)
             and any(isinstance(c, ast.Constant) and re.search(rf"{clase}\b", str(c.value)) for c in ast.walk(nodo))
@@ -180,7 +188,12 @@ def test_materiales_de_la_forja_congelados() -> None:
         "_bodyslide_eleccion_panel",
     }
     assert _que_nombran("sc-placa") == del_panel | pantallas | avisos
-    assert _que_nombran("sc-pergamino") == {"_etapa9_estado_panel", "crear_guia_antes_de_arrancar", "_edicto"}
+    assert _que_nombran("sc-pergamino") == {
+        "_etapa9_estado_panel",
+        "crear_guia_antes_de_arrancar",
+        "crear_informe_de_crash",
+        "_edicto",
+    }
     assert '_TARJETA_MODAL = "sc-placa sc-placa--modal"' in _FORGE
 
 

@@ -38,10 +38,11 @@ import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from sky_claw.app.db.rollback_veto import mark_unknown_terminality
+from sky_claw.app.db.rollback_veto import mark_confirmed_terminality, mark_unknown_terminality
 from sky_claw.app.security.links import exigir_contencion_fisica, iter_archivos_propios
 from sky_claw.local.tools._dir_rollback import mutar_hasta_terminal
 from sky_claw.local.tools._process import run_capture
+from sky_claw.local.tools.bodyslide_binarios import versiones_probadas
 from sky_claw.local.tools.bodyslide_config import (
     BodySlideConfigPreconditionError,
     calcular_config_sembrada,
@@ -66,14 +67,17 @@ from sky_claw.local.tools.bodyslide_journal import (
     JournalError,
     JournalOcupadoError,
     ModificacionConcurrenteError,
+    SalidaDelPendiente,
     SiembraColgadaError,
     SiembraConPlazo,
     TransaccionDeConfig,
     Veredicto,
     cuarentena_activa,
+    diagnosticar_pendiente,
     identidad_actual,
     iniciar_transaccion,
     leer_config_original,
+    que_hacer_con,
 )
 from sky_claw.local.tools.bodyslide_lanzador import (
     NOMBRE_DEL_LOG,
@@ -142,7 +146,12 @@ _ARCHIVOS_DE_CONFIGURACION = ARCHIVOS_JOURNALEADOS
 
 
 class BodySlideExecutionError(Exception):
-    pass
+    """BodySlide no se pudo lanzar o no terminó a tiempo.
+
+    La que sale de ``run_batch`` lleva ``mark_confirmed_terminality``: no hay un BodySlide vivo de esa
+    corrida, así que el servicio puede descartar su staging. Sin esa prueba el runner no la levanta:
+    devuelve ``HOLD_TERMINALITY_UNKNOWN`` o propaga la cancelación vetada.
+    """
 
 
 class BodySlideTimeoutError(BodySlideExecutionError):
@@ -611,8 +620,9 @@ class BodySlideRunner:
         Destino (2d-2c-2a): sin ``staging`` es el legacy ``<game>/BodySlide_Output/<grupo>``. Con
         ``staging`` (2d-1, lo crea y lo retiene el servicio) el destino, la raíz del confinamiento
         del argv y el ``OutputDataPath`` sembrado son EXACTAMENTE ``staging.salida``, y el pedido
-        lleva su ``run_id`` para que el worker VFS derive la misma ruta. Dormido: solo lo pide el
-        servicio con la barrera alta.
+        lleva su ``run_id`` para que el worker VFS derive la misma ruta. El único llamador productivo
+        (el servicio) pasa siempre ``staging``; el destino legacy queda como valor por defecto del runner
+        aislado (ancla: ``test_el_unico_llamador_productivo_de_run_batch_pasa_el_staging``).
 
         ``seleccion`` (4c-1c, D-N5): plan con los ganadores de las claves en conflicto. Si declara
         ``OutputChoice``, se compone ``BuildSelection.xml`` (el del operador + los ganadores), se
@@ -653,9 +663,9 @@ class BodySlideRunner:
             logger.error("BodySlide aborted: quiet capability unverified (quiet_verified is not set)")
             return resultado_de_fallo(
                 "CAPABILITY_UNKNOWN",
-                "Quiet capability unverified — no se lanza el build autónomo. "
-                "Verify the BodySlide binary against the upstream (v6.2.0+) or use the "
-                "interactive GUI path.",
+                "No se construyó nada: este BodySlide.exe no es uno de los que se probaron con Sky-Claw "
+                f"(versión {versiones_probadas()}). Instalá esa versión de BodySlide and Outfit Studio o "
+                "construí desde el propio BodySlide.",
             )
 
         # 1b) El staging DEBE estar determinado — la raíz administrada que
@@ -756,8 +766,9 @@ class BodySlideRunner:
             return resultado_de_fallo("CONFIG_PRECONDITION_FAILED", message)
         if await asyncio.to_thread(cuarentena_activa, almacen):
             message = (
-                "El recurso bodyslide-meshes está en cuarentena: una siembra anterior quedó en vuelo. "
-                "No se lanza hasta que termine y se restaure, o el operador la libere con evidencia."
+                "El recurso bodyslide-meshes está en cuarentena: una siembra anterior quedó en vuelo y no se lanza "
+                "otra hasta que termine. Si sigue así, para volver a construir: "
+                f"{que_hacer_con(SalidaDelPendiente.LIBERAR_CUARENTENA)}"
             )
             logger.error("BodySlide aborted: %s", message)
             return resultado_de_fallo("PRECONDITION_FAILED", message)
@@ -836,11 +847,20 @@ class BodySlideRunner:
                     await mutar_hasta_terminal(abiertas[0].abortar_sin_mutar)
             raise
         except JournalOcupadoError as exc:
-            message = (
-                f"Hay una corrida anterior de BodySlide sin recuperar ({exc}). El reconciliador la resuelve "
-                "al arrancar; hasta entonces no se lanza otra."
+            # «La resuelve al arrancar» es cierto para una sola de las salidas: el journal dice cuál toca.
+            pendiente = await asyncio.to_thread(
+                diagnosticar_pendiente,
+                almacen.ruta_de(identidad.instancia),
+                almacen=almacen,
+                maquina=identidad.maquina,
+                exe_dir=exe_dir,
+                exe=self.config.bodyslide_exe,
             )
-            logger.error("BodySlide aborted before spawn: %s", message)
+            message = (
+                "Hay una corrida anterior de BodySlide sin recuperar y no se lanzó otra. Para volver a construir: "
+                f"{pendiente.que_hacer}"
+            )
+            logger.error("BodySlide aborted before spawn: %s (%s; %s)", message, exc, pendiente.detalle or "-")
             return resultado_de_fallo("PRECONDITION_FAILED", message)
         except (JournalError, OSError) as exc:
             # Incluye una config enlazada: el journal no escribe a través de enlaces.
@@ -966,9 +986,9 @@ class BodySlideRunner:
                 raise
             except TerminalidadDesconocidaError as exc:
                 message = (
-                    f"BodySlide se lanzó y no hay prueba de que haya terminado ({exc}). La config NO se "
-                    "restaura: el journal queda en LANZADO hasta que el operador confirme la terminalidad "
-                    "(--mode bodyslide-recovery --bodyslide-recovery-action confirm-terminal)."
+                    "Sky-Claw le pidió a MO2 que abriera BodySlide y no puede confirmar si se abrió ni si terminó "
+                    f"({exc}). No se publicó nada y la configuración de BodySlide todavía no se restauró. Para volver a "
+                    f"construir: {que_hacer_con(SalidaDelPendiente.CONFIRMAR_TERMINALIDAD, self.config.bodyslide_exe)}"
                 )
                 logger.error("BodySlide: %s", message)
                 resultado = resultado_de_fallo("HOLD_TERMINALITY_UNKNOWN", message)
@@ -976,11 +996,15 @@ class BodySlideRunner:
             except TimeoutError as exc:
                 terminal = True
                 logger.error("BodySlide execution timed out.")
-                raise BodySlideTimeoutError(self.config.timeout_seconds) from exc
+                vencida = BodySlideTimeoutError(self.config.timeout_seconds)
+                mark_confirmed_terminality(vencida)
+                raise vencida from exc
             except Exception as e:
                 terminal = True
                 logger.error(f"BodySlide execution failed: {e}")
-                raise BodySlideExecutionError(f"Failed to execute BodySlide: {e}") from e
+                fallida = BodySlideExecutionError(f"No se pudo ejecutar BodySlide: {e}")
+                mark_confirmed_terminality(fallida)
+                raise fallida from e
             terminal = True
             stdout, stderr, return_code = salida.stdout, salida.stderr, salida.return_code
             # D8: el nuestro ya terminó, así que el que siga vivo se abrió durante la corrida.
@@ -1059,12 +1083,20 @@ class BodySlideRunner:
             )
             return resultado
         finally:
-            await self._cerrar_transaccion(tx, siembra=siembra, lanzado=lanzado, terminal=terminal, resultado=resultado)
+            await self._cerrar_transaccion(
+                tx,
+                exe=self.config.bodyslide_exe,
+                siembra=siembra,
+                lanzado=lanzado,
+                terminal=terminal,
+                resultado=resultado,
+            )
 
     @staticmethod
     async def _cerrar_transaccion(
         tx: TransaccionDeConfig,
         *,
+        exe: pathlib.Path,
         siembra: SiembraConPlazo,
         lanzado: bool,
         terminal: bool,
@@ -1081,7 +1113,7 @@ class BodySlideRunner:
             return
         if lanzado and not terminal:
             logger.error(
-                "BodySlide: corrida %s cancelada con el proceso lanzado y sin terminalidad demostrada; "
+                "BodySlide: corrida %s con el lanzamiento pedido y sin terminalidad demostrada; "
                 "la config NO se restaura (journal en LANZADO, HOLD hasta tener evidencia).",
                 tx.run_id,
             )
@@ -1101,7 +1133,10 @@ class BodySlideRunner:
             if resultado is not None:
                 resultado.success = False
                 resultado.estado = "RESTORE_FAILED"
-                resultado.message = f"No se pudo restaurar la configuración de BodySlide: {exc}"
+                resultado.message = (
+                    f"No se pudo restaurar la configuración de BodySlide: {exc}. Para volver a construir: "
+                    f"{(await asyncio.to_thread(tx.diagnosticar, exe)).que_hacer}"
+                )
             return
         if informe.veredicto in {Veredicto.RESTAURADO, Veredicto.SIN_CAMBIOS}:
             if resultado is not None:
@@ -1114,7 +1149,8 @@ class BodySlideRunner:
             resultado.success = False
             resultado.estado = informe.veredicto.value
             resultado.message = (
-                f"La configuración de BodySlide no se restauró ({informe.veredicto.value}): {informe.detalle}"
+                f"La configuración de BodySlide no se restauró ({informe.veredicto.value}): {informe.detalle}. "
+                f"Para volver a construir: {(await asyncio.to_thread(tx.diagnosticar, exe)).que_hacer}"
             )
 
     @staticmethod

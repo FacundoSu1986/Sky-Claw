@@ -23,6 +23,8 @@ ejecución. Un hallazgo puede haber sido corregido después. Antes de actuar:
 
 Archivos actuales:
 
+- `2026-12-25_auditoria_capacidades_agente_llm.md` (**auditoría ejecutada**, foco §1 del brief: matriz de las 34 tools del agente LLM sobre `main` `4050df8`; 1 hallazgo Alta —`generate_lods` saltaba el `HitlGateMiddleware`, **remediado** el mismo día con `tests/test_etapa9_pide_aprobacion.py`—, 1 Media, 2 Bajas y 5 hipótesis refutadas; evidencia estática más la verificación de los tests tocados)
+- `2026-12-25_alcance_auditoria_seguridad.md` (**brief de alcance, no una auditoría**: propone focos, hipótesis falsables y anclas `archivo:línea` sobre `main` `4050df8`; no declara hallazgos)
 - `2026-11-28_orchestrator_audit.md` (snapshot histórico de la auditoría E2E S1–S8 del Supervisor/Orchestrator y revisión adversarial del Tech Lead sobre `18bbdbdf2568007c2270bf2ace67d3d986ed1d7d`; preserva D-01–D-11 con procedencia explícita)
 - `2026-11-21_pr977_gateway_agent_reconnect.md` (revisión adversarial del PR #977, `server.js` del gateway Node: el `close` del socket reemplazado ya no borra al agente activo; dictamen `DONE`, con dos hallazgos de la primera versión refutados en la verificación independiente)
 - `2026-11-12_p7_authorization_boundary.md` (P7: el binder consume una aprobación que liga la instancia y el INI de MO2; cierra el residual R-1 y la ventana del INI aprobado, Codex sobre #908; no habilita la emisión productiva)

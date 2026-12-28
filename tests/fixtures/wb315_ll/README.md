@@ -44,11 +44,12 @@ el cambio de nivel 1 → 9 y cantidad 1 → 2 de B; su control conserva 1/1. Los
 pares etiquetado/control comparten las mismas listas de entrada. El ESP B
 etiquetado declara `{{BASH:Delev}}` o `{{BASH:Relev}}` en SNAM; el control usa
 `Controlled synthetic conflicts`. Por eso B tiene un SHA-256 distinto, aunque
-el comparador MIT que excluye SNAM confirme equivalencia de sus listas.
+el comparador limpio de Sky-Claw que excluye SNAM confirme equivalencia de sus listas.
 
 Aquí se conservan datos de prueba generados y salidas binarias sobre esos datos.
 Que el programa productor del baseline sea GPL no equivale a incorporar su
-motor GPL al código MIT de Sky-Claw: este cambio no contiene ni importa código
+motor GPL al código propio de Sky-Claw (GPL-3.0-or-later, separado del motor de
+Wrye Bash): este cambio no contiene ni importa código
 de Wrye Bash. Esta descripción documenta contenido y procedencia; no certifica
 una conclusión jurídica ni asigna una licencia nueva a material de terceros.
 
@@ -59,7 +60,7 @@ Validación desde la raíz del repositorio:
 ```
 
 El módulo independiente `scripts/wb315_fixture_catalog.py` expone
-`validate_catalog(root) -> list[Scenario]`. Usa el parser MIT y rechaza hashes,
+`validate_catalog(root) -> list[Scenario]`. Usa el parser limpio de Sky-Claw y rechaza hashes,
 masters, identidades, entradas, etiquetas, orden o rutas inconsistentes. No
 fusiona listas ni ejecuta el motor. Las pruebas verifican los cinco casos,
-contrastan los controles con el comparador MIT y ejercitan corrupciones.
+contrastan los controles con el comparador limpio de Sky-Claw y ejercitan corrupciones.

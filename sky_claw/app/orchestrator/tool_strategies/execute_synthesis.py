@@ -28,6 +28,8 @@ import contextlib
 import logging
 from typing import TYPE_CHECKING, Any
 
+from sky_claw.local.tools.cierre_historial import commitear_o_avisar
+
 if TYPE_CHECKING:
     import pathlib
     from collections.abc import Callable
@@ -119,7 +121,20 @@ class ExecuteSynthesisPipelineStrategy:
         try:
             desenlace = await flow.desenlace_promocion()
             if desenlace == "aplicada":
-                await staging_journal.commit_staged()
+                aviso_historial = await commitear_o_avisar(
+                    self._real_journal_provider(),
+                    tx_id,
+                    herramienta="Synthesis (cancelado tras promover)",
+                    commit=staging_journal.commit_staged,
+                )
+                if aviso_historial is not None:
+                    # Cancelada: no hay resultado donde avisar; queda la alerta con el tx_id.
+                    logger.critical(
+                        "Synthesis cancelado con los cambios ya aplicados y la TX diferida %s SIN confirmar — "
+                        "requiere reconciliación manual en el journal real.",
+                        tx_id,
+                    )
+                    return
             else:
                 # "no_aplicada" y "rollback_fallido" marcan la TX rolled_back —
                 # mismo criterio que la rama no cancelada (review #310) — pero
@@ -183,10 +198,26 @@ class ExecuteSynthesisPipelineStrategy:
 
         try:
             result = await flow.run(ritual_name="synthesis", ritual=ritual)
+
+            # Capturar la TX diferida ANTES de resolver el staged journal
+            # (commit_staged/rollback_staged la resetean a None).
+            tx_id = staging_journal.staged_transaction_id
+            sandbox_info = result.get("sandbox", {}) if isinstance(result, dict) else {}
+            reason = result.get("reason") if isinstance(result, dict) else None
+            promoted = bool(sandbox_info.get("promoted"))
+            if promoted and tx_id is not None:
+                # Los cambios ya están en el perfil real: un commit que falla no puede salir como
+                # excepción («falló») ni quedar callado (H-3). Va adentro del ``try`` para que
+                # cancelar justo acá también termine en la resolución de abajo.
+                aviso_historial = await commitear_o_avisar(
+                    real_journal, tx_id, herramienta="Synthesis", commit=staging_journal.commit_staged
+                )
+                if aviso_historial is not None:
+                    result["aviso_historial"] = aviso_historial
         except asyncio.CancelledError:
             # Review Codex #320 (P1): si la cancelación llegó durante un promote
             # aprobado que terminó COMPLETANDO, los archivos reales quedan
-            # aplicados pero este método ya no llega al commit_staged de abajo:
+            # aplicados pero este método no completó el commit_staged de arriba:
             # la TX diferida quedaba sin estado final en el journal real. Se
             # resuelve acá — commit si el promote aplicó cambios, rollback si
             # no — bajo shield para sobrevivir una segunda cancelación, y la
@@ -200,15 +231,7 @@ class ExecuteSynthesisPipelineStrategy:
                     await asyncio.shield(resolucion)
             raise
 
-        # Capturar la TX diferida ANTES de resolver el staged journal
-        # (commit_staged/rollback_staged la resetean a None).
-        tx_id = staging_journal.staged_transaction_id
-        sandbox_info = result.get("sandbox", {}) if isinstance(result, dict) else {}
-        reason = result.get("reason") if isinstance(result, dict) else None
-        promoted = bool(sandbox_info.get("promoted"))
-        if promoted:
-            await staging_journal.commit_staged()
-        else:
+        if not promoted:
             await staging_journal.rollback_staged()
 
         if reason == "SandboxRollbackFailed":

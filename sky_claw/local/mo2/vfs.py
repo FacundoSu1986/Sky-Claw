@@ -151,6 +151,16 @@ class ModADesinstalar:
 
 
 @dataclass(frozen=True, slots=True)
+class CambioDeEstado:
+    """Lo que haría activar o desactivar un mod en un perfil (solo lectura), para preguntarlo antes."""
+
+    #: El nombre como figura en el perfil, no lo que escribió el modelo.
+    nombre: str
+    #: El mod ya está como se pide: no hay nada que cambiar ni que aprobar.
+    ya_esta: bool
+
+
+@dataclass(frozen=True, slots=True)
 class ModDesinstalado:
     nombre: str
     papelera: pathlib.Path
@@ -772,6 +782,40 @@ class MO2Controller:
 
             await self._escribir_modlist(validated, lines, perfil=profile)
             logger.info("Removed %s from modlist for profile %r", mod_name, profile)
+
+    async def inspeccionar_cambio_de_estado(self, mod_name: str, profile: str, enable: bool) -> CambioDeEstado | None:
+        """Qué haría :meth:`toggle_mod_in_modlist`, para que el operador decida. No cambia nada.
+
+        ``None`` si el perfil no nombra al mod: ``toggle_mod_in_modlist`` no escribiría nada y sin avisar.
+
+        Raises:
+            GrassCacheHelperSinCacheError: activarlo dejaría a Skyrim sin pasto; se rechaza antes de preguntar.
+        """
+        assert_safe_component(mod_name, field="mod_name")
+        assert_safe_component(profile, field="profile")
+        validated = self._validator.validate(self._data_root / "profiles" / profile / "modlist.txt")
+        clave_del_mod = _clave_de_nombre_de_mod(mod_name)
+        async with self._modlist_lock:
+            lineas = await asyncio.to_thread(_leer_lineas_del_modlist, validated)
+            entradas = [
+                linea
+                for linea in map(str.strip, lineas)
+                if linea[:1] in {"+", "-"} and _clave_de_nombre_de_mod(linea[1:].strip()) == clave_del_mod
+            ]
+            if not entradas:
+                return None
+            if enable:
+                await asyncio.to_thread(
+                    exigir_registro_permitido,
+                    nombre=mod_name,
+                    mods_dir=self._mods_dir,
+                    perfil=profile,
+                    lineas_actuales=lineas,
+                )
+        signo = "+" if enable else "-"
+        return CambioDeEstado(
+            nombre=entradas[0][1:].strip(), ya_esta=all(entrada.startswith(signo) for entrada in entradas)
+        )
 
     async def toggle_mod_in_modlist(
         self,

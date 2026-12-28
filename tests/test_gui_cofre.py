@@ -22,6 +22,8 @@ def _estado(
     puede_configurar=False,
     ruta_copia=None,
     revision="",
+    en_curso=False,
+    aviso="",
 ):
     return SimpleNamespace(
         estado=estado,
@@ -34,6 +36,8 @@ def _estado(
         detalle="",
         puede_configurar=puede_configurar,
         revision=revision,
+        en_curso=en_curso,
+        aviso=aviso,
     )
 
 
@@ -288,3 +292,27 @@ async def test_volver_a_abrir_actualiza_y_muestra_la_ruta_de_la_copia_guardada(u
     await botones["Volver a abrir"].clic()
     assert botones["Volver a abrir"].text == "Volver a abrir"
     solicitar.assert_not_awaited()
+
+
+async def test_la_tarjeta_se_actualiza_sola_mientras_hay_algo_en_marcha(ui_cofre):
+    ui, etiquetas, botones = ui_cofre
+    leer = AsyncMock(
+        side_effect=[
+            _estado("Copiando Skyrim", (), en_curso=True),
+            _estado("Cofre listo para sellar", ("sellar",), aviso="Paso completado."),
+        ]
+    )
+    cofre.crear_tarjeta_cofre(leer, AsyncMock())
+    seguir = ui.timer.call_args_list[0].args[1]
+    await seguir()
+    leer.assert_not_awaited()
+
+    await ui.timer.call_args.args[1]()
+    await seguir()
+    textos = [etiqueta.text for etiqueta in etiquetas]
+    assert "Cofre listo para sellar" in textos
+    assert "Paso completado." in textos
+    botones["Sellar"].set_visibility.assert_called_with(True)
+
+    await seguir()
+    assert leer.await_count == 2, "sin nada en marcha no se consulta el disco"

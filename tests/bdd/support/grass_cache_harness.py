@@ -42,6 +42,9 @@ SUPERFICIE_DISPATCHER_DEPENDENCIES = frozenset(
         "preview_service_provider",
         "raices_mo2_provider",
         "real_journal_provider",
+        # ADR 0021: dónde están el juego y MO2, para explicar un crash. Lo usa solo ``DiagnosticarCrashStrategy``: el doble
+        # lo deja en su default (``None``).
+        "rutas_de_la_sesion",
         "scan_asset_conflicts",
         "scan_asset_conflicts_json",
         "scraper",

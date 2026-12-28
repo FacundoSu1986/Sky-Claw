@@ -29,6 +29,7 @@ from sky_claw.app.gui.views.forge_dashboard import (
     STORE_KEY_RAM,
 )
 from sky_claw.app.orchestrator.supervisor import SupervisorAgent
+from sky_claw.app.security.modo_local_del_pedido import origen_chat_gui
 from sky_claw.app_context import AppContext, _resolve_config_path_static, start_full
 from sky_claw.config import (
     GUI_EXIT_WATCHDOG_FIRST_CONNECT_SECONDS,
@@ -91,7 +92,9 @@ def _install_gui_hitl_bridge(ctx: AppContext, store: ReactiveStore) -> None:
     (T5-v2.1) es la confirmación MANUAL mid-run de que el operador terminó de
     configurar la GUI de TexGen/DynDOLOD: se estaciona en el modal igual que las
     demás categorías manuales y **nunca** se auto-aprueba por «Modo local»
-    (auto-aprobarla vaciaría la declaración que el gate final verifica). Every
+    (auto-aprobarla vaciaría la declaración que el gate final verifica).
+    Las escrituras de xEdit iniciadas en la GUI siempre esperan el modal.
+    Las remotas conservan el canal de aprobación original. Every
     other category still flows to the original (Telegram) closure, and the guard's
     timeout keeps the fail-closed auto-deny when nobody answers.
     """
@@ -259,10 +262,11 @@ async def _dispatch_chat_to_router(ctx: AppContext, text: str) -> None:
     seconds instead of freezing the logic loop.
     """
     try:
-        response = await asyncio.wait_for(
-            ctx.router.chat(text, ctx.session, chat_id="gui-session"),
-            timeout=_GUI_CHAT_TIMEOUT_SECONDS,
-        )
+        with origen_chat_gui():
+            response = await asyncio.wait_for(
+                ctx.router.chat(text, ctx.session, chat_id="gui-session"),
+                timeout=_GUI_CHAT_TIMEOUT_SECONDS,
+            )
         gui_event_bus.publish(
             SkyClawEvent(
                 type=EventType.LLM_RESPONSE,
@@ -341,12 +345,18 @@ async def _gui_mod_update_loop(ctx: AppContext) -> None:
     """Periodically refresh active-mod count and mod list in the reactive store."""
     from sky_claw.app.gui.state import get_store
 
+    publicados: list[tuple[int | None, str, bool]] | None = None
     while True:
         try:
             if ctx.registry:
-                mods_dicts = await ctx.registry.search_mods("")
-                get_state().active_mods.set(len(mods_dicts))
-                get_store().set("mods_list", mods_dicts)
+                mods_dicts = [mod for mod in await ctx.registry.search_mods("") if mod["installed"]]
+                get_state().active_mods.set(sum(1 for mod in mods_dicts if mod["enabled_in_vfs"]))
+                # Una lista distinta redibuja la página entera y borra lo que se esté escribiendo. Los datos de Nexus
+                # llegan de a tandas durante minutos: se muestran juntos al terminar.
+                actuales = [(mod["nexus_id"], mod["name"], mod["enabled_in_vfs"]) for mod in mods_dicts]
+                if actuales != publicados or not ctx.completando_mods:
+                    get_store().set("mods_list", mods_dicts)
+                    publicados = actuales
             await asyncio.sleep(10)
         except asyncio.CancelledError:
             break
@@ -625,6 +635,8 @@ def run_nicegui(
             # PR 4b2a (D-L): el MISMO cableado de BodySlide que usa el agente (ejecutable, destino MO2 y
             # presets guardados). La GUI no los resuelve por su cuenta.
             bodyslide_cableado=ctx.bodyslide_cableado,
+            # T-27: el MISMO lanzador de Pandora que usa el agente (dentro de MO2, la guardia o ninguno).
+            pandora_lanzador=ctx.pandora_lanzador,
             grass_vfs_broker=ctx.vfs_broker,
             # Servicio ÚNICO de LOOT: la MISMA instancia que usa el agente LLM
             # (`run_loot_sort`), construida una vez por `AppContext` con el runner VFS

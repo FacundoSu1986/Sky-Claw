@@ -46,7 +46,7 @@ def job_simulado(monkeypatch: pytest.MonkeyPatch) -> None:
     simula la asignación (y el cierre) del Job: el contrato del Job en sí lo
     prueban ``test_process_helper.py`` y ``test_bodyslide_cierre_contractual.py``.
     """
-    monkeypatch.setattr(proceso_mod, "assign_kill_on_close_job", lambda _pid: 1)
+    monkeypatch.setattr(proceso_mod, "assign_kill_on_close_job", lambda _pid, **_opciones: 1)
     monkeypatch.setattr(proceso_mod, "close_job", lambda _job: None)
 
 

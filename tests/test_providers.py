@@ -363,7 +363,7 @@ class TestDeepSeekProvider:
         request_url = call_args[0][1]
         assert urlparse(request_url).hostname == "api.deepseek.com"
         body = call_args[1]["json"]
-        assert body["model"] == "deepseek-chat"
+        assert body["model"] == DeepSeekProvider.DEFAULT_MODEL
         assert body["messages"][0]["role"] == "system"
         assert "tools" in body
         headers = call_args[1]["headers"]
@@ -500,7 +500,7 @@ class TestOpenAIProvider:
         request_url = call_args[0][1]
         assert urlparse(request_url).hostname == "api.openai.com"
         body = call_args[1]["json"]
-        assert body["model"] == "gpt-5"  # default, overridable via model=
+        assert body["model"] == OpenAIProvider.DEFAULT_MODEL  # overridable via model=
         assert body["messages"][0]["role"] == "system"
         assert "tools" in body
         headers = call_args[1]["headers"]
@@ -525,16 +525,16 @@ class TestOpenAIProvider:
             [],
             MagicMock(spec=aiohttp.ClientSession),
             gateway=mock_gateway,
-            model="gpt-4o",
+            model="gpt-x",
         )
 
-        assert mock_gateway.request.call_args[1]["json"]["model"] == "gpt-4o"
+        assert mock_gateway.request.call_args[1]["json"]["model"] == "gpt-x"
 
     @pytest.mark.asyncio
     async def test_uses_configured_instance_model(self) -> None:
         """A model passed at construction (from config) is used when chat() omits one."""
-        provider = OpenAIProvider(api_key="k", model="gpt-4o")
-        assert provider.model == "gpt-4o"
+        provider = OpenAIProvider(api_key="k", model="gpt-x")
+        assert provider.model == "gpt-x"
 
         mock_response = MagicMock()
         mock_response.status = 200
@@ -554,10 +554,10 @@ class TestOpenAIProvider:
             gateway=mock_gateway,
         )
 
-        assert mock_gateway.request.call_args[1]["json"]["model"] == "gpt-4o"
+        assert mock_gateway.request.call_args[1]["json"]["model"] == "gpt-x"
 
-    def test_defaults_to_gpt5_when_no_model_configured(self) -> None:
-        assert OpenAIProvider(api_key="k").model == "gpt-5"
+    def test_uses_default_model_when_none_configured(self) -> None:
+        assert OpenAIProvider(api_key="k").model == OpenAIProvider.DEFAULT_MODEL
 
 
 # ------------------------------------------------------------------
@@ -727,9 +727,9 @@ class TestCreateProvider:
             create_provider(provider_name="openai")
 
     def test_openai_honors_configured_model(self) -> None:
-        provider = create_provider(provider_name="openai", api_key="oai-1", model="gpt-4o")
+        provider = create_provider(provider_name="openai", api_key="oai-1", model="gpt-x")
         assert isinstance(provider, OpenAIProvider)
-        assert provider.model == "gpt-4o"
+        assert provider.model == "gpt-x"
 
     def test_explicit_unknown_raises(self) -> None:
         with pytest.raises(ProviderConfigError, match="Unknown provider"):

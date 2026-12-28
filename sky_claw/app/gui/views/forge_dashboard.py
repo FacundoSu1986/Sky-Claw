@@ -22,6 +22,12 @@ from typing import Any
 
 from nicegui import app, ui
 
+from sky_claw.app.gui.controllers.apariencia import CLAVE_TEMA, HIELO, TEMAS, tema_vigente
+from sky_claw.app.gui.controllers.bodyslide_traba_controller import (
+    TEXTO_DEL_BOTON,
+    hay_avisos_de_bodyslide,
+    traba_de_bodyslide,
+)
 from sky_claw.app.gui.controllers.etapa9_estado import (
     STORE_KEY_CHECKLIST_ETAPA9,
     lineas_de_progreso,
@@ -39,8 +45,10 @@ from sky_claw.app.gui.controllers.ritual_runner import (
     RITUALES_CON_MODO_DE_INTERACCION,
     STORE_KEY_RITUAL_FEEDBACK,
     STORE_KEY_RITUAL_PREFLIGHT,
+    diagnostico_crash_de,
     diagnostico_parallax_de,
     eleccion_bodyslide_de,
+    limpiar_diagnostico_crash,
     limpiar_diagnostico_parallax,
     limpiar_eleccion_bodyslide,
     lineas_del_diagnostico_parallax,
@@ -60,10 +68,14 @@ from sky_claw.app.gui.icons import (
 )
 from sky_claw.app.gui.ornaments import divisor_linea_html, emblema_html, filo_de_boton, medallon_html
 from sky_claw.app.gui.state import get_store
+from sky_claw.avisos_legales import DOCUMENTOS_VISIBLES, URL_CODIGO, leer_documento
 from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 
 from .sections import create_preflight_panel
+from .sections.acerca_de import crear_tarjeta_acerca_de
 from .sections.cofre import crear_tarjeta_cofre
+from .sections.copia_wb import boton_copia_wb
+from .sections.crash_juego import crear_informe_de_crash
 from .sections.guia_etapa9 import crear_guia_antes_de_arrancar, html_del_paso, vista_de_checklist
 
 # Stash for the HITL respond callback so the module-level modal refreshable can
@@ -82,7 +94,8 @@ _RITUAL_RESUME_CALLBACKS: dict[str, Callable] = {}
 _ETAPA9_CALLBACKS: dict[str, Callable] = {}
 
 # BodySlide PR 4b2b: abrir la elección, elegir grupo y confirmar el preset. Los cablea el page (sky_claw_gui) a los
-# lanzadores de ``ritual_runner``; el panel solo expresa la intención del operador.
+# lanzadores de ``ritual_runner``; el panel solo expresa la intención del operador. «restaurar» y «descartar_avisos»
+# van a ``bodyslide_traba_controller``.
 _BODYSLIDE_CALLBACKS: dict[str, Callable] = {}
 
 # P11 (rig MVP 2026-12-07): «Habilitar orden de carga» del panel de resultado de LOOT. Lo cablea el page (sky_claw_gui)
@@ -90,16 +103,21 @@ _BODYSLIDE_CALLBACKS: dict[str, Callable] = {}
 _CUTOVER_CALLBACKS: dict[str, Callable] = {}
 
 
-def _dialogo_fuera_de_paneles() -> ui.dialog:
+def _dialogo_fuera_de_paneles(titulo: str) -> ui.dialog:
     """Modal creado en el layout del cliente, fuera de todo ``@ui.refreshable`` (rig MVP 10/12, P22).
 
     Un ``ui.dialog()`` nace dentro del contenedor del contexto actual. Abierto desde un panel que el timer refresca
     cada 2,5 s (``_etapa9_estado_panel``), el refresco lo borraba y el modal se cerraba antes de poder escribir. En el
     layout del cliente ningún refresco lo alcanza; al cerrarse se borra para no acumular modales.
+    ``titulo`` es el nombre que anuncia un lector de pantalla: el encabezado visible no nombra al diálogo.
     Ancla: ``tests/test_dialogos_fuera_de_paneles.py`` (todo modal de la GUI nace acá).
     """
     with ui.context.client.layout:
         dialog = ui.dialog()
+    dialog.props["aria-label"] = titulo
+    # Quasar lleva el modal a <body>: no hereda la clase del contenedor.
+    if get_store().get(CLAVE_TEMA) == HIELO:
+        dialog.classes("sc-hielo")
     dialog.on("hide", lambda _=None: dialog.delete())
     return dialog
 
@@ -479,11 +497,14 @@ def render_forge_dashboard(
     _BODYSLIDE_CALLBACKS["grupo"] = _cb(callbacks, "on_bodyslide_grupo")
     _BODYSLIDE_CALLBACKS["confirmar"] = _cb(callbacks, "on_bodyslide_confirmar")
     _BODYSLIDE_CALLBACKS["ganador"] = _cb(callbacks, "on_bodyslide_ganador")
+    _BODYSLIDE_CALLBACKS["restaurar"] = _cb(callbacks, "on_bodyslide_restaurar")
+    _BODYSLIDE_CALLBACKS["descartar_avisos"] = _cb(callbacks, "on_bodyslide_descartar_avisos")
     _CUTOVER_CALLBACKS["habilitar"] = _cb(callbacks, "on_cutover_habilitar")
     _CUTOVER_CALLBACKS["recuperar"] = _cb(callbacks, "on_reserva_recuperar")
     _CUTOVER_CALLBACKS["leer_reserva"] = _cb(callbacks, "on_reserva_leer")
     _CHAT_FUENTE["leer"] = _cb(callbacks, "leer_chat") or (lambda: (chat_messages, is_thinking))
     with ui.element("div").classes("sc-shell").style(root):
+        ui.html("<i></i><i></i><i></i><i></i>").classes("sc-marco").props('aria-hidden="true"')
         # Live heartbeat for the vitals bars + header HUD. Refresh ONLY those two
         # @ui.refreshable containers (never the whole page), so CPU/GPU/RAM pulse
         # while the chat input keeps its text. Created inside the page slot so it is
@@ -534,19 +555,19 @@ def render_forge_dashboard(
             _header(active_section, callbacks, identity, search_query)
             with (
                 ui.element("div")
-                .classes("sc-scroll")
+                .classes("sc-scroll sc-contenido")
                 .style("flex:1; min-height:0; overflow-y:auto; padding:28px 32px 44px;")
             ):
                 if active_section in ("Dashboard", "Panel"):
                     with ui.element("div").classes("sc-tablero"):
                         _hero(active, conflicts, callbacks)
                         _stats(active, pending, conflicts, storage)
-                        crear_tarjeta_cofre(
-                            _cb(callbacks, "on_cofre_estado"),
-                            _cb(callbacks, "on_cofre_accion"),
-                            _cb(callbacks, "on_cofre_configurar"),
-                        )
-                        _rituales(callbacks)
+                        # El orden del DOM y del teclado coincide en cada tema.
+                        bloques = (_respaldo_y_diagnostico, _rituales)
+                        if get_store().get(CLAVE_TEMA) == HIELO:
+                            bloques = (_rituales, _respaldo_y_diagnostico)
+                        for bloque in bloques:
+                            bloque(callbacks)
                         with ui.element("div").classes("sc-dos"):
                             _orden_carga(mods, callbacks)
                             _asistente_panel(callbacks)
@@ -561,6 +582,18 @@ def render_forge_dashboard(
                     _downloads_screen(downloads or {}, callbacks)
                 else:
                     _placeholder(active_section, callbacks)
+
+
+def _respaldo_y_diagnostico(callbacks: dict[str, Callable]) -> None:
+    crear_tarjeta_cofre(
+        _cb(callbacks, "on_cofre_estado"),
+        _cb(callbacks, "on_cofre_accion"),
+        _cb(callbacks, "on_cofre_configurar"),
+    )
+    nueva_copia = _cb(callbacks, "on_copia_wb")
+    if nueva_copia is not None:
+        boton_copia_wb(nueva_copia, current_tab_id, _dialogo_fuera_de_paneles)
+    _informe_de_crash(callbacks)
 
 
 def _safe(stats: dict[str, Any], key: str) -> float:
@@ -585,7 +618,7 @@ def _sidebar(
     with ui.element("aside").classes("sc-lateral"):
         # Marca: el emblema del Draconato apilado sobre el nombre (el nombre sigue siendo texto).
         ui.html(
-            '<div class="sc-lateral-marca">'
+            '<div class="sc-marca">'
             f'<div class="sc-lateral-emblema">{_icon_emblema(tamano=100)}</div>'
             '<div style="min-width:0;">'
             '<div style="font-family:\'Cinzel\',serif; font-weight:800; font-size:20px; letter-spacing:.16em; color:#f1e6cf; line-height:1;">SKY<span style="color:#c8a86a;">·</span>CLAW</div>'
@@ -603,7 +636,7 @@ def _sidebar(
             dot = 'style="width:9px; height:9px; border-radius:50%; background:#857c69;"'
             border, label, label_color = "rgba(200,168,106,.18)", "DAEMON DESCONECTADO", "#a39a85"
         ui.html(
-            f'<div style="margin:14px 18px 4px; padding:9px 12px; display:flex; align-items:center; gap:10px; background:rgba(0,0,0,.28); border:1px solid {border}; border-radius:3px;">'
+            f'<div class="sc-conexion" style="margin:14px 18px 4px; padding:9px 12px; display:flex; align-items:center; gap:10px; background:rgba(0,0,0,.28); border:1px solid {border}; border-radius:3px;">'
             f"<span {dot}></span>"
             '<div style="flex:1; min-width:0;">'
             f"<div style=\"font-family:'Cinzel',serif; font-size:11px; letter-spacing:.12em; color:{label_color};\">{label}</div>"
@@ -645,7 +678,7 @@ def _sidebar(
 def _open_cerrar_dialog(on_cerrar: Callable) -> None:
     """Confirmación de «Cerrar Sky-Claw» (P21): apaga limpio, salvo con un ritual en curso."""
     card = "width:min(460px, 92vw); max-width:none; padding:22px 24px; color:#e8e2d4;"
-    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
+    with _dialogo_fuera_de_paneles("Cerrar Sky-Claw") as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">CERRAR SKY-CLAW</div>"
             "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:14px;\">"
@@ -688,7 +721,7 @@ def _perfil_mo2_html(perfil: str | None) -> str:
     if not nombre:
         return ""
     return (
-        '<div style="margin:8px 18px 0; padding:8px 12px; display:flex; align-items:baseline; gap:9px;'
+        '<div class="sc-perfil" style="margin:8px 18px 0; padding:8px 12px; display:flex; align-items:baseline; gap:9px;'
         ' background:rgba(0,0,0,.28); border:1px solid rgba(200,168,106,.18); border-radius:4px;">'
         "<span style=\"flex-shrink:0; font-family:'Spline Sans Mono',monospace; font-size:9.5px; letter-spacing:.14em; color:#a69d88;\">PERFIL MO2</span>"
         f"<span style=\"flex:1; min-width:0; font-family:'Spline Sans Mono',monospace; font-size:11.5px; color:#e6dcc4;"
@@ -716,6 +749,8 @@ def _nav_item(item: dict[str, str], is_active: bool, count: int | None, on_nav: 
             f"border:none; border-radius:4px; cursor:pointer; text-align:left; {row_bg}"
         )
     )
+    if is_active:
+        btn.props('aria-current="page"')
     if on_nav:
         btn.on("click", lambda _=None, k=item["key"]: on_nav(k))
     # Contador como pastilla: Conflictos lo pinta en carmesí (pide juicio);
@@ -763,7 +798,7 @@ def _vitals_html() -> str:
         for lbl, val, col, dim in rows
     )
     return (
-        '<div style="padding:16px 20px 18px; border-top:1px solid rgba(200,168,106,.16);">'
+        '<div class="sc-vitalidad" style="padding:16px 20px 18px; border-top:1px solid rgba(200,168,106,.16);">'
         "<div style=\"font-family:'Cinzel',serif; font-size:10px; font-weight:600; letter-spacing:.22em; color:#a69d88; margin-bottom:12px;\">VITALIDAD DEL SISTEMA</div>"
         f"{bars}"
         '<div style="margin-top:14px; display:flex; align-items:center; justify-content:space-between;">'
@@ -880,7 +915,7 @@ def _etapa9_estado_panel() -> None:
 
     Se dibuja solo cuando hay algo que decir: con una corrida en curso y una muestra del latido, y/o con la instancia en
     cuarentena (que se informa también sin corrida). Liberar la cuarentena sigue siendo ``--mode vfs-quarantine`` con
-    Sky-Claw cerrado: acá solo se muestra el procedimiento.
+    Sky-Claw cerrado, salvo la del lock huérfano (:func:`_boton_liberar_cuarentena`).
     """
     leer = _ETAPA9_CALLBACKS.get("estado")
     if not callable(leer):
@@ -908,19 +943,29 @@ def _etapa9_estado_panel() -> None:
             f"<div style=\"font-family:'Cinzel',serif; font-size:11px; letter-spacing:.14em; color:#c8a86a;\">ETAPA 9 EN CURSO</div>{lineas}</div>"
         )
     alerta = " sc-pergamino--alerta" if estado.cuarentena is not None else ""
-    liberar = _ETAPA9_CALLBACKS.get("liberar")
     with ui.element("div").classes(f"sc-pergamino sc-guia-viva{alerta}"):
         ui.html("".join(bloques)).style(_FRAGMENTO)
-        # P12: sólo la cuarentena del lock huérfano sin trabajos se libera desde acá; el resto, por la CLI.
-        if estado.cuarentena is not None and estado.cuarentena.get("liberable") is True and callable(liberar):
-            boton = (
-                ui.element("button")
-                .classes("sc-btn sc-btn--gold")
-                .style("align-self:flex-start; padding:8px 16px; font-size:11.5px; letter-spacing:.08em;")
-            )
-            with boton:
-                ui.html("Liberar cuarentena")
-            boton.on("click", lambda _=None: _open_liberar_cuarentena_dialog(liberar))
+        if estado.cuarentena is not None:
+            _boton_liberar_cuarentena(estado.cuarentena)
+
+
+def _boton_liberar_cuarentena(cuarentena: dict[str, Any]) -> None:
+    """«Liberar cuarentena», donde se muestre la cuarentena de MO2: la etapa 9 y «Forjar Cuerpos».
+
+    P12: sólo la del lock huérfano sin trabajos se libera desde acá; el resto, por la CLI. Abre el modal que pide qué
+    se verificó: el botón no libera nada.
+    """
+    liberar = _ETAPA9_CALLBACKS.get("liberar")
+    if cuarentena.get("liberable") is not True or not callable(liberar):
+        return
+    boton = (
+        ui.element("button")
+        .classes("sc-btn sc-btn--gold")
+        .style("align-self:flex-start; padding:8px 16px; font-size:11.5px; letter-spacing:.08em;")
+    )
+    with boton:
+        ui.html("Liberar cuarentena")
+    boton.on("click", lambda _=None: _open_liberar_cuarentena_dialog(liberar))
 
 
 def _evidencia_para_liberar(valor: object) -> str | None:
@@ -936,7 +981,10 @@ def _open_liberar_cuarentena_dialog(on_liberar: Callable) -> None:
     (el controlador y ``AppContext.liberar_cuarentena_vfs`` vuelven a exigirlo).
     """
     card = "width:min(540px, 92vw); max-width:none; padding:22px 24px; color:#e8e2d4;"
-    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
+    with (
+        _dialogo_fuera_de_paneles("Liberar cuarentena") as dialog,
+        ui.element("div").classes(_TARJETA_MODAL).style(card),
+    ):
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">LIBERAR CUARENTENA</div>"
             "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:8px;\">"
@@ -948,7 +996,7 @@ def _open_liberar_cuarentena_dialog(on_liberar: Callable) -> None:
         )
         evidencia = (
             ui.textarea(
-                placeholder="¿Qué verificaste? (obligatorio — p. ej. «el Administrador de tareas no muestra otro Sky-Claw, ni TexGen ni DynDOLOD»)"
+                placeholder="¿Qué verificaste? (obligatorio — p. ej. «el Administrador de tareas no muestra otro Sky-Claw, ni BodySlide ni DynDOLOD»)"
             )
             .props("outlined autogrow dense dark")
             .classes("sc-campo")
@@ -1120,13 +1168,14 @@ def _refrescar_al_conectar() -> None:
 
     Antes del handshake ``current_tab_id()`` es ``None``, así que el primer render
     tras un F5 no ve ni la aprobación HITL, ni la acción de resume ni el resumen
-    estructurado de LOOT que le pertenecen a esta pestaña. El modal, la grilla de
-    rituales y el panel de LOOT son los refreshables que leen ese estado (ancla
+    estructurado de LOOT ni el informe de crash que le pertenecen a esta pestaña. El modal, la
+    grilla de rituales, el panel de LOOT y el informe son los refreshables que leen ese estado (ancla
     que los enumera en test_ritual_en_curso.py).
     """
     _hitl_modal_panel.refresh()
     _rituales.refresh()
     _ritual_loot_result_panel.refresh()
+    _informe_de_crash.refresh()
 
 
 def _refrescar_hitl_al_conectar() -> None:
@@ -1393,6 +1442,10 @@ def _ritual_loot_result_panel() -> None:
         bloques.append(
             f"<div style=\"margin-top:4px; font-family:'EB Garamond',serif; font-size:13.5px; color:#dcd4c2; line-height:1.4;\">{_e(resumen.detalle)}</div>"
         )
+    if resumen.aviso_historial:
+        bloques.append(
+            f"<div style=\"margin-top:4px; font-family:'EB Garamond',serif; font-size:12.5px; color:#e0b341; line-height:1.4;\">{_e(resumen.aviso_historial)}</div>"
+        )
     if resumen.rollback_vetado:
         bloques.append(
             "<div style=\"margin-top:6px; padding:6px 8px; border-radius:4px; background:rgba(180,35,35,.22); border:1px solid #ff4d4d66; font-family:'EB Garamond',serif; font-size:12.5px; color:#ffd1c7;\">"
@@ -1614,6 +1667,15 @@ def _parallax_diagnostico_panel() -> None:
             ui.html("&times;")
 
 
+@ui.refreshable
+def _informe_de_crash(callbacks: dict[str, Callable]) -> None:
+    crear_informe_de_crash(
+        diagnostico_crash_de(get_store(), current_tab_id()),
+        on_diagnosticar=_cb(callbacks, "on_crash_diagnosticar"),
+        on_cerrar=lambda: limpiar_diagnostico_crash(get_store(), current_tab_id()),
+    )
+
+
 def _bodyslide_choques(vista: dict[str, Any], texto: str) -> None:
     """D-N7: por cada clave en conflicto, un botón por outfit candidato; el clic guarda ese ganador.
 
@@ -1633,7 +1695,7 @@ def _bodyslide_choques(vista: dict[str, Any], texto: str) -> None:
         return
     ui.label("Outfits que escriben la misma malla: elegí cuál gana en cada una.").style(texto)
     if not vista["construccion_habilitada"]:
-        ui.label("La elección se guarda y se va a usar cuando BodySlide se active.").style(
+        ui.label("La elección se guarda para cuando construir desde Sky-Claw esté habilitado.").style(
             texto + " font-size:11.5px; color:#a69d88;"
         )
     on_ganador = _BODYSLIDE_CALLBACKS.get("ganador")
@@ -1669,6 +1731,117 @@ def _bodyslide_choques(vista: dict[str, Any], texto: str) -> None:
                     boton.props("disabled")
 
 
+#: El recuadro de lo que hay que resolver antes de construir, dentro de «Forjar Cuerpos».
+_RECUADRO_DE_TRABA = (
+    "display:flex; flex-direction:column; align-items:flex-start; gap:8px; padding:10px 12px;"
+    "border-left:3px solid #e0b26a; background:rgba(224,178,106,.08);"
+)
+_TEXTO_DE_TRABA = " color:#ecd3a4; overflow-wrap:anywhere;"
+
+
+def _bodyslide_cuarentena(texto: str) -> None:
+    """La cuarentena de MO2 en «Forjar Cuerpos»: el corte que traba a BodySlide suele dejarla, y también frena.
+
+    Es la MISMA lectura y el mismo botón que en la etapa 9. Se actualiza sola, con temporizador propio que muere con el
+    panel, y redibuja SOLO si cambió: el texto puede traer un comando que el usuario está seleccionando para copiar.
+    Redibujar toda la elección le borraría además el preset que está por elegir.
+    """
+    caja = ui.element("div").style(_FRAGMENTO)
+    dibujada: list[dict[str, Any] | None] = [None]
+
+    def _actualizar() -> None:
+        leer = _ETAPA9_CALLBACKS.get("estado")
+        if not callable(leer):
+            return
+        try:
+            cuarentena = getattr(leer(), "cuarentena", None)
+        except Exception:
+            return  # un panel informativo nunca rompe el dashboard: queda lo que ya se mostraba
+        if cuarentena == dibujada[0]:
+            return
+        dibujada[0] = cuarentena
+        caja.clear()
+        if cuarentena is None:
+            return
+        with caja, ui.element("div").style(_RECUADRO_DE_TRABA):
+            ui.label(texto_de_cuarentena(cuarentena)).style(texto + _TEXTO_DE_TRABA)
+            _boton_liberar_cuarentena(cuarentena)
+
+    _actualizar()
+    ui.timer(LIVE_REFRESH_SECONDS, _actualizar)
+
+
+def _bodyslide_traba(texto: str) -> None:
+    """Arriba de la elección: qué dejó pendiente BodySlide, qué hacer y, si se puede resolver acá, el botón.
+
+    El botón no toca nada: abre la confirmación. Los mensajes traen rutas del usuario: van como texto, no como HTML.
+    """
+    traba = traba_de_bodyslide(get_store())
+    if traba is None:
+        return
+    on_restaurar = _BODYSLIDE_CALLBACKS.get("restaurar")
+    on_descartar = _BODYSLIDE_CALLBACKS.get("descartar_avisos")
+    with ui.element("div").style(_RECUADRO_DE_TRABA):
+        for mensaje in traba["mensajes"]:
+            ui.label(mensaje).style(texto + _TEXTO_DE_TRABA)
+        with ui.element("div").style("display:flex; gap:8px; flex-wrap:wrap;"):
+            if traba["restaurable"] and on_restaurar is not None:
+                restaurar = (
+                    ui.element("button").classes("sc-btn sc-btn--gold").style("padding:8px 10px; font-size:11px;")
+                )
+                with restaurar:
+                    ui.html(TEXTO_DEL_BOTON)
+                restaurar.on("click", lambda _=None: _open_restaurar_bodyslide_dialog(on_restaurar))
+            if hay_avisos_de_bodyslide(get_store()) and on_descartar is not None:
+                entendido = (
+                    ui.element("button").classes("sc-btn sc-btn--ghost").style("padding:8px 10px; font-size:11px;")
+                )
+                with entendido:
+                    ui.html("Entendido")
+                entendido.on("click", lambda _=None: on_descartar())
+
+
+def _open_restaurar_bodyslide_dialog(on_restaurar: Callable) -> None:
+    """Confirmación de «Volver a la configuración anterior» de BodySlide.
+
+    Pide confirmar y no evidencia: que BodySlide esté cerrado y que la corrida cortada haya terminado lo comprueba
+    ``AppContext.restaurar_config_de_bodyslide``, que sin esas pruebas no toca nada.
+    """
+    card = "width:520px; max-width:92vw; padding:22px 24px; color:#e8e2d4;"
+    with (
+        _dialogo_fuera_de_paneles(TEXTO_DEL_BOTON) as dialog,
+        ui.element("div").classes(_TARJETA_MODAL).style(card),
+    ):
+        ui.html(
+            "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">VOLVER A LA CONFIGURACIÓN ANTERIOR</div>"
+            "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:8px;\">"
+            "BodySlide vuelve a la configuración que tenía antes de la construcción que se cortó. Lo que haya cambiado "
+            "desde entonces deja de estar activo, pero no se pierde: Sky-Claw guarda una copia y te dice en qué "
+            "carpeta.</div>"
+            "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#f0d9a8; line-height:1.45; margin-bottom:14px;\">"
+            "<strong>Cerrá BodySlide y Outfit Studio antes de seguir.</strong> Si alguno está abierto, no se cambia "
+            "nada.</div>"
+        )
+        with ui.element("div").style("display:flex; gap:11px; justify-content:flex-end;"):
+            cancel = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--ghost")
+                .style("padding:9px 18px; font-size:12px; letter-spacing:.08em;")
+            )
+            with cancel:
+                ui.html("Cancelar")
+            cancel.on("click", lambda _=None: dialog.close())
+            ok = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--gold")
+                .style("padding:9px 18px; font-size:12px; letter-spacing:.08em;")
+            )
+            with ok:
+                ui.html("Guardar copia y volver")
+            ok.on("click", lambda _=None: (on_restaurar(), dialog.close()))
+    dialog.open()
+
+
 @ui.refreshable
 def _bodyslide_eleccion_panel() -> None:
     """BodySlide PR 4b2b: la elección de grupo y preset de esta pestaña, como panel descartable.
@@ -1693,6 +1866,8 @@ def _bodyslide_eleccion_panel() -> None:
             ui.label("Forjar cuerpos · BodySlide").style(
                 "font-family:'Cinzel',serif; font-weight:700; font-size:13px; letter-spacing:.12em; color:#e7d6ad;"
             )
+            _bodyslide_traba(texto)
+            _bodyslide_cuarentena(texto)
             if vista["grupos"]:
                 ui.select(
                     vista["grupos"],
@@ -1734,9 +1909,9 @@ def _bodyslide_eleccion_panel() -> None:
                             ),
                         )
                     else:
-                        ui.label("Forjar desde Sky-Claw se habilita con la activación de BodySlide.").style(
-                            texto + " font-size:11.5px; color:#a69d88;"
-                        )
+                        ui.label(
+                            "Construir desde Sky-Claw no está habilitado en esta versión: solo se guarda la elección."
+                        ).style(texto + " font-size:11.5px; color:#a69d88;")
             _bodyslide_choques(vista, texto)
         x = ui.element("button").props('aria-label="Cerrar la elección de BodySlide"').classes("sc-dismiss")
         x.on(
@@ -1776,7 +1951,7 @@ def _header(
     with ui.element("header").style(hdr):
         ui.html(
             '<div style="position:absolute; left:0; right:0; bottom:-1px; height:1px; background:linear-gradient(90deg,transparent,rgba(200,168,106,.45),transparent);"></div>'
-            f'<div class="sc-cabecera-texto"><div class="sc-cabecera-titulo">{_e(title)}</div>'
+            f'<div class="sc-cabecera"><div class="sc-cabecera-titulo">{_e(title)}</div>'
             f'<div class="sc-cabecera-bajada">{_e(sub)}</div></div>'
         ).style(_FRAGMENTO)
         # Buscador real (A1): al presionar Enter dispara ``on_search`` — el
@@ -1788,6 +1963,7 @@ def _header(
             )
             search = (
                 ui.input(placeholder="Busca en los archivos arcanos…", value=initial_query)
+                .classes("sc-buscador")
                 .props('borderless dense dark input-style="color:#e8e2d4; font-family:EB Garamond,serif"')
                 .style(
                     "width:100%; padding:0 14px 0 36px; background:rgba(62,39,35,.45);"
@@ -2333,12 +2509,26 @@ def _asistente_panel(callbacks: dict[str, Callable]) -> None:
 
 def _asistente(chat_messages: list[dict[str, Any]], is_thinking: bool, callbacks: dict[str, Callable]) -> None:
     with ui.element("section").classes("sc-placa sc-panel sc-panel--frio"):
-        ui.html(
-            '<div class="sc-panel-cab">'
-            f'<span class="sc-ranura" aria-hidden="true">{emblema_html("cuervo", 41)}</span>'
-            "<div><div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.06em; color:#ecdfc2;\">Asistente Arcano</div>"
-            "<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:12.5px; color:#a69d88;\">Consejero de la forja</div></div></div>"
-        )
+        with ui.element("div").classes("sc-panel-cab"):
+            ui.html(
+                f'<span class="sc-ranura" aria-hidden="true">{emblema_html("cuervo", 41)}</span>'
+                "<div><div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.06em; color:#ecdfc2;\">Asistente Arcano</div>"
+                "<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:12.5px; color:#a69d88;\">Consejero de la forja</div></div>"
+            ).style(_FRAGMENTO)
+            on_new_chat = _cb(callbacks, "on_new_chat")
+            nueva = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--ghost")
+                .style("margin-left:auto; padding:7px 12px; font-size:11px; white-space:nowrap;")
+            )
+            # Con una respuesta en camino queda deshabilitado: aparecería suelta en la charla nueva.
+            if is_thinking or on_new_chat is None:
+                nueva.props('disabled title="Esperá a que termine la respuesta"')
+            else:
+                nueva.props('title="Borra esta charla y empieza de cero. No toca tus mods."')
+                nueva.on("click", lambda _=None: on_new_chat())
+            with nueva:
+                ui.html("Nueva charla")
         # Messages
         with (
             ui.element("div")
@@ -2624,7 +2814,10 @@ def _open_habilitar_orden_dialog(on_habilitar: Callable) -> None:
     nada (el controlador vuelve a exigirlo).
     """
     card = "width:min(540px, 92vw); max-width:none; padding:22px 24px; color:#e8e2d4;"
-    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
+    with (
+        _dialogo_fuera_de_paneles("Habilitar orden de carga") as dialog,
+        ui.element("div").classes(_TARJETA_MODAL).style(card),
+    ):
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">HABILITAR ORDEN DE CARGA</div>"
             "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:8px;\">"
@@ -2685,7 +2878,10 @@ def _open_recuperar_orden_dialog(on_recuperar: Callable, token: str) -> None:
     que no queda nada vivo y cómo quedaron los archivos; sin ese texto no se llama a nada.
     """
     card = "width:min(540px, 92vw); max-width:none; padding:22px 24px; color:#e8e2d4;"
-    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
+    with (
+        _dialogo_fuera_de_paneles("Recuperar orden de carga") as dialog,
+        ui.element("div").classes(_TARJETA_MODAL).style(card),
+    ):
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">RECUPERAR ORDEN DE CARGA</div>"
             "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:8px;\">"
@@ -2739,7 +2935,7 @@ def _open_resolve_dialog(c: dict[str, Any], on_resolve: Callable) -> None:
     """
     cid = c.get("id")
     card = "width:min(540px, 92vw); max-width:none; padding:22px 24px; color:#e8e2d4;"
-    with _dialogo_fuera_de_paneles() as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
+    with _dialogo_fuera_de_paneles("Resolver disputa") as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">RESOLVER DISPUTA</div>"
             f"<div style=\"font-family:'EB Garamond',serif; font-size:13px; color:#c9c0aa; margin-bottom:14px;\">{_e(c.get('mod_a', '?'))}"
@@ -2845,6 +3041,68 @@ def _entorno_html(secciones: list[tuple[str, list[tuple[str, str]]]]) -> str:
     return bloques
 
 
+def _open_documento_legal_dialog(documento: str) -> None:
+    """Muestra un texto legal completo dentro de la app; si falta, dice dónde leerlo."""
+    texto = leer_documento(documento)
+    if texto is None:
+        ui.notify(f"No se pudo abrir el documento en esta instalación. Está en {URL_CODIGO}", type="negative")
+        return
+    card = (
+        "width:min(860px,92vw); max-width:92vw; max-height:86vh; padding:22px 24px; color:#e8e2d4;"
+        "display:flex; flex-direction:column; gap:14px;"
+    )
+    with (
+        _dialogo_fuera_de_paneles(DOCUMENTOS_VISIBLES[documento]) as dialog,
+        ui.element("div").classes(_TARJETA_MODAL).style(card),
+    ):
+        ui.label(DOCUMENTOS_VISIBLES[documento]).props("role=heading aria-level=2").style(
+            "font-family:'Cinzel',serif; font-weight:700; font-size:16px; color:#f1e6cf;"
+        )
+        # ``tabindex``: sin él, el texto no se puede recorrer con el teclado.
+        with ui.element("div").classes("sc-scroll").props("tabindex=0").style("overflow:auto; min-height:0;"):
+            ui.label(texto).style(
+                "white-space:pre-wrap; overflow-wrap:anywhere; font-family:'Spline Sans Mono',monospace;"
+                "font-size:12.5px; line-height:1.5; color:#d7c9ac;"
+            )
+        cerrar = (
+            ui.element("button")
+            .classes("sc-btn sc-btn--ghost")
+            .style("align-self:flex-end; flex:none; padding:9px 18px; font-size:12px; letter-spacing:.08em;")
+        )
+        with cerrar:
+            ui.html("Cerrar")
+        cerrar.on("click", lambda _=None: dialog.close())
+    dialog.open()
+
+
+@ui.refreshable
+def _selector_de_tema(on_tema: Callable) -> None:
+    """Sólo se repinta este control al cambiar la apariencia en otra ventana."""
+    store = get_store()
+    selector = (
+        ui.toggle(TEMAS, value=tema_vigente(store.get(CLAVE_TEMA)))
+        .classes("sc-toggle")
+        .props('unelevated no-caps toggle-color=sc-tema toggle-text-color=sc-tema aria-label="Apariencia"')
+        .style("align-self:flex-start;")
+    )
+
+    async def _cambiar_tema(evento: Any) -> None:
+        # Restituir la selección tras un error también dispara on_value_change.
+        if evento.value == tema_vigente(store.get(CLAVE_TEMA)):
+            return
+        selector.disable()
+        try:
+            error = await on_tema(evento.value)
+            if error is not None:
+                selector.set_value(tema_vigente(store.get(CLAVE_TEMA)))
+                ui.notify(error, type="negative")
+        finally:
+            if not selector.is_deleted:
+                selector.enable()
+
+    selector.on_value_change(_cambiar_tema)
+
+
 def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -> None:
     """Pantalla de Ajustes: identidad + proveedor IA + claves (persistidas).
 
@@ -2875,8 +3133,19 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
                 .props("dense outlined dark" + (" type=password" if password else ""))
             )
             if hint:
-                ui.html(f'<span style="{_HINT}">{_e(hint)}</span>')
+                ui.html(f'<span class="sc-ayuda" style="{_HINT}">{_e(hint)}</span>')
             inputs[key] = inp
+
+    # El cambio de apariencia no envía ni reconstruye el formulario de credenciales.
+    on_tema = _cb(callbacks, "on_tema")
+    if on_tema is not None:
+        with ui.element("section").classes("sc-placa sc-seccion"):
+            ui.html(_cabecera_de_seccion_html("community_shaders", "APARIENCIA"))
+            _selector_de_tema(on_tema)
+            ui.html(
+                f'<span class="sc-ayuda" style="{_HINT}">Forja es el tema predeterminado. '
+                "Tu elección se guarda al cambiar de tema.</span>"
+            )
 
     # ── Identidad (cierra A3: el header pinta estos valores) ──
     with ui.element("section").classes("sc-placa sc-seccion"):
@@ -2929,7 +3198,7 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
             .style("align-self:flex-start;")
         )
         ui.html(
-            f'<span style="{_HINT}">Arranca cada sesión de esta PC en «Modo local» (F8 lo alterna al vuelo).</span>'
+            f'<span class="sc-ayuda" style="{_HINT}">Arranca cada sesión de esta PC en «Modo local» (F8 lo alterna al vuelo).</span>'
         )
         descargas_toggle = (
             ui.toggle(
@@ -2941,7 +3210,7 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
             .style("align-self:flex-start;")
         )
         ui.html(
-            f'<span style="{_HINT}">Con esto, «Instalar» descarga de internet sin preguntar. Vale sólo para lo que '
+            f'<span class="sc-ayuda" style="{_HINT}">Con esto, «Instalar» descarga de internet sin preguntar. Vale sólo para lo que '
             "iniciás vos desde esta pantalla: las descargas que pida el agente o Telegram siguen pidiendo "
             "confirmación, igual que la promoción de un sandbox y las confirmaciones de DynDOLOD.</span>"
         )
@@ -2974,6 +3243,10 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
                 f'<div style="{_HINT} margin-top:10px;">Sólo lectura: lo que encontró el escaneo de arranque.</div>'
                 f"{entorno}"
             )
+
+    with ui.element("section").classes("sc-placa sc-seccion"):
+        ui.html(_cabecera_de_seccion_html("mods", "ACERCA DE SKY-CLAW"))
+        crear_tarjeta_acerca_de(_open_documento_legal_dialog)
 
 
 # "unvalidated": descarga entregada que Nexus no pudo confirmar con md5_search (rig MVP 2026-12-07, P9).

@@ -70,9 +70,11 @@ async def test_rechazar_o_cancelar_no_ejecuta_el_paso(accion: str) -> None:
     try:
         await coordinador.solicitar_desde_cofre("preparar", propuesta=gm.PropuestaCofre("A1", "Referencia", ejecutar))
         callback, mensaje = _ultimo_boton_cofre(sender, accion)
+        assert coordinador.desenlace_cofre == ""
         await coordinador.procesar_actualizacion(_update_callback(1, callback, message_id=mensaje))
         ejecutar.assert_not_called()
         assert not coordinador.tiene_solicitud_abierta
+        assert "Cancelaste" in coordinador.desenlace_cofre
     finally:
         await coordinador.cerrar()
 
@@ -85,7 +87,7 @@ async def test_sellar_usa_la_misma_solicitud_que_el_comando_del_propietario(monk
         objetivo=MagicMock(spec=gm.ObjetivoTransicionGoldenMaster),
     )
 
-    async def preparar(*, chat_id: int, identidad: IdentidadPropietario) -> None:
+    async def preparar(*, chat_id: int, identidad: IdentidadPropietario, lecturas: object) -> None:
         assert chat_id == OPERADOR
         assert identidad.sujeto == str(OPERADOR)
         coordinador._operacion_en_curso = False

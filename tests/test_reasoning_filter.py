@@ -62,7 +62,6 @@ class TestOcultarRazonamiento:
     @pytest.mark.parametrize(
         "texto",
         [
-            "",
             "Hola, ¿cómo andás?",
             "  espacios y\n\nsaltos se conservan  ",
             "<b>HTML propio</b> y <i>más</i>",
@@ -118,6 +117,11 @@ class TestOcultarRazonamiento:
         assert resultado == MENSAJE_SIN_RESPUESTA
         assert "confidencial" not in resultado
         assert "otro" not in resultado
+
+    @pytest.mark.parametrize("texto", ["", "  \n"])
+    def test_una_respuesta_sin_texto_tambien_se_reemplaza_por_el_aviso(self, texto: str) -> None:
+        # El modelo puede negarse o quedarse sin tokens antes de escribir.
+        assert ocultar_razonamiento(texto) == MENSAJE_SIN_RESPUESTA
 
     @pytest.mark.parametrize(
         ("texto", "esperado"),

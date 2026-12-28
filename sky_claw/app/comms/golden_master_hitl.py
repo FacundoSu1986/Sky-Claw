@@ -83,6 +83,7 @@ from sky_claw.local.frozen_runtime.owner_consent import (
     verificar_identidad_telegram,
 )
 from sky_claw.local.frozen_runtime.root_lock import soltar_lock_de_un_proceso_muerto
+from sky_claw.local.runtime_vault.inventory import MemoriaDeLecturas
 
 if TYPE_CHECKING:
     from sky_claw.local.frozen_runtime.approval import ConsentimientoAprobacion
@@ -473,6 +474,7 @@ class _SolicitudCofre:
     accion: str
     propuesta: PropuestaCofre | None
     transition_id: str | None
+    lecturas: MemoriaDeLecturas | None = None
 
 
 def _es_entero_estricto(valor: object) -> bool:
@@ -624,6 +626,7 @@ class CoordinadorTelegramGoldenMaster:
         self._cerrado: bool = False
         self._sesion_activa: _SesionActiva | None = None
         self._cofre_activa: _SolicitudCofre | None = None
+        self._desenlace_cofre: str = ""
         self._tokens_invalidados: collections.OrderedDict[str, None] = collections.OrderedDict()
         self._tareas_activas: set[asyncio.Task[None]] = set()
         self._executor: _EjecutorDaemonUnico | None = None
@@ -678,6 +681,16 @@ class CoordinadorTelegramGoldenMaster:
     def cofre_disponible(self) -> bool:
         """Indica si hay un transporte activo con un operador configurado."""
         return not self._cerrado and self._operador_autorizado is not None and not self._recargas_en_curso
+
+    @property
+    def trabajando(self) -> bool:
+        """Un paso aprobado (o su lectura previa) sigue corriendo, aunque ya no haya una solicitud abierta."""
+        return self._esta_ocupado()
+
+    @property
+    def desenlace_cofre(self) -> str:
+        """Cómo terminó el último pedido del cofre, para la tarjeta. Vacío mientras hay uno en marcha."""
+        return self._desenlace_cofre
 
     @property
     def tiene_solicitud_abierta(self) -> bool:
@@ -1274,6 +1287,7 @@ class CoordinadorTelegramGoldenMaster:
         accion: str,
         *,
         propuesta: PropuestaCofre | None = None,
+        lecturas: MemoriaDeLecturas | None = None,
     ) -> str:
         """Entrega un paso del cofre al operador sin acuñar identidad desde la GUI."""
         if accion == "preparar" and isinstance(propuesta, PropuestaCofre):
@@ -1303,6 +1317,7 @@ class CoordinadorTelegramGoldenMaster:
 
         revision = self._revision_transporte
         self._operacion_en_curso = True
+        self._desenlace_cofre = ""
         try:
             transition_id = await self._transicion_recuperable_desde_cofre(accion) if recuperacion else None
             if transition_id is not None:
@@ -1320,6 +1335,7 @@ class CoordinadorTelegramGoldenMaster:
                 propuesta=propuesta,
                 transition_id=transition_id,
                 revision=revision,
+                lecturas=lecturas,
             )
             return "Abrí Telegram para continuar con el cofre."
         finally:
@@ -1351,6 +1367,7 @@ class CoordinadorTelegramGoldenMaster:
         propuesta: PropuestaCofre | None,
         transition_id: str | None,
         revision: int,
+        lecturas: MemoriaDeLecturas | None = None,
     ) -> None:
         token = secrets.token_urlsafe(16)
         teclado = _construir_teclado_golden_master(token)
@@ -1388,7 +1405,9 @@ class CoordinadorTelegramGoldenMaster:
                 or self._operador_autorizado != operador
             ):
                 raise EntregaPresentacionError("Telegram no confirmó el mensaje para el propietario.")
-            self._cofre_activa = _SolicitudCofre(token, operador, mensaje_id, accion, propuesta, transition_id)
+            self._cofre_activa = _SolicitudCofre(
+                token, operador, mensaje_id, accion, propuesta, transition_id, lecturas
+            )
             publicada = True
         finally:
             if not publicada:
@@ -1424,7 +1443,7 @@ class CoordinadorTelegramGoldenMaster:
                 texto = "Paso cancelado. Podés volver a solicitarlo desde el cofre."
             elif accion == "open":
                 await self._editar_seguro(chat_id, solicitud.message_id, "Solicitud del cofre abierta.")
-                await self._correr_preparar(chat_id=chat_id, identidad=identidad)
+                await self._correr_preparar(chat_id=chat_id, identidad=identidad, lecturas=solicitud.lecturas)
                 return
             elif solicitud.transition_id is not None:
                 vigente = await self._transicion_recuperable_desde_cofre(solicitud.accion)
@@ -1451,10 +1470,14 @@ class CoordinadorTelegramGoldenMaster:
                 if isinstance(resultado, _ResultadoAbortadoPorCierre):
                     return
                 texto = "Paso del cofre completado. Volvé a la tarjeta para continuar."
+            self._desenlace_cofre = (
+                "Paso completado." if accion not in {"deny", "cancel"} else "Cancelaste el paso. No se cambió nada."
+            )
             if not self._cerrado:
                 await self._editar_seguro(chat_id, solicitud.message_id, texto)
         except Exception:  # noqa: BLE001 - el coordinador cierra el token aun si falla un paso local
             logger.exception("No se pudo completar la solicitud del cofre")
+            self._desenlace_cofre = "No se pudo completar el paso."
             if not self._cerrado:
                 await self._editar_seguro(
                     chat_id,
@@ -1875,12 +1898,14 @@ class CoordinadorTelegramGoldenMaster:
         finally:
             self._operacion_en_curso = False
 
-    async def _correr_preparar(self, *, chat_id: int, identidad: IdentidadPropietario) -> None:
+    async def _correr_preparar(
+        self, *, chat_id: int, identidad: IdentidadPropietario, lecturas: MemoriaDeLecturas | None = None
+    ) -> None:
         objetivo = self._objetivo
         assert objetivo is not None
         loop = asyncio.get_running_loop()
         registro = RegistroConsentimientos()
-        sesion = SesionTransicionGoldenMaster(**objetivo.to_sesion_kwargs(), registro=registro)
+        sesion = SesionTransicionGoldenMaster(**objetivo.to_sesion_kwargs(), registro=registro, lecturas=lecturas)
         entrega_ref: dict[str, Any] = {}
         cancelacion_pedida = threading.Event()
         entregas_preparar: list[_EntregaEnVuelo] = []
@@ -2030,6 +2055,7 @@ class CoordinadorTelegramGoldenMaster:
                 )
             raise
         except (EntregaPresentacionError, FrozenRuntimeError) as exc:
+            self._desenlace_cofre = "No se pudo preparar el sellado. El motivo está en tu chat de Telegram."
             registro.descartar_todo()
             if "token" in entrega_ref:
                 self._registrar_token_invalidado(entrega_ref["token"])
@@ -2107,6 +2133,9 @@ class CoordinadorTelegramGoldenMaster:
             if isinstance(res_consentimiento, _ResultadoAbortadoPorCierre) or self._cerrado:
                 return
             _consentimiento, resultado = res_consentimiento
+            self._desenlace_cofre = (
+                "Sellado completado." if resultado is not None else "Cancelaste el sellado. No se cambió nada."
+            )
             if resultado is not None:
                 await self._enviar_seguro(chat_id, self._formatear_resultado_transicion(resultado))
             else:
@@ -2124,6 +2153,7 @@ class CoordinadorTelegramGoldenMaster:
                     f"(<code>EMISION_PRODUCTIVA_HABILITADA = False</code>): {_escape_html(exc)}",
                 )
         except (FrozenRuntimeError, AutorizacionTransicionError) as exc:
+            self._desenlace_cofre = "No se pudo sellar. El motivo está en tu chat de Telegram."
             if not self._cerrado:
                 await self._enviar_seguro(
                     chat_id,

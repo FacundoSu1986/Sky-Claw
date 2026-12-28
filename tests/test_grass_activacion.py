@@ -18,7 +18,6 @@ Contrato que congela este archivo (decisiones D-L1..D-L6 aprobadas por el propie
 from __future__ import annotations
 
 import ast
-import asyncio
 import contextlib
 import json
 import os
@@ -322,9 +321,12 @@ async def test_otro_perfil_con_gch_y_sin_mod_propio_es_conflicto(rig: Rig, almac
     assert any("'Otro'" in d.detalle for d in informe.diagnosticos)
 
 
-async def test_journal_y_reserva_se_informan_juntos(rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any) -> None:
+async def test_journal_y_reserva_se_informan_juntos(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """D-L5: con journal en HOLD Y reserva retenida, el informe trae los DOS diagnósticos (con token y comando):
     liberar sólo la reserva no destraba la activación."""
+    monkeypatch.setattr(ga, "identidad_de_maquina", lambda: MAQUINA)
     rig.certificar()
     rig.mod.mkdir()
     (rig.mod / "previo.cgid").write_bytes(b"previo")
@@ -348,6 +350,7 @@ async def test_journal_y_reserva_se_informan_juntos(rig: Rig, almacen: AlmacenDe
     estados = {d.estado for d in informe.diagnosticos}
     assert {ga.EstadoGrass.BLOQUEADA_POR_JOURNAL, ga.EstadoGrass.BLOQUEADA_POR_RESERVA} <= estados
     texto = informe.como_dict()["message"]
+    assert "Para volver a publicar: cerrá Sky-Claw, MO2 y el juego" in texto and "vuelve la versión anterior" in texto
     assert "f" * 32 in texto
     assert "--mode load-order-cutover --cutover-action reservation-release" in texto
     assert pub.ruta.name in texto
@@ -813,7 +816,7 @@ _HIJO = textwrap.dedent(
     MO2Controller.aplicar_transicion_grass = _morir
 
     async def main():
-        lm = DistributedLockManager(tmp / "locks.db", default_ttl=2.0, max_retries=1)
+        lm = DistributedLockManager(tmp / "locks.db", max_retries=1)
         await lm.initialize()
         mo2 = MO2Controller(raiz, path_validator=PathValidator(roots=[tmp]))
         await ga.activar_grass_cache(
@@ -851,12 +854,9 @@ async def test_e2e_muerte_real_entre_apartado_y_modlist_se_recupera_al_arrancar(
     assert _reserva_load_order() == [(ga.AGENT_ID,)]
     assert {p.name for p in (rig.mod / "grass").iterdir()} == set(ARTEFACTOS)
 
-    # Recién muerto, la lease `grass-cache` del hijo sigue vigente: el arranque no toca nada y reintenta después.
-    temprano = await reconcile_grass_apartados(data_root=rig.raiz, maquina=MAQUINA, lock_manager=lock_manager)
-    assert temprano.omitido_por_lock is True
-    assert rig.cgid_en_overwrite() == set()
-
-    await asyncio.sleep(2.5)  # vence la lease (TTL 2 s) que el muerto ya no renueva
+    # Recién muerto, la lease `grass-cache` del hijo sigue vigente. Su dueño ya no existe: no se espera a que venza.
+    lease = await lock_manager.get_lock_info(gp.RECURSO)
+    assert lease is not None and not lease.is_expired
     resultado = await reconcile_grass_apartados(data_root=rig.raiz, maquina=MAQUINA, lock_manager=lock_manager)
 
     assert [i.veredicto for i in resultado.informes] == [Veredicto.RESTAURADO]

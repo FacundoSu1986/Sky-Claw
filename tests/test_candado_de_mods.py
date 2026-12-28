@@ -40,6 +40,7 @@ from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 from sky_claw.app.gui.controllers.ritual_runner import run_ritual_install
 from sky_claw.app.gui.state.reactive_store import ReactiveStore
 from sky_claw.app.gui.views.forge_dashboard import STORE_KEY_ENV
+from sky_claw.app.security.hitl import Decision
 from sky_claw.app.security.path_validator import PathValidator
 from sky_claw.local.discovery.environment import EnvironmentSnapshot, MO2Info, SkyrimEdition, SkyrimInfo
 from sky_claw.local.fomod.installer import InstallResult
@@ -163,13 +164,15 @@ def _juego(raiz: pathlib.Path) -> pathlib.Path:
     return juego
 
 
-def _por_el_agente(tool: str, argumentos: dict[str, Any]) -> Callable[[_Escenario], Awaitable[_Salida]]:
+def _por_el_agente(
+    tool: str, argumentos: dict[str, Any], *, guard: Callable[[], Any] = GuardQueAprueba
+) -> Callable[[_Escenario], Awaitable[_Salida]]:
     async def pedir(e: _Escenario) -> _Salida:
         registry = AsyncToolRegistry(
             registry=None,  # type: ignore[arg-type]
             mo2=e.mo2,
             sync_engine=None,  # type: ignore[arg-type]
-            hitl=GuardQueAprueba(),  # type: ignore[arg-type]
+            hitl=guard(),  # type: ignore[arg-type]
             fomod_installer=e.fomod,
             tools_installer=_instalador(),
             install_dir=e.raiz / "tools",
@@ -215,14 +218,22 @@ async def _por_la_gui(e: _Escenario) -> _Salida:
     return _Salida(exito=aviso["type"] == "positive", texto=aviso["text"])
 
 
+#: Las tools del agente que cambian mods, con argumentos que de verdad cambian algo.
+PEDIDOS_DEL_AGENTE: dict[str, dict[str, Any]] = {
+    "toggle_mod": {"mod_name": ACTIVO, "enable": False},
+    "uninstall_mod": {"mod_name": ACTIVO},
+    "restore_mod": {"mod_name": EN_LA_PAPELERA},
+    "install_mod_from_archive": {"archive_path": str(pathlib.Path.home() / "Mod nuevo.zip"), "selections": {}},
+    "setup_tools": {"tools": ["ngio"]},
+}
+
+#: Las que cambian mods sin preguntar. ``restore_mod`` solo deshace un ``uninstall_mod`` aprobado; ``setup_tools``
+#: pregunta al descargar, pero reactiva sin preguntar sus componentes (NGIO, Community Shaders) si ya estaban.
+#: Ninguna deja elegir un mod cualquiera. Una tercera rompe el test: que pregunte, no que se sume acá.
+CAMBIAN_MODS_SIN_PREGUNTAR = frozenset({"restore_mod", "setup_tools"})
+
 CAMINOS: dict[str, Callable[[_Escenario], Awaitable[_Salida]]] = {
-    "toggle_mod": _por_el_agente("toggle_mod", {"mod_name": ACTIVO, "enable": False}),
-    "uninstall_mod": _por_el_agente("uninstall_mod", {"mod_name": ACTIVO}),
-    "restore_mod": _por_el_agente("restore_mod", {"mod_name": EN_LA_PAPELERA}),
-    "install_mod_from_archive": _por_el_agente(
-        "install_mod_from_archive", {"archive_path": str(pathlib.Path.home() / "Mod nuevo.zip"), "selections": {}}
-    ),
-    "setup_tools": _por_el_agente("setup_tools", {"tools": ["ngio"]}),
+    **{tool: _por_el_agente(tool, argumentos) for tool, argumentos in PEDIDOS_DEL_AGENTE.items()},
     "gui": _por_la_gui,
 }
 
@@ -238,6 +249,17 @@ def _sin_red_ni_ejecutable_ni_procesos_reales(monkeypatch: pytest.MonkeyPatch) -
 
 
 # ── Comportamiento ───────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("tool", PEDIDOS_DEL_AGENTE)
+async def test_el_agente_no_cambia_los_mods_si_el_operador_dice_que_no(escenario: _Escenario, tool: str) -> None:
+    guard = MagicMock(request_approval=AsyncMock(return_value=Decision.DENIED))
+    antes = escenario.mods()
+
+    await _por_el_agente(tool, PEDIDOS_DEL_AGENTE[tool], guard=lambda: guard)(escenario)
+
+    assert guard.request_approval.called is (tool not in CAMBIAN_MODS_SIN_PREGUNTAR)
+    assert (escenario.mods() == antes) is (tool not in CAMBIAN_MODS_SIN_PREGUNTAR)
+
+
 @pytest.mark.parametrize("camino", CAMINOS)
 async def test_mientras_loot_ordena_nadie_cambia_los_mods(escenario: _Escenario, camino: str) -> None:
     antes = escenario.mods()

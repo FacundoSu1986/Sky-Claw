@@ -157,7 +157,10 @@ async def test_con_preset_y_la_barrera_baja_no_construye_y_manda_a_guardar(tmp_p
     runner = _runner(tmp_path)
     gestor = GestorDeTrabajosDeBodySlide(notificar=_Avisos())
     reg = _registry(tmp_path, runner, gestor)
-    with patch("sky_claw.app.agent.tools.iniciar_run_bodyslide", new=AsyncMock()) as iniciar:
+    with (
+        patch.object(bodyslide_service, "_CONTENCION_BODYSLIDE_VERIFICADA", False),
+        patch("sky_claw.app.agent.tools.iniciar_run_bodyslide", new=AsyncMock()) as iniciar,
+    ):
         respuesta = json.loads(await reg.execute("run_bodyslide", {"group": "CBBE", "preset": "Curvas"}))
     iniciar.assert_not_awaited()
     assert gestor.actual is None
