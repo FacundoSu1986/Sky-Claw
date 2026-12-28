@@ -22,6 +22,16 @@
   - **Juego real** (2026-11-08, clima y hora normales, distancia normal): el relieve se notó en **2 de 6** lugares; en los otros 4, «casi nada». Sin tirones, parpadeos ni picos. Una textura (el piso debajo del trono del Jarl de Falkreath) se vio «grumosa».
 - **No validado:** otras máquinas, otros mods de texturas, otros observadores, ENB, LOD, clima controlado.
 
+## Qué normal conviene usar
+
+- **La más grande que ofrezca el mod, sin achicarla antes.** Sky-Claw trabaja a la resolución del archivo. En 390
+  materiales de prueba, achicar la normal de 4K a 1K bajó los aciertos de 172 a 126.
+- **BC7 o sin comprimir antes que DXT5.** Sobre 48 materiales de 4K acertó en 35 sin comprimir, 29 con BC7 y 12 con DXT5.
+  Si el mod solo trae DXT5, revisá ese relieve con más cuidado.
+
+Son medidas contra alturas conocidas, no pruebas dentro del juego. Detalle en el
+[ensayo NP-D2](../design/research/native-parallax/np-d2-red-periodica.md).
+
 ## Probar la corrección de inclinaciones
 
 En `generar`, `--filtro coherencia` reduce el relieve de las escalas donde las pendientes de la normal

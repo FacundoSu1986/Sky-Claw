@@ -112,3 +112,18 @@ def test_el_reparto_cubre_todo_una_vez_y_no_divide_bloques() -> None:
     assert sum(len(b) for b in bloques) == 10
     with pytest.raises(ValueError, match="parte"):
         corpus.repartir(materiales, 4, 4)
+
+
+@pytest.mark.parametrize(
+    ("material", "otro", "iguales"),
+    [
+        ("acg_concrete_042_b", "acg_concrete_042_a", True),
+        ("Concrete042C", "acg_concrete_042_a", True),
+        ("st_fabric_061_001", "st_fabric_061_004", True),
+        ("cgbc_granite_004_small", "cgbc_granite_004", True),
+        ("tc_tiles_001", "tc_tiles_003", False),
+        ("Concrete042C", "Concrete043", False),
+    ],
+)
+def test_producto_une_variantes_y_separa_numeros(material: str, otro: str, iguales: bool) -> None:
+    assert (corpus.producto(material) == corpus.producto(otro)) is iguales

@@ -467,6 +467,37 @@ def _orden_aplicar(a: argparse.Namespace) -> None:
     print(texto)
 
 
+def _orden_pareja(a: argparse.Namespace) -> None:
+    """Integrador y referencia de un material público, para comparar en el juego si se nota la diferencia de escala."""
+    from PIL import Image
+
+    material = next((m for m in corpus.leer_registro(a.registro) if m.nombre == a.material), None)
+    if material is None:
+        raise SystemExit(f"{a.material} no está en el registro")
+    if material.grupo == "reserva":
+        raise SystemExit(f"{a.material} pertenece a la reserva: no se mira hasta medir un candidato apto")
+    for _, estado in corpus.adquirir([material], a.datos):
+        if estado not in ("ok", "ya"):
+            raise SystemExit(estado)
+    campos = corpus.leer(a.datos / f"{material.nombre}.npz")
+    a.salida.mkdir(parents=True, exist_ok=True)
+    for nombre, altura in (("integrador", campos.base), ("referencia", campos.altura)):
+        (a.salida / f"{nombre}.dds").write_bytes(_dds_l8(altura))
+    Image.fromarray(campos.color).save(a.salida / "color.png")
+    # El alfa de la normal es el brillo especular en Skyrim: en cero, los reflejos no distraen del relieve.
+    normal = np.zeros((*campos.normal.shape[:2], 4), dtype=np.uint8)
+    normal[..., :3] = np.rint((campos.normal + 1) * 127.5)
+    Image.fromarray(normal).save(a.salida / "normal.png")
+    informe = {
+        "material": material.nombre,
+        "error": _rmse(campos.base, campos.altura),
+        "correlacion": float(np.corrcoef(campos.base.ravel(), campos.altura.ravel())[0, 1]),
+    }
+    texto = json.dumps(informe, ensure_ascii=False, indent=1)
+    (a.salida / "informe.json").write_text(texto, encoding="utf-8")
+    print(texto)
+
+
 def main(argumentos: Sequence[str] | None = None) -> None:
     p = argparse.ArgumentParser(description="Ensayo NP-D2")
     p.add_argument("--registro", type=Path, default=REGISTRO)
@@ -521,6 +552,10 @@ def main(argumentos: Sequence[str] | None = None) -> None:
     o.add_argument("--congelado", type=Path)
     o.add_argument("--canales-dxt5", choices=("rechazar", "rgb", "ag"), default="rechazar")
     o.add_argument("--dispositivo", default="cpu")
+    o = orden("pareja", _orden_pareja)
+    o.add_argument("--material", required=True)
+    o.add_argument("--datos", type=Path, required=True)
+    o.add_argument("--salida", type=Path, required=True)
     a = p.parse_args(argumentos)
     a.funcion(a)
 

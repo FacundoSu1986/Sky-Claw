@@ -56,6 +56,13 @@ La política clean-room, `docs/design/research/native-parallax/` y
   La calibración y las simulaciones separan sus mediciones. Anclas en `test_native_parallax_coherencia.py`,
   `test_native_parallax_ensayo_coherencia.py` y el censo de llamadores de `integrar`.
   [Experimento NP-D1](../../../docs/design/research/native-parallax/np-d1-coherencia.md).
+- `research/np_d2_*.py` y `research/run_np_d2.py` (NP-D2) son el ensayo de la red correctora. Necesitan `torch` y
+  `pyarrow`, que no son dependencias del proyecto, y el producto no los importa. **La reserva de NP-D2 no se mide ni
+  se mira** hasta tener un candidato congelado con `apto_para_reserva: true`: sirve una sola vez. `medir` y `pareja`
+  la rechazan. `experiments/seleccion.py` elige el corte con cota de muestra finita y no publica umbrales.
+  **No reduzcas una normal antes de integrarla**: integrá a la resolución original y reducí la altura (de 126 a 172
+  aciertos sobre 390). Anclas en `test_native_parallax_np_d2_*.py`, `test_native_parallax_seleccion.py` y
+  `test_native_parallax_ensayo_red.py`. [Informe](../../../docs/design/research/native-parallax/np-d2-red-periodica.md).
 - `metrics.py` (NP-Q0a) son métricas que DESCRIBEN, no deciden: no hay umbrales ni gates ahí (se derivan del
   benchmark, ADR 0014 §6) y `rango_dinamico` exige los percentiles. La derivada H → gradientes y la inversa
   normal → gradientes tienen UNA definición (`espectral.gradientes_espectrales`, `integrate.gradientes_de_normal`):

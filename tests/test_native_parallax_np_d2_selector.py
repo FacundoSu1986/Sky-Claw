@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from sky_claw.local.native_parallax.experiments import seleccion
+from sky_claw.local.native_parallax.research import np_d2_corpus as corpus
 from sky_claw.local.native_parallax.research import run_np_d2 as ensayo
 
 
@@ -151,3 +152,54 @@ def test_comparar_sin_materiales_en_comun_no_es_un_exito(tmp_path: Path) -> None
     medicion.write_text("[]", encoding="utf-8")
     with pytest.raises(SystemExit, match="Ningún material"):
         ensayo.main(["--registro", str(_registro_con_mediciones(tmp_path)), "comparar", "--mediciones", str(medicion)])
+
+
+@pytest.fixture
+def materiales_de_pareja(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Registro mínimo con un material por grupo y una descarga simulada. Devuelve los nombres descargados."""
+    pedidos: list[str] = []
+    n = corpus.LADO
+    onda = np.broadcast_to(np.sin(2 * np.pi * np.arange(n) / n), (n, n)).astype(np.float32)
+    normal = np.zeros((n, n, 3), dtype=np.float32)
+    normal[..., 2] = 1
+
+    def bajar(material: corpus.Material) -> corpus.Campos:
+        pedidos.append(material.nombre)
+        return corpus.Campos(normal, onda + 1, np.full((n, n, 3), 90, dtype=np.uint8), 2 * onda)
+
+    monkeypatch.setattr(corpus, "adquirir_ambientcg", bajar)
+    columnas = ["nombre", "grupo", "bloque", "indice", "huella", "huella_4k"]
+    filas = [[f"X{i:03d}", g, -1, -1, str(i) * 64, str(i) * 64] for i, g in enumerate(corpus.GRUPOS)]
+    (tmp_path / "registro.json").write_text(json.dumps({"materiales": {"columnas": columnas, "filas": filas}}))
+    return pedidos
+
+
+def _pareja(tmp_path: Path, material: str) -> None:
+    ensayo.main(
+        ["--registro", str(tmp_path / "registro.json"), "pareja", "--material", material]
+        + ["--datos", str(tmp_path / "datos"), "--salida", str(tmp_path / material)]
+    )
+
+
+def test_pareja_escribe_el_integrador_y_la_referencia_del_mismo_material(
+    tmp_path: Path, materiales_de_pareja: list[str]
+) -> None:
+    material = next(f"X{i:03d}" for i, g in enumerate(corpus.GRUPOS) if g == "desarrollo")
+    _pareja(tmp_path, material)
+    salida = tmp_path / material
+    nombres = {"integrador.dds", "referencia.dds", "color.png", "normal.png", "informe.json"}
+    assert {p.name for p in salida.iterdir()} == nombres
+    assert (salida / "integrador.dds").read_bytes() == (salida / "referencia.dds").read_bytes()
+    informe = json.loads((salida / "informe.json").read_text(encoding="utf-8"))
+    assert informe["error"] == pytest.approx(0, abs=1e-6)
+    assert informe["correlacion"] == pytest.approx(1, abs=1e-6)
+
+
+def test_pareja_no_abre_la_reserva(tmp_path: Path, materiales_de_pareja: list[str]) -> None:
+    material = next(f"X{i:03d}" for i, g in enumerate(corpus.GRUPOS) if g == "reserva")
+    with pytest.raises(SystemExit, match="reserva"):
+        _pareja(tmp_path, material)
+    with pytest.raises(SystemExit, match="registro"):
+        _pareja(tmp_path, "NoExiste")
+    assert materiales_de_pareja == []
+    assert not (tmp_path / material).exists()

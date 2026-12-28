@@ -81,6 +81,15 @@ def familia(material: str) -> str:
     return "ms:" + re.sub(r"(_(large|medium|small|big|\d+k|[a-z]|\d+))+$", "", nombre)
 
 
+def producto(material: str) -> str:
+    """El mismo material en otro color, corte o tamaño. Es más fino que ``familia``: conserva el número del autor."""
+    base = familia(material)
+    if base.startswith("acg:"):
+        return base
+    nombre = re.sub(r"(_(large|medium|small|big|\d+k|[a-z]))+$", "", material.casefold())
+    return "ms:" + re.sub(r"(_\d+)_\d+$", r"\1", nombre)
+
+
 # --- Registro -----------------------------------------------------------------------------------------
 
 
