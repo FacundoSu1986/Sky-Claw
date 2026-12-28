@@ -1369,6 +1369,11 @@ def receta_del_perfil(
 
 
 def exigir_ini_preparado(mo2: pathlib.Path, run: pathlib.Path, profile: str, *, desde_perfil: bool = False) -> None:
+    exigir_ini_instancia(mo2, run / "game", profile, desde_perfil=desde_perfil)
+
+
+def exigir_ini_instancia(mo2: pathlib.Path, game: pathlib.Path, profile: str, *, desde_perfil: bool) -> pathlib.Path:
+    """Coteja juego, raíces y perfil. Devuelve la carpeta de mods admitida para esa instancia portable."""
     from sky_claw.app.core.path_resolver import parsear_metadata_instancia_mo2
 
     ini_path = mo2 / "ModOrganizer.ini"
@@ -1393,7 +1398,6 @@ def exigir_ini_preparado(mo2: pathlib.Path, run: pathlib.Path, profile: str, *, 
         raise ValueError("MO2 seleccionó otro perfil")
     from sky_claw.local.frozen_runtime.mo2_ini_escritura import codificar_qt_byte_array
 
-    game = run / "game"
     if ini.get("General", "gamePath", fallback="") not in {
         f"@ByteArray({game.as_posix()})",
         "@ByteArray(" + str(game).replace("\\", "\\\\") + ")",
@@ -1401,6 +1405,7 @@ def exigir_ini_preparado(mo2: pathlib.Path, run: pathlib.Path, profile: str, *, 
         codificar_qt_byte_array(str(game)),
     }:
         raise ValueError("gamePath de MO2 no coincide con la corrida")
+    return _path(metadata.mods)
 
 
 def resolve_prepared(root: pathlib.Path, run_id: str, profile: str) -> dict[str, Any]:

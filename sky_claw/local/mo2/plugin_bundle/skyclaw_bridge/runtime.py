@@ -34,6 +34,7 @@ _LAUNCH_FIELDS = frozenset(
         "overwrite_mod",
         "job_object",
         "refresh_profile",
+        "asentar_loot",
     }
 )
 #: Formato CERRADO del nombre del Job que el broker pide por launch. El plugin no puede importar ``sky_claw``, así que
@@ -270,6 +271,7 @@ class LaunchRequest:
     overwrite_mod: str | None
     job_object: str
     refresh_profile: bool = False
+    asentar_loot: bool = False
 
 
 def validate_launch_request(
@@ -311,6 +313,9 @@ def validate_launch_request(
     raw_refresh = message.get("refresh_profile", False)
     if type(raw_refresh) is not bool:
         raise BridgeCommandError("refresh_profile debe ser booleano")
+    asentar = message.get("asentar_loot", False)
+    if type(asentar) is not bool or (asentar and (raw_refresh or overwrite is not None)):
+        raise BridgeCommandError("Entrega de LOOT incompatible")
     return LaunchRequest(
         job_id=job_id,
         profile=profile,
@@ -318,6 +323,7 @@ def validate_launch_request(
         overwrite_mod=overwrite,
         job_object=job_object,
         refresh_profile=raw_refresh,
+        asentar_loot=asentar,
     )
 
 
@@ -501,12 +507,22 @@ class BridgeLaunchController:
         self._idle = threading.Condition(self._lock)
         self._launching = 0
         self._terminalidad_incierta = False
+        self._orden_loot: tuple[str, str] | None = None
+
+    def consumir_orden_loot(self, job_id: str, perfil: str) -> bool:
+        """Sólo el último ordenamiento cerrado permite una entrega en el hilo de MO2."""
+        with self._lock:
+            anterior, self._orden_loot = self._orden_loot, None
+            return anterior == (job_id, perfil) and not (
+                self._stopping or self._terminalidad_incierta or self._jobs or self._launching
+            )
 
     def launch(self, message: Mapping[str, object]) -> None:
         attempted_start = False
         with self._idle:
             if self._launching:
                 raise BridgeCommandError("la instancia MO2 ya tiene un lanzamiento en curso")
+            self._orden_loot = None
             self._launching += 1
 
         def before_start() -> None:
@@ -712,7 +728,18 @@ class BridgeLaunchController:
                 if incierta:
                     self._terminalidad_incierta = True
                 empty_without_termination = empty_on_first_check and not running.forced_termination_requested
-                self._jobs.pop(running.request.job_id, None)
+                # Acreditar el cierre sigue siendo independiente de LOOT. Sólo el monitor
+                # del lanzamiento que registramos puede entregar el orden en esta sesión.
+                if self._jobs.get(running.request.job_id) is running:
+                    self._jobs.pop(running.request.job_id)
+                    if (
+                        running.monitor_claimed
+                        and not incierta
+                        and empty_without_termination
+                        and exit_code == 0
+                        and running.request.asentar_loot
+                    ):
+                        self._orden_loot = running.request.job_id, running.request.profile
         if self._log_info is not None:
             # El evento que sigue (``worker_exit`` o el error de terminación) es lo que el broker espera para decidir:
             # el log no puede impedir ninguno de los dos.

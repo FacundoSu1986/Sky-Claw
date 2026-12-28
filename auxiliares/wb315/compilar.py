@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Sky-Claw, 26-12-2026. Selección explícita de la edición de lectura y su inventario.
 """Reconstruye localmente la edición independiente de WB315. No instala herramientas ni abre el juego."""
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ import sys
 import urllib.request
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 VERSION = "315.0.61.2"
 COMMIT = "9b3e1c57a28f60580a6f15a7c0f5650a91781c89"
@@ -29,6 +30,22 @@ ARCHIVOS_PRODUCTO = 324
 RAIZ = Path(__file__).absolute().parent
 LIMITE = 64 * 1024**2
 PARSER = "Mopy/bash/parsers.py"
+
+
+class _Referencia(NamedTuple):
+    version: str
+    fuentes: str
+    exe: str
+    arbol: str
+    cantidad: int
+
+
+def _referencia(lectura: bool) -> _Referencia:
+    if not lectura:
+        return _Referencia(VERSION, ZIP_SHA, EXE_SHA, ARBOL_SHA, ARCHIVOS_PRODUCTO)
+    from auxiliares.wb315_lectura import edicion
+
+    return _Referencia(edicion.VERSION, edicion.ZIP_SHA, edicion.EXE_SHA, edicion.ARBOL_SHA, edicion.CANTIDAD)
 
 
 def _sha(datos: bytes) -> str:
@@ -165,7 +182,7 @@ def fuentes(datos: bytes, meta: dict[str, Any]) -> dict[str, bytes]:
     return archivos
 
 
-def empaquetar(archivos: dict[str, bytes]) -> bytes:
+def _zip(archivos: dict[str, bytes], esperado: str) -> bytes:
     salida = io.BytesIO()
     with zipfile.ZipFile(salida, "w") as z:
         for nombre, contenido in sorted(archivos.items()):
@@ -174,8 +191,12 @@ def empaquetar(archivos: dict[str, bytes]) -> bytes:
             miembro.external_attr = 0o100644 << 16
             z.writestr(miembro, contenido, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
     datos = salida.getvalue()
-    _verificar(datos, ZIP_SHA, "ZIP de fuentes reconstruidas")
+    _verificar(datos, esperado, "ZIP de fuentes reconstruidas")
     return datos
+
+
+def empaquetar(archivos: dict[str, bytes]) -> bytes:
+    return _zip(archivos, ZIP_SHA)
 
 
 def ruedas(tabla: dict[str, dict[str, str]], local: Path | None, salida: Path) -> None:
@@ -186,28 +207,29 @@ def ruedas(tabla: dict[str, dict[str, str]], local: Path | None, salida: Path) -
         _nuevo(salida / nombre, datos)
 
 
-def verificar_resultado(build: Path) -> dict[str, str]:
+def verificar_resultado(build: Path, *, lectura: bool = False) -> dict[str, str]:
     """La coincidencia de la ayuda o del EXE aislado no acredita el directorio."""
+    ref = _referencia(lectura)
     directorio = _local(build / "dist" / PRODUCTO)
     hashes = {}
     for item in directorio.rglob("*"):
         if _local(item).is_dir():
             continue
         hashes[item.relative_to(directorio).as_posix()] = _sha(_leer(item))
-    if len(hashes) != ARCHIVOS_PRODUCTO or hashes.get(PRODUCTO + ".exe") != EXE_SHA:
+    if len(hashes) != ref.cantidad or hashes.get(PRODUCTO + ".exe") != ref.exe:
         raise ValueError("El ejecutable o el número de archivos difieren de la referencia")
     _verificar(
         json.dumps(hashes, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(),
-        ARBOL_SHA,
+        ref.arbol,
         "directorio completo",
     )
     informe = json.loads(_leer(build / "verification.json"))
     if (
         informe.get("files") != hashes
-        or informe.get("version") != VERSION
+        or informe.get("version") != ref.version
         or informe.get("smoke") != "--help"
-        or informe.get("inventory_sha256") != ARBOL_SHA
-        or informe.get("exe_sha256") != EXE_SHA
+        or informe.get("inventory_sha256") != ref.arbol
+        or informe.get("exe_sha256") != ref.exe
         or any(
             informe.get(k) is not False
             for k in ("installed", "legal_certification", "public_distribution_satisfied", "engine_run")
@@ -256,7 +278,7 @@ def _entorno(raiz: Path) -> dict[str, str]:
     return env
 
 
-def construir(destino: Path, paquete: Path) -> None:
+def construir(destino: Path, paquete: Path, *, lectura: bool = False) -> None:
     env = _entorno(destino)
     base = Path(sys.base_prefix) / "python.exe"
     python = destino / "env/Scripts/python.exe"
@@ -273,7 +295,15 @@ def construir(destino: Path, paquete: Path) -> None:
             timeout=900,
         )
 
-    ejecutar(base, destino / "verify_wb315.py", paquete, "--expected-sha256", ZIP_SHA, "--extract-to", src)
+    ejecutar(
+        base,
+        destino / "verify_wb315.py",
+        paquete,
+        "--expected-sha256",
+        _referencia(lectura).fuentes,
+        "--extract-to",
+        src,
+    )
     ejecutar(base, "-m", "venv", "--without-pip", destino / "env")
     ejecutar(
         base,
@@ -297,7 +327,7 @@ def construir(destino: Path, paquete: Path) -> None:
         src / "requirements-wb315.lock",
     )
     ejecutar(python, src / "rebuild_wb315.py", "--output", build)
-    verificar_resultado(build)
+    verificar_resultado(build, lectura=lectura)
 
 
 def _destino(p: Path) -> Path:
@@ -330,9 +360,16 @@ def main(argv: list[str] | None = None) -> int:
     modo.add_argument("--solo-fuentes", action="store_true", help="Entregar las fuentes sin compilar")
     modo.add_argument("--ruedas", type=Path, help="Compilar con las ruedas ya descargadas en esta carpeta")
     modo.add_argument("--pypi", action="store_true", help="Descargar las 21 ruedas de PyPI y compilar")
+    cli.add_argument("--lectura", action="store_true", help="Construir la edición experimental para entradas en sitio")
     args = cli.parse_args(argv)
     try:
         destino = _destino(args.destino)
+        if args.lectura:
+            if destino.is_relative_to(RAIZ.parent / "wb315_lectura"):
+                raise ValueError("Usá una carpeta fuera de la edición de lectura")
+            if __name__ == "__main__":
+                sys.path.insert(0, str(RAIZ.parent.parent))
+        ref = _referencia(args.lectura)
         if not args.solo_fuentes and (
             sys.platform != "win32"
             or sys.implementation.name != "cpython"
@@ -346,21 +383,27 @@ def main(argv: list[str] | None = None) -> int:
         datos = descargar(URL) if args.descargar else _leer(args.upstream)
         archivos = fuentes(datos, meta)
         zip_bytes = empaquetar(archivos)
+        if args.lectura:
+            from auxiliares.wb315_lectura import edicion
+
+            archivos = edicion.adaptar(zip_bytes)
+            zip_bytes = _zip(archivos, ref.fuentes)
         destino.mkdir()
-        paquete = destino / f"{PRODUCTO}-{VERSION}-gpl-sources.zip"
+        paquete = destino / f"{PRODUCTO}-{ref.version}-gpl-sources.zip"
         _nuevo(paquete, zip_bytes)
         verificador = archivos["verify_wb315.py"]
         _nuevo(destino / "verify_wb315.py", verificador)
         _nuevo(
-            destino / "SHA256SUMS.txt", f"{ZIP_SHA}  {paquete.name}\n{_sha(verificador)}  verify_wb315.py\n".encode()
+            destino / "SHA256SUMS.txt",
+            f"{ref.fuentes}  {paquete.name}\n{_sha(verificador)}  verify_wb315.py\n".encode(),
         )
-        sys.stdout.write(f"Fuentes comprobadas de {VERSION} en {paquete}\n")
+        sys.stdout.write(f"Fuentes comprobadas de {ref.version} en {paquete}\n")
         if not args.solo_fuentes:
             ruedas(meta["ruedas"], args.ruedas, destino / "ruedas")
-            construir(destino, paquete)
+            construir(destino, paquete, lectura=args.lectura)
             sys.stdout.write("Compilación local verificada. No se ejecutó ningún parche ni se instaló el auxiliar.\n")
         return 0
-    except (OSError, ValueError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, ImportError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
         sys.stderr.write(f"No se completó la entrega. No uses resultados parciales. {exc}\n")
         return 1
 

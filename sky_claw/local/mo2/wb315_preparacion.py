@@ -577,8 +577,16 @@ def _directorio_usuario(base: Path) -> None:
         portable.regular(base / rel).mkdir(parents=True, exist_ok=True)
 
 
+def estado_puente_copia(control: Path, mo: Path, sid: str) -> Path:
+    """Una misma ruta para instalar, comprobar la sesión y preservar las reservas."""
+    if sid != vfs_instance_id(portable.regular(mo)):
+        raise ValueError("La instancia no corresponde al organizador de esta copia.")
+    return portable.regular(control / "home/.sky_claw" / "vfs_bridge" / sid)
+
+
 def _configurar(raiz: Path, mo: Path, run: Path, perfil: str, sid: str) -> None:
     ctl = raiz / "controller"
+    estado = estado_puente_copia(ctl, mo, sid)
     home = ctl / "home/.sky_claw"
     previo = raiz / "preorder"
     for raiz_usuario in (ctl, run, previo):
@@ -620,7 +628,7 @@ def _configurar(raiz: Path, mo: Path, run: Path, perfil: str, sid: str) -> None:
             mo2_root=mo,
             worker_executable=raiz / "candidate/mit/SkyClawApp.exe",
             worker_prefix=("--vfs-worker",),
-            descriptor_path=home / "vfs_bridge" / sid / (sid + ".json"),
+            descriptor_path=estado / (sid + ".json"),
             instance_id=sid,
         )
     except MO2BridgeInstallError as ex:
