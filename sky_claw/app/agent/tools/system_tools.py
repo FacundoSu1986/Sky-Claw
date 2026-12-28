@@ -26,7 +26,7 @@ from sky_claw.app.security.sanitize import sanitize_for_prompt
 from sky_claw.local.mo2.candado_de_mods import SIN_CANDADO, CandadoDeModsError, candado_de_mods
 from sky_claw.local.mo2.grass_consumo import GCH_DLL_REL, GrassCacheHelperSinCacheError, contiene_grass_cache_helper
 from sky_claw.local.mo2.papelera import resumir
-from sky_claw.local.mo2.vfs import ModADesinstalar
+from sky_claw.local.mo2.vfs import ModADesinstalar, esperar_reemplazo_de_modlist
 from sky_claw.local.tools.output_targets import BODYSLIDE_MESHES_RESOURCE_ID  # noqa: F401 — re-export público
 from sky_claw.local.tools.tool_result import aviso_de_historial
 from sky_claw.local.tools.wrye_bash_asistida import FASE_PREPARAR
@@ -751,7 +751,8 @@ async def toggle_mod(
                 return _mod_fuera_del_perfil(cambio.nombre, profile)
             if ahora.ya_esta:
                 return json.dumps({**respuesta, "mod_name": ahora.nombre, "sin_cambios": True})
-            await mo2.toggle_mod_in_modlist(cambio.nombre, profile, enable)
+            with esperar_reemplazo_de_modlist():
+                await mo2.toggle_mod_in_modlist(cambio.nombre, profile, enable)
     except CandadoDeModsError as exc:
         return _sin_cambios(exc)
     except Exception as exc:  # frontera deliberada: JSON para el LLM, nunca propagar crudo

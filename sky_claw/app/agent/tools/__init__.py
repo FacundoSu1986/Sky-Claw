@@ -23,7 +23,7 @@ from collections.abc import Callable
 from typing import Any
 
 from sky_claw.app.comandos import construir_bashed_patch, ordenar_loot
-from sky_claw.app.orchestrator.sync_engine import releer_mods_de_mo2
+from sky_claw.app.orchestrator import sync_engine as sincronizacion
 from sky_claw.app.security.keyring_reader import leer_secreto_de_keyring
 from sky_claw.app.security.path_validator import assert_safe_component
 from sky_claw.config import SystemPaths
@@ -122,6 +122,15 @@ HERRAMIENTAS_QUE_CAMBIAN_MODS: frozenset[str] = frozenset(
 def _safe_keyring_get(name: str) -> str | None:
     """Lee el secreto del agente usando su logger para los fallos del backend."""
     return leer_secreto_de_keyring(name, logger=logger)
+
+
+_cambios_pendientes: set[asyncio.Task[str]] = set()
+
+
+def _recoger_cambio(tarea: asyncio.Task[str]) -> None:
+    _cambios_pendientes.discard(tarea)
+    if not tarea.cancelled() and (error := tarea.exception()) is not None:
+        logger.warning("Falló el cambio de estado tras cancelar el chat", exc_info=error)
 
 
 class AsyncToolRegistry:
@@ -648,11 +657,30 @@ class AsyncToolRegistry:
         if td.params_model is not None:
             kwargs = td.params_model.model_validate(arguments, strict=True).model_dump()
 
+        async def _ejecutar_y_releer() -> str:
+            try:
+                return await td.fn(**kwargs)
+            finally:
+                if name in HERRAMIENTAS_QUE_CAMBIAN_MODS:
+                    await sincronizacion.releer_mods_de_mo2(self._sync_engine, self._mo2_profile)
+
+        if name != "toggle_mod":
+            return await _ejecutar_y_releer()
+
+        # El reemplazo en hilo puede sobrevivir al plazo del chat. La misma tarea
+        # conserva los candados hasta terminar la escritura y recién entonces relee.
+        tarea = asyncio.create_task(_ejecutar_y_releer())
         try:
-            return await td.fn(**kwargs)
-        finally:
-            if name in HERRAMIENTAS_QUE_CAMBIAN_MODS:
-                await releer_mods_de_mo2(self._sync_engine, self._mo2_profile)
+            await asyncio.wait({tarea})
+        except asyncio.CancelledError:
+            # Cancelar también una aprobación pendiente. wait no cancela de nuevo
+            # la tarea al vencer el plazo ni sustituye la cancelación original.
+            tarea.cancel()
+            _cambios_pendientes.add(tarea)
+            tarea.add_done_callback(_recoger_cambio)
+            await asyncio.wait({tarea}, timeout=sincronizacion._PLAZO_CANCELACION)
+            raise
+        return tarea.result()
 
     def _register_builtins(self) -> None:
         # DB
