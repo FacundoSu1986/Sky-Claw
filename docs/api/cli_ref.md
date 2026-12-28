@@ -136,13 +136,16 @@ está liberando. Cerrá Sky-Claw antes. Cuatro acciones:
 - `release-quarantine` retira la cuarentena del recurso (la escribe una siembra que se colgó).
 - `confirm-terminal` lleva el journal `LANZADO` de la instalación de `--bodyslide-exe` a `TERMINAL`: es la
   salida cuando el broker no pudo probar que BodySlide terminó. Exige además la misma máquina, la misma
-  carpeta física y que el dueño de la corrida esté confirmado muerto.
+  carpeta física y que el dueño de la corrida esté confirmado muerto, y se niega si ve un BodySlide o un worker de
+  Sky-Claw abiertos. Si no puede mirar los procesos, vale la evidencia y queda en el log como `WARNING`.
 - `restore-original` es la salida cuando la configuración cambió después de la corrida: copia lo actual en
   `bodyslide_journal/copias/<fecha>-<id>/`, dentro del estado de Sky-Claw (el mensaje da la ruta completa), y autoriza
   volver a los originales. Exige las mismas pruebas que `confirm-terminal`, que la corrida haya terminado, que no haya
   cuarentena y que BodySlide y Outfit Studio estén cerrados. Si nadie cambió nada, lo dice y no escribe. Sky-Claw no
   borra las copias. En la ventana es el botón «Volver a la configuración anterior» de **Forjar Cuerpos**: exige lo
-  mismo, pero con Sky-Claw abierto y restaurando en el acto.
+  mismo, pero con Sky-Claw abierto y restaurando en el acto. Ese botón también cierra un journal en `LANZADO`, sin pasar
+  por `confirm-terminal`: con el dueño muerto, comprueba que no quede ningún worker de Sky-Claw y después ningún
+  BodySlide. Si algo sigue abierto o no se puede mirar, no se ofrece.
 
 Todas menos `status` exigen `--bodyslide-evidence`. Ninguna restaura la configuración de BodySlide: la restaura
 el próximo arranque, si los archivos siguen siendo los que dejó la corrida o los que copió `restore-original`. Después

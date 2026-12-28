@@ -21,9 +21,10 @@ La CLI corre con Sky-Claw cerrado: este módulo no construye ``AppContext`` (lo 
 ``tests/test_bodyslide_operador.py``). Arrancar el daemon tomaría el recurso que el
 operador está liberando.
 
-La ventana ofrece solo la tercera salida, con el botón de «Forjar Cuerpos». Usa la misma
-``autorizar_restauracion`` que la CLI, pero dentro del lock del recurso y restaurando en el acto
-(``rollback_reconciler.restaurar_config_de_bodyslide_por_operador``). Ancla:
+La ventana ofrece un solo botón, en «Forjar Cuerpos», que cierra los dos casos: la config que cambió y la corrida que
+se cortó con BodySlide en marcha. Usa la misma ``autorizar_restauracion`` que la CLI, pero dentro del lock del recurso y
+restaurando en el acto (``rollback_reconciler.restaurar_config_de_bodyslide_por_operador``). Para la corrida cortada no
+pide evidencia: *la terminalidad la comprueba Sky-Claw, y si no puede, no hay botón* (propietario, 2026-12-27). Ancla:
 ``tests/test_bodyslide_boton_destrabar.py``.
 """
 
@@ -37,7 +38,12 @@ from collections.abc import Iterable
 from typing import Final
 
 from sky_claw.local.tools import bodyslide_journal as bj
-from sky_claw.local.tools.bodyslide_procesos import CensoIlegibleError, describir, procesos_de_bodyslide
+from sky_claw.local.tools.bodyslide_procesos import (
+    CensoIlegibleError,
+    describir,
+    procesos_de_bodyslide,
+    workers_de_sky_claw,
+)
 from sky_claw.local.tools.bodyslide_publicacion import (
     diagnosticar_publicacion,
     leer_publicacion,
@@ -65,7 +71,12 @@ ESTADO_CORRUPTO: Final[str] = "CORRUPTO"
 #: Lo que dice la ventana cuando el botón puede funcionar: acá no hace falta cerrar Sky-Claw ni la terminal.
 _CON_BOTON: Final[str] = (
     "La configuración de BodySlide cambió después de una construcción que se cortó, y Sky-Claw no la pisa sin tu "
-    f"permiso. Para volver a construir, cerrá BodySlide y Outfit Studio y tocá «{bj.TEXTO_DEL_BOTON_DE_RESTAURAR}»."
+    f"permiso. Para volver a construir, tocá «{bj.TEXTO_DEL_BOTON_DE_RESTAURAR}»."
+)
+#: Lo mismo para la corrida que se cortó con BodySlide en marcha.
+_CON_BOTON_CORTADA: Final[str] = (
+    "La última construcción de BodySlide se cortó antes de terminar y dejó su configuración a medio cambiar. BodySlide "
+    f"ya está cerrado. Para volver a construir, tocá «{bj.TEXTO_DEL_BOTON_DE_RESTAURAR}»."
 )
 
 
@@ -179,6 +190,28 @@ def _publicaciones_vistas(
     return tuple(vistas)
 
 
+def _boton_de_la_ventana(
+    visto: JournalVisto, *, almacen: bj.AlmacenDeJournal, exe_dir: pathlib.Path, exe: pathlib.Path | None
+) -> tuple[bool, str]:
+    """Si el clic puede funcionar ahora y qué se le dice al usuario. Mira lo mismo que después exige la acción."""
+    disponible = bj.restauracion_disponible(
+        almacen.directorio / visto.archivo,
+        almacen=almacen,
+        identidad_actual=bj.identidad_actual(exe_dir),
+        exe_dir=exe_dir,
+    )
+    if not disponible:
+        return False, f"Para volver a construir: {visto.que_hacer}"
+    cortada = visto.estado == bj.EstadoDelJournal.LANZADO.value
+    try:
+        cerrar = _que_cerrar(_programa(exe_dir, exe), con_workers=cortada)
+    except CensoIlegibleError as exc:
+        return False, f"No se pudo comprobar qué hay abierto ({exc}). Para volver a construir: {visto.que_hacer}"
+    if cerrar is not None:
+        return False, f"Para volver a construir, {cerrar} y volvé a entrar a «Forjar Cuerpos»."
+    return True, _CON_BOTON_CORTADA if cortada else _CON_BOTON
+
+
 def estado_para_la_ventana(
     almacen: bj.AlmacenDeJournal, *, exe: pathlib.Path | None, mods_dir: pathlib.Path | None
 ) -> EstadoParaLaVentana:
@@ -193,13 +226,8 @@ def estado_para_la_ventana(
     for visto in _journals_vistos(almacen, exe_dir, exe):
         if not visto.de_esta_instalacion or exe_dir is None:
             continue
-        restaurable = bj.restauracion_disponible(
-            almacen.directorio / visto.archivo,
-            almacen=almacen,
-            identidad_actual=bj.identidad_actual(exe_dir),
-            exe_dir=exe_dir,
-        )
-        mensajes.append(_CON_BOTON if restaurable else f"Para volver a construir: {visto.que_hacer}")
+        restaurable, mensaje = _boton_de_la_ventana(visto, almacen=almacen, exe_dir=exe_dir, exe=exe)
+        mensajes.append(mensaje)
     mensajes += [f"Para volver a construir: {vista.que_hacer}" for vista in _publicaciones_vistas(almacen, mods_dir)]
     return EstadoParaLaVentana(tuple(mensajes), restaurable)
 
@@ -252,12 +280,80 @@ def _exigir_instalacion(exe_dir: pathlib.Path | None) -> tuple[pathlib.Path, bj.
     return exe_dir, identidad
 
 
-def _confirmar_terminal(almacen: bj.AlmacenDeJournal, exe_dir: pathlib.Path | None, evidencia: str) -> str:
+def _programa(exe_dir: pathlib.Path, exe: pathlib.Path | None) -> pathlib.Path:
+    """El BodySlide que se busca abierto, además de los que se reconocen por el nombre."""
+    return exe if exe is not None else exe_dir / "BodySlide.exe"
+
+
+def _que_cerrar(exe: pathlib.Path, *, con_workers: bool) -> str | None:
+    """Qué tiene que cerrar el usuario, en una frase que sigue con «y …», o ``None`` si no queda nada. Bloqueante.
+
+    ``con_workers`` es para la corrida cortada. El orden es la prueba: sin workers (y con el dueño del journal muerto,
+    que se exige antes) ya nadie puede lanzar, y recién entonces no ver un BodySlide quiere decir que terminó.
+
+    Raises:
+        CensoIlegibleError: no se pudo mirar.
+    """
+    return (_worker_a_cerrar() if con_workers else None) or _bodyslide_a_cerrar(exe)
+
+
+def _worker_a_cerrar() -> str | None:
+    workers = workers_de_sky_claw()
+    if not workers:
+        return None
+    return (
+        f"esperá a que termine la herramienta que Sky-Claw abrió dentro de MO2, {describir(workers)}, o cerrá MO2 si no "
+        "termina,"
+    )
+
+
+def _bodyslide_a_cerrar(exe: pathlib.Path) -> str | None:
+    abiertos = procesos_de_bodyslide(exe)
+    return f"cerrá {describir(abiertos)}" if abiertos else None
+
+
+def _exigir_todo_cerrado(exe: pathlib.Path, *, con_workers: bool = True) -> None:
+    """Rechaza si algo sigue abierto o si no se pudo mirar.
+
+    BodySlide reescribe su config al cerrarse: con uno abierto, la copia no sería lo último del usuario.
+    """
+    try:
+        cerrar = _que_cerrar(exe, con_workers=con_workers)
+    except CensoIlegibleError as exc:
+        raise AccionDelOperadorRechazadaError(f"no se pudo comprobar que BodySlide esté cerrado ({exc})") from exc
+    if cerrar is not None:
+        raise AccionDelOperadorRechazadaError(f"{cerrar} y volvé a intentar")
+
+
+def _exigir_nada_a_la_vista(exe: pathlib.Path) -> None:
+    """Lo que ``confirm-terminal`` no puede contradecir: lo que se VE vivo. Donde no se puede mirar vale la evidencia.
+
+    Es la salida para cuando Sky-Claw no puede comprobarlo solo: rechazarla ahí dejaría al journal sin ninguna.
+    """
+    for mirar in (_worker_a_cerrar, lambda: _bodyslide_a_cerrar(exe)):
+        try:
+            cerrar = mirar()
+        except CensoIlegibleError as exc:
+            logger.warning("BodySlide: %s; vale lo que verificó el operador", exc)
+            continue
+        if cerrar is not None:
+            raise AccionDelOperadorRechazadaError(f"{cerrar} y volvé a intentar")
+
+
+def _confirmar_terminal(
+    almacen: bj.AlmacenDeJournal, exe_dir: pathlib.Path | None, exe: pathlib.Path | None, evidencia: str
+) -> str:
     exe_dir, identidad = _exigir_instalacion(exe_dir)
+    programa = _programa(exe_dir, exe)
     ruta = almacen.ruta_de(identidad.instancia)
     try:
         documento = bj.registrar_terminalidad_por_operador(
-            ruta, almacen=almacen, identidad_actual=identidad, exe_dir=exe_dir, evidencia=evidencia
+            ruta,
+            almacen=almacen,
+            identidad_actual=identidad,
+            exe_dir=exe_dir,
+            evidencia=evidencia,
+            exigir_terminada=lambda: _exigir_nada_a_la_vista(programa),
         )
     except FileNotFoundError as exc:
         raise AccionDelOperadorRechazadaError("no hay journal de esta instalación de BodySlide") from exc
@@ -273,22 +369,18 @@ def _confirmar_terminal(almacen: bj.AlmacenDeJournal, exe_dir: pathlib.Path | No
     )
 
 
-def _exigir_bodyslide_cerrado(exe: pathlib.Path) -> None:
-    """BodySlide reescribe su config al cerrarse: con uno abierto, la copia no sería lo último del usuario."""
-    try:
-        abiertos = procesos_de_bodyslide(exe)
-    except CensoIlegibleError as exc:
-        raise AccionDelOperadorRechazadaError(f"no se pudo comprobar que BodySlide esté cerrado ({exc})") from exc
-    if abiertos:
-        raise AccionDelOperadorRechazadaError(f"cerrá {describir(abiertos)} y volvé a intentar")
-
-
 def autorizar_restauracion(
-    almacen: bj.AlmacenDeJournal, *, exe_dir: pathlib.Path | None, exe: pathlib.Path | None, evidencia: str | None
+    almacen: bj.AlmacenDeJournal,
+    *,
+    exe_dir: pathlib.Path | None,
+    exe: pathlib.Path | None,
+    evidencia: str | None,
+    desde_lanzado: bool = False,
 ) -> bj.RestauracionAutorizada:
     """La autorización de ``restore-original``, una sola para la CLI y la ventana. No restaura.
 
-    Sin ``ajenos`` en lo que devuelve, nadie había cambiado nada y no se escribió nada.
+    ``desde_lanzado`` la pide solo la ventana: cierra también una corrida cortada, si se comprueba que no queda nada
+    vivo. En la terminal eso son dos comandos, con lo que el operador verificó escrito.
 
     Raises:
         AccionDelOperadorRechazadaError: falta una prueba; no se cambió nada.
@@ -296,11 +388,17 @@ def autorizar_restauracion(
     """
     evidencia = _exigir_evidencia(evidencia)
     exe_dir, identidad = _exigir_instalacion(exe_dir)
-    _exigir_bodyslide_cerrado(exe if exe is not None else exe_dir / "BodySlide.exe")
+    programa = _programa(exe_dir, exe)
+    _exigir_todo_cerrado(programa, con_workers=False)
     ruta = almacen.ruta_de(identidad.instancia)
     try:
         return bj.autorizar_restauracion_por_operador(
-            ruta, almacen=almacen, identidad_actual=identidad, exe_dir=exe_dir, evidencia=evidencia
+            ruta,
+            almacen=almacen,
+            identidad_actual=identidad,
+            exe_dir=exe_dir,
+            evidencia=evidencia,
+            exigir_terminada=(lambda: _exigir_todo_cerrado(programa)) if desde_lanzado else None,
         )
     except FileNotFoundError as exc:
         raise AccionDelOperadorRechazadaError("no hay journal de esta instalación de BodySlide") from exc
@@ -322,7 +420,7 @@ def _restaurar_original(
     almacen: bj.AlmacenDeJournal, exe_dir: pathlib.Path | None, exe: pathlib.Path | None, evidencia: str
 ) -> tuple[bool, str]:
     autorizada = autorizar_restauracion(almacen, exe_dir=exe_dir, exe=exe, evidencia=evidencia)
-    if not autorizada.ajenos:
+    if not autorizada.cambio:
         return False, (
             f"Corrida {autorizada.run_id}: nadie cambió la configuración de BodySlide después de construir; no hace "
             "falta. Para terminar, abrí Sky-Claw: al arrancar la restaura sola."
@@ -362,7 +460,7 @@ def ejecutar_accion_del_operador(
             else "El recurso bodyslide-meshes no estaba en cuarentena; no se cambió nada."
         )
     elif accion is AccionDelOperador.CONFIRM_TERMINAL:
-        detalle = _confirmar_terminal(almacen, exe_dir, _exigir_evidencia(evidencia))
+        detalle = _confirmar_terminal(almacen, exe_dir, exe, _exigir_evidencia(evidencia))
         cambio = True
     elif accion is AccionDelOperador.RESTORE_ORIGINAL:
         cambio, detalle = _restaurar_original(almacen, exe_dir, exe, _exigir_evidencia(evidencia))

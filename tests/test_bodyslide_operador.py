@@ -22,6 +22,7 @@ import psutil
 import pytest
 
 from sky_claw.local.tools import bodyslide_journal as bj
+from sky_claw.local.tools import bodyslide_procesos as bp
 from sky_claw.local.tools.bodyslide_journal import (
     AlmacenDeJournal,
     EstadoDelJournal,
@@ -274,6 +275,106 @@ def test_confirm_terminal_lleva_el_lanzado_de_esta_instalacion_a_terminal(
     assert informe.cambio is True
     assert almacen.leer(tx.ruta).estado is EstadoDelJournal.TERMINAL
     assert "próximo arranque" in informe.detalle
+
+
+@pytest.mark.parametrize(
+    ("medicion", "vivo", "motivo"),
+    [
+        ("_procesos_vivos", {"pid": 7, "name": "BodySlide x64.exe", "exe": None}, r"BodySlide x64\.exe"),
+        ("_procesos_con_comando", {"pid": 8, "name": "SkyClawApp.exe", "cmdline": ["--vfs-worker"]}, "pid 8"),
+    ],
+)
+def test_confirm_terminal_no_da_por_terminado_lo_que_se_ve_vivo(
+    almacen: AlmacenDeJournal,
+    exe_dir: pathlib.Path,
+    duenio_muerto: IdentidadDeProceso,
+    maquina_fija: None,
+    monkeypatch: pytest.MonkeyPatch,
+    medicion: str,
+    vivo: dict[str, object],
+    motivo: str,
+) -> None:
+    """Hermano del botón: la evidencia escrita no puede contradecir lo que Sky-Claw está viendo."""
+    tx = _lanzado(almacen, exe_dir, duenio_muerto)
+    antes = tx.ruta.read_bytes()
+    monkeypatch.setattr(bp, medicion, lambda: [vivo])
+    with pytest.raises(AccionDelOperadorRechazadaError, match=motivo):
+        ejecutar_accion_del_operador(
+            AccionDelOperador.CONFIRM_TERMINAL, almacen=almacen, exe_dir=exe_dir, evidencia=EVIDENCIA
+        )
+    assert tx.ruta.read_bytes() == antes
+
+
+@pytest.mark.parametrize("ilegible_primero", [False, True])
+def test_confirm_terminal_un_comando_ilegible_no_oculta_un_worker_vivo(
+    almacen: AlmacenDeJournal,
+    exe_dir: pathlib.Path,
+    duenio_muerto: IdentidadDeProceso,
+    maquina_fija: None,
+    monkeypatch: pytest.MonkeyPatch,
+    ilegible_primero: bool,
+) -> None:
+    tx = _lanzado(almacen, exe_dir, duenio_muerto)
+    antes = tx.ruta.read_bytes()
+    procesos = [
+        {"pid": 8, "name": "SkyClawApp.exe", "cmdline": ["SkyClawApp.exe", "--vfs-worker"]},
+        {"pid": 9, "name": "SkyClawApp.exe", "cmdline": None},
+    ]
+    if ilegible_primero:
+        procesos.reverse()
+    monkeypatch.setattr(bp, "_procesos_con_comando", lambda: procesos)
+    with pytest.raises(AccionDelOperadorRechazadaError, match="pid 8"):
+        ejecutar_accion_del_operador(
+            AccionDelOperador.CONFIRM_TERMINAL, almacen=almacen, exe_dir=exe_dir, evidencia=EVIDENCIA
+        )
+    assert tx.ruta.read_bytes() == antes
+
+
+def test_confirm_terminal_sin_ver_los_workers_igual_rechaza_un_bodyslide_a_la_vista(
+    almacen: AlmacenDeJournal,
+    exe_dir: pathlib.Path,
+    duenio_muerto: IdentidadDeProceso,
+    maquina_fija: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cada mirada vale por separado: que falle la primera no puede tapar lo que muestra la segunda."""
+
+    def _ilegible() -> object:
+        raise OSError("sin permiso")
+
+    tx = _lanzado(almacen, exe_dir, duenio_muerto)
+    antes = tx.ruta.read_bytes()
+    monkeypatch.setattr(bp, "_procesos_con_comando", _ilegible)
+    monkeypatch.setattr(bp, "_procesos_vivos", lambda: [{"pid": 7, "name": "BodySlide.exe", "exe": None}])
+    with pytest.raises(AccionDelOperadorRechazadaError, match="pid 7"):
+        ejecutar_accion_del_operador(
+            AccionDelOperador.CONFIRM_TERMINAL, almacen=almacen, exe_dir=exe_dir, evidencia=EVIDENCIA
+        )
+    assert tx.ruta.read_bytes() == antes
+
+
+@pytest.mark.parametrize("medicion", ["_procesos_vivos", "_procesos_con_comando"])
+def test_confirm_terminal_sin_poder_mirar_vale_la_evidencia_y_queda_dicho(
+    almacen: AlmacenDeJournal,
+    exe_dir: pathlib.Path,
+    duenio_muerto: IdentidadDeProceso,
+    maquina_fija: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    medicion: str,
+) -> None:
+    """Es la salida para cuando Sky-Claw no puede comprobarlo solo: quitarla dejaría el journal sin ninguna."""
+
+    def _ilegible() -> object:
+        raise OSError("sin permiso")
+
+    _lanzado(almacen, exe_dir, duenio_muerto)
+    monkeypatch.setattr(bp, medicion, _ilegible)
+    informe = ejecutar_accion_del_operador(
+        AccionDelOperador.CONFIRM_TERMINAL, almacen=almacen, exe_dir=exe_dir, evidencia=EVIDENCIA
+    )
+    assert informe.cambio is True
+    assert any("sin permiso" in r.getMessage() and r.levelname == "WARNING" for r in caplog.records)
 
 
 def test_confirm_terminal_sin_carpeta_configurada_se_rechaza(
