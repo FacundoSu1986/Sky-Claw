@@ -19,6 +19,7 @@ import configparser
 import contextlib
 import logging
 import pathlib
+import sys
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -258,6 +259,7 @@ class SyncEngine:
         fetch_retry_wait: Any = None,
     ) -> None:
         self._mo2 = mo2
+        self._candado_importacion = asyncio.Lock()
         self._masterlist = masterlist
         self._registry = registry
         self._cfg = config or SyncConfig()
@@ -962,14 +964,16 @@ class SyncEngine:
 
     async def importar_lista(self, profile: str) -> None:
         """Pone la lista de mods de la base al día con la de MO2, sin consultar a Nexus."""
-        mods = [mod async for mod in self._mods_de_mo2(profile)]
-        metas = await run_off_loop(partial(_metas_de_mo2, [nombre for nombre, _ in mods], self._mo2.mods_dir))
-        await self._registry.sincronizar_con_mo2(
-            [
-                ModDeMO2(nombre, meta.nexus_id, activo, para_mostrar(meta.version))
-                for (nombre, activo), meta in zip(mods, metas, strict=True)
-            ]
-        )
+        # El candado SQL por sí solo deja que una lectura vieja termine después de la nueva.
+        async with self._candado_importacion:
+            mods = [mod async for mod in self._mods_de_mo2(profile)]
+            metas = await run_off_loop(partial(_metas_de_mo2, [nombre for nombre, _ in mods], self._mo2.mods_dir))
+            await self._registry.sincronizar_con_mo2(
+                [
+                    ModDeMO2(nombre, meta.nexus_id, activo, para_mostrar(meta.version))
+                    for (nombre, activo), meta in zip(mods, metas, strict=True)
+                ]
+            )
 
     async def run(
         self,
@@ -1247,6 +1251,9 @@ class SyncEngine:
             record_sync_success(batch_success_count)
 
 
+_PLAZO_CANCELACION = 2.0
+
+
 async def releer_mods_de_mo2(sync_engine: SyncEngine | None, profile: str) -> None:
     """Vuelve a leer la lista de MO2 tras un cambio: el panel, el contador y el agente miran la base.
 
@@ -1256,7 +1263,10 @@ async def releer_mods_de_mo2(sync_engine: SyncEngine | None, profile: str) -> No
     if sync_engine is None:
         return
     try:
-        await sync_engine.importar_lista(profile)
+        # El finally también corre ante CancelledError explícito, sin Task.cancel().
+        plazo = _PLAZO_CANCELACION if isinstance(sys.exception(), asyncio.CancelledError) else None
+        async with asyncio.timeout(plazo):
+            await sync_engine.importar_lista(profile)
     except Exception:
         logger.warning(
             "No se pudo releer la lista de mods de MO2; el panel puede mostrar datos viejos.",

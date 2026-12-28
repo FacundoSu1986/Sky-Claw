@@ -1482,33 +1482,34 @@ async def run_ritual_install(
             activacion_ok = False
             motivo_activacion = ""
             que_hacer = "Reintentá o activá los mods a mano en MO2."
-            if not mods:
-                motivo_activacion = "el instalador no devolvió componentes"
-            elif mo2 is not None and profile:
-                try:
-                    # El mismo candado que toma el agente: mientras LOOT ordena no se activa nada.
-                    # En esta rama ``install_dir`` es ``mods/``: la carpeta donde se acaba de instalar.
-                    async with candado_de_mods(getattr(app_context, "lock_manager", None), install_dir):
-                        for m in mods:
-                            await mo2.add_mod_to_modlist(m.mod_name, profile=profile)
-                            activados.append(m.mod_name)
-                    activacion_ok = len(activados) == len(mods)
-                    if not activacion_ok:
-                        motivo_activacion = "la activación quedó parcial"
-                except CandadoDeModsError as exc:
-                    # Acá NO se sugiere activarlos a mano: es lo que arruina el orden que LOOT está armando.
-                    logger.warning("Community Shaders quedó sin activar: %s", exc)
-                    motivo_activacion = "no se activó en el perfil"
-                    que_hacer = str(exc)
-                except Exception:  # noqa: BLE001 — degradar feedback, no perder el resultado en disco
-                    logger.exception("Activación en modlist falló para Community Shaders (ritual)")
-                    motivo_activacion = "falló la escritura en modlist.txt"
-            else:
-                motivo_activacion = "no hay MO2 o perfil en el contexto de esta sesión"
-
-            if profile:
-                # Igual que la tool del chat: el panel lee la base, también si la activación quedó a medias.
-                await releer_mods_de_mo2(getattr(app_context, "sync_engine", None), profile)
+            try:
+                if not mods:
+                    motivo_activacion = "el instalador no devolvió componentes"
+                elif mo2 is not None and profile:
+                    try:
+                        # El mismo candado que toma el agente: mientras LOOT ordena no se activa nada.
+                        # En esta rama ``install_dir`` es ``mods/``: la carpeta donde se acaba de instalar.
+                        async with candado_de_mods(getattr(app_context, "lock_manager", None), install_dir):
+                            for m in mods:
+                                await mo2.add_mod_to_modlist(m.mod_name, profile=profile)
+                                activados.append(m.mod_name)
+                        activacion_ok = len(activados) == len(mods)
+                        if not activacion_ok:
+                            motivo_activacion = "la activación quedó parcial"
+                    except CandadoDeModsError as exc:
+                        # Acá NO se sugiere activarlos a mano: es lo que arruina el orden que LOOT está armando.
+                        logger.warning("Community Shaders quedó sin activar: %s", exc)
+                        motivo_activacion = "no se activó en el perfil"
+                        que_hacer = str(exc)
+                    except Exception:  # noqa: BLE001 — degradar feedback, no perder el resultado en disco
+                        logger.exception("Activación en modlist falló para Community Shaders (ritual)")
+                        motivo_activacion = "falló la escritura en modlist.txt"
+                else:
+                    motivo_activacion = "no hay MO2 o perfil en el contexto de esta sesión"
+            finally:
+                if profile:
+                    # Igual que la tool del chat: el panel lee la base, también si la activación quedó a medias.
+                    await releer_mods_de_mo2(getattr(app_context, "sync_engine", None), profile)
 
             if persistencia_ok and activacion_ok:
                 store.set(
