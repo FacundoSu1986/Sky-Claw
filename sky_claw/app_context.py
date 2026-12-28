@@ -3299,7 +3299,9 @@ class AppContext:
         """Vuelve BodySlide a la configuración de antes de construir y dice dónde quedó la copia. Fail-closed.
 
         Hermano de ``--mode bodyslide-recovery --bodyslide-recovery-action restore-original``: las mismas pruebas y el
-        mismo registro ``CRITICAL``, pero restaura en el acto en vez de esperar al próximo arranque.
+        mismo registro ``CRITICAL``, pero restaura en el acto en vez de esperar al próximo arranque. También cierra la
+        corrida que se cortó con BodySlide en marcha, que en la terminal pide antes ``confirm-terminal``: que no quede
+        ningún proceso lo comprueba Sky-Claw.
         """
         from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal
         from sky_claw.local.tools.bodyslide_operador import AccionDelOperadorRechazadaError

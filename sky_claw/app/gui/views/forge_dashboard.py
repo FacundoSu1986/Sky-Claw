@@ -925,7 +925,7 @@ def _etapa9_estado_panel() -> None:
 
     Se dibuja solo cuando hay algo que decir: con una corrida en curso y una muestra del latido, y/o con la instancia en
     cuarentena (que se informa también sin corrida). Liberar la cuarentena sigue siendo ``--mode vfs-quarantine`` con
-    Sky-Claw cerrado: acá solo se muestra el procedimiento.
+    Sky-Claw cerrado, salvo la del lock huérfano (:func:`_boton_liberar_cuarentena`).
     """
     leer = _ETAPA9_CALLBACKS.get("estado")
     if not callable(leer):
@@ -953,19 +953,29 @@ def _etapa9_estado_panel() -> None:
             f"<div style=\"font-family:'Cinzel',serif; font-size:11px; letter-spacing:.14em; color:#c8a86a;\">ETAPA 9 EN CURSO</div>{lineas}</div>"
         )
     alerta = " sc-pergamino--alerta" if estado.cuarentena is not None else ""
-    liberar = _ETAPA9_CALLBACKS.get("liberar")
     with ui.element("div").classes(f"sc-pergamino sc-guia-viva{alerta}"):
         ui.html("".join(bloques)).style(_FRAGMENTO)
-        # P12: sólo la cuarentena del lock huérfano sin trabajos se libera desde acá; el resto, por la CLI.
-        if estado.cuarentena is not None and estado.cuarentena.get("liberable") is True and callable(liberar):
-            boton = (
-                ui.element("button")
-                .classes("sc-btn sc-btn--gold")
-                .style("align-self:flex-start; padding:8px 16px; font-size:11.5px; letter-spacing:.08em;")
-            )
-            with boton:
-                ui.html("Liberar cuarentena")
-            boton.on("click", lambda _=None: _open_liberar_cuarentena_dialog(liberar))
+        if estado.cuarentena is not None:
+            _boton_liberar_cuarentena(estado.cuarentena)
+
+
+def _boton_liberar_cuarentena(cuarentena: dict[str, Any]) -> None:
+    """«Liberar cuarentena», donde se muestre la cuarentena de MO2: la etapa 9 y «Forjar Cuerpos».
+
+    P12: sólo la del lock huérfano sin trabajos se libera desde acá; el resto, por la CLI. Abre el modal que pide qué
+    se verificó: el botón no libera nada.
+    """
+    liberar = _ETAPA9_CALLBACKS.get("liberar")
+    if cuarentena.get("liberable") is not True or not callable(liberar):
+        return
+    boton = (
+        ui.element("button")
+        .classes("sc-btn sc-btn--gold")
+        .style("align-self:flex-start; padding:8px 16px; font-size:11.5px; letter-spacing:.08em;")
+    )
+    with boton:
+        ui.html("Liberar cuarentena")
+    boton.on("click", lambda _=None: _open_liberar_cuarentena_dialog(liberar))
 
 
 def _evidencia_para_liberar(valor: object) -> str | None:
@@ -996,7 +1006,7 @@ def _open_liberar_cuarentena_dialog(on_liberar: Callable) -> None:
         )
         evidencia = (
             ui.textarea(
-                placeholder="¿Qué verificaste? (obligatorio — p. ej. «el Administrador de tareas no muestra otro Sky-Claw, ni TexGen ni DynDOLOD»)"
+                placeholder="¿Qué verificaste? (obligatorio — p. ej. «el Administrador de tareas no muestra otro Sky-Claw, ni BodySlide ni DynDOLOD»)"
             )
             .props("outlined autogrow dense")
             .style("width:100%; margin-bottom:16px;")
@@ -1729,6 +1739,46 @@ def _bodyslide_choques(vista: dict[str, Any], texto: str) -> None:
                     boton.props("disabled")
 
 
+#: El recuadro de lo que hay que resolver antes de construir, dentro de «Forjar Cuerpos».
+_RECUADRO_DE_TRABA = (
+    "display:flex; flex-direction:column; align-items:flex-start; gap:8px; padding:10px 12px;"
+    "border-left:3px solid #e0b26a; background:rgba(224,178,106,.08);"
+)
+_TEXTO_DE_TRABA = " color:#ecd3a4; overflow-wrap:anywhere;"
+
+
+def _bodyslide_cuarentena(texto: str) -> None:
+    """La cuarentena de MO2 en «Forjar Cuerpos»: el corte que traba a BodySlide suele dejarla, y también frena.
+
+    Es la MISMA lectura y el mismo botón que en la etapa 9. Se actualiza sola, con temporizador propio que muere con el
+    panel, y redibuja SOLO si cambió: el texto puede traer un comando que el usuario está seleccionando para copiar.
+    Redibujar toda la elección le borraría además el preset que está por elegir.
+    """
+    caja = ui.element("div").style(_FRAGMENTO)
+    dibujada: list[dict[str, Any] | None] = [None]
+
+    def _actualizar() -> None:
+        leer = _ETAPA9_CALLBACKS.get("estado")
+        if not callable(leer):
+            return
+        try:
+            cuarentena = getattr(leer(), "cuarentena", None)
+        except Exception:
+            return  # un panel informativo nunca rompe el dashboard: queda lo que ya se mostraba
+        if cuarentena == dibujada[0]:
+            return
+        dibujada[0] = cuarentena
+        caja.clear()
+        if cuarentena is None:
+            return
+        with caja, ui.element("div").style(_RECUADRO_DE_TRABA):
+            ui.label(texto_de_cuarentena(cuarentena)).style(texto + _TEXTO_DE_TRABA)
+            _boton_liberar_cuarentena(cuarentena)
+
+    _actualizar()
+    ui.timer(LIVE_REFRESH_SECONDS, _actualizar)
+
+
 def _bodyslide_traba(texto: str) -> None:
     """Arriba de la elección: qué dejó pendiente BodySlide, qué hacer y, si se puede resolver acá, el botón.
 
@@ -1739,12 +1789,9 @@ def _bodyslide_traba(texto: str) -> None:
         return
     on_restaurar = _BODYSLIDE_CALLBACKS.get("restaurar")
     on_descartar = _BODYSLIDE_CALLBACKS.get("descartar_avisos")
-    with ui.element("div").style(
-        "display:flex; flex-direction:column; align-items:flex-start; gap:8px; padding:10px 12px;"
-        "border-left:3px solid #e0b26a; background:rgba(224,178,106,.08);"
-    ):
+    with ui.element("div").style(_RECUADRO_DE_TRABA):
         for mensaje in traba["mensajes"]:
-            ui.label(mensaje).style(texto + " color:#ecd3a4; overflow-wrap:anywhere;")
+            ui.label(mensaje).style(texto + _TEXTO_DE_TRABA)
         with ui.element("div").style("display:flex; gap:8px; flex-wrap:wrap;"):
             if traba["restaurable"] and on_restaurar is not None:
                 restaurar = (
@@ -1776,8 +1823,9 @@ def _open_restaurar_bodyslide_dialog(on_restaurar: Callable) -> None:
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">VOLVER A LA CONFIGURACIÓN ANTERIOR</div>"
             "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:8px;\">"
-            "BodySlide vuelve a la configuración que tenía antes de la construcción que se cortó. Lo que cambiaste "
-            "después deja de estar activo, pero no se pierde: Sky-Claw guarda una copia y te dice en qué carpeta.</div>"
+            "BodySlide vuelve a la configuración que tenía antes de la construcción que se cortó. Lo que haya cambiado "
+            "desde entonces deja de estar activo, pero no se pierde: Sky-Claw guarda una copia y te dice en qué "
+            "carpeta.</div>"
             "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#f0d9a8; line-height:1.45; margin-bottom:14px;\">"
             "<strong>Cerrá BodySlide y Outfit Studio antes de seguir.</strong> Si alguno está abierto, no se cambia "
             "nada.</div>"
@@ -1830,6 +1878,7 @@ def _bodyslide_eleccion_panel() -> None:
                 "font-family:'Cinzel',serif; font-weight:700; font-size:13px; letter-spacing:.12em; color:#e7d6ad;"
             )
             _bodyslide_traba(texto)
+            _bodyslide_cuarentena(texto)
             if vista["grupos"]:
                 ui.select(
                     vista["grupos"],

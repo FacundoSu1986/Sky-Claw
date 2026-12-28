@@ -1,12 +1,13 @@
 """La traba de BodySlide en «Forjar Cuerpos»: qué quedó pendiente y el botón que lo resuelve.
 
-Si la configuración de BodySlide cambia después de una construcción cortada, Sky-Claw no la pisa y no vuelve a
-construir. La salida era ``--mode bodyslide-recovery --bodyslide-recovery-action restore-original``, con Sky-Claw
-cerrado. Acá el usuario confirma y ``AppContext`` hace lo mismo en el acto, con las mismas pruebas.
+Si la configuración de BodySlide cambia después de una construcción cortada, o si el corte fue con BodySlide en marcha,
+Sky-Claw no pisa nada y no vuelve a construir. La salida era ``--mode bodyslide-recovery``, con Sky-Claw cerrado. Acá el
+usuario confirma y ``AppContext`` hace lo mismo en el acto, con las mismas pruebas.
 
 El botón se ofrece solo cuando puede funcionar; si no, el panel dice qué hacer. La evidencia es un texto fijo: lo que la
-CLI le pide verificar al operador (que BodySlide esté cerrado, que el dueño de la corrida haya muerto) acá lo comprueba
-el programa. El agente del chat no tiene esta acción. Ancla: ``tests/test_bodyslide_boton_destrabar.py``.
+CLI le pide verificar al operador (que la construcción haya terminado, que BodySlide esté cerrado, que el dueño de la
+corrida haya muerto) acá lo comprueba el programa. El agente del chat no tiene esta acción. Ancla:
+``tests/test_bodyslide_boton_destrabar.py``.
 
 No importa NiceGUI para poder testearse en unidad.
 """
