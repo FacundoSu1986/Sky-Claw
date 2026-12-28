@@ -124,7 +124,7 @@ async def download_mod(
             # contexto del LLM como contenido de tool_result.
             safe_err = sanitize_for_prompt(str(exc), max_length=256)
             logger.error(
-                "Failed to fetch metadata for mod=%d file=%d: %s",
+                "Failed to fetch metadata for mod=%s file=%s: %s",
                 nexus_id,
                 file_id,
                 safe_err,
@@ -136,6 +136,13 @@ async def download_mod(
                     "file_id": file_id,
                 }
             )
+
+        _file_id_resuelto = getattr(file_info, "file_id", None)
+        _file_id_aprobado = (
+            _file_id_resuelto
+            if isinstance(_file_id_resuelto, int) and not isinstance(_file_id_resuelto, bool)
+            else file_id
+        )
 
         # ------------------------------------------------------------------
         # Step 2 - Mandatory HITL confirmation.
@@ -162,7 +169,7 @@ async def download_mod(
         decision = await hitl.request_approval(
             request_id=request_id,
             reason=(
-                f"Operator approval required to download mod {nexus_id} / file {file_id} "
+                f"Operator approval required to download mod {nexus_id} / file {_file_id_aprobado} "
                 f"({safe_file_name}, {size_mb:.1f} MB)"
             ),
             # Review #1136: con cuenta gratuita no hay URL de descarga; se muestra la página de Nexus, no el centinela.
@@ -175,7 +182,7 @@ async def download_mod(
             logger.warning(
                 "Download denied by operator: mod=%s file=%s decision=%s",
                 nexus_id,
-                file_id,
+                _file_id_aprobado,
                 decision.value,
             )
             return json.dumps(
@@ -183,7 +190,7 @@ async def download_mod(
                     "status": "denied",
                     "decision": decision.value,
                     "nexus_id": nexus_id,
-                    "file_id": file_id,
+                    "file_id": _file_id_aprobado,
                     "file_name": safe_file_name,
                 }
             )
@@ -194,12 +201,6 @@ async def download_mod(
         _downloader = downloader
         _nexus_id = nexus_id
         _aprobado = file_info
-        _file_id_resuelto = getattr(file_info, "file_id", None)
-        _file_id_aprobado = (
-            _file_id_resuelto
-            if isinstance(_file_id_resuelto, int) and not isinstance(_file_id_resuelto, bool)
-            else file_id
-        )
         _gateway = gateway
 
         async def _do_download() -> DescargaEntregada:
@@ -246,7 +247,7 @@ async def download_mod(
             "message": "",
             "status": "enqueued",
             "nexus_id": nexus_id,
-            "file_id": file_id,
+            "file_id": _file_id_aprobado,
             # PR #141 review: sanitizado tambien en el path "enqueued".
             "file_name": safe_file_name,
             "size_bytes": file_info.size_bytes,

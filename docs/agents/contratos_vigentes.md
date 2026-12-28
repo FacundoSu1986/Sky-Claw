@@ -39,7 +39,7 @@ qué su fallo no queda callado.
 **Capa del agente LLM**: política base lock-only, **sin middleware HITL
 general** (decisión documentada en #217). Los handlers que reciben un
 `HITLGuard` explícito, como `download_mod`, conservan su aprobación específica.
-`run_loot_sort`, `run_pandora`, `run_bodyslide`, `generate_bashed_patch`, `generate_lods`, `toggle_mod` y `uninstall_mod` piden
+`run_loot_sort`, `run_pandora`, `run_bodyslide`, `generate_bashed_patch`, `generate_lods`, `toggle_mod`, `uninstall_mod` y `setup_tools` (activación en `modlist.txt` de `ngio`/`community_shaders`, SEC-08) piden
 aprobación propia vía `crear_aprobador` (`aprobacion_corridas.py`); el conjunto está
 congelado por igualdad en `tests/test_aprobacion_corridas_agente.py`.
 `generate_bashed_patch` pregunta sólo cuando va a construir (`headless_experimental` +
@@ -47,7 +47,7 @@ congelado por igualdad en `tests/test_aprobacion_corridas_agente.py`.
 supervisor y el agente, y sin canal falla cerrado (`tests/test_stage6_aprobacion_headless.py`).
 `generate_lods` pregunta acá sólo en modo asistido, desde el gestor del trabajo; en desatendido la configuración exacta
 la pide el pipeline (`dyndolod_desatendido`) (`tests/test_etapa9_pide_aprobacion.py`). «Modo local» las deja correr,
-menos a `toggle_mod` y `uninstall_mod` (están en `HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE`),
+menos a `toggle_mod`, `uninstall_mod` y `setup_tools` (están en `HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE`),
 sin preguntar solo en el turno del chat de la GUI que lo trae prendido (ContextVar de
 `sky_claw/app/security/modo_local_del_pedido.py`); el único que lo arma es `/ws/ui`,
 congelado por AST en `tests/test_modo_local_del_pedido.py`.

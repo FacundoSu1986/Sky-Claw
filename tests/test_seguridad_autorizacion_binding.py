@@ -527,3 +527,119 @@ def test_sec09_validador_de_particion_rechaza_tool_sin_clasificar() -> None:
     ancla._validar_particion_del_registry(set(reg.tools))
     with pytest.raises(AssertionError, match="mutante_sin_clasificar"):
         ancla._validar_particion_del_registry(set(reg.tools) | {"mutante_sin_clasificar"})
+
+
+def test_sec09_ancla_de_ambito_rechaza_hermano_sin_request_approval() -> None:
+    """P1-B2: que una función hermana llame ``request_approval`` no salva a la que no lo llama."""
+    import ast
+
+    import tests.test_aprobacion_corridas_agente as ancla
+
+    arbol = ast.parse(
+        "async def fn_a(hitl):\n    return await hitl.request_approval()\n\nasync def fn_b(hitl):\n    return True\n"
+    )
+    assert ancla._verificar_request_approval_en_objetivo(arbol, "fn_a") is True
+    assert ancla._verificar_request_approval_en_objetivo(arbol, "fn_b") is False
+    assert ancla._verificar_request_approval_en_objetivo(arbol, "inexistente") is False
+
+
+# ---------------------------------------------------------------------------
+# Regresiones de la revisión adversarial (P1-B1 y P2-B4)
+# ---------------------------------------------------------------------------
+
+
+async def test_p1_b1_download_mod_file_id_none_error_de_metadata_no_lanza_type_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    descargador = MagicMock()
+    descargador.get_file_info = AsyncMock(side_effect=RuntimeError("boom"))
+    cola = _ColaFalsa()
+    guard = HITLGuard(timeout=5)
+
+    with (
+        caplog.at_level("ERROR", logger="sky_claw.app.agent.tools.nexus_tools"),
+        patch.object(nexus_tools.aiohttp, "ClientSession", _SesionFalsa),
+        patch.object(nexus_tools, "GatewayTCPConnector", lambda _gateway, limit=10: None),
+    ):
+        salida = json.loads(
+            await download_mod(descargador, guard, cola, 123, None, gateway=object())  # type: ignore[arg-type]
+        )
+
+    assert "Could not retrieve file metadata" in salida["error"]
+    assert salida["file_id"] is None
+    assert any("mod=123 file=None" in rec.getMessage() for rec in caplog.records)
+
+
+@pytest.mark.parametrize("aprobar", [True, False], ids=["aprobado", "denegado"])
+async def test_p1_b1_download_mod_file_id_none_muestra_y_devuelve_id_resuelto(aprobar: bool) -> None:
+    primero = _file_info(file_id=456)
+    segundo = _file_info(file_id=456, download_url="https://cdn.nexusmods.com/good.zip?expires=2")
+    descargador = _DescargadorDoble(primero, segundo)
+    cola = _ColaFalsa()
+    pedidos: list[Any] = []
+    guard = HITLGuard(timeout=5)
+
+    async def _notificar(req: Any) -> None:
+        pedidos.append(req)
+        assert await guard.respond(req.request_id, aprobar) is True
+
+    guard._notify = _notificar
+
+    with (
+        patch.object(nexus_tools.aiohttp, "ClientSession", _SesionFalsa),
+        patch.object(nexus_tools, "GatewayTCPConnector", lambda _gateway, limit=10: None),
+    ):
+        salida = json.loads(
+            await download_mod(descargador, guard, cola, 123, None, gateway=object())  # type: ignore[arg-type]
+        )
+
+    [req] = pedidos
+    assert "file 456" in req.reason
+    assert "file None" not in req.reason
+    assert salida["file_id"] == 456
+    if cola.coro is not None:
+        cola.coro.close()
+
+
+@pytest.mark.parametrize("fallo_guardado", [False, True], ids=["sin_config_path", "error_de_guardado"])
+async def test_p2_b4_setup_tools_ya_instalado_denegado_no_anexa_aviso_persistencia(
+    tmp_path: pathlib.Path,
+    fallo_guardado: bool,
+) -> None:
+    from sky_claw.app.agent.tools.external_tools import _AVISO_PERSISTENCIA
+
+    mods_dir, skyrim, instalador, gateway = _escenario_ngio_instalado(tmp_path)
+    mo2 = _Mo2Espia(tmp_path)
+    cfg = LocalConfig(mo2_root=str(tmp_path), skyrim_path=str(skyrim))
+    guard = _GuardEspia(Decision.DENIED)
+
+    async def _falla_guardar(*_a: Any, **_k: Any) -> None:
+        raise OSError("disco lleno")
+
+    with (
+        patch("sky_claw.local.discovery.scanner.detect_skyrim_edition", return_value=SkyrimEdition.AE),
+        patch("sky_claw.local.local_config.guardar_config_bloqueante", _falla_guardar),
+    ):
+        crudo = await setup_tools(
+            tools_installer=instalador,
+            install_dir=tmp_path / "tools",
+            local_cfg=cfg,
+            config_path=(tmp_path / "config.json") if fallo_guardado else None,
+            downloader=object(),
+            tools=["ngio"],
+            gateway=gateway,
+            session=MagicMock(spec=aiohttp.ClientSession),
+            mods_dir=mods_dir,
+            mo2=mo2,
+            profile="Default",
+            lock_manager=GestorQueConcede(),
+            hitl=guard,
+        )
+
+    entrada = json.loads(crudo)["ngio"]
+    assert entrada["success"] is False
+    assert entrada["status"] == "denied"
+    assert entrada["activacion"] == "denegada"
+    assert _AVISO_PERSISTENCIA not in entrada["message"]
+    assert mo2.activados == []
+    assert cfg.ngio_mods is None

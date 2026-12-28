@@ -407,18 +407,37 @@ PLAZOS_ESPERADOS: dict[str, float | None] = {
 
 #: Partición exhaustiva de las tools del registro (SEC-09). Agregar una tool nueva sin
 #: clasificarla en una de estas clases (o en ``HERRAMIENTAS_CON_APROBACION_DE_CORRIDA``) rompe el ancla.
-HERRAMIENTAS_CON_HITL_DIRECTO: dict[str, str] = {
-    "download_mod": "sky_claw/app/agent/tools/nexus_tools.py",
-    "install_mod_from_archive": "sky_claw/app/agent/tools/system_tools.py",
-    "admitir_plugin_nativo": "sky_claw/app/agent/tools/xedit_bridge_tools.py",
-    "save_bodyslide_preset": "sky_claw/app/agent/tools/bodyslide_tools.py",
-    "save_bodyslide_winner": "sky_claw/app/agent/tools/bodyslide_tools.py",
-    "fijar_preset_synthesis": "sky_claw/local/tools/synthesis_fuentes_git.py",
+#: Mapea cada tool a ``(ruta_modulo, nombre_funcion_o_clase)`` para verificar ``.request_approval(...)``
+#: dentro del ámbito exacto (evita que un hermano sano tape a un hermano sin aprobación).
+HERRAMIENTAS_CON_HITL_DIRECTO: dict[str, tuple[str, str]] = {
+    "download_mod": ("sky_claw/app/agent/tools/nexus_tools.py", "download_mod"),
+    "install_mod_from_archive": ("sky_claw/app/agent/tools/system_tools.py", "install_mod_from_archive"),
+    "admitir_plugin_nativo": ("sky_claw/app/agent/tools/xedit_bridge_tools.py", "_pedir_aprobacion_de_admision"),
+    "save_bodyslide_preset": ("sky_claw/app/agent/tools/bodyslide_tools.py", "guardar_preset_bodyslide"),
+    "save_bodyslide_winner": ("sky_claw/app/agent/tools/bodyslide_tools.py", "guardar_ganador_bodyslide"),
+    "fijar_preset_synthesis": ("sky_claw/local/tools/synthesis_fuentes_git.py", "resolver_refs_remotos"),
     # ``operar_xedit`` envuelve las tres operaciones de ``CON_APROBACION`` con ``HitlGateMiddleware(hitl)``.
-    "xedit_patch_create": "sky_claw/app/orchestrator/tool_strategies/middleware.py",
-    "xedit_refresh": "sky_claw/app/orchestrator/tool_strategies/middleware.py",
-    "xedit_admit_snapshot": "sky_claw/app/orchestrator/tool_strategies/middleware.py",
+    "xedit_patch_create": ("sky_claw/app/orchestrator/tool_strategies/middleware.py", "HitlGateMiddleware"),
+    "xedit_refresh": ("sky_claw/app/orchestrator/tool_strategies/middleware.py", "HitlGateMiddleware"),
+    "xedit_admit_snapshot": ("sky_claw/app/orchestrator/tool_strategies/middleware.py", "HitlGateMiddleware"),
 }
+
+
+def _verificar_request_approval_en_objetivo(arbol: ast.AST, objetivo: str) -> bool:
+    """Devuelve True si el ``def``/``async def``/``class`` llamado ``objetivo`` invoca ``.request_approval(...)``."""
+    nodos_objetivo = [
+        nodo
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and nodo.name == objetivo
+    ]
+    if not nodos_objetivo:
+        return False
+    return any(
+        isinstance(hijo, ast.Call) and isinstance(hijo.func, ast.Attribute) and hijo.func.attr == "request_approval"
+        for nodo_objetivo in nodos_objetivo
+        for hijo in ast.walk(nodo_objetivo)
+    )
+
 
 HERRAMIENTAS_SOLO_LECTURA: frozenset[str] = frozenset(
     {
@@ -543,17 +562,38 @@ def test_todas_las_tools_del_registry_estan_clasificadas_en_la_politica_hitl() -
 
 
 def test_cada_tool_con_hitl_directo_invoca_request_approval_en_su_modulo() -> None:
-    """SEC-09: cada módulo listado en ``HERRAMIENTAS_CON_HITL_DIRECTO`` invoca ``.request_approval(...)``."""
+    """SEC-09: cada ámbito listado en ``HERRAMIENTAS_CON_HITL_DIRECTO`` invoca ``.request_approval(...)``."""
+    from sky_claw.local.tools.xedit_bridge_catalogo import CON_APROBACION
+
     raiz = pathlib.Path(__file__).resolve().parent.parent
-    for tool, ruta_rel in HERRAMIENTAS_CON_HITL_DIRECTO.items():
+    for tool, (ruta_rel, objetivo) in HERRAMIENTAS_CON_HITL_DIRECTO.items():
         ruta = raiz / ruta_rel
         assert ruta.is_file(), f"{tool}: no existe {ruta_rel}"
         arbol = ast.parse(ruta.read_text(encoding="utf-8"), filename=str(ruta))
-        tiene_llamada = any(
-            isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute) and nodo.func.attr == "request_approval"
-            for nodo in ast.walk(arbol)
+        assert _verificar_request_approval_en_objetivo(arbol, objetivo), (
+            f"{tool}: {ruta_rel}:{objetivo} no invoca request_approval"
         )
-        assert tiene_llamada, f"{tool}: {ruta_rel} no invoca request_approval"
+
+    # Ancla de hermanos para xEdit Bridge: quitar una operación de CON_APROBACION o el gate de operar_xedit rompe esto.
+    xedit_en_directo = {t for t in HERRAMIENTAS_CON_HITL_DIRECTO if t.startswith("xedit_")}
+    assert frozenset({"xedit_patch_create", "xedit_refresh", "xedit_admit_snapshot"}) == CON_APROBACION
+    assert xedit_en_directo == CON_APROBACION
+
+    ruta_op = raiz / "sky_claw/app/agent/tools/xedit_operaciones.py"
+    arbol_op = ast.parse(ruta_op.read_text(encoding="utf-8"), filename=str(ruta_op))
+    [fn_operar] = [n for n in ast.walk(arbol_op) if isinstance(n, ast.AsyncFunctionDef) and n.name == "operar_xedit"]
+    usa_con_aprobacion = any(
+        isinstance(n, ast.Compare)
+        and any(isinstance(op, ast.In) for op in n.ops)
+        and any(isinstance(c, ast.Name) and c.id == "CON_APROBACION" for c in n.comparators)
+        for n in ast.walk(fn_operar)
+    )
+    usa_middleware = any(
+        isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "HitlGateMiddleware"
+        for n in ast.walk(fn_operar)
+    )
+    assert usa_con_aprobacion, "operar_xedit no verifica CON_APROBACION"
+    assert usa_middleware, "operar_xedit no envuelve CON_APROBACION con HitlGateMiddleware"
 
 
 def test_el_plazo_en_el_round_vence_antes_que_el_round_y_deja_margen_a_la_corrida() -> None:

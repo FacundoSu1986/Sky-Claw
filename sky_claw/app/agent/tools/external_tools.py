@@ -365,6 +365,11 @@ async def setup_tools(
     # con `success: False` (ngio / community_shaders: activación fallida o no
     # disponible) y aun así registrarse, porque escribió `*_mods` en la config.
     requieren_persistencia: list[str] = []
+    # Ramas ya instaladas cuya activación fue denegada por HITL: no escriben `*_mods`, así que
+    # no corresponde anexarles `_AVISO_PERSISTENCIA` si no hay dónde persistir o falla el guardado.
+    # `requieren_persistencia.append(...)` se mantiene incondicional por el ancla AST de
+    # `tests/test_setup_tools_persistencia.py`.
+    omitieron_escritura_config: set[str] = set()
 
     # TASK-013 P1: Zero-Trust egress policy — a missing NetworkGateway means
     # the integration layer is misconfigured. Abort immediately rather than
@@ -488,6 +493,8 @@ async def setup_tools(
                     ya_instalados = all(m.already_existed for m in mods)
                     if local_cfg and (not ya_instalados or activacion_campos.get("activacion") != "denegada"):
                         escribir_campo(local_cfg, "ngio_mods", [m.mod_name for m in mods])
+                    elif ya_instalados and activacion_campos.get("activacion") == "denegada":
+                        omitieron_escritura_config.add("ngio")
                     gch_habilitados, advertencias = await asyncio.to_thread(_estado_de_consumo_de_pasto, mo2, profile)
                     results["ngio"] = {
                         "status": ("already_installed" if ya_instalados else "installed"),
@@ -552,6 +559,8 @@ async def setup_tools(
                     ya_instalados = all(m.already_existed for m in mods)
                     if local_cfg and (not ya_instalados or activacion_campos.get("activacion") != "denegada"):
                         escribir_campo(local_cfg, "community_shaders_mods", [m.mod_name for m in mods])
+                    elif ya_instalados and activacion_campos.get("activacion") == "denegada":
+                        omitieron_escritura_config.add("community_shaders")
                     results["community_shaders"] = {
                         "status": ("already_installed" if ya_instalados else "installed"),
                         "edition": edition.value,
@@ -631,6 +640,7 @@ async def setup_tools(
     # persiste por generaciones sucias, no por diff de valores (merge-on-save F1),
     # así que saltearlo dejaría colgados los cambios pendientes que otro camino dejó
     # sobre el objeto `Config` compartido.
+    pendientes_de_guardar = [c for c in dict.fromkeys(requieren_persistencia) if c not in omitieron_escritura_config]
     persistencia_ok = True
     if local_cfg and config_path:
         try:
@@ -648,7 +658,7 @@ async def setup_tools(
             # defecto invisible para quien tenga que arreglarlo.
             logger.exception("Fallo inesperado al persistir la configuración en %s", config_path)
             raise
-    elif requieren_persistencia:
+    elif pendientes_de_guardar:
         # Sin config o sin su ruta el guardado no puede correr: mismo desenlace
         # parcial que si hubiera lanzado. Cubrir sólo la excepción dejaba vivo el
         # éxito visual — es la corrección que la review adversarial del PR #445 le
@@ -662,7 +672,7 @@ async def setup_tools(
         # bucle: `tools` es una lista sin dedupe) conserva su `success` y su motivo y
         # recibe el aviso ANEXADO — pisarlo perdería el motivo real, y no anexarlo
         # ocultaba el segundo fallo (el guardado) detrás del primero.
-        for clave in dict.fromkeys(requieren_persistencia):
+        for clave in pendientes_de_guardar:
             entrada = results.get(clave)
             if not isinstance(entrada, dict):
                 continue
