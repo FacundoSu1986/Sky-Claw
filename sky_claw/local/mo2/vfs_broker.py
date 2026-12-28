@@ -89,6 +89,9 @@ _CONNECTED_WORKER_EXIT_DEADLINE_SECONDS = 90.0
 # resultado ya recibido): ~7x la peor demora normal. NO cambia el deadline duro ni la cuarentena: ``worker_exit`` solo se
 # emite con el Job VACÍO, y si el bridge no puede cerrarlo, la cuarentena sigue igual.
 _POST_RESULT_CANCEL_GRACE_SECONDS = 5.0
+#: Código con el que el bridge termina un Job (``Win32JobObject.terminate`` del plugin): Windows lo informa como salida
+#: del proceso lanzado, tape lo que tape. El plugin no puede importar ``sky_claw``: un test ancla que sean iguales.
+_CODIGO_DEL_CIERRE_DEL_BRIDGE: Final = 1
 # Ventana de gracia acotada para permitir el replay de worker_exit si el bridge MO2
 # reconecta tras vencer el deadline conectado original.
 _BRIDGE_RECONNECT_REPLAY_GRACE_SECONDS = 2.0
@@ -446,6 +449,9 @@ class VfsExecutionBroker:
         self._pending: dict[str, asyncio.Future[VfsJobResult]] = {}
         self._pending_context: dict[str, tuple[VfsJob, VfsAttestationChallenge]] = {}
         self._worker_exit: dict[str, asyncio.Future[int | None]] = {}
+        # Jobs que el broker mandó cerrar con su resultado YA recibido. Después del ``worker_exit`` solo quedan los que
+        # terminaron por ese pedido (``_salida_causada_por_el_cierre_pedido``).
+        self._cierres_tras_resultado: set[str] = set()
         # Hitos por job (reloj monótono): ``registrado`` más los que llegan (``launch_ack``, ``worker_hello``,
         # ``job_result``, ``worker_exit``). Solo sirven para atribuir la fase de un timeout; no deciden nada.
         self._hitos: dict[str, dict[str, float]] = {}
@@ -1426,6 +1432,7 @@ class VfsExecutionBroker:
         self._supervised_sent.discard(job_id)
         self._job_objects.pop(job_id, None)
         self._hitos.pop(job_id, None)
+        self._cierres_tras_resultado.discard(job_id)
         if session is not None:
             await session._detener_recolector()
             self._job_event_queues.pop(job_id, None)
@@ -1798,6 +1805,7 @@ class VfsExecutionBroker:
         self._supervised_sent.discard(job_id)
         self._job_objects.pop(job_id, None)
         self._hitos.pop(job_id, None)
+        self._cierres_tras_resultado.discard(job_id)
         await fenced_io((self._jobs_dir / f"{job_id}.json").unlink, missing_ok=True)
 
     async def _cancelar_job_de_sesion(self, job_id: str) -> None:
@@ -1884,7 +1892,8 @@ class VfsExecutionBroker:
                 exit_future, deadline, job_id=job_id, bridge_loss_deadline=loss_deadline
             )
         worker_exit_code = exit_future.result()
-        if result.success and worker_exit_code != 0:
+        # Si lo cerró este broker con el resultado ya recibido, el código es el de ese cierre y no dice nada del worker.
+        if result.success and worker_exit_code != 0 and job_id not in self._cierres_tras_resultado:
             raise VfsResultValidationError(f"resultado exitoso contradice salida real del worker: {worker_exit_code}")
         return result
 
@@ -1951,7 +1960,8 @@ class VfsExecutionBroker:
         Es una espera BLANDA: no pone cuarentena ni marca error (eso lo decide, a su plazo, la espera dura que sigue).
         Solo envía el ``cancel`` de siempre, una vez. Los tres desenlaces conservan la garantía de antes:
 
-        * el bridge cierra el Job, lo confirma vacío y emite ``worker_exit``: se libera normal, sin cuarentena;
+        * el bridge cierra el Job, lo confirma vacío y emite ``worker_exit``: se libera normal, sin cuarentena. Su código
+          es el del cierre, no el del worker, y no descarta el resultado (``_salida_causada_por_el_cierre_pedido``);
         * el job ya no existe en el bridge (carrera): ``job_unknown`` se trata como benigno y se sigue esperando;
         * el bridge no puede cerrarlo, o no confirma antes del deadline duro: cuarentena, como siempre.
 
@@ -2413,6 +2423,37 @@ class VfsExecutionBroker:
             "job_object": self._job_objects.get(job_id),
         }
 
+    def _anotar_cierre_tras_resultado(self, job_id: str) -> None:
+        """Anota que el broker va a pedir el cierre de un job que YA entregó su resultado y todavía no salió.
+
+        Sin resultado no se anota: ahí el pedido es una cancelación o un plazo vencido, y un éxito que llegue con el
+        cierre en marcha se sigue contrastando con el código de salida. Con la salida ya vista el pedido no causó nada.
+        """
+        resultado = self._pending.get(job_id)
+        salida = self._worker_exit.get(job_id)
+        if (
+            resultado is not None
+            and resultado.done()
+            and not resultado.cancelled()
+            and resultado.exception() is None
+            and salida is not None
+            and not salida.done()
+        ):
+            self._cierres_tras_resultado.add(job_id)
+
+    def _salida_causada_por_el_cierre_pedido(self, job_id: str, exit_code: int, message: Mapping[str, object]) -> bool:
+        """El código es el de ``TerminateJobObject`` y lo pidió este broker, no un error del worker.
+
+        Haberlo pedido no alcanza: el worker pudo salir solo, con su propio error, mientras viajaba el pedido. Hacen
+        falta las tres cosas: el pedido, el código con el que cierra el bridge y que el bridge diga que el Job no se
+        vació solo.
+        """
+        return (
+            job_id in self._cierres_tras_resultado
+            and exit_code == _CODIGO_DEL_CIERRE_DEL_BRIDGE
+            and message.get("job_empty_without_termination") is False
+        )
+
     async def _send_bridge(
         self,
         message: Mapping[str, object],
@@ -2438,6 +2479,9 @@ class VfsExecutionBroker:
             if message.get("type") == "launch_worker":
                 contexto = self._pending_context.get(str(message.get("job_id")))
                 self._exigir_proveedor(contexto[0] if contexto is not None else None)
+            elif message.get("type") == "cancel":
+                # Antes de escribir: la trama puede llegar al bridge aunque ``drain`` falle o se cancele.
+                self._anotar_cierre_tras_resultado(str(message.get("job_id")))
             try:
                 await write_authenticated_message(writer, message, self._secret)
             except (ConnectionError, OSError, VfsFrameError) as exc:
@@ -2848,6 +2892,8 @@ class VfsExecutionBroker:
                         )
                         # No fallamos exit_future ni ponemos en cuarentena: dejamos que
                         # el worker_exit del monitor resuelva el fence normalmente.
+                        # Y el bridge no cerró nada: el código que llegue es el del worker.
+                        self._cierres_tras_resultado.discard(job_id)
                         return
                     logger.error(
                         "MO2 bridge reportó error durante terminación del job %s: %s",
@@ -2903,6 +2949,21 @@ class VfsExecutionBroker:
                         and message.get("job_empty_without_termination") is True
                     ):
                         message = {**message, "cooperative_cancel_confirmed": True}
+                    if self._salida_causada_por_el_cierre_pedido(job_id, parsed_exit_code, message):
+                        logger.info(
+                            "El código %s del worker VFS %s es el del cierre que pidió este broker con el resultado ya "
+                            "recibido: no lo contradice",
+                            parsed_exit_code,
+                            job_id,
+                            extra={
+                                "event": "worker_exit_by_own_request",
+                                "operation": "vfs_broker",
+                                "job_id": job_id,
+                                "exit_code": parsed_exit_code,
+                            },
+                        )
+                    else:
+                        self._cierres_tras_resultado.discard(job_id)
                     exit_future.set_result(parsed_exit_code)
                     if isinstance(job_id, str):
                         self._marcar_hito(job_id, "worker_exit")
