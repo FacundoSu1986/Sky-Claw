@@ -1,8 +1,11 @@
 """NP-D2 (research-only). Materiales CC0 del ensayo: partición por familia, descarga verificada y reducción.
 
 La lista de materiales, su grupo y sus huellas están en ``np-d2-red-periodica.json``. Este módulo vuelve a
-bajar cada par desde su fuente oficial, comprueba la huella combinada y guarda los campos de 1024×1024
-**fuera del repositorio**. Fuentes: MatSynth (revisión fijada) y ambientCG 1K-PNG, ambas CC0.
+bajar cada par desde su fuente oficial, comprueba las huellas y guarda los campos de 1024×1024 **fuera del
+repositorio**. Fuentes: MatSynth (revisión fijada) y ambientCG, ambas CC0.
+
+De la normal original de 4096×4096 sale ``base``, la altura integrada y después reducida (``np_d2_nativa``). La normal
+reducida se guarda solo para que la red reconozca el material.
 
 MatSynth se lee por columnas dentro de cada bloque Parquet y necesita ``pyarrow``, que no es dependencia
 del proyecto. Convención de salida: normal DirectX unitaria, altura en [0, 1] y color RGB de 8 bits.
@@ -28,12 +31,13 @@ from urllib.parse import urlsplit
 import numpy as np
 
 from sky_claw.local.native_parallax.bench import matsynth
+from sky_claw.local.native_parallax.research import np_d2_nativa as nativa
 
 GRUPOS = ("reserva", "calibracion", "desarrollo")
 BLOQUES = 431
 LADO = 1024
 _URL_MATSYNTH = f"https://huggingface.co/datasets/gvecchio/MatSynth/resolve/{matsynth.REVISION}/"
-_URL_AMBIENTCG = "https://ambientcg.com/get?file={material}_1K-PNG.zip"
+_URL_AMBIENTCG = "https://ambientcg.com/get?file={material}_{lado}-PNG.zip"
 _AGENTE = {"User-Agent": "skyclaw-np-d2-research/1.0"}
 
 
@@ -88,11 +92,13 @@ class Material:
     """Número de bloque de MatSynth, o -1 si viene de ambientCG."""
     indice: int
     huella: str
+    huella_4k: str = ""
+    """Solo ambientCG: normal y altura del paquete de 4K. MatSynth ya publica los originales de 4096."""
 
 
 def leer_registro(ruta: Path) -> tuple[Material, ...]:
     datos = json.loads(ruta.read_text(encoding="utf-8"))["materiales"]
-    if datos["columnas"] != ["nombre", "grupo", "bloque", "indice", "huella"]:
+    if datos["columnas"] != ["nombre", "grupo", "bloque", "indice", "huella", "huella_4k"]:
         raise ValueError("Columnas inesperadas en el registro de NP-D2")
     return tuple(Material(*fila) for fila in datos["filas"])
 
@@ -175,12 +181,18 @@ class Campos:
     normal: np.ndarray
     altura: np.ndarray
     color: np.ndarray
+    base: np.ndarray
+    """Altura integrada a la resolución original y reducida después."""
 
 
 def guardar(ruta: Path, campos: Campos) -> None:
     temporal = ruta.with_name("tmp_" + ruta.name)
     np.savez(
-        temporal, normal=campos.normal.astype(np.float32), altura=campos.altura.astype(np.float32), color=campos.color
+        temporal,
+        normal=campos.normal.astype(np.float32),
+        altura=campos.altura.astype(np.float32),
+        color=campos.color,
+        base=campos.base.astype(np.float32),
     )
     temporal.replace(ruta)
 
@@ -189,7 +201,7 @@ def leer(ruta: Path) -> Campos:
     with np.load(ruta) as z:
         normal = z["normal"].astype(np.float64)
         normal /= np.maximum(np.linalg.norm(normal, axis=2, keepdims=True), 1e-9)
-        return Campos(normal, z["altura"].astype(np.float64), z["color"])
+        return Campos(normal, z["altura"].astype(np.float64), z["color"], z["base"].astype(np.float64))
 
 
 def _color(datos: bytes) -> np.ndarray:
@@ -211,24 +223,32 @@ def _sin_nan(valor: Any) -> Any:
     return None if isinstance(valor, float) and valor != valor else valor
 
 
-def adquirir_ambientcg(material: Material) -> Campos:
-    from PIL import Image
-
-    paquete, _ = pedir(_URL_AMBIENTCG.format(material=material.nombre))
+def _paquete_de_ambientcg(material: str, lado: str, mapas: Iterable[str], huella: str) -> dict[str, bytes]:
+    paquete, _ = pedir(_URL_AMBIENTCG.format(material=material, lado=lado))
     crudos = {}
     with zipfile.ZipFile(io.BytesIO(paquete)) as z:
-        for mapa in ("NormalGL", "Displacement", "Color"):
+        for mapa in mapas:
             nombre = next((n for n in z.namelist() if n.endswith(f"_{mapa}.png")), None)
             if nombre is None:
-                raise HuellaDistintaError(f"{material.nombre}: falta {mapa}")
+                raise HuellaDistintaError(f"{material}: falta {mapa}")
             crudos[mapa] = z.read(nombre)
-    if huella_combinada({k: _sha256(v) for k, v in crudos.items()}) != material.huella:
-        raise HuellaDistintaError(material.nombre)
-    normal = np.asarray(Image.open(io.BytesIO(crudos["NormalGL"])).convert("RGB"), dtype=np.float64) / 127.5 - 1.0
+    if huella_combinada({k: _sha256(v) for k, v in crudos.items()}) != huella:
+        raise HuellaDistintaError(material)
+    return crudos
+
+
+def adquirir_ambientcg(material: Material) -> Campos:
+    """El paquete de 1K da la normal y el color que ve la red. El de 4K da la altura de referencia y la integrada."""
+    from PIL import Image
+
+    chico = _paquete_de_ambientcg(material.nombre, "1K", ("NormalGL", "Displacement", "Color"), material.huella)
+    grande = _paquete_de_ambientcg(material.nombre, "4K", ("NormalGL", "Displacement"), material.huella_4k)
+    normal = np.asarray(Image.open(io.BytesIO(chico["NormalGL"])).convert("RGB"), dtype=np.float64) / 127.5 - 1.0
     normal[..., 1] *= -1.0  # OpenGL → DirectX
     normal /= np.maximum(np.linalg.norm(normal, axis=2, keepdims=True), 1e-9)
-    altura = np.asarray(Image.open(io.BytesIO(crudos["Displacement"])), dtype=np.float64) / 65535.0
-    return Campos(normal, altura, _color(crudos["Color"]))
+    altura = np.asarray(Image.open(io.BytesIO(grande["Displacement"])), dtype=np.float64) / 65535.0
+    base = nativa.altura_desde_original(grande["NormalGL"], LADO)
+    return Campos(normal, nativa.reducir(altura, LADO), _color(chico["Color"]), base)
 
 
 def adquirir_matsynth(bloque: int, materiales: Iterable[Material]) -> Iterator[tuple[Material, Campos]]:
@@ -279,7 +299,7 @@ def _preparar_matsynth(
         rn.write_bytes(normal)
         rh.write_bytes(altura)
         muestra = matsynth.preparar(fuente, cruda, rn, rh)
-    return Campos(muestra.normal, muestra.altura, _color(color))
+    return Campos(muestra.normal, muestra.altura, _color(color), nativa.altura_desde_original(normal, LADO))
 
 
 def adquirir(materiales: Iterable[Material], carpeta: Path) -> Iterator[tuple[str, str]]:
@@ -295,7 +315,7 @@ def adquirir(materiales: Iterable[Material], carpeta: Path) -> Iterator[tuple[st
         try:
             guardar(carpeta / f"{m.nombre}.npz", adquirir_ambientcg(m))
             yield m.nombre, "ok"
-        except (DescargaError, HuellaDistintaError, OSError, zipfile.BadZipFile) as exc:
+        except (DescargaError, HuellaDistintaError, nativa.SinConvergenciaError, OSError, zipfile.BadZipFile) as exc:
             yield m.nombre, f"{type(exc).__name__}: {exc}"
     for bloque, lista in sorted(por_bloque.items()):
         faltan = {m.nombre for m in lista}
@@ -304,6 +324,12 @@ def adquirir(materiales: Iterable[Material], carpeta: Path) -> Iterator[tuple[st
                 guardar(carpeta / f"{m.nombre}.npz", campos)
                 faltan.discard(m.nombre)
                 yield m.nombre, "ok"
-        except (DescargaError, HuellaDistintaError, matsynth.MuestraInvalidaError, OSError) as exc:
+        except (
+            DescargaError,
+            HuellaDistintaError,
+            nativa.SinConvergenciaError,
+            matsynth.MuestraInvalidaError,
+            OSError,
+        ) as exc:
             for nombre in sorted(faltan):
                 yield nombre, f"{type(exc).__name__}: {exc}"

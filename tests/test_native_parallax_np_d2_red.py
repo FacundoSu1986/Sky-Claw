@@ -138,3 +138,31 @@ def test_aplicar_escribe_las_dos_alturas_sin_pedir_referencia(tmp_path, monkeypa
         altura = np.frombuffer(crudo[128 : 128 + 256 * 256], np.uint8)
         assert altura.min() == 0 and altura.max() == 255
     assert "rasgos" in json.loads((tmp_path / "sale" / "informe.json").read_text(encoding="utf-8"))
+
+
+def test_la_red_recibe_la_altura_integrada_a_resolucion_completa() -> None:
+    """Reducir la normal antes de integrar da otra superficie: la red aprendía a reparar ese daño."""
+    from sky_claw.local.native_parallax.research import np_d2_nativa as nativa
+    from sky_claw.local.native_parallax.research import run_np_d2 as ensayo
+
+    y, x = np.mgrid[0:512, 0:512] / 512
+    p = 3.0 * np.cos(2 * np.pi * 90 * x) + 0.2 * np.cos(2 * np.pi * x)
+    normal = np.stack((-p, np.zeros_like(p), np.ones_like(p)), axis=-1)
+    normal /= np.linalg.norm(normal, axis=-1, keepdims=True)
+    base = nativa.integrar(normal)
+
+    def dino(imagenes: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        return torch.zeros(len(imagenes), 384), torch.zeros(len(imagenes), 16, 16, 384)
+
+    lote = ensayo.preparar(normal, base, np.zeros((512, 512, 3), dtype=np.uint8), dino)
+    np.testing.assert_allclose(lote.wls[0].numpy(), base.reshape(128, 4, 128, 4).mean((1, 3)), atol=1e-6)
+    assert lote.altura is None
+
+
+def test_no_se_cargan_redes_de_otra_version_de_las_entradas(tmp_path: Path) -> None:
+    from sky_claw.local.native_parallax.research import run_np_d2 as ensayo
+
+    receta = {"ancho": 8, "con_color": True}
+    torch.save({"receta": receta, "pesos": red.RedPeriodica(8).state_dict()}, tmp_path / "pliegue-0.pt")
+    with pytest.raises(SystemExit, match="otra versión"):
+        ensayo._cargar_redes(tmp_path, "cpu")

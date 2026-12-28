@@ -37,6 +37,8 @@ from sky_claw.local.native_parallax.research import np_d2_corpus as corpus
 
 REGISTRO = Path(__file__).resolve().parents[4] / "docs/design/research/native-parallax/np-d2-red-periodica.json"
 TOLERANCIA = 0.05
+VERSION_DE_LAS_ENTRADAS = "np-d2.v3"
+"""Cambia con cualquier cambio en ``preparar``: unas redes entrenadas con otra versión no son comparables."""
 LIMITES = seleccion.Limites(confianza=0.95, error_maximo=0.05, revision_maxima=0.15)
 RASGOS_LOGARITMICOS = ("qsd", "dispersion", "disp_max", "cambio", "acuerdo_red", "acuerdo_base", "pendiente")
 RASGOS_LINEALES = ("q", "media_base", "media_red", "hi", "lo")
@@ -179,12 +181,6 @@ def _reducir(campo: np.ndarray, lado: int) -> np.ndarray:
     return np.asarray(campo.reshape((lado, k, lado, k) + campo.shape[2:]).mean((1, 3)))
 
 
-def _integrar(normal: np.ndarray) -> np.ndarray:
-    from sky_claw.local.native_parallax.integrate import PONDERACION_DEL_PRODUCTO, Bordes, integrar
-
-    return integrar(normal, bordes=Bordes.PERIODICOS, ponderacion=PONDERACION_DEL_PRODUCTO).altura
-
-
 def _minmax(h: np.ndarray) -> np.ndarray:
     return np.asarray((h - h.min()) / np.ptp(h)) if np.ptp(h) > 0 else np.zeros_like(h)
 
@@ -197,10 +193,18 @@ def _rmse(h: np.ndarray, referencia: np.ndarray) -> float:
 
 
 def preparar(
-    campo_normal: np.ndarray, color: np.ndarray, dino: Any, *, altura: np.ndarray | None = None, con_color: bool = True
+    campo_normal: np.ndarray,
+    base: np.ndarray,
+    color: np.ndarray,
+    dino: Any,
+    *,
+    altura: np.ndarray | None = None,
+    con_color: bool = True,
 ) -> Any:
-    """Lote de un material: reduce a 256, integra, extrae rasgos y baja a la grilla de la red.
+    """Lote de un material: extrae rasgos a 256 y baja todo a la grilla de la red.
 
+    ``base`` es la altura integrada a la resolución original. Integrar la normal reducida da otra superficie, peor: el
+    primer candidato lo hacía y aprendió a corregir ese daño en vez del error del integrador.
     ``altura`` es la referencia y solo hace falta para entrenar.
     """
     import torch
@@ -211,7 +215,7 @@ def preparar(
     normal = _reducir(campo_normal, red.LADO_DE_ENTRADA)
     normal /= np.maximum(np.linalg.norm(normal, axis=2, keepdims=True), 1e-9)
     n = torch.from_numpy(normal).float().permute(2, 0, 1)[None]
-    w = torch.from_numpy(_integrar(normal).copy()).float()[None, None]
+    w = torch.from_numpy(_reducir(base, red.LADO_DE_ENTRADA)).float()[None, None]
     c = torch.from_numpy(np.round(_reducir(color.astype(np.float64), red.LADO_DE_ENTRADA)) / 255)
     c = c.float().permute(2, 0, 1)[None]
     mapa, resumen = red.rasgos(dino, c, n, con_color=con_color)
@@ -224,15 +228,14 @@ def preparar(
 
 
 def reconstruir(
-    normal: np.ndarray, color: np.ndarray, redes: Sequence[Any], dino: Any, *, con_color: bool = True
-) -> tuple[np.ndarray, np.ndarray, dict[str, float]]:
-    """Altura del integrador, altura corregida por la red y rasgos del selector. No recibe la referencia."""
+    normal: np.ndarray, base: np.ndarray, color: np.ndarray, redes: Sequence[Any], dino: Any, *, con_color: bool = True
+) -> tuple[np.ndarray, dict[str, float]]:
+    """Altura corregida por la red y rasgos del selector. No recibe la referencia."""
     from sky_claw.local.native_parallax.integrate import Bordes, gradientes_de_normal
     from sky_claw.local.native_parallax.metrics import acuerdo_normal
     from sky_claw.local.native_parallax.research import np_d2_red as red
 
-    base = _integrar(normal)
-    prediccion = red.predecir(redes, preparar(normal, color, dino, con_color=con_color), con_color=con_color)
+    prediccion = red.predecir(redes, preparar(normal, base, color, dino, con_color=con_color), con_color=con_color)
     fundida = red.fundir(prediccion.altura, base)
     g = gradientes_de_normal(normal)
     reducida = _minmax(_reducir(base, red.LADO))
@@ -244,12 +247,12 @@ def reconstruir(
         "media_base": float(_minmax(base).mean()),
         "media_red": float(_minmax(fundida).mean()),
     }
-    return base, fundida, rasgos
+    return fundida, rasgos
 
 
 def medir_material(campos: corpus.Campos, redes: Sequence[Any], dino: Any, *, con_color: bool = True) -> dict[str, Any]:
-    base, fundida, rasgos = reconstruir(campos.normal, campos.color, redes, dino, con_color=con_color)
-    return {"base": _rmse(base, campos.altura), "red": _rmse(fundida, campos.altura), "rasgos": rasgos}
+    fundida, rasgos = reconstruir(campos.normal, campos.base, campos.color, redes, dino, con_color=con_color)
+    return {"base": _rmse(campos.base, campos.altura), "red": _rmse(fundida, campos.altura), "rasgos": rasgos}
 
 
 def _huella_archivo(ruta: Path) -> str:
@@ -280,6 +283,8 @@ def _cargar_redes(carpeta: Path, dispositivo: str) -> tuple[list[Any], dict[str,
     redes, color = [], set()
     for ruta in rutas:
         z = torch.load(ruta, map_location=dispositivo, weights_only=True)
+        if z.get("entradas") != VERSION_DE_LAS_ENTRADAS:
+            raise SystemExit(f"{ruta.name} se entrenó con otra versión de las entradas")
         modelo = red.RedPeriodica(z["receta"]["ancho"]).to(dispositivo)
         modelo.load_state_dict(z["pesos"])
         redes.append(modelo.eval())
@@ -319,15 +324,15 @@ def _lote_de_desarrollo(a: argparse.Namespace) -> tuple[Any, list[str]]:
 
     campos_del_lote = ("normal", "wls", "color", "mapa", "resumen", "altura")
     materiales = _disponibles(a.registro, a.datos, "desarrollo")
-    clave = huella_de([[m.nombre, m.huella] for m in materiales] + [not a.sin_color])
+    clave = huella_de([VERSION_DE_LAS_ENTRADAS, not a.sin_color, [[m.nombre, m.huella] for m in materiales]])
     guardado = a.datos / f"desarrollo-{clave[:16]}.pt"
     if not guardado.exists():
         dino, lotes, nombres = _dino(a.datos, a.dispositivo), [], []
         for m in materiales:
             campos = corpus.leer(a.datos / f"{m.nombre}.npz")
             if np.ptp(campos.altura) > 0:
-                lote = preparar(campos.normal, campos.color, dino, altura=campos.altura, con_color=not a.sin_color)
-                lotes.append(lote)
+                entrada = (campos.normal, campos.base, campos.color)
+                lotes.append(preparar(*entrada, dino, altura=campos.altura, con_color=not a.sin_color))
                 nombres.append(m.nombre)
         juntos = {c: torch.cat([getattr(x, c) for x in lotes]) for c in campos_del_lote}
         torch.save({"nombres": nombres, "campos": juntos}, guardado)
@@ -352,7 +357,7 @@ def _orden_entrenar(a: argparse.Namespace) -> None:
             dispositivo=a.dispositivo,
             avisar=lambda texto, k=k: print(f"pliegue {k}, {texto}", flush=True),  # type: ignore[misc]
         )
-        torch.save(salida, a.pesos / f"pliegue-{k}.pt")
+        torch.save(salida | {"entradas": VERSION_DE_LAS_ENTRADAS}, a.pesos / f"pliegue-{k}.pt")
 
 
 def _orden_medir(a: argparse.Namespace) -> None:
@@ -424,19 +429,29 @@ def _dds_l8(altura: np.ndarray) -> bytes:
 
 
 def _orden_aplicar(a: argparse.Namespace) -> None:
-    """Una textura suelta, para mirarla en el juego. Escribe las dos alturas con el mismo formato."""
+    """Una textura suelta, para mirarla en el juego. Escribe las dos alturas con el mismo formato y tamaño.
+
+    Integra a la resolución del archivo y reduce la altura a 1024 si es mayor, igual que en el ensayo.
+    """
     from PIL import Image
 
     from sky_claw.local.native_parallax.decode import CanalesDXT5, NormalDecoder
+    from sky_claw.local.native_parallax.research import np_d2_nativa as nativa
 
     normal = NormalDecoder(dxt5=CanalesDXT5[a.canales_dxt5.upper()]).decode(a.normal).normal
     lado = normal.shape[0]
     if normal.shape[1] != lado or lado < 256 or lado & (lado - 1):
         raise SystemExit("La normal tiene que ser cuadrada, potencia de dos y de 256 o más")
+    base = nativa.integrar(normal)
+    if lado > corpus.LADO:
+        lado, base = corpus.LADO, _reducir(base, corpus.LADO)
+        normal = _reducir(normal, lado)
+        normal /= np.maximum(np.linalg.norm(normal, axis=2, keepdims=True), 1e-9)
     with Image.open(a.color) as imagen:
         color = np.asarray(imagen.convert("RGB").resize((lado, lado), Image.Resampling.BOX))
     redes, huellas, con_color = _cargar_redes(a.pesos, a.dispositivo)
-    base, fundida, rasgos = reconstruir(normal, color, redes, _dino(a.datos, a.dispositivo), con_color=con_color)
+    dino = _dino(a.datos, a.dispositivo)
+    fundida, rasgos = reconstruir(normal, base, color, redes, dino, con_color=con_color)
     informe: dict[str, Any] = {"pesos": huellas, "rasgos": rasgos}
     if a.congelado is not None:
         candidato = json.loads(a.congelado.read_text(encoding="utf-8"))

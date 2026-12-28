@@ -56,34 +56,45 @@ def _png(campo: np.ndarray) -> bytes:
     return salida.getvalue()
 
 
-def _paquete() -> tuple[bytes, dict[str, bytes]]:
-    normal = np.full((corpus.LADO, corpus.LADO, 3), (128, 200, 230), np.uint8)
-    altura = np.arange(corpus.LADO**2, dtype=np.uint32).reshape(corpus.LADO, -1) // 17
-    mapas = {
-        "NormalGL": _png(normal),
-        "Displacement": _png(altura.astype(np.uint16)),
-        "Color": _png(np.full_like(normal, 90)),
-    }
+def _paquete(lado: int, mapas: tuple[str, ...]) -> tuple[bytes, dict[str, bytes]]:
+    y, x = np.mgrid[0:lado, 0:lado] / lado
+    v = np.stack((-0.5 * np.cos(2 * np.pi * x), 0.3 * np.sin(4 * np.pi * y) + 0.2, np.ones_like(x)), axis=-1)
+    v /= np.linalg.norm(v, axis=-1, keepdims=True)
+    normal = np.round((v * 0.5 + 0.5) * 255).astype(np.uint8)
+    altura = np.arange(lado**2, dtype=np.uint32).reshape(lado, -1) * 60000 // lado**2
+    todos = {"NormalGL": normal, "Displacement": altura.astype(np.uint16), "Color": np.full_like(normal, 90)}
+    crudos = {k: _png(todos[k]) for k in mapas}
     salida = io.BytesIO()
     with zipfile.ZipFile(salida, "w") as z:
-        for k, v in mapas.items():
-            z.writestr(f"X001_1K-PNG_{k}.png", v)
-    return salida.getvalue(), mapas
+        for k, crudo in crudos.items():
+            z.writestr(f"X001_{k}.png", crudo)
+    return salida.getvalue(), crudos
 
 
-def test_ambientcg_invierte_el_verde_y_verifica_la_huella(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    paquete, mapas = _paquete()
-    monkeypatch.setattr(corpus, "pedir", lambda url, cabeceras=None: (paquete, {}))
+def test_ambientcg_integra_el_original_y_verifica_las_huellas(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    chico, mapas = _paquete(corpus.LADO, ("NormalGL", "Displacement", "Color"))
+    grande, mapas_4k = _paquete(2 * corpus.LADO, ("NormalGL", "Displacement"))
+    monkeypatch.setattr(corpus, "pedir", lambda url, cabeceras=None: (grande if "_4K-" in url else chico, {}))
     huella = corpus.huella_combinada({k: corpus._sha256(v) for k, v in mapas.items()})
-    bueno = corpus.Material("X001", "desarrollo", -1, -1, huella)
-    malo = corpus.Material("X002", "desarrollo", -1, -1, "0" * 64)
-    assert list(corpus.adquirir([bueno, malo], tmp_path)) == [("X001", "ok"), ("X002", "HuellaDistintaError: X002")]
-    assert not (tmp_path / "X002.npz").exists()
+    huella_4k = corpus.huella_combinada({k: corpus._sha256(v) for k, v in mapas_4k.items()})
+    materiales = [
+        corpus.Material("X001", "desarrollo", -1, -1, huella, huella_4k),
+        corpus.Material("X002", "desarrollo", -1, -1, "0" * 64, huella_4k),
+        corpus.Material("X003", "desarrollo", -1, -1, huella, "0" * 64),
+    ]
+    assert list(corpus.adquirir(materiales, tmp_path)) == [
+        ("X001", "ok"),
+        ("X002", "HuellaDistintaError: X002"),
+        ("X003", "HuellaDistintaError: X003"),
+    ]
+    assert [r.name for r in tmp_path.iterdir()] == ["X001.npz"]
     campos = corpus.leer(tmp_path / "X001.npz")
-    assert campos.normal[0, 0, 1] < 0 < campos.normal[0, 0, 2]
+    assert campos.normal[..., 1].mean() < 0 < campos.normal[..., 2].min()  # el verde publicado es positivo en promedio
     np.testing.assert_allclose(np.linalg.norm(campos.normal, axis=2), 1.0, atol=1e-12)
     assert 0 <= campos.altura.min() < campos.altura.max() <= 1
-    assert list(corpus.adquirir([bueno], tmp_path)) == [("X001", "ya")]
+    x = np.arange(corpus.LADO) / corpus.LADO
+    assert np.corrcoef(campos.base.mean(0), np.sin(2 * np.pi * x))[0, 1] > 0.999
+    assert list(corpus.adquirir(materiales[:1], tmp_path)) == [("X001", "ya")]
 
 
 @pytest.mark.parametrize("url", ["http://ambientcg.com/x", "file:///etc/passwd", "https://u:p@ambientcg.com/x"])
