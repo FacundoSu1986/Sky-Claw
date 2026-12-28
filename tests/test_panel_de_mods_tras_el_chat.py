@@ -237,9 +237,20 @@ async def test_si_no_se_puede_releer_la_lista_el_cambio_sigue_valiendo(
     assert "No se pudo releer la lista de mods de MO2" in caplog.text
 
 
+async def _preparar_cambio(
+    tool: str, sesion: _Sesion, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[], Awaitable[Any]]:
+    if tool == "gui":
+        contexto, store = _instalacion_gui(sesion, tmp_path)
+        return lambda: run_ritual_install("community_shaders", app_context=contexto, store=store)
+    argumentos, extra = await _RECETAS[tool](sesion, tmp_path, monkeypatch)
+    return lambda: _herramientas(sesion, **extra).execute(tool, argumentos)
+
+
+@pytest.mark.parametrize("tool", ["toggle_mod", "install_mod_from_archive", "setup_tools", "gui"])
 @pytest.mark.parametrize("tardio", [False, True])
-async def test_cancelar_toggle_durante_el_reemplazo_relee_el_archivo_definitivo(
-    sesion: _Sesion, monkeypatch: pytest.MonkeyPatch, tardio: bool
+async def test_cancelar_durante_el_reemplazo_relee_el_archivo_definitivo(
+    sesion: _Sesion, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, tardio: bool, tool: str
 ) -> None:
     inicio, soltar, fin = threading.Event(), threading.Event(), threading.Event()
     original = os.replace
@@ -256,23 +267,66 @@ async def test_cancelar_toggle_durante_el_reemplazo_relee_el_archivo_definitivo(
     monkeypatch.setattr(os, "replace", _reemplazar)
     if tardio:
         monkeypatch.setattr("sky_claw.app.orchestrator.sync_engine._PLAZO_CANCELACION", 0.05)
-    tarea = asyncio.create_task(_herramientas(sesion).execute("toggle_mod", {"mod_name": "SkyUI", "enable": False}))
+    liberaciones: list[bool] = []
+
+    async def _liberar(*args: Any, **kwargs: Any) -> bool:
+        liberaciones.append(fin.is_set())
+        return True
+
+    monkeypatch.setattr(GestorQueConcede, "release_lock", _liberar)
+    cambio = await _preparar_cambio(tool, sesion, tmp_path, monkeypatch)
+    tarea = asyncio.ensure_future(cambio())
     try:
         assert await asyncio.to_thread(inicio.wait, 5)
         tarea.cancel("original")
         terminadas, _ = await asyncio.wait({tarea}, timeout=1 if tardio else 0.1)
+        bajo_candado = sesion.mo2._modlist_lock.locked()
     finally:
         soltar.set()
     with pytest.raises(asyncio.CancelledError, match="original"):
         await tarea
     assert await asyncio.to_thread(fin.wait, 5)
-    if tardio:
-        # El chat ya volvió. La relectura debe alcanzar al rename cuando termina el hilo.
-        async with asyncio.timeout(3):
-            while (await sesion.en_la_base())["SkyUI"]:
-                await asyncio.sleep(0.01)
-    assert await sesion.en_la_base() == await sesion.en_mo2() == {"SkyUI": False, "USSEP": True}
+    assert bajo_candado
     assert (tarea in terminadas) == tardio
+    esperado = {"SkyUI": False, "USSEP": True} if tool == "toggle_mod" else {"SkyUI": True, "USSEP": True, NUEVO: True}
+    if tardio:
+        async with asyncio.timeout(5):
+            while await sesion.en_la_base() != esperado:
+                await asyncio.sleep(0.01)
+    assert await sesion.en_la_base() == await sesion.en_mo2() == esperado
+    assert liberaciones == [True]
+
+
+@pytest.mark.parametrize("tool", [*sorted(_RECETAS), "gui"])
+@pytest.mark.parametrize("tardio", [False, True])
+async def test_cancelar_durante_la_relectura_no_la_interrumpe(
+    sesion: _Sesion, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, tool: str, tardio: bool
+) -> None:
+    # La mutación terminó, pero otra importación aún tiene el candado de lectura.
+    inicio, fin = asyncio.Event(), asyncio.Event()
+    importar = sesion.motor.importar_lista
+
+    async def _observar(perfil: str) -> Any:
+        inicio.set()
+        resultado = await importar(perfil)
+        fin.set()
+        return resultado
+
+    cambio = await _preparar_cambio(tool, sesion, tmp_path, monkeypatch)
+    monkeypatch.setattr(sesion.motor, "importar_lista", _observar)
+    if tardio:
+        monkeypatch.setattr("sky_claw.app.orchestrator.sync_engine._PLAZO_CANCELACION", 0.05)
+    async with sesion.motor._candado_importacion:
+        tarea = asyncio.ensure_future(cambio())
+        await asyncio.wait_for(inicio.wait(), 5)
+        assert await sesion.en_mo2() != await sesion.en_la_base()
+        tarea.cancel("original")
+        terminadas, _ = await asyncio.wait({tarea}, timeout=1 if tardio else 0.1)
+    with pytest.raises(asyncio.CancelledError, match="original"):
+        await tarea
+    assert (tarea in terminadas) == tardio
+    await asyncio.wait_for(fin.wait(), 5)
+    assert await sesion.en_la_base() == await sesion.en_mo2()
 
 
 async def test_cancelar_el_chat_no_espera_un_disco_colgado(sesion: _Sesion, monkeypatch: pytest.MonkeyPatch) -> None:
