@@ -83,6 +83,11 @@ def familia(material: str) -> str:
     return "ms:" + re.sub(r"(_(large|medium|small|big|\d+k|[a-z]|\d+))+$", "", nombre)
 
 
+def pliegue(nombre_de_la_familia: str, cantidad: int = 4) -> int:
+    """Asigna familias enteras a un pliegue. Un material nunca se predice con la red que lo vio."""
+    return int(hashlib.sha256(f"pliegue-d2\n{nombre_de_la_familia}".encode()).hexdigest(), 16) % cantidad
+
+
 def producto(material: str) -> str:
     """El mismo material en otro color, corte o tamaño. Es más fino que ``familia``: conserva el número del autor."""
     base = familia(material)

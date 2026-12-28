@@ -308,11 +308,6 @@ class Receta:
     con_color: bool = True
 
 
-def pliegue(familia: str, cantidad: int = 4) -> int:
-    """Asigna familias enteras a un pliegue. Un material nunca se predice con la red que lo vio."""
-    return int(hashlib.sha256(f"pliegue-d2\n{familia}".encode()).hexdigest(), 16) % cantidad
-
-
 def perdida(cruda: torch.Tensor, previsto: torch.Tensor, altura: torch.Tensor) -> torch.Tensor:
     """Satura los errores grandes: importa entrar en la tolerancia, no repartir mejoras donde ya es inviable."""
     directo, medido = error_rms(cruda, altura), error_rms(minmax(cruda), altura)

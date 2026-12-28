@@ -373,7 +373,7 @@ def _orden_entrenar(a: argparse.Namespace) -> None:
     datos, nombres = _lote_de_desarrollo(a)
     a.pesos.mkdir(parents=True, exist_ok=True)
     for k in range(a.pliegues) if a.pliegue is None else [a.pliegue]:
-        propios = [i for i, n in enumerate(nombres) if red.pliegue(corpus.familia(n), a.pliegues) != k]
+        propios = [i for i, n in enumerate(nombres) if corpus.pliegue(corpus.familia(n), a.pliegues) != k]
         print(f"pliegue {k}: {len(propios)} materiales de {len(nombres)}", flush=True)
         receta = red.Receta(epocas=a.epocas, ancho=a.ancho, semilla=k, con_color=not a.sin_color)
         salida = red.entrenar(
@@ -420,14 +420,12 @@ def _orden_medir(a: argparse.Namespace) -> None:
             raise SystemExit("Las redes no son las del candidato congelado")
         if not candidato["apto_para_reserva"]:
             raise SystemExit("El candidato ya incumple una meta con los datos previos: la reserva no se abre")
-    from sky_claw.local.native_parallax.research import np_d2_red as red
-
     dino, filas = _dino(a.datos, a.dispositivo), []
     materiales = _disponibles(a.registro, a.datos, a.grupo)[a.parte :: a.partes]
     if candidato is not None:
         documento["candidato"] = _abrir_reserva(a.registro, candidato)
     for m in materiales:
-        propias = [redes[red.pliegue(corpus.familia(m.nombre), len(redes))]] if a.grupo == "desarrollo" else redes
+        propias = [redes[corpus.pliegue(corpus.familia(m.nombre), len(redes))]] if a.grupo == "desarrollo" else redes
         medida = medir_material(corpus.leer(a.datos / f"{m.nombre}.npz"), propias, dino, con_color=color)
         filas.append({"material": m.nombre, **medida})
     a.salida.write_text(json.dumps(documento | {"filas": filas}, allow_nan=False), encoding="utf-8")

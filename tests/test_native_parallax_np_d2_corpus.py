@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import zipfile
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -138,3 +139,11 @@ def test_un_mapa_descomunal_se_rechaza_sin_descomprimirlo(monkeypatch: pytest.Mo
     monkeypatch.setattr(zipfile.ZipFile, "read", lambda *_: pytest.fail("no se tenía que descomprimir"))
     with pytest.raises(corpus.DescargaError, match="NormalGL"):
         corpus._paquete_de_ambientcg("X001", "4K", ("NormalGL",), "")
+
+
+def test_los_pliegues_son_los_que_usaron_las_redes_publicadas() -> None:
+    """Otro reparto haría medir materiales de desarrollo con una red publicada que los vio al entrenar."""
+    from sky_claw.local.native_parallax.research.run_np_d2 import REGISTRO
+
+    familias = [corpus.familia(m.nombre) for m in corpus.leer_registro(REGISTRO) if m.grupo == "desarrollo"]
+    assert Counter(corpus.pliegue(f) for f in familias) == {0: 359, 1: 369, 2: 419, 3: 379}
