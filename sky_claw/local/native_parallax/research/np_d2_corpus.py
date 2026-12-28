@@ -203,15 +203,16 @@ class Campos:
 
 
 def guardar(ruta: Path, campos: Campos) -> None:
-    temporal = ruta.with_name("tmp_" + ruta.name)
-    np.savez(
-        temporal,
-        normal=campos.normal.astype(np.float32),
-        altura=campos.altura.astype(np.float32),
-        color=campos.color,
-        base=campos.base.astype(np.float32),
-    )
-    temporal.replace(ruta)
+    with tempfile.TemporaryDirectory(dir=ruta.parent) as carpeta:
+        temporal = Path(carpeta) / "material.npz"
+        np.savez(
+            temporal,
+            normal=campos.normal.astype(np.float32),
+            altura=campos.altura.astype(np.float32),
+            color=campos.color,
+            base=campos.base.astype(np.float32),
+        )
+        temporal.replace(ruta)
 
 
 def leer(ruta: Path) -> Campos:

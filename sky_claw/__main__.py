@@ -21,8 +21,9 @@ import pathlib
 import re
 import signal
 import sqlite3
+import stat
 import sys
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, NoReturn, TextIO
 
 # Apply Python 3.14+ polyfills before importing sky_claw submodules that could
 # transitively pull NiceGUI / vbuild. Must run before the package imports below.
@@ -1194,6 +1195,28 @@ def _comprobar_parallax_nativo() -> int:
     return 0
 
 
+def _abrir_registro_parallax(ruta: pathlib.Path) -> TextIO:
+    """Solo trunca el descriptor ya identificado como el archivo propio del registro."""
+    # Comprobar el nombre antes de abrir no cubre un cambio de archivo ni los enlaces duros.
+    opciones = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with contextlib.ExitStack() as cierre:
+        descriptor = os.open(ruta, opciones, 0o600)
+        texto = cierre.enter_context(
+            os.fdopen(descriptor, "w", encoding="utf-8-sig", errors="backslashreplace", buffering=1)
+        )
+        estado = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(estado.st_mode)
+            or estado.st_nlink != 1
+            or _contiene_reparse_en_cadena(ruta)
+            or not os.path.samestat(estado, ruta.lstat())
+        ):
+            raise OSError("El registro de parallax no es un archivo regular propio")
+        os.ftruncate(descriptor, 0)
+        cierre.pop_all()  # Los flujos estándar lo necesitan abierto también al volcar una excepción.
+        return texto
+
+
 def _preparar_texto_de_parallax() -> None:
     """Sin consola, deja en un archivo lo que imprimen los comandos: avisos, veredicto y errores.
 
@@ -1203,10 +1226,12 @@ def _preparar_texto_de_parallax() -> None:
     """
     if sys.stdout is not None and sys.stderr is not None:
         return
-    ruta = default_log_dir() / "parallax.txt"
     try:
+        ruta = default_log_dir() / "parallax.txt"
+        if _contiene_reparse_en_cadena(ruta):
+            raise OSError("Hay un enlace en la ruta del registro de parallax")
         ruta.parent.mkdir(parents=True, exist_ok=True)
-        texto = ruta.open("w", encoding="utf-8-sig", errors="backslashreplace", buffering=1)
+        texto = _abrir_registro_parallax(ruta)
     except OSError:
         _ensure_std_streams()
         return

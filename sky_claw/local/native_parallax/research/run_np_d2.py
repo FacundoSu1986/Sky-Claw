@@ -24,6 +24,8 @@ import argparse
 import hashlib
 import json
 import math
+import os
+import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
@@ -46,6 +48,17 @@ COBERTURAS_DE_LA_REJILLA = tuple(c / 1000 for c in range(40, 1001, 10))
 
 
 # --- Selector (sin torch) -----------------------------------------------------------------------------
+
+
+def _error_normalizado(valor: Any) -> float:
+    """El RMSE de alturas normalizadas está en [0, 1]. Un NaN nunca puede contar como acierto."""
+    if isinstance(valor, bool) or not isinstance(valor, (int, float)) or not 0 <= valor <= 1:
+        raise SystemExit(f"Error normalizado inválido: {valor!r}")
+    return float(valor)
+
+
+def _fuera_de_tolerancia(medicion: Mapping[str, Any]) -> bool:
+    return _error_normalizado(medicion["red"]) > TOLERANCIA
 
 
 def _matriz(mediciones: Sequence[Mapping[str, Any]]) -> np.ndarray:
@@ -87,7 +100,7 @@ def _pliegue_del_selector(familia: str) -> int:
 
 def puntajes_fuera_de_pliegue(mediciones: Sequence[Mapping[str, Any]]) -> np.ndarray:
     x = _matriz(mediciones)
-    malo = np.array([m["red"] > TOLERANCIA for m in mediciones], dtype=np.float64)
+    malo = np.array([_fuera_de_tolerancia(m) for m in mediciones], dtype=np.float64)
     grupo = np.array([_pliegue_del_selector(corpus.familia(m["material"])) for m in mediciones])
     salida = np.empty(len(x))
     for k in range(5):
@@ -97,7 +110,7 @@ def puntajes_fuera_de_pliegue(mediciones: Sequence[Mapping[str, Any]]) -> np.nda
 
 def _casos(mediciones: Iterable[Mapping[str, Any]], puntajes: Iterable[float]) -> list[seleccion.Caso]:
     return [
-        seleccion.Caso(m["material"], float(p), m["red"] > TOLERANCIA)
+        seleccion.Caso(m["material"], float(p), _fuera_de_tolerancia(m))
         for m, p in zip(mediciones, puntajes, strict=True)
     ]
 
@@ -160,7 +173,7 @@ def congelar(
     La rejilla sale de los puntajes de desarrollo. La secuencia fija la recorre sobre la unión de desarrollo
     (fuera de pliegue) y calibración.
     """
-    malo = np.array([m["red"] > TOLERANCIA for m in desarrollo], dtype=np.float64)
+    malo = np.array([_fuera_de_tolerancia(m) for m in desarrollo], dtype=np.float64)
     selector = ajustar_selector(_matriz(desarrollo), malo)
     propios = puntajes_fuera_de_pliegue(desarrollo)
     casos = _casos(desarrollo, propios) + _casos(calibracion, puntuar(selector, _matriz(calibracion)))
@@ -182,6 +195,8 @@ def _reducir(campo: np.ndarray, lado: int) -> np.ndarray:
 
 
 def _minmax(h: np.ndarray) -> np.ndarray:
+    if not np.isfinite(h).all():
+        raise ValueError("La altura contiene valores no finitos")
     return np.asarray((h - h.min()) / np.ptp(h)) if np.ptp(h) > 0 else np.zeros_like(h)
 
 
@@ -266,9 +281,14 @@ def huella_de(valor: Any) -> str:
 
 def _guardar_json(ruta: Path, documento: Any, **opciones: Any) -> None:
     """Escribe entero o nada: un corte no deja un archivo a medias que impida repetir la orden."""
-    temporal = ruta.with_name("tmp_" + ruta.name)
-    temporal.write_text(json.dumps(documento, allow_nan=False, **opciones), encoding="utf-8")
-    temporal.replace(ruta)
+    with tempfile.TemporaryDirectory(dir=ruta.parent) as carpeta:
+        temporal = Path(carpeta) / "medicion.json"
+        temporal.write_text(json.dumps(documento, allow_nan=False, **opciones), encoding="utf-8")
+        # Si otra corrida publicó antes, no se reemplaza su medición ni su candidato.
+        if os.name == "nt":
+            temporal.rename(ruta)
+        else:
+            ruta.hardlink_to(temporal)
 
 
 def _disponibles(registro: Path, datos: Path, grupo: str) -> list[corpus.Material]:
@@ -415,6 +435,13 @@ def _abrir_reserva(registro: Path, candidato: Mapping[str, Any]) -> str:
     return huella
 
 
+def _exigir_apto(candidato: Mapping[str, Any]) -> None:
+    if candidato.get("apto_para_reserva") is not True:
+        raise SystemExit(
+            "El candidato ya incumple una meta o no declara apto_para_reserva: true. La reserva no se abre"
+        )
+
+
 def _orden_medir(a: argparse.Namespace) -> None:
     if a.salida.exists():
         raise SystemExit(f"{a.salida} ya existe: una muestra se mide una sola vez por candidato")
@@ -427,8 +454,7 @@ def _orden_medir(a: argparse.Namespace) -> None:
         candidato = json.loads(a.congelado.read_text(encoding="utf-8"))
         if candidato["pesos"] != huellas:
             raise SystemExit("Las redes no son las del candidato congelado")
-        if not candidato["apto_para_reserva"]:
-            raise SystemExit("El candidato ya incumple una meta con los datos previos: la reserva no se abre")
+        _exigir_apto(candidato)
     dino, filas = _dino(a.datos, a.dispositivo), []
     materiales = _disponibles(a.registro, a.datos, a.grupo)[a.parte :: a.partes]
     if candidato is not None:
@@ -451,7 +477,10 @@ def _leer_mediciones(rutas: Iterable[Path], registro: Path, **esperado: Any) -> 
         distintos = [k for k, v in esperado.items() if documento.get(k) != v]
         if distintos:
             raise SystemExit(f"{ruta} es de otra medición. No coincide: {', '.join(distintos)}")
-        filas += documento["filas"]
+        for fila in documento["filas"]:
+            for campo in ("base", "red"):
+                _error_normalizado(fila[campo])
+            filas.append(fila)
     grupo = sorted(m.nombre for m in corpus.leer_registro(registro) if m.grupo == esperado["grupo"])
     if sorted(f["material"] for f in filas) != grupo:
         raise SystemExit(f"Hace falta una vez cada material de {esperado['grupo']}: son {len(grupo)}, hay {len(filas)}")
@@ -472,6 +501,7 @@ def _orden_congelar(a: argparse.Namespace) -> None:
 
 def _orden_evaluar(a: argparse.Namespace) -> None:
     candidato = json.loads(a.congelado.read_text(encoding="utf-8"))
+    _exigir_apto(candidato)
     esperado = {"grupo": "reserva", "pesos": candidato["pesos"], "candidato": huella_de(candidato)}
     mediciones = _leer_mediciones(a.mediciones, a.registro, **esperado)
     casos = _casos(mediciones, puntuar(candidato["selector"], _matriz(mediciones)))
@@ -481,6 +511,8 @@ def _orden_evaluar(a: argparse.Namespace) -> None:
 
 def _orden_comparar(a: argparse.Namespace) -> None:
     """Contra lo publicado en el registro, para saber si otra máquina da los mismos números."""
+    if not math.isfinite(a.tolerancia) or a.tolerancia < 0:
+        raise SystemExit("La tolerancia debe ser finita y no negativa")
     tablas = json.loads(a.registro.read_text(encoding="utf-8"))["mediciones"].values()
     publicado = {f[0]: f[1:3] for t in tablas for f in t["filas"]}
     filas = [f for r in a.mediciones for f in json.loads(r.read_text(encoding="utf-8"))["filas"]]
@@ -488,7 +520,9 @@ def _orden_comparar(a: argparse.Namespace) -> None:
     if not comunes:
         raise SystemExit("Ningún material medido está en el registro")
     diferencia = max(
-        abs(m[k] - v) for m in comunes for k, v in zip(("base", "red"), publicado[m["material"]], strict=True)
+        abs(_error_normalizado(m[k]) - _error_normalizado(v))
+        for m in comunes
+        for k, v in zip(("base", "red"), publicado[m["material"]], strict=True)
     )
     print(f"{len(comunes)} materiales. Mayor diferencia: {diferencia:.6f}. Admitida: {a.tolerancia}")
     if diferencia > a.tolerancia:

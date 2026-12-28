@@ -961,6 +961,76 @@ def test_parallax_sin_consola_ni_archivo_conserva_el_codigo_de_salida(
     assert fin.value.code == 4
 
 
+@pytest.mark.parametrize("comando", ["generar", "verificar"])
+@pytest.mark.parametrize("enlace", ["duro", "simbolico", "carpeta"])
+def test_el_texto_de_parallax_no_se_escribe_a_traves_de_enlaces(
+    texto_de_parallax: pathlib.Path, tmp_path: pathlib.Path, comando: str, enlace: str
+) -> None:
+    from sky_claw import __main__ as app
+    from sky_claw.local.parallax_unattended import corrida
+
+    ajeno = tmp_path / "ajeno"
+    ajeno.mkdir()
+    testigo = ajeno / texto_de_parallax.name
+    testigo.write_bytes(b"conservar")
+    if enlace == "duro":
+        texto_de_parallax.parent.mkdir()
+        texto_de_parallax.hardlink_to(testigo)
+    else:
+        try:
+            if enlace == "carpeta":
+                texto_de_parallax.parent.symlink_to(ajeno, target_is_directory=True)
+            else:
+                texto_de_parallax.parent.mkdir()
+                texto_de_parallax.symlink_to(testigo)
+        except OSError as exc:
+            pytest.skip(f"El equipo no admite enlaces simbólicos: {exc}")
+    with _sin_consola(), pytest.raises(SystemExit) as fin:
+        app.main(["--parallax", comando, "--help"])
+    assert fin.value.code == (0 if comando == "generar" else corrida.CODIGO_DE_USO_INCORRECTO)
+    assert testigo.read_bytes() == b"conservar"
+
+
+def test_parallax_revalida_el_archivo_abierto_antes_de_truncar(
+    texto_de_parallax: pathlib.Path, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Si el nombre termina abriendo otro archivo, no alcanza con verificar la ruta antes de abrir."""
+    from sky_claw import __main__ as app
+
+    testigo = tmp_path / "control"
+    testigo.write_bytes(b"conservar")
+    texto_de_parallax.parent.mkdir()
+    texto_de_parallax.write_bytes(b"anterior")
+    abrir = app.os.open
+    vistos = []
+
+    def sustituir(nombre: str, opciones: int, modo: int = 0o777) -> int:
+        if pathlib.Path(nombre) != texto_de_parallax:
+            return abrir(nombre, opciones, modo)
+        vistos.append(nombre)
+        return abrir(testigo, opciones, modo)
+
+    monkeypatch.setattr(app.os, "open", sustituir)
+    with _sin_consola(), pytest.raises(SystemExit) as fin:
+        app.main(["--parallax", "generar", "--help"])
+    assert fin.value.code == 0 and vistos
+    assert testigo.read_bytes() == b"conservar"
+    assert texto_de_parallax.read_bytes() == b"anterior"
+
+
+def test_un_punto_de_reanalisis_en_un_padre_impide_crear_el_registro(
+    texto_de_parallax: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """También cubre las uniones de Windows en equipos sin permiso para crear enlaces simbólicos."""
+    from sky_claw import __main__ as app
+
+    monkeypatch.setattr(app, "_es_reparse_o_enlace", lambda ruta: ruta == texto_de_parallax.parent.parent)
+    with _sin_consola(), pytest.raises(SystemExit) as fin:
+        app.main(["--parallax", "generar", "--help"])
+    assert fin.value.code == 0
+    assert not texto_de_parallax.parent.exists()
+
+
 def test_parallax_con_consola_no_escribe_el_archivo(
     texto_de_parallax: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -21,7 +21,9 @@ def _medicion(i: int, azar: np.random.Generator, *, dificil: float) -> dict[str,
     rasgos = {k: float(azar.uniform(0.01, 1)) for k in ensayo.RASGOS_LOGARITMICOS}
     rasgos |= {k: float(azar.normal()) for k in ensayo.RASGOS_LINEALES}
     rasgos["q"] = dificil
-    return {"material": f"Mat{i:04d}", "base": 0.1, "red": float(0.05 * math.exp(dificil)), "rasgos": rasgos}
+    # El RMSE normalizado real nunca supera uno. Saturar el ruido conserva la etiqueta de cada caso.
+    error = min(1.0, 0.05 * math.exp(dificil))
+    return {"material": f"Mat{i:04d}", "base": 0.1, "red": error, "rasgos": rasgos}
 
 
 def _muestra(n: int, semilla: int, inicio: int = 0) -> list[dict[str, Any]]:
@@ -254,6 +256,119 @@ def test_comparar_con_lo_registrado(tmp_path: Path, red: float, codigo: int | No
         with pytest.raises(SystemExit) as salida:
             ensayo.main(orden)
         assert salida.value.code == codigo
+
+
+@pytest.mark.parametrize("campo", ["base", "red"])
+@pytest.mark.parametrize("valor", [math.nan, math.inf, -math.inf, -0.1, 1.1, False])
+def test_comparar_rechaza_errores_invalidos_de_ambos_lados(tmp_path: Path, campo: str, valor: float) -> None:
+    """Un NaN hasta puede ocultar un error real en el máximo, según su posición."""
+    registro = _registro_con_mediciones(tmp_path)
+    medicion = tmp_path / "windows.json"
+    orden = ["--registro", str(registro), "comparar", "--mediciones", str(medicion)]
+    fila = {"material": "A", "base": 0.1, "red": 0.04}
+    medicion.write_text(json.dumps({"filas": [fila | {campo: valor}]}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="inválido"):
+        ensayo.main(orden)
+    medicion.write_text(json.dumps({"filas": [fila]}), encoding="utf-8")
+    datos = json.loads(registro.read_text(encoding="utf-8"))
+    datos["mediciones"]["calibracion"]["filas"][0][1 if campo == "base" else 2] = valor
+    registro.write_text(json.dumps(datos), encoding="utf-8")
+    with pytest.raises(SystemExit, match="inválido"):
+        ensayo.main(orden)
+
+
+@pytest.mark.parametrize("tolerancia", ["nan", "inf", "-1"])
+def test_comparar_exige_tolerancia_finita_no_negativa(tmp_path: Path, tolerancia: str) -> None:
+    medicion = tmp_path / "windows.json"
+    medicion.write_text('{"filas": [{"material": "A", "base": 0.1, "red": 0.45}]}', encoding="utf-8")
+    orden = ["--registro", str(_registro_con_mediciones(tmp_path)), "comparar", "--mediciones", str(medicion)]
+    with pytest.raises(SystemExit, match="tolerancia"):
+        ensayo.main([*orden, "--tolerancia", tolerancia])
+
+
+@pytest.mark.parametrize("grupo", sorted(corpus.GRUPOS))
+@pytest.mark.parametrize("campo", ["base", "red"])
+def test_ningun_grupo_admite_un_error_no_finito(tmp_path: Path, grupo: str, campo: str) -> None:
+    """La entrada común a congelar y evaluar rechaza las medidas antes de ajustar o contar aciertos."""
+    registro = tmp_path / "registro.json"
+    columnas = ["nombre", "grupo", "bloque", "indice", "huella", "huella_4k"]
+    datos = {"columnas": columnas, "filas": [["A", grupo, -1, -1, "a" * 64, "b" * 64]]}
+    registro.write_text(json.dumps({"materiales": datos}), encoding="utf-8")
+    medicion = tmp_path / "medida.json"
+    fila = {"material": "A", "base": 0.01, "red": 0.02} | {campo: math.nan}
+    documento = {"entradas": ensayo.VERSION_DE_LAS_ENTRADAS, "grupo": grupo, "filas": [fila]}
+    medicion.write_text(json.dumps(documento), encoding="utf-8")
+    with pytest.raises(SystemExit, match="inválido"):
+        ensayo._leer_mediciones([medicion], registro, grupo=grupo)
+
+
+def test_un_error_no_finito_no_es_un_acierto_del_selector() -> None:
+    with pytest.raises(SystemExit, match="inválido"):
+        ensayo._casos([{"material": "A", "red": math.nan}], [0.0])
+
+
+@pytest.mark.parametrize("lado", ["altura", "referencia"])
+def test_un_campo_no_finito_no_se_normaliza_a_ceros(lado: str) -> None:
+    altura = np.zeros((64, 64))
+    altura[0, 0] = 1.0
+    danada = altura.copy()
+    danada[0, 1] = np.nan
+    campos = (danada, altura) if lado == "altura" else (altura, danada)
+    with pytest.raises(ValueError, match="finit"):
+        ensayo._rmse(*campos)
+
+
+@pytest.mark.parametrize("apto", ["false", 1])
+def test_una_marca_ambigua_no_abre_la_reserva(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, apto: object) -> None:
+    lecturas = _reserva_medible(tmp_path, monkeypatch)
+    ruta = tmp_path / "uno.json"
+    candidato = json.loads(ruta.read_text(encoding="utf-8"))
+    ruta.write_text(json.dumps(candidato | {"apto_para_reserva": apto}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="apto_para_reserva"):
+        ensayo._orden_medir(_argumentos(tmp_path, congelado=ruta))
+    assert lecturas == []
+    assert not list(tmp_path.glob("*.reserva-abierta.json"))
+
+
+@pytest.mark.parametrize("extension", ["json", "npz"])
+def test_al_guardar_no_se_pisa_un_temporal_ajeno(tmp_path: Path, extension: str) -> None:
+    ruta = tmp_path / f"material.{extension}"
+    ajeno = tmp_path / f"tmp_{ruta.name}"
+    ajeno.write_bytes(b"ajeno")
+    if extension == "json":
+        ensayo._guardar_json(ruta, {"candidato": True})
+        assert json.loads(ruta.read_text(encoding="utf-8")) == {"candidato": True}
+    else:
+        normal = np.ones((2, 2, 3))
+        altura = np.ones((2, 2))
+        corpus.guardar(ruta, corpus.Campos(normal, altura, normal.astype(np.uint8), altura))
+        np.testing.assert_array_equal(corpus.leer(ruta).altura, altura)
+    assert ajeno.read_bytes() == b"ajeno"
+
+
+def test_si_otro_publico_el_json_no_se_reemplaza(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ruta = tmp_path / "medicion.json"
+    escribir = Path.write_text
+
+    def intercalar(temporal: Path, texto: str, **opciones: Any) -> int:
+        cantidad = escribir(temporal, texto, **opciones)
+        escribir(ruta, "primera", encoding="utf-8")
+        return cantidad
+
+    monkeypatch.setattr(Path, "write_text", intercalar)
+    with pytest.raises(FileExistsError):
+        ensayo._guardar_json(ruta, {"otro": True})
+    assert ruta.read_text(encoding="utf-8") == "primera"
+
+
+def test_evaluar_tambien_exige_aptitud_explicita(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _reserva_medible(tmp_path, monkeypatch)
+    ruta = tmp_path / "uno.json"
+    candidato = json.loads(ruta.read_text(encoding="utf-8"))
+    ruta.write_text(json.dumps(candidato | {"apto_para_reserva": "false"}), encoding="utf-8")
+    orden = ["--registro", str(tmp_path / "registro.json"), "evaluar", "--congelado", str(ruta)]
+    with pytest.raises(SystemExit, match="apto_para_reserva"):
+        ensayo.main([*orden, "--mediciones", str(tmp_path / "sin_leer.json")])
 
 
 def test_comparar_sin_materiales_en_comun_no_es_un_exito(tmp_path: Path) -> None:
