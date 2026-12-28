@@ -27,7 +27,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from sky_claw.app.agent.router import MAX_TOOL_RESULT_CHARS
+from sky_claw.app.agent.router import MAX_TOOL_RESULT_CHARS, _preparar_y_acotar_resultado_de_tool
 from sky_claw.app.agent.tools import lod_tools, synthesis_tools, system_tools
 from sky_claw.app.db.journal import JournalTransactionError, OperationJournal, TransactionStatus
 from sky_claw.app.db.locks import DistributedLockManager
@@ -580,8 +580,10 @@ def test_el_panel_de_loot_muestra_el_aviso_y_no_queda_en_verde() -> None:
 
 
 def _lo_que_lee_el_modelo(salida: str) -> str:
-    """El router corta el resultado de una tool por posición: lo que queda después no llega al modelo."""
-    return salida[:MAX_TOOL_RESULT_CHARS]
+    """El resultado como lo entrega el router: inspeccionado y acortado a ``MAX_TOOL_RESULT_CHARS``."""
+    entregado = _preparar_y_acotar_resultado_de_tool(salida)
+    assert len(entregado) <= MAX_TOOL_RESULT_CHARS < len(salida)
+    return entregado
 
 
 @pytest.mark.parametrize("aviso", [None, AVISO_HISTORIAL])
@@ -595,7 +597,7 @@ async def test_el_agente_recibe_el_aviso_de_loot(aviso: str | None) -> None:
     salida = json.loads(texto)
     assert salida["success"] is True
     assert salida.get("aviso_historial") == aviso
-    assert (json.dumps(AVISO_HISTORIAL) in _lo_que_lee_el_modelo(texto)) is (aviso is not None)
+    assert json.loads(_lo_que_lee_el_modelo(texto)).get("aviso_historial") == aviso
 
 
 @pytest.mark.parametrize("aviso", [None, AVISO_HISTORIAL])
@@ -611,7 +613,7 @@ async def test_el_agente_recibe_el_aviso_de_pandora(aviso: str | None) -> None:
     salida = json.loads(texto)
     assert salida["success"] is True
     assert salida.get("aviso_historial") == aviso
-    assert (json.dumps(AVISO_HISTORIAL) in _lo_que_lee_el_modelo(texto)) is (aviso is not None)
+    assert json.loads(_lo_que_lee_el_modelo(texto)).get("aviso_historial") == aviso
 
 
 async def test_el_agente_recibe_saneado_el_aviso_de_pandora() -> None:

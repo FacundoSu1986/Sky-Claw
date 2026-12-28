@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
-from sky_claw.app.security.sanitize import sanitize_for_prompt
+from sky_claw.app.security.sanitize import sanear_sin_alias, sanitize_for_prompt
 
 if TYPE_CHECKING:
     from sky_claw.app.db.async_registry import AsyncModRegistry
@@ -50,7 +50,10 @@ def _sanitize_mod_record(record: dict[str, Any]) -> dict[str, Any]:
     for field, cap in _SANITIZED_FIELDS.items():
         val = safe.get(field)
         if isinstance(val, str) and val:
-            safe[field] = sanitize_for_prompt(val, max_length=cap)
+            # ``name`` es la carpeta de MO2 y el modelo lo devuelve en ``toggle_mod``/``uninstall_mod``: no puede
+            # llegar convertido en el nombre de otro mod. El resto es texto libre.
+            sanear = sanear_sin_alias if field == "name" else sanitize_for_prompt
+            safe[field] = sanear(val, max_length=cap)
     return safe
 
 
