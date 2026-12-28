@@ -37,6 +37,7 @@ from sky_claw.app.agent.plazo_de_aprobacion import (
 )
 from sky_claw.app.agent.providers import LLMProvider, create_provider
 from sky_claw.app.agent.reasoning_filter import ocultar_razonamiento, quitar_bloques_de_razonamiento
+from sky_claw.app.agent.recorte_de_resultado import recortar_objeto
 from sky_claw.app.agent.semantic_router import SemanticRouter
 from sky_claw.app.agent.token_budget import TokenBudgetManager
 from sky_claw.app.agent.token_circuit_breaker import TokenCircuitBreaker
@@ -52,7 +53,8 @@ from sky_claw.app.core.models import CircuitBreakerTrippedError
 from sky_claw.app.core.schemas import RouteClassification
 from sky_claw.app.security.agent_guardrail import detectar_inyeccion_de_prompt
 from sky_claw.app.security.loop_guardrail import AgenticLoopGuardrail
-from sky_claw.app.security.sanitize import sanear_preservando_identidad, sanitize_for_prompt
+from sky_claw.app.security.prompt_armor import neutralizar_external_data
+from sky_claw.app.security.sanitize import sanear_preservando_identidad, sanear_sin_alias, sanitize_for_prompt
 from sky_claw.app.security.text_inspector import TextInspector
 
 # S5: detectores stateless (max_chars=16384 -> prefijo de 8192 alineado con
@@ -80,27 +82,6 @@ _BLOCKED_TOOL_RESULT = json.dumps(
         "message": "Resultado bloqueado: contenido externo no confiable detectado.",
     },
     ensure_ascii=False,
-)
-
-
-_CLAVES_VEREDICTO_PRIORITARIAS: tuple[str, ...] = (
-    "success",
-    "status",
-    "outcome",
-    "outcome_detail",
-    "message",
-    "error",
-    "aviso_historial",
-    "profile",
-    "return_code",
-    "warnings",
-    "errors",
-    "rolled_back",
-    "rollback_vetoed",
-    "verification",
-    "summary",
-    "suggestions",
-    "duration_seconds",
 )
 
 
@@ -154,7 +135,7 @@ def _sanear_e_inspeccionar_valor_json(
             is not None
         ):
             return "", True
-        return sanear_preservando_identidad(valor), False
+        return sanear_sin_alias(valor), False
     if isinstance(valor, list):
         salida_lista: list[Any] = []
         for item in valor:
@@ -203,7 +184,7 @@ def _prepare_tool_result_for_model(result: str) -> str:
             if motivo_saneado is not None:
                 logger.warning("Resultado de tool bloqueado tras saneo: %s", motivo_saneado)
                 return _BLOCKED_TOOL_RESULT
-        return sanitized
+        return sanear_sin_alias(result)
 
     if isinstance(parsed, (dict, list, str)):
         sanitized_obj, bloqueado = _sanear_e_inspeccionar_valor_json(
@@ -223,115 +204,22 @@ def _prepare_tool_result_for_model(result: str) -> str:
     return result
 
 
-def _recortar_valor_para_presupuesto(
-    out: dict[str, Any],
-    clave: str,
-    valor: Any,
-    presupuesto: int,
-) -> None:
-    """Agrega *clave* a *out* recortando strings o listas para mantener JSON válido <= *presupuesto*.
-
-    Nunca muta *out* si ni siquiera el marcador mínimo entra en *presupuesto*: así un campo
-    posterior (p. ej. ``stderr: ""`` tras un ``stdout`` que ocupó el margen) no desborda el
-    dict completo ni dispara el fallback mínimo que perdería ``warnings`` o ``outcome``.
-    """
-    candidato = {**out, clave: valor}
-    if len(json.dumps(candidato, ensure_ascii=False)) <= presupuesto:
-        out[clave] = valor
-        return
-    if isinstance(valor, str):
-        sufijo = "..."
-        if len(json.dumps({**out, clave: sufijo}, ensure_ascii=False)) > presupuesto:
-            return
-        # Ajuste binario para cubrir escapes JSON sin salir del presupuesto.
-        lo, hi = 0, len(valor)
-        mejor = sufijo
-        while lo <= hi:
-            mid = (lo + hi) // 2
-            prueba = {**out, clave: valor[:mid] + sufijo}
-            if len(json.dumps(prueba, ensure_ascii=False)) <= presupuesto:
-                mejor = valor[:mid] + sufijo
-                lo = mid + 1
-            else:
-                hi = mid - 1
-        out[clave] = mejor
-        return
-    if isinstance(valor, list):
-        omitidos_clave = f"{clave}_omitidos"
-        base = {**out, clave: [], omitidos_clave: len(valor)} if valor else {**out, clave: []}
-        if len(json.dumps(base, ensure_ascii=False)) > presupuesto:
-            return
-        # Ajuste binario sobre el prefijo de la lista.
-        lo, hi = 0, len(valor)
-        mejor_len = 0
-        while lo <= hi:
-            mid = (lo + hi) // 2
-            omitidos = len(valor) - mid
-            prueba = {**out, clave: valor[:mid]}
-            if omitidos:
-                prueba[omitidos_clave] = omitidos
-            if len(json.dumps(prueba, ensure_ascii=False)) <= presupuesto:
-                mejor_len = mid
-                lo = mid + 1
-            else:
-                hi = mid - 1
-        omitidos = len(valor) - mejor_len
-        out[clave] = valor[:mejor_len]
-        if omitidos:
-            out[omitidos_clave] = omitidos
-        return
-
-
 def _truncar_resultado_de_tool(result: str) -> str:
-    """Acota el resultado de una tool a ``MAX_TOOL_RESULT_CHARS`` conservando JSON válido (SEC-10)."""
+    """Acota el resultado de una tool a ``MAX_TOOL_RESULT_CHARS`` conservando JSON válido y el veredicto (SEC-10)."""
     if len(result) > MAX_TOOL_RESULT_CHARS:
         try:
             parsed = json.loads(result)
         except (json.JSONDecodeError, TypeError):
-            suffix = "\n\n[... truncated ...]"
-            limite = max(0, MAX_TOOL_RESULT_CHARS - len(suffix))
-            return result[:limite] + suffix
-
-        if isinstance(parsed, dict):
-            out: dict[str, Any] = {"truncated": True}
-            # 1. Incorporar primero las claves de veredicto prioritarias.
-            for clave in _CLAVES_VEREDICTO_PRIORITARIAS:
-                if clave in parsed:
-                    _recortar_valor_para_presupuesto(out, clave, parsed[clave], MAX_TOOL_RESULT_CHARS)
-            # 2. Incorporar las claves restantes en su orden original.
-            vistas = set(_CLAVES_VEREDICTO_PRIORITARIAS)
-            for clave, valor in parsed.items():
-                if clave in vistas or clave == "truncated":
-                    continue
-                _recortar_valor_para_presupuesto(out, clave, valor, MAX_TOOL_RESULT_CHARS)
-            serializado = json.dumps(out, ensure_ascii=False)
-            if len(serializado) <= MAX_TOOL_RESULT_CHARS:
-                return serializado
-            # Respaldo mínimo si las claves prioritarias por sí solas excedieron el presupuesto.
-            minimo: dict[str, Any] = {"truncated": True}
-            for clave in ("success", "status", "outcome"):
-                if clave in parsed:
-                    minimo[clave] = parsed[clave]
-            if "message" in parsed:
-                minimo["message"] = str(parsed["message"])[:300]
-            return json.dumps(minimo, ensure_ascii=False)
-
+            parsed = None
         if isinstance(parsed, list):
-            lo, hi = 0, len(parsed)
-            mejor_json = "[]"
-            while lo <= hi:
-                mid = (lo + hi) // 2
-                candidato = json.dumps(parsed[:mid], ensure_ascii=False)
-                if len(candidato) <= MAX_TOOL_RESULT_CHARS:
-                    mejor_json = candidato
-                    lo = mid + 1
-                else:
-                    hi = mid - 1
-            return mejor_json
-
+            parsed = {"elementos": parsed}
+        if isinstance(parsed, dict):
+            aviso = {"truncated": True}
+            resto = {clave: valor for clave, valor in parsed.items() if clave not in aviso}
+            presupuesto = MAX_TOOL_RESULT_CHARS - len(json.dumps(aviso))
+            return json.dumps({**aviso, **recortar_objeto(resto, presupuesto)}, ensure_ascii=False)
         suffix = "\n\n[... truncated ...]"
-        limite = max(0, MAX_TOOL_RESULT_CHARS - len(suffix))
-        return result[:limite] + suffix
+        return result[: max(0, MAX_TOOL_RESULT_CHARS - len(suffix))] + suffix
     return result
 
 
@@ -387,8 +275,8 @@ def presupuesto_del_round(tool_name: str) -> float:
     return presupuesto
 
 
-#: Largo máximo del resultado de una tool que vuelve al modelo. Se recorta POR POSICIÓN: una tool que
-#: devuelve JSON tiene que acotarse por debajo de este límite para no llegar roto (ADR 0018).
+#: Largo máximo del resultado de una tool que vuelve al modelo. Un JSON más largo se acorta campo por campo
+#: (``recorte_de_resultado``); una tool que quiera elegir qué detalle mostrar se acota antes, por debajo (ADR 0018).
 MAX_TOOL_RESULT_CHARS = 4000
 
 # RND-01: timeout por defecto para la llamada de chat al provider, para no
@@ -1038,7 +926,11 @@ class LLMRouter:
                 # SEC-02: el contexto RAG viaja en request_messages (rol user), nunca en
                 # system_prompt. El circuit-breaker cuenta ambos para evitar bypass de presupuesto.
                 effective_system = self._system_prompt
-                request_messages = _inyectar_contexto_rag_en_mensajes(messages, injected_context)
+                # Una etiqueta <external_data> citada en una respuesta guardada o en el resumen no puede trabar la
+                # charla: ahí se neutraliza. La validación de abajo rechaza la que esté en el prompt de sistema.
+                request_messages = neutralizar_external_data(
+                    _inyectar_contexto_rag_en_mensajes(messages, injected_context)
+                )
                 effective_tools = tool_schemas
                 if self._xml_tool_calling and self._tools:
                     effective_system = effective_system + _XML_TOOL_INSTRUCTIONS + self._tools.xml_tool_prompt_block()

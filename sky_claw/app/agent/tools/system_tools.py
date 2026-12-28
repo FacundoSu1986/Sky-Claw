@@ -166,8 +166,8 @@ async def run_loot_sort(loot_service: Any | None, *, profile: str, aprobar: Apro
         # Contrato success/message (AGENTS.md): el canónico del servicio,
         # vacío en éxito. Antes faltaba y el FAIL tipado llegaba sin mensaje.
         "message": res.get("message", ""),
-        # H-3: antes de las listas, porque el router corta el JSON por posición (``MAX_TOOL_RESULT_CHARS``). El bucle de
-        # abajo vuelve a escribir la misma clave y no la mueve de lugar.
+        # H-3: antes de las listas, para que se lea primero. El bucle de abajo vuelve a escribir la misma clave y no la
+        # mueve de lugar.
         **({"aviso_historial": aviso} if (aviso := aviso_de_historial(res)) is not None else {}),
         "return_code": res.get("return_code", -1),
         # SEC-10: el veredicto verificado va antes de ``sorted_plugins`` para que
