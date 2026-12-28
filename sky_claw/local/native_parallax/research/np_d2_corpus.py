@@ -36,6 +36,8 @@ from sky_claw.local.native_parallax.research import np_d2_nativa as nativa
 GRUPOS = ("reserva", "calibracion", "desarrollo")
 BLOQUES = 431
 LADO = 1024
+MAXIMO_POR_MAPA = 128 * 1024 * 1024
+"""Un PNG de 4096² con 16 bits por canal ocupa 96 MiB sin comprimir."""
 _URL_MATSYNTH = f"https://huggingface.co/datasets/gvecchio/MatSynth/resolve/{matsynth.REVISION}/"
 _URL_AMBIENTCG = "https://ambientcg.com/get?file={material}_{lado}-PNG.zip"
 _AGENTE = {"User-Agent": "skyclaw-np-d2-research/1.0"}
@@ -240,6 +242,8 @@ def _paquete_de_ambientcg(material: str, lado: str, mapas: Iterable[str], huella
             nombre = next((n for n in z.namelist() if n.endswith(f"_{mapa}.png")), None)
             if nombre is None:
                 raise HuellaDistintaError(f"{material}: falta {mapa}")
+            if z.getinfo(nombre).file_size > MAXIMO_POR_MAPA:
+                raise DescargaError(f"{material}: {mapa} supera el tamaño máximo")
             crudos[mapa] = z.read(nombre)
     if huella_combinada({k: _sha256(v) for k, v in crudos.items()}) != huella:
         raise HuellaDistintaError(material)

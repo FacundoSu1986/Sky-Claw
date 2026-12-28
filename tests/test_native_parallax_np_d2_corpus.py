@@ -127,3 +127,14 @@ def test_el_reparto_cubre_todo_una_vez_y_no_divide_bloques() -> None:
 )
 def test_producto_une_variantes_y_separa_numeros(material: str, otro: str, iguales: bool) -> None:
     assert (corpus.producto(material) == corpus.producto(otro)) is iguales
+
+
+def test_un_mapa_descomunal_se_rechaza_sin_descomprimirlo(monkeypatch: pytest.MonkeyPatch) -> None:
+    paquete = io.BytesIO()
+    with zipfile.ZipFile(paquete, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("X001_4K-PNG_NormalGL.png", b"\0" * 5000)
+    monkeypatch.setattr(corpus, "pedir", lambda url, cabeceras=None: (paquete.getvalue(), {}))
+    monkeypatch.setattr(corpus, "MAXIMO_POR_MAPA", 4999)
+    monkeypatch.setattr(zipfile.ZipFile, "read", lambda *_: pytest.fail("no se tenía que descomprimir"))
+    with pytest.raises(corpus.DescargaError, match="NormalGL"):
+        corpus._paquete_de_ambientcg("X001", "4K", ("NormalGL",), "")
