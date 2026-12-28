@@ -7,7 +7,7 @@ Orden del ensayo (cada paso lee lo que dejó el anterior y nada más):
 3. ``medir --grupo desarrollo``: cada material con la red que no lo vio (fuera de pliegue).
 4. ``medir --grupo calibracion``: con las cuatro redes juntas.
 5. ``congelar``: ajusta el selector con (3), elige el corte con (3) y (4) y fija todo por huella.
-6. ``medir --grupo reserva --congelado …``: una sola vez.
+6. ``medir --grupo reserva --congelado …``: una sola vez, y solo si el candidato cumplió las dos metas en (5).
 
 Uso, desde la raíz del repo y en un entorno con ``torch`` y ``pyarrow``::
 
@@ -119,7 +119,11 @@ def probabilidad_de_confirmar(malos: int, aceptados: int, total: int, reserva: i
 
 
 def elegir_corte(casos: Sequence[seleccion.Caso], rejilla: Sequence[float], reserva: int) -> dict[str, Any]:
-    """Entre los cortes que pasan la secuencia fija, el que más chance tiene de confirmarse en la reserva."""
+    """Entre los cortes que pasan la secuencia fija, el que más chance tiene de confirmarse en la reserva.
+
+    Si alguno cumple además la meta de revisión, se elige entre esos y el candidato es apto para la reserva. Si no,
+    ya se sabe que falla: la reserva no se abre y queda para otro candidato.
+    """
     permisivo = seleccion.derivar_corte(casos, rejilla=rejilla, limites=LIMITES)
     recorrido = []
     for corte in rejilla:
@@ -130,15 +134,18 @@ def elegir_corte(casos: Sequence[seleccion.Caso], rejilla: Sequence[float], rese
                 "aceptados": r.aceptados,
                 "malos": r.malos_aceptados,
                 "cota": r.cota_superior,
+                "revision": r.revision,
                 "chance_de_confirmar": probabilidad_de_confirmar(r.malos_aceptados, r.aceptados, r.total, reserva),
                 "aprobado": permisivo is not None and corte <= permisivo,
             }
         )
     aprobados = [r for r in recorrido if r["aprobado"]]
-    elegido = max(aprobados, key=lambda r: r["chance_de_confirmar"], default=None)
+    completos = [r for r in aprobados if r["revision"] <= LIMITES.revision_maxima]
+    elegido = max(completos or aprobados, key=lambda r: r["chance_de_confirmar"], default=None)
     return {
         "corte": None if elegido is None else elegido["corte"],
         "corte_mas_permisivo": permisivo,
+        "apto_para_reserva": bool(completos),
         "recorrido": recorrido,
     }
 
@@ -355,8 +362,11 @@ def _orden_medir(a: argparse.Namespace) -> None:
     if a.grupo == "reserva":
         if a.congelado is None:
             raise SystemExit("La reserva exige --congelado")
-        if json.loads(a.congelado.read_text(encoding="utf-8"))["pesos"] != huellas:
+        candidato = json.loads(a.congelado.read_text(encoding="utf-8"))
+        if candidato["pesos"] != huellas:
             raise SystemExit("Las redes no son las del candidato congelado")
+        if not candidato["apto_para_reserva"]:
+            raise SystemExit("El candidato ya incumple una meta con los datos previos: la reserva no se abre")
     from sky_claw.local.native_parallax.research import np_d2_red as red
 
     dino, filas = _dino(a.datos, a.dispositivo), []

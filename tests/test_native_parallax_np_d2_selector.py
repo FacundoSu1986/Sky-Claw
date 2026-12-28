@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from sky_claw.local.native_parallax.experiments import seleccion
 from sky_claw.local.native_parallax.research import run_np_d2 as ensayo
 
 
@@ -59,7 +60,18 @@ def test_congelar_elige_un_corte_aprobado_y_no_ve_la_reserva() -> None:
     assert c["corte"] in [r["corte"] for r in aprobados]
     assert all(r["cota"] <= 0.05 for r in aprobados)
     assert max(r["corte"] for r in aprobados) == c["corte_mas_permisivo"]
-    assert "reserva" not in json.dumps(c)
+    assert all(r["revision"] == pytest.approx(1 - r["aceptados"] / 1600) for r in c["recorrido"])
+    # Con esta mezcla de casos difíciles solo se puede aceptar una parte: cumple el error y no la revisión.
+    assert min(r["revision"] for r in aprobados) > 0.15 and c["apto_para_reserva"] is False
+
+
+def test_solo_es_apto_si_un_mismo_corte_cumple_las_dos_metas() -> None:
+    casos = [seleccion.Caso(f"m{i}", i / 1000, i >= 900) for i in range(1000)]
+    c = ensayo.elegir_corte(casos, [0.1, 0.3, 0.6, 0.87, 0.95], 700)
+    assert c["apto_para_reserva"] is True
+    elegido = next(r for r in c["recorrido"] if r["corte"] == c["corte"])
+    assert elegido["revision"] <= 0.15 and elegido["cota"] <= 0.05
+    assert ensayo.elegir_corte(casos, [0.1, 0.3, 0.6], 700)["apto_para_reserva"] is False
 
 
 def test_congelar_sin_senal_no_ofrece_corte() -> None:
@@ -101,6 +113,10 @@ def test_la_reserva_exige_el_candidato_congelado(tmp_path: Path, monkeypatch: py
     otro = tmp_path / "candidato.json"
     otro.write_text(json.dumps({"pesos": {"pliegue-0.pt": "b" * 64}}), encoding="utf-8")
     with pytest.raises(SystemExit, match="no son las del candidato"):
+        ensayo._orden_medir(_argumentos(tmp_path, congelado=otro))
+    # Mismas redes, pero ya falló una meta con los datos previos: gastar la reserva no cambiaría la decisión.
+    otro.write_text(json.dumps({"pesos": {"pliegue-0.pt": "a" * 64}, "apto_para_reserva": False}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="ya incumple"):
         ensayo._orden_medir(_argumentos(tmp_path, congelado=otro))
 
 
