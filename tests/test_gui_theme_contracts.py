@@ -1209,7 +1209,8 @@ _CONSUMIDORES_C2: dict[str, str] = {
     "_open_resolve_dialog:cancel": "ghost",
     "_open_resolve_dialog:ok": "gold",
     # Rig MVP 2026-12-07 (P12): «Liberar cuarentena» del lock huérfano y su modal de evidencia.
-    "_etapa9_estado_panel:boton": "gold",
+    # Lo dibujan el panel de la etapa 9 y «Forjar Cuerpos».
+    "_boton_liberar_cuarentena:boton": "gold",
     "_open_liberar_cuarentena_dialog:cancel": "ghost",
     "_open_liberar_cuarentena_dialog:ok": "gold",
     "_settings_screen:btn": "gold",

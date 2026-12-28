@@ -39,7 +39,7 @@ los 15 segundos.
 | Mods | Inventario y selección |
 | Conflictos | Conflictos detectados y resoluciones |
 | Descargas | Pedir un mod de Nexus por número o enlace, aprobaciones pendientes e historial |
-| Ajustes | Configuración visible de la aplicación y «Acerca de Sky-Claw»: versión, licencia y componentes de terceros |
+| Ajustes | Apariencia (Forja o Hielo y fuego), configuración visible de la aplicación y «Acerca de Sky-Claw»: versión, licencia y componentes de terceros |
 
 La disponibilidad de un ritual deriva del escaneo real; no se debe interpretar
 una tarjeta visible como prueba de que el ejecutable o el perfil sean válidos.
@@ -84,7 +84,15 @@ no desactiva ni borra nada. También se lo podés preguntar al asistente: «¿po
 Skyrim?».
 
 Hace falta un mod que guarde ese registro: Crash Logger, Trainwreck o .NET Script Framework.
-Sin ninguno, la tarjeta te lo avisa.
+Sin ninguno, la tarjeta te lo avisa. Si vas a instalar uno, elegí Crash Logger SSE AE VR.
+
+Con Trainwreck, Sky-Claw puede decirte si falló la DLL de un mod, pero no si fue un plugin
+(`.esp`, `.esm` o `.esl`): Trainwreck no anota cuáles tenías cargados. Cuando eso importa, la
+respuesta te lo dice.
+
+Si Skyrim se cerró al cargar un script, te nombra el mod que lo trae. Solo encuentra los scripts
+sueltos, los `.pex` de la carpeta `Scripts` del mod: si vienen empaquetados en un `.bsa` no
+los ve, y en ese caso no señala a nadie. El nombre del script puede estar en el detalle técnico.
 
 | Lo que dice | Cómo tomarlo |
 |---|---|

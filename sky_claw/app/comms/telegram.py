@@ -27,6 +27,7 @@ from sky_claw.app.comms.golden_master_hitl import (
 from sky_claw.app.comms.telegram_polling import normalizar_operador_telegram_estricto
 from sky_claw.app.comms.telegram_sender import TelegramRateLimitError
 from sky_claw.app.security.network_gateway import EgressViolationError, NetworkGatewayTimeoutError
+from sky_claw.local.mo2.version_de_mod import MOTIVO_SIN_COMPARAR
 from sky_claw.logging_config import correlation_id_var
 
 logger = logging.getLogger(__name__)
@@ -471,6 +472,8 @@ def _format_update_payload(payload: UpdatePayload) -> str:
         lines.append("")
 
     lines.append(f"✨ <b>Al día:</b> {len(payload.up_to_date_mods)}")
+    if payload.unknown_mods:
+        lines.append(f"❔ <b>Sin comparar:</b> {len(payload.unknown_mods)}. {MOTIVO_SIN_COMPARAR}.")
     return "\n".join(lines)
 
 

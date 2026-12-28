@@ -16,6 +16,7 @@ Escribe solo en el laboratorio del bridge (``Laboratorio/Admitidos`` y sus evide
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -23,6 +24,7 @@ import pytest
 from sky_claw.app.core.path_resolver import PathResolutionService
 from sky_claw.app.security.path_validator import PathValidator
 from sky_claw.local.tools.xedit_bridge_service import XEditBridgeService
+from tests.conftest import HOGAR
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("SKYCLAW_SMOKE_XEDIT_BRIDGE") != "1" or not os.environ.get("XEDIT_BRIDGE_ROOT"),
@@ -38,9 +40,16 @@ ESPERADOS: dict[str, dict[str, object]] = {
 }
 HALLAZGOS_ESPERADOS = {"RetreteVIP.esl": 0, "HDD_Spike.esp": 3}
 
-#: El conftest aísla LOCALAPPDATA por test (fixture autouse). Este smoke necesita el host REAL —la
-#: instancia global de MO2 vive ahí—, así que se captura al importar, antes de que corra el fixture.
-_LOCALAPPDATA_REAL = os.environ.get("LOCALAPPDATA", "")
+
+@pytest.fixture(autouse=True)
+def _host_real(_localappdata_aislado: None) -> Iterator[None]:
+    """El conftest aísla el hogar y LOCALAPPDATA; este smoke necesita los REALES.
+
+    Ahí viven la instancia global de MO2 y el perfil que heredan el bridge y SSEEdit. Pide
+    ``_localappdata_aislado`` para reponerlos DESPUÉS de que ese fixture los tape.
+    """
+    with HOGAR.restaurado():
+        yield
 
 
 def _huella(*raices: Path) -> dict[str, tuple[bool, int, int]]:
@@ -72,9 +81,8 @@ def resolver() -> PathResolutionService:
 @pytest.mark.timeout(1200)
 @pytest.mark.parametrize("plugin", sorted(ESPERADOS))
 async def test_admitir_y_auditar_un_plugin_real_coincide_con_el_bridge(
-    resolver: PathResolutionService, plugin: str, monkeypatch: pytest.MonkeyPatch
+    resolver: PathResolutionService, plugin: str
 ) -> None:
-    monkeypatch.setenv("LOCALAPPDATA", _LOCALAPPDATA_REAL)
     ini_dir, datos = resolver.get_mo2_instance_ini_dir(), resolver.get_mo2_instance_data_root()
     assert ini_dir is not None and datos is not None, "Sky-Claw no resolvió la instancia MO2 de esta máquina"
     antes = _huella(datos, ini_dir)

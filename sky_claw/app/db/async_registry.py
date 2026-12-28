@@ -13,7 +13,7 @@ import logging
 import pathlib
 import sqlite3
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import aiosqlite
 from tenacity import (
@@ -44,6 +44,15 @@ _TIMEOUT_BOOTSTRAP_S: float = 30.0
 
 class DatabaseError(Exception):
     """Raised when a database operation fails and has been rolled back."""
+
+
+class ModDeMO2(NamedTuple):
+    """Un mod de la lista de MO2. ``nexus_id`` y ``version`` quedan vacíos si MO2 no los tiene."""
+
+    nombre: str
+    nexus_id: int | None
+    activo: bool
+    version: str = ""
 
 
 #: Cada mod es una carpeta de MO2 (``name``, única). El ID de Nexus es un dato más: falta en los mods que no vienen de
@@ -122,7 +131,7 @@ ON CONFLICT(name) DO UPDATE SET
 RETURNING mod_id
 """
 
-# El lote es de la importación: completa la versión si falta, pero no pisa la que el agente registró mientras tanto.
+# El lote completa los datos de Nexus. La versión es la instalada, no la de Nexus, y no pisa la que ya se conocía.
 _UPSERT_MOD_SQL_BATCH = """\
 INSERT INTO mods (nexus_id, name, version, author, category, download_url, installed, enabled_in_vfs)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -138,12 +147,12 @@ ON CONFLICT(name) DO UPDATE SET
     updated_at   = datetime('now')
 """
 
-_ALTA_DESDE_MO2_SQL = "INSERT INTO mods (nexus_id, name, installed, enabled_in_vfs) VALUES (?, ?, 1, ?)"
+_ALTA_DESDE_MO2_SQL = "INSERT INTO mods (nexus_id, name, version, installed, enabled_in_vfs) VALUES (?, ?, ?, 1, ?)"
 
-# Si la carpeta pasó a ser de otro mod, los datos del anterior no valen. Sin ID (no se pudo leer) se conserva el que había.
+# Si la carpeta pasó a ser de otro mod, los datos del anterior no valen. Lo que MO2 no dice (ID, versión) se conserva.
 _CAMBIO_DESDE_MO2_SQL = """\
 UPDATE mods SET
-    version        = CASE WHEN nexus_id <> :nexus_id THEN '' ELSE version END,
+    version        = CASE WHEN :version <> '' THEN :version WHEN nexus_id <> :nexus_id THEN '' ELSE version END,
     author         = CASE WHEN nexus_id <> :nexus_id THEN '' ELSE author END,
     category       = CASE WHEN nexus_id <> :nexus_id THEN '' ELSE category END,
     download_url   = CASE WHEN nexus_id <> :nexus_id THEN '' ELSE download_url END,
@@ -198,36 +207,43 @@ async def migrar_identidad_por_carpeta(conn: aiosqlite.Connection) -> None:
         raise
 
 
-async def _igualar_a_mo2(conn: aiosqlite.Connection, mods: Iterable[tuple[str, int | None, bool]]) -> None:
-    lista: dict[str, tuple[int | None, bool]] = {}
-    for nombre, nexus_id, activo in mods:
-        lista.setdefault(nombre, (nexus_id, activo))
+async def _igualar_a_mo2(conn: aiosqlite.Connection, mods: Iterable[ModDeMO2]) -> None:
+    lista: dict[str, ModDeMO2] = {}
+    for mod in mods:
+        lista.setdefault(mod.nombre, mod)
 
-    por_nombre: dict[str, tuple[int, int | None, bool, bool]] = {}
+    por_nombre: dict[str, tuple[int, int | None, bool, bool, str]] = {}
     # Las que MO2 no lista con ese nombre, por ID: una puede ser la misma carpeta con otro nombre. Si hay varias, gana la
     # que estaba instalada.
-    sin_carpeta: dict[int | None, tuple[int, int | None, bool, bool]] = {}
+    sin_carpeta: dict[int | None, tuple[int, int | None, bool, bool, str]] = {}
     async with conn.execute(
-        "SELECT name, mod_id, nexus_id, installed, enabled_in_vfs FROM mods ORDER BY installed, mod_id"
+        "SELECT name, mod_id, nexus_id, installed, enabled_in_vfs, version FROM mods ORDER BY installed, mod_id"
     ) as cur:
-        async for nombre, mod_id, nexus_id, instalado, activo in cur:
-            fila = (mod_id, nexus_id, bool(instalado), bool(activo))
+        async for nombre, mod_id, nexus_id, instalado, activo, version in cur:
+            fila = (mod_id, nexus_id, bool(instalado), bool(activo), version)
             por_nombre[nombre] = fila
             if nombre not in lista and nexus_id is not None:
                 sin_carpeta[nexus_id] = fila
 
-    altas: list[tuple[int | None, str, bool]] = []
+    altas: list[tuple[int | None, str, str, bool]] = []
     cambios: list[dict[str, object]] = []
     en_mo2: set[int] = set()
-    for nombre, (nexus_id, activo) in lista.items():
+    for nombre, nexus_id, activo, version in lista.values():
         fila = por_nombre.get(nombre) or sin_carpeta.pop(nexus_id, None)
         if fila is None:
-            altas.append((nexus_id, nombre, activo))
+            altas.append((nexus_id, nombre, version, activo))
             continue
-        mod_id, id_anterior, *estado = fila
+        mod_id, id_anterior, *estado, version_anterior = fila
         en_mo2.add(mod_id)
-        if nombre not in por_nombre or estado != [True, activo] or nexus_id not in (None, id_anterior):
-            cambios.append({"mod_id": mod_id, "nexus_id": nexus_id, "name": nombre, "activo": activo})
+        if (
+            nombre not in por_nombre
+            or estado != [True, activo]
+            or nexus_id not in (None, id_anterior)
+            or version not in ("", version_anterior)
+        ):
+            cambios.append(
+                {"mod_id": mod_id, "nexus_id": nexus_id, "name": nombre, "activo": activo, "version": version}
+            )
     quitados = [(fila[0],) for fila in por_nombre.values() if fila[0] not in en_mo2 and fila[2]]
 
     await conn.executemany(_CAMBIO_DESDE_MO2_SQL, cambios)
@@ -661,6 +677,20 @@ class AsyncModRegistry:
         async with self._conn.execute("SELECT nexus_id FROM mods WHERE nexus_id IS NOT NULL") as cur:
             return {int(row[0]) for row in await cur.fetchall()}
 
+    async def ids_sin_datos_de_nexus(self) -> set[int]:
+        """IDs de los mods instalados que Nexus todavía no completó.
+
+        La categoría es la señal porque Nexus siempre la manda. La versión no sirve: es la instalada y sale de MO2.
+        """
+        if self._conn is None:
+            raise RuntimeError("Database is not open")
+        sql = "SELECT nexus_id FROM mods WHERE installed = 1 AND nexus_id IS NOT NULL AND category = ''"
+        if self._lifecycle is not None:
+            async with self._lifecycle.operation(self._db_path) as conn, conn.execute(sql) as cur:
+                return {int(row[0]) for row in await cur.fetchall()}
+        async with self._conn.execute(sql) as cur:
+            return {int(row[0]) for row in await cur.fetchall()}
+
     async def get_dependencies(self, mod_id: int) -> list[tuple[int, str]]:
         """Return ``(depends_on_nexus_id, dep_name)`` for *mod_id*."""
         if self._conn is None:
@@ -757,8 +787,8 @@ class AsyncModRegistry:
                     raise DatabaseError(f"upsert_mods_batch failed: {exc}") from exc
         logger.debug("Batch-upserted %d mod rows", len(rows))
 
-    async def sincronizar_con_mo2(self, mods: Iterable[tuple[str, int | None, bool]]) -> None:
-        """Iguala la base a la lista de MO2: ``(carpeta, ID de Nexus si tiene, activo)``.
+    async def sincronizar_con_mo2(self, mods: Iterable[ModDeMO2]) -> None:
+        """Iguala la base a la lista de MO2.
 
         Los que ya no están quedan como no instalados: si vuelven, conservan sus datos y su historial.
         """
