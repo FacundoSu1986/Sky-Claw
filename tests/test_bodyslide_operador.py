@@ -305,6 +305,31 @@ def test_confirm_terminal_no_da_por_terminado_lo_que_se_ve_vivo(
     assert tx.ruta.read_bytes() == antes
 
 
+@pytest.mark.parametrize("ilegible_primero", [False, True])
+def test_confirm_terminal_un_comando_ilegible_no_oculta_un_worker_vivo(
+    almacen: AlmacenDeJournal,
+    exe_dir: pathlib.Path,
+    duenio_muerto: IdentidadDeProceso,
+    maquina_fija: None,
+    monkeypatch: pytest.MonkeyPatch,
+    ilegible_primero: bool,
+) -> None:
+    tx = _lanzado(almacen, exe_dir, duenio_muerto)
+    antes = tx.ruta.read_bytes()
+    procesos = [
+        {"pid": 8, "name": "SkyClawApp.exe", "cmdline": ["SkyClawApp.exe", "--vfs-worker"]},
+        {"pid": 9, "name": "SkyClawApp.exe", "cmdline": None},
+    ]
+    if ilegible_primero:
+        procesos.reverse()
+    monkeypatch.setattr(bp, "_procesos_con_comando", lambda: procesos)
+    with pytest.raises(AccionDelOperadorRechazadaError, match="pid 8"):
+        ejecutar_accion_del_operador(
+            AccionDelOperador.CONFIRM_TERMINAL, almacen=almacen, exe_dir=exe_dir, evidencia=EVIDENCIA
+        )
+    assert tx.ruta.read_bytes() == antes
+
+
 def test_confirm_terminal_sin_ver_los_workers_igual_rechaza_un_bodyslide_a_la_vista(
     almacen: AlmacenDeJournal,
     exe_dir: pathlib.Path,

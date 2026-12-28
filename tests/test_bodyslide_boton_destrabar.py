@@ -58,6 +58,12 @@ _ABIERTO: dict[str, dict[str, Any]] = {
     "nada": {},
     "bodyslide": {"_procesos_vivos": [{"pid": 7, "name": "BodySlide x64.exe", "exe": None}]},
     "worker": {"_procesos_con_comando": [{"pid": 8, "name": "SkyClawApp.exe", "cmdline": ["x.exe", "--vfs-worker"]}]},
+    "worker_e_ilegible": {
+        "_procesos_con_comando": [
+            {"pid": 9, "name": "SkyClawApp.exe", "cmdline": None},
+            {"pid": 8, "name": "SkyClawApp.exe", "cmdline": ["x.exe", "--vfs-worker"]},
+        ]
+    },
     "procesos_ilegibles": {"_procesos_vivos": OSError("sin permiso")},
     "comandos_ilegibles": {"_procesos_con_comando": OSError("sin permiso")},
 }
@@ -184,7 +190,9 @@ async def test_el_boton_aparece_solo_si_el_clic_puede_funcionar(
     cortada = estado is _E.LANZADO
     hay_que_volver = cortada or (cambiada and estado is not _E.RESTAURADO)
     # Lo que corre dentro de MO2 solo importa si no se sabe cómo terminó la construcción.
-    frena = {"nada": False, "worker": cortada, "comandos_ilegibles": cortada}.get(abierto, True)
+    frena = {"nada": False, "worker": cortada, "worker_e_ilegible": cortada, "comandos_ilegibles": cortada}.get(
+        abierto, True
+    )
     assert (visto.restaurable, hecho) == (hay_que_volver and not frena,) * 2
     if hecho:
         assert ctl.TEXTO_DEL_BOTON in visto.mensajes[0] and "--mode" not in visto.mensajes[0]
@@ -199,6 +207,7 @@ async def test_el_boton_aparece_solo_si_el_clic_puede_funcionar(
     [
         (_E.TERMINAL, "bodyslide", ["cerrá BodySlide x64.exe (pid 7)"]),
         (_E.LANZADO, "bodyslide", ["cerrá BodySlide x64.exe (pid 7)"]),
+        (_E.LANZADO, "worker_e_ilegible", ["SkyClawApp.exe (pid 8)", "cerrá MO2"]),
         (_E.LANZADO, "worker", ["SkyClawApp.exe (pid 8)", "cerrá MO2"]),
     ],
 )
