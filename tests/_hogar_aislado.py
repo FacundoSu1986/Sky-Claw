@@ -16,8 +16,8 @@ lleva al hogar real*. La sostienen dos piezas:
 
 1. ``conftest`` llama a :meth:`HogarDeSesion.aislar` **antes** de importar ``sky_claw``: las rutas que se congelan al
    importar ya nacen aisladas y todo hijo hereda ese entorno sin que su test haga nada.
-2. **Una guarda** (audit hook) mira cada lanzamiento y corta, antes de crearlo, al hijo que igual recibiría el hogar
-   real por un ``env=`` propio. El test que lo lanza falla y el mensaje nombra la variable.
+2. **Una guarda** mira cada lanzamiento y corta, antes de crearlo, al hijo que igual recibiría el hogar real por un
+   ``env=`` propio. El test que lo lanza falla y el mensaje nombra la variable.
 
 Ancla: ``tests/test_hogar_aislado_invariant.py``.
 """
@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import functools
 import os
 import pathlib
 import sys
@@ -136,7 +137,7 @@ class HogarDeSesion:
         (hogar.raiz / ".gitconfig").write_text(f'[safe]\n\tdirectory = "{_REPO.as_posix()}"\n', encoding="utf-8")
         _fijar(_perfil(hogar.raiz))
         atexit.register(hogar.limpiar)
-        sys.addaudithook(hogar._vigilar)
+        hogar._poner_la_guarda()
         return hogar
 
     def _caminos_al_real(self, entorno: Mapping[Any, Any]) -> list[str]:
@@ -146,6 +147,40 @@ class HogarDeSesion:
         if sys.platform != "win32" and "HOME" not in hogares:
             caminos.append("HOME (ausente: POSIX usa el hogar de la cuenta)")
         return caminos
+
+    def _poner_la_guarda(self) -> None:
+        """Deja :meth:`_vigilar` delante de lo que crea procesos, sin un gancho de auditoría (``sys.addaudithook``).
+
+        Un gancho corre en cada evento del intérprete, y uno es ``sys.settrace``, con el que coverage entra en cada hilo
+        que nace. En Python 3.11, si el hilo cede el turno ahí adentro, el que instale su traza en ese momento muere con
+        «Cannot install a trace function while another trace function is being installed»: el CI fallaba al azar, en
+        tests ajenos.
+        """
+        auditar = sys.audit
+
+        def audit(evento: str, *argumentos: Any) -> None:
+            self._vigilar(evento, argumentos)
+            auditar(evento, *argumentos)
+
+        # Por acá avisa ``subprocess``, y también quien crea el proceso por su cuenta y lo declara, como ``wb315_job``.
+        sys.audit = audit
+        # Estas dos son de C: emiten su evento sin pasar por ``sys.audit``.
+        self._rodear(os, "system")
+        if sys.platform == "win32":
+            import _winapi
+
+            self._rodear(_winapi, "CreateProcess")
+
+    def _rodear(self, modulo: Any, nombre: str) -> None:
+        """Pone la guarda delante de ``modulo.nombre``, que se llama igual que su evento de auditoría."""
+        original = getattr(modulo, nombre)
+
+        @functools.wraps(original)
+        def vigilada(*argumentos: Any, **opciones: Any) -> Any:
+            self._vigilar(f"{modulo.__name__}.{nombre}", (*argumentos, *opciones.values()))
+            return original(*argumentos, **opciones)
+
+        setattr(modulo, nombre, vigilada)
 
     def _vigilar(self, evento: str, argumentos: tuple[Any, ...]) -> None:
         if evento not in _LANZAMIENTOS or self._real_autorizado or argumentos[0] == _LDCONFIG:

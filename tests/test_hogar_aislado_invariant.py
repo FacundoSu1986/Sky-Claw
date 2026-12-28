@@ -9,7 +9,7 @@ escritor que ya apareció:
   receta la mete en los dos tests de comportamiento: el hijo nace en el hogar aislado y la guarda lo ve.
 * **Un uso nuevo del hogar real rompe** ``test_los_que_usan_el_hogar_real_son_estos``: es una excepción y se decide.
 
-Límite: la guarda no ve un proceso creado con ``ctypes``, que no emite evento de auditoría. Hoy la suite tiene dos:
+Límite: la guarda no ve un proceso creado con ``ctypes`` si quien lo crea no lo avisa con ``sys.audit``. Hoy hay dos:
 
 * ``usvfsCreateProcessHooked`` (``tests/_usvfs_native_fixture.py``, solo en la VM del gate) recibe el entorno aislado;
 * ``CreateProcessWithTokenW`` (W01 de ``test_runtime_vault_operator_verifier.py``) arranca con el perfil de la cuenta, pero
@@ -30,6 +30,7 @@ import subprocess
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -181,6 +182,14 @@ def test_los_que_usan_el_hogar_real_son_estos(referencias: dict[str, Counter[str
     assert {archivo: uso for archivo, uso in usos.items() if uso} == USOS_DEL_HOGAR_REAL
 
 
+def test_ningun_archivo_de_la_suite_instala_un_gancho_de_auditoria(referencias: dict[str, Counter[str]]) -> None:
+    """No se puede quitar y hace fallar tests ajenos al azar (el porqué está en ``HogarDeSesion._poner_la_guarda``).
+
+    Si un test lo necesita, que lo instale en un proceso hijo, como ``test_windows_onefile_census``.
+    """
+    assert [archivo for archivo, nombres in referencias.items() if nombres["sys.addaudithook"]] == []
+
+
 # --------------------------------------------------------------------------- comportamiento
 
 
@@ -241,6 +250,36 @@ def test_la_guarda_mira_el_entorno_que_el_test_le_arma_al_hijo(guion: pathlib.Pa
         subprocess.run([sys.executable, str(guion)], env=entorno, check=False)
 
     assert not guion.with_suffix(".hogar").exists()
+
+
+def test_la_guarda_ve_a_quien_crea_el_proceso_por_su_cuenta_y_lo_avisa() -> None:
+    """``wb315_job`` y el smoke del ejecutable no usan ``subprocess``: llaman a ``CreateProcessW`` y lo avisan ellos."""
+    entorno = {"USERPROFILE": str(HOGAR.real), "HOME": str(HOGAR.real)}
+
+    with pytest.raises(pytest.fail.Exception, match="hogar REAL"):
+        sys.audit("subprocess.Popen", sys.executable, sys.executable, None, entorno)
+
+
+def test_dos_hilos_pueden_instalar_su_traza_a_la_vez() -> None:
+    """Es lo que hace coverage en cada hilo que nace, y cada test arranca al menos uno (el de su límite de tiempo).
+
+    Con un gancho de auditoría escrito en Python, en 3.11 uno de los dos muere con ``RuntimeError: Cannot install a
+    trace function while another trace function is being installed``.
+    """
+
+    def instalar() -> None:
+        # Tantas veces, para que se crucen también con la máquina cargada. El bucle es de C (``map``): lo único que puede
+        # ceder el turno a mitad de camino es un gancho, y sin ninguno el test cuesta milésimas en cualquier sistema.
+        list(map(sys.settrace, [None] * 200_000))
+
+    intervalo = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        with ThreadPoolExecutor(2) as hilos:
+            for instalacion in [hilos.submit(instalar) for _ in range(2)]:
+                instalacion.result()
+    finally:
+        sys.setswitchinterval(intervalo)
 
 
 def test_en_posix_la_guarda_corta_al_hijo_sin_home_y_deja_pasar_a_ldconfig(monkeypatch: pytest.MonkeyPatch) -> None:
