@@ -271,7 +271,13 @@ def _informe_de_una_combinacion(estado: str, efecto: str | None) -> dict[str, ob
         "encoder": {"texconv_version": "v", "texconv_sha256": "a" * 64},
         "conteos": {e: int(e == estado) for e in sorted(ESTADOS_CONOCIDOS)},
         "archivos": [
-            {"ruta_de_salida": "textures/a_p.dds", "estado": estado, "efecto": efecto, "veredicto": veredicto}
+            {
+                "ruta_de_salida": "textures/a_p.dds",
+                "estado": estado,
+                "efecto": efecto,
+                "veredicto": veredicto,
+                "motivos": [],
+            }
         ],
         "otras_rutas": [],
         "omitidas_al_enumerar": [],

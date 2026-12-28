@@ -2263,12 +2263,16 @@ async def test_si_la_carpeta_recien_creada_se_vuelve_enlace_no_se_escribe_afuera
         objetivo.rmdir()
         apartado = _apartar_a_mano(escenario, RUTA_A, b"DE-OTRO")
     real = os.makedirs
+    enlazado = False
 
     def makedirs(nombre: Any, *args: Any, **kwargs: Any) -> None:
+        nonlocal enlazado
         real(nombre, *args, **kwargs)
-        if pathlib.Path(nombre) == objetivo and not objetivo.is_symlink():
+        if pathlib.Path(nombre) == objetivo and not enlazado:
             os.rmdir(objetivo)
-            os.symlink(afuera, objetivo, target_is_directory=True)
+            # En Windows el symlink puede fallar por privilegios y simular el fallo esperado del escritor.
+            _enlazar_carpeta("junction" if os.name == "nt" else "symlink", afuera, objetivo)
+            enlazado = objetivo.samefile(afuera)
 
     monkeypatch.setattr(os, "makedirs", makedirs)
 
@@ -2281,6 +2285,7 @@ async def test_si_la_carpeta_recien_creada_se_vuelve_enlace_no_se_escribe_afuera
                 pytest.fail("no debería entrar")
         assert apartado.read_bytes() == b"DE-OTRO"
 
+    assert enlazado
     assert list(afuera.rglob("*")) == []
 
 
