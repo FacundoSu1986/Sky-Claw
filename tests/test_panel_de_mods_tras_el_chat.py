@@ -23,7 +23,7 @@ from sky_claw.app.agent.context_manager import ContextManager
 from sky_claw.app.agent.tools import AsyncToolRegistry
 from sky_claw.app.db.async_registry import AsyncModRegistry
 from sky_claw.app.gui import _bootloader
-from sky_claw.app.gui.controllers.ritual_runner import run_ritual_install
+from sky_claw.app.gui.controllers.ritual_runner import STORE_KEY_RITUAL_IN_FLIGHT, run_ritual_install
 from sky_claw.app.gui.state.reactive_store import ReactiveStore
 from sky_claw.app.gui.views.forge_dashboard import STORE_KEY_ENV
 from sky_claw.app.orchestrator.sync_engine import SyncEngine
@@ -290,11 +290,7 @@ async def test_una_lectura_lenta_no_pisa_el_cambio_siguiente(sesion: _Sesion) ->
     assert await sesion.en_la_base() == await sesion.en_mo2()
 
 
-@pytest.mark.parametrize("cancelar", [False, True])
-async def test_el_boton_instalar_de_community_shaders_tambien_deja_la_base_como_mo2(
-    sesion: _Sesion, tmp_path: pathlib.Path, cancelar: bool
-) -> None:
-    """El gemelo de la ventana: activa mods en el mismo ``modlist.txt``."""
+def _instalacion_gui(sesion: _Sesion, tmp_path: pathlib.Path) -> tuple[SimpleNamespace, ReactiveStore]:
     juego, ensure = _community_shaders_en_disco(sesion, tmp_path)
     store = ReactiveStore()
     store.set(
@@ -318,6 +314,44 @@ async def test_el_boton_instalar_de_community_shaders_tambien_deja_la_base_como_
         sync_engine=sesion.motor,
     )
 
+    return contexto, store
+
+
+@pytest.mark.parametrize("caso", ["chat", "error", "gui"])
+async def test_relectura_bloqueada_no_retiene_resultado_error_ni_ritual(
+    sesion: _Sesion,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caso: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr("sky_claw.app.orchestrator.sync_engine._PLAZO_RELECTURA", 0.05, raising=False)
+    async with sesion.motor._candado_importacion, asyncio.timeout(5):
+        if caso == "gui":
+            contexto, store = _instalacion_gui(sesion, tmp_path)
+            await run_ritual_install("community_shaders", app_context=contexto, store=store)
+            assert store.get(STORE_KEY_RITUAL_IN_FLIGHT) is False
+            assert store.get("ritual_feedback")["type"] == "positive"
+        else:
+            herramientas = _herramientas(sesion)
+            args = {"mod_name": "SkyUI", "enable": False}
+            if caso == "error":
+                original = OSError("fallo original")
+                herramientas.tools["toggle_mod"].fn = AsyncMock(side_effect=original)
+                with pytest.raises(OSError) as error:
+                    await herramientas.execute("toggle_mod", args)
+                assert error.value is original
+            else:
+                assert (await _pedir(herramientas, "toggle_mod", args))["success"] is True
+    assert "No se pudo releer la lista de mods de MO2" in caplog.text
+
+
+@pytest.mark.parametrize("cancelar", [False, True])
+async def test_el_boton_instalar_de_community_shaders_tambien_deja_la_base_como_mo2(
+    sesion: _Sesion, tmp_path: pathlib.Path, cancelar: bool
+) -> None:
+    """El gemelo de la ventana: activa mods en el mismo ``modlist.txt``."""
+    contexto, store = _instalacion_gui(sesion, tmp_path)
     if cancelar:
         agregar = sesion.mo2.add_mod_to_modlist
 
