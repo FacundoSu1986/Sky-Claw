@@ -27,8 +27,8 @@ tiene un ``*_p.dds`` autoral con la misma ruta de salida. Acá solo se traducen 
 El informe es de la corrida desde que empieza. Antes de la primera textura ``generar`` y ``autoprueba`` lo escriben con
 ``corrida.estado`` en ``EN_CURSO``, y al terminar lo reemplazan por el definitivo (``TERMINADA``) con el mismo ``corrida.id``. Si el
 proceso muere a mitad (sin memoria, la ventana cerrada, un corte de luz) lo que queda en disco dice que esa corrida no terminó,
-y no el resultado de la anterior. Lo que se rechaza antes de empezar (una carpeta mal puesta) no lo toca. Dos corridas a la vez
-con el mismo ``--informe`` se pisan: queda la última que escribió. Su clave ``perfil`` guarda lo que se avisó de la salida al mirar
+y no el resultado de la anterior. Lo que se rechaza antes de empezar (incluido pedir un retiro con omisiones) no lo toca.
+La corrida reserva ``--informe`` hasta la escritura final. Su clave ``perfil`` guarda lo que se avisó de la salida al mirar
 el perfil de MO2; ``null`` es que no se miró ninguno, que no es lo mismo que «sin avisos».
 
 Códigos de salida: 0 todo bien; 1 alguna textura falló; 2 uso o configuración incorrectos (también si el informe no se puede
@@ -54,6 +54,7 @@ import io
 import json
 import os
 import pathlib
+import stat
 import struct
 import sys
 import tempfile
@@ -63,9 +64,15 @@ from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, TextIO, cast
 
+from sky_claw.app.core.bootstrap_lock import BootstrapLockError, BootstrapLockResolutionError, async_bootstrap_lock
 from sky_claw.app.security.links import rmtree_link_aware
 from sky_claw.local.native_parallax._extra import importar_numpy
-from sky_claw.local.native_parallax.decode import ConvencionNormal, DependenciaNoDisponibleError
+from sky_claw.local.native_parallax.decode import (
+    CanalesDXT5,
+    ConvencionNormal,
+    DependenciaNoDisponibleError,
+    exigir_dependencias,
+)
 from sky_claw.local.native_parallax.diagnostico_perfil import (
     MAXIMO_DE_ARCHIVOS_DE_ENTRADA,
     SUFIJO_DE_ENTRADA,
@@ -90,14 +97,16 @@ from sky_claw.local.native_parallax.export import (
     ExportError,
     inspeccionar_dds_bc4,
 )
-from sky_claw.local.native_parallax.integrate import Bordes, Centrado, ModoNormalizacion
+from sky_claw.local.native_parallax.integrate import Bordes, Centrado, FiltroDeIntegracion, ModoNormalizacion
 from sky_claw.local.native_parallax.lote import (
     MOTIVO_SIN_CONTENIDO,
+    VERSION_DEL_LOTE,
     EstadoDeArchivo,
     ExportadorDeAltura,
     InformeDelLote,
     LoteError,
     NormalAProcesar,
+    OrigenInvalidoError,
     ParametrosDelLote,
     ResultadoDeArchivo,
     ResultadoDelExportador,
@@ -389,7 +398,10 @@ def construir_parser() -> argparse.ArgumentParser:
     )
     comunes(prueba)
 
-    gen = sub.add_parser("generar", help="procesa los *_n.dds de una carpeta y deja los *_p.dds en el mod de salida")
+    # Ni escribir una revisión ni retirar un archivo pueden autorizarse con un prefijo ambiguo o incompleto.
+    gen = sub.add_parser(
+        "generar", allow_abbrev=False, help="procesa los *_n.dds de una carpeta y deja los *_p.dds en el mod de salida"
+    )
     comunes(gen)
     gen.add_argument("--carpeta", required=True, help="carpeta con una subcarpeta 'textures' (solo se lee)")
     gen.add_argument(
@@ -399,6 +411,19 @@ def construir_parser() -> argparse.ArgumentParser:
         "--convencion", choices=[c.value for c in ConvencionNormal], default=ConvencionNormal.DIRECTX.value
     )
     gen.add_argument("--bordes", choices=[b.value for b in Bordes], default=Bordes.PERIODICOS.value)
+    gen.add_argument(
+        "--dxt5",
+        choices=[c.value for c in CanalesDXT5],
+        default=CanalesDXT5.RECHAZAR.value,
+        help="canales de TODAS las normales DXT5/BC3 de la carpeta. Dejá 'rechazar' si no los conocés. "
+        "'rgb' usa XYZ en RGB, 'ag' usa XY en alfa y verde (DXT5nm). Separá las variantes en lotes distintos",
+    )
+    gen.add_argument(
+        "--filtro",
+        choices=[f.value for f in FiltroDeIntegracion],
+        default=FiltroDeIntegracion.NINGUNO.value,
+        help="coherencia atenúa las escalas con pendientes incompatibles (experimental, siempre a revisión)",
+    )
     gen.add_argument("--escala-x", type=float, default=1.0)
     gen.add_argument("--escala-y", type=float, default=1.0)
     gen.add_argument(
@@ -417,7 +442,7 @@ def construir_parser() -> argparse.ArgumentParser:
     gen.add_argument(
         "--retirar-no-incluidas",
         action="store_true",
-        help="borra las salidas NUESTRAS de corridas anteriores cuyas texturas ya no están en la carpeta de entrada",
+        help="retira solo salidas propias cuya entrada ya no está, sin omisiones ni fallos de cálculo y sin perfil de MO2",
     )
     gen.add_argument(
         "--data-root",
@@ -519,6 +544,7 @@ class _PerfilMirado:
     nombre: str
     mod: str
     hallazgos: tuple[Hallazgo, ...]
+    habilitados: tuple[str, ...]  # con su prioridad, para comparar al publicar sin volcar la lista al informe
 
     @property
     def avisos(self) -> tuple[Hallazgo, ...]:
@@ -572,6 +598,41 @@ def _asentar(ruta: pathlib.Path) -> None:
                 os.close(descriptor)
 
 
+def _exigir_destino_propio(ruta: pathlib.Path, corrida: _Corrida, *, inicial: bool) -> None:
+    """Una marca solo reemplaza un informe anterior. El cierre exige la marca inicial de ESTA corrida."""
+    try:
+        info = ruta.lstat()
+    except FileNotFoundError:
+        if inicial:
+            return
+        raise OSError("desapareció la marca inicial del informe") from None
+    if not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise OSError("el destino del informe no es un archivo regular propio")
+    if info.st_size > _MAXIMO_DE_BYTES_DEL_INFORME:
+        raise OSError("el documento existente supera el tamaño máximo de un informe")
+    try:
+        with ruta.open("rb") as archivo:
+            anterior = json.loads(archivo.read(info.st_size + 1).decode("utf-8"))
+    except (ValueError, RecursionError) as exc:
+        raise OSError("el destino existente no es un informe de parallax") from exc
+    if not (
+        isinstance(anterior, dict)
+        and anterior.get("version_del_lote") == VERSION_DEL_LOTE
+        and isinstance(anterior.get("conteos"), dict)
+        and isinstance(anterior.get("archivos"), list)
+        and isinstance(anterior.get("corrida"), dict)
+        and anterior["corrida"].get("estado") in tuple(e.value for e in EstadoDeLaCorrida)
+        and isinstance(anterior["corrida"].get("id"), str)
+    ):
+        raise OSError("el destino existente no es un informe de parallax")
+    if not inicial and anterior["corrida"] != corrida.a_diccionario(fin=None)["corrida"]:
+        raise OSError("la marca del informe ya no pertenece a esta corrida")
+
+
+# Mismo techo que el consumidor independiente. El límite se aplica antes de leer o de publicar el JSON.
+_MAXIMO_DE_BYTES_DEL_INFORME: Final = 128 * 1024 * 1024
+
+
 def _guardar_informe(informe: InformeDelLote, corrida: _Corrida, destino: str, *, fin: str | None) -> pathlib.Path:
     """Escribe el informe de forma ATÓMICA y devuelve su ruta. ``fin=None`` es la marca de una corrida que todavía no terminó.
 
@@ -583,6 +644,8 @@ def _guardar_informe(informe: InformeDelLote, corrida: _Corrida, destino: str, *
         OSError: no se pudo escribir. Lo que había en *destino* queda intacto, y no queda ningún temporal.
     """
     ruta = pathlib.Path(destino)
+    if not ruta.name or ":" in ruta.name or ruta.name.endswith((" ", ".")) or ruta.is_reserved():
+        raise OSError("nombre de informe inválido")
     contenido = (
         json.dumps(
             {**informe.a_diccionario(), **corrida.a_diccionario(fin=fin)},
@@ -592,15 +655,21 @@ def _guardar_informe(informe: InformeDelLote, corrida: _Corrida, destino: str, *
         )
         + "\n"
     )
-    temporal = ruta.with_name(f".{ruta.name}.{os.getpid()}.tmp")
+    datos = contenido.encode("utf-8")
+    if len(datos) > _MAXIMO_DE_BYTES_DEL_INFORME:
+        raise OSError("el informe excede el tamaño que se puede verificar")
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    temporal = ruta.with_name(f".{ruta.name}.{uuid.uuid4().hex}.tmp")
+    # La apertura exclusiva va fuera del bloque de limpieza. Un nombre ya ocupado no es nuestro.
+    propio = temporal.open("xb")
     try:
-        ruta.parent.mkdir(parents=True, exist_ok=True)
-        with temporal.open("w", encoding="utf-8") as archivo:
-            archivo.write(contenido)
+        with propio as archivo:
+            archivo.write(datos)
             archivo.flush()
             os.fsync(archivo.fileno())
+        _exigir_destino_propio(ruta, corrida, inicial=fin is None)
         os.replace(temporal, ruta)
-    except OSError:
+    except BaseException:
         with contextlib.suppress(OSError):
             temporal.unlink(missing_ok=True)
         raise
@@ -680,6 +749,7 @@ async def _correr_lote(
     perfil: _PerfilMirado | None,
     destino: str,
     salida: TextIO,
+    verificar_entrada: Callable[[], None] | None = None,
 ) -> tuple[InformeDelLote, bool]:
     """Corre el lote y deja su informe en *destino*; devuelve el informe y si el definitivo quedó escrito.
 
@@ -687,16 +757,30 @@ async def _correr_lote(
     vigente desde antes de la primera textura en todos ellos, y no solo en el que se acordó de marcarlo.
     """
     corrida = _nueva_corrida(omitidas, perfil)
-    informe = await procesar_lote(
-        normales,
-        raiz_de_salida=raiz_de_salida,
-        coordinacion=coordinacion,
-        exportador=exportador,
-        parametros=parametros,
-        progreso=_progreso(salida),
-        al_empezar=lambda: _marcar_en_curso(parametros, corrida, destino),
-    )
-    return informe, _informar(informe, corrida, destino, salida)
+
+    def antes_de_escribir() -> None:
+        if verificar_entrada is not None:
+            verificar_entrada()
+        _exigir_destino_propio(pathlib.Path(destino), corrida, inicial=False)
+
+    try:
+        # El informe es un recurso distinto del mod y la marca ya se escribe en la fase de cálculo.
+        async with async_bootstrap_lock(destino, timeout=0):
+            informe = await procesar_lote(
+                normales,
+                raiz_de_salida=raiz_de_salida,
+                coordinacion=coordinacion,
+                exportador=exportador,
+                parametros=parametros,
+                progreso=_progreso(salida),
+                al_empezar=lambda: _marcar_en_curso(parametros, corrida, destino),
+                antes_de_escribir=antes_de_escribir,
+            )
+            return informe, _informar(informe, corrida, destino, salida)
+    except BootstrapLockResolutionError as exc:
+        raise UsoIncorrectoError(f"no se pudo resolver --informe: {exc}") from exc
+    except BootstrapLockError as exc:
+        raise SalidaOcupadaError(f"no se pudo reservar el informe {destino}: {exc}") from exc
 
 
 # ---------------------------------------------------------------------------
@@ -827,7 +911,30 @@ def _aplicar_perfil(
         )
     # Primero lo que se deja sin medir y después lo de la salida: el operador lo ve ANTES de procesar y de escribir.
     en_orden = (*sin_medir.values(), *(h for h in hallazgos if h.tipo not in TIPOS_QUE_IMPIDEN_MEDIR))
-    return restantes, omitidas, _PerfilMirado(nombre, resuelto.mod, en_orden)
+    return restantes, omitidas, _PerfilMirado(nombre, resuelto.mod, en_orden, resuelto.enabled)
+
+
+def _seleccionar_entrada(
+    args: argparse.Namespace, mods: pathlib.Path
+) -> tuple[list[NormalDescubierta], list[str], _PerfilMirado | None]:
+    """Una misma lectura al empezar y antes de publicar, incluidas las huellas, omisiones y prioridades."""
+    con_perfil = _exigir_perfil_completo_o_ninguno(args)
+    # Retirar actúa sobre lo que NO figura: con una enumeración incompleta, «no visto» se confundiría con «ausente».
+    normales, omitidas = descubrir_normales_de_carpeta(
+        pathlib.Path(args.carpeta), exigir_completa=args.retirar_no_incluidas or con_perfil
+    )
+    # Una enumeración completa puede omitir entradas presentes (por ejemplo, una normal vacía).
+    # Ninguna omisión autoriza a tratar su salida como huérfana, tampoco en la segunda lectura.
+    if args.retirar_no_incluidas and omitidas:
+        raise UsoIncorrectoError(
+            f"no se puede retirar con {len(omitidas)} omisiones. Primera omisión: {omitidas[0]}. "
+            "Corregí la entrada o generá sin --retirar-no-incluidas"
+        )
+    if not normales:
+        raise UsoIncorrectoError(f"no encontré ningún *{_SUFIJO_DE_ENTRADA} procesable bajo {args.carpeta}/textures")
+    if con_perfil:
+        return _aplicar_perfil(args, mods, normales, omitidas)
+    return normales, omitidas, None
 
 
 async def _generar(
@@ -838,6 +945,7 @@ async def _generar(
 ) -> int:
     parametros = ParametrosDelLote(
         convencion=ConvencionNormal(args.convencion),
+        dxt5=CanalesDXT5(args.dxt5),
         bordes=Bordes(args.bordes),
         escala_x=args.escala_x,
         escala_y=args.escala_y,
@@ -845,23 +953,28 @@ async def _generar(
         percentil_bajo=args.percentil_bajo,
         percentil_alto=args.percentil_alto,
         centrado=Centrado(args.centrado),
+        filtro=FiltroDeIntegracion(args.filtro),
         escribir_revision=args.incluir_revision,
         retirar_no_incluidas=args.retirar_no_incluidas,
     )
     mods = pathlib.Path(args.mods)
-    con_perfil = _exigir_perfil_completo_o_ninguno(args)
-    # Retirar actúa sobre lo que NO figura: con una enumeración incompleta, «no visto» se confundiría con «ausente». Con perfil,
-    # lo que se deja sin medir por estar tapado tampoco es «ausente»: no se combinan.
-    normales, omitidas = descubrir_normales_de_carpeta(
-        pathlib.Path(args.carpeta), exigir_completa=args.retirar_no_incluidas or con_perfil
-    )
-    if not normales:
-        raise UsoIncorrectoError(f"no encontré ningún *{_SUFIJO_DE_ENTRADA} procesable bajo {args.carpeta}/textures")
-    perfil: _PerfilMirado | None = None
-    if con_perfil:
-        normales, omitidas, perfil = _aplicar_perfil(args, mods, normales, omitidas)
+    entrada = _seleccionar_entrada(args, mods)
+    normales, omitidas, perfil = entrada
     raiz_de_salida = (mods / NOMBRE_DEL_MOD_DE_SALIDA).absolute()
     _exigir_informe_fuera_de_la_salida(args.informe, raiz_de_salida, pathlib.Path(args.carpeta))
+    raiz_inicial = _clave_fisica(raiz_de_salida)
+
+    def verificar_entrada() -> None:
+        mensaje = (
+            "cambió la entrada, la salida o el perfil de MO2 durante el cálculo. Revisá el perfil y repetí el lote"
+        )
+        try:
+            vigente = _seleccionar_entrada(args, mods)
+        except UsoIncorrectoError as exc:
+            raise OrigenInvalidoError(f"{mensaje} ({exc})") from exc
+        if vigente != entrada or _clave_fisica(raiz_de_salida) != raiz_inicial:
+            raise OrigenInvalidoError(mensaje)
+
     if perfil is not None:
         for hallazgo in perfil.hallazgos:  # ANTES de procesar y de escribir: todavía se puede cortar y reordenar
             print(linea_de_hallazgo(hallazgo), file=salida)
@@ -882,6 +995,7 @@ async def _generar(
         perfil=perfil,
         destino=args.informe,
         salida=salida,
+        verificar_entrada=verificar_entrada,
     )
     return _codigo(informe, informe_escrito=escrito)
 
@@ -984,6 +1098,8 @@ def main(
             return _perfil(args, destino)
         if args.comando == "elegibilidad":  # ídem: lee mallas y texturas del perfil, no escribe
             return _elegibilidad(args, destino)
+        # El ejecutable base también sirve los diagnósticos. Sin el extra, nunca iniciar un lote ni un retiro.
+        exigir_dependencias()
         exportador = fabrica(_resolver_texconv(args.texconv, variables))
         coordinacion = construir_coordinacion_de_salida(base=base_de_estado)
         comando = _autoprueba if args.comando == "autoprueba" else _generar
@@ -994,6 +1110,9 @@ def main(
     except (UsoIncorrectoError, LoteError, SalidaNoEscribibleError, ExportError, DependenciaNoDisponibleError) as exc:
         print(f"Error: {exc}", file=destino)
         return CODIGO_DE_USO
+    except (OSError, MemoryError) as exc:
+        print(f"No se pudo completar la corrida ({type(exc).__name__}): {exc}", file=destino)
+        return CODIGO_CON_FALLOS
     except KeyboardInterrupt:
         print("Interrumpido. Si había un lote a medias, la próxima corrida lo recupera sola.", file=destino)
         return CODIGO_INTERRUMPIDO

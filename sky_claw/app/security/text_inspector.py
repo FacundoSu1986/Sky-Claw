@@ -98,7 +98,9 @@ SUSPICIOUS_UNICODE = [
 
 
 class TextInspector:
-    def __init__(self, max_chars: int = 10240):  # Límite por rendimiento: 10_240 caracteres
+    # SEC-11: half = 8192 coincide con sanitize.DEFAULT_MAX_LENGTH, cerrando la
+    # ventana ciega 5120-8192 en el prefijo que sobrevive a sanitize_for_prompt.
+    def __init__(self, max_chars: int = 16384):
         self.max_chars = max_chars
 
     def inspect(self, content: str, filename: str = "doc.md") -> list[dict[str, Any]]:
