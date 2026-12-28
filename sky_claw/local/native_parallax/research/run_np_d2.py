@@ -1,0 +1,413 @@
+"""NP-D2 (research-only). Entrena, congela y mide la red periódica con selección de casos confiables.
+
+Orden del ensayo (cada paso lee lo que dejó el anterior y nada más):
+
+1. ``adquirir``: baja los materiales CC0 del registro y verifica sus huellas.
+2. ``entrenar``: cuatro redes, cada una sin un cuarto de las familias de desarrollo.
+3. ``medir --grupo desarrollo``: cada material con la red que no lo vio (fuera de pliegue).
+4. ``medir --grupo calibracion``: con las cuatro redes juntas.
+5. ``congelar``: ajusta el selector con (3), elige el corte con (3) y (4) y fija todo por huella.
+6. ``medir --grupo reserva --congelado …``: una sola vez.
+
+Uso, desde la raíz del repo y en un entorno con ``torch`` y ``pyarrow``::
+
+    python -m sky_claw.local.native_parallax.research.run_np_d2 adquirir --datos D:/np-d2
+    python -m sky_claw.local.native_parallax.research.run_np_d2 entrenar --datos D:/np-d2 --dispositivo cuda
+
+Los datos, los pesos y las mediciones intermedias quedan fuera del repositorio. El resultado describe una
+muestra: no publica umbrales ni habilita aprobaciones (``gates.UMBRALES_VIGENTES`` sigue en ``None``).
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from sky_claw.local.native_parallax import gates
+from sky_claw.local.native_parallax.experiments import seleccion
+from sky_claw.local.native_parallax.research import np_d2_corpus as corpus
+
+REGISTRO = Path(__file__).resolve().parents[4] / "docs/design/research/native-parallax/np-d2-red-periodica.json"
+TOLERANCIA = 0.05
+LIMITES = seleccion.Limites(confianza=0.95, error_maximo=0.05, revision_maxima=0.15)
+RASGOS_LOGARITMICOS = ("qsd", "dispersion", "disp_max", "cambio", "acuerdo_red", "acuerdo_base", "pendiente")
+RASGOS_LINEALES = ("q", "media_base", "media_red", "hi", "lo")
+COBERTURAS_DE_LA_REJILLA = tuple(c / 1000 for c in range(40, 1001, 10))
+
+
+# --- Selector (sin torch) -----------------------------------------------------------------------------
+
+
+def _matriz(mediciones: Sequence[Mapping[str, Any]]) -> np.ndarray:
+    return np.array(
+        [
+            [math.log(max(m["rasgos"][k], 1e-6)) for k in RASGOS_LOGARITMICOS]
+            + [m["rasgos"][k] for k in RASGOS_LINEALES]
+            for m in mediciones
+        ],
+        dtype=np.float64,
+    )
+
+
+def ajustar_selector(x: np.ndarray, malo: np.ndarray, *, penalizacion: float = 3.0) -> dict[str, list[float]]:
+    """Regresión logística con penalización cuadrática sobre variables tipificadas. Newton hasta converger."""
+    media, desvio = x.mean(0), x.std(0) + 1e-9
+    a = np.column_stack([np.ones(len(x)), (x - media) / desvio])
+    castigo = np.diag([0.0] + [penalizacion] * x.shape[1])
+    w = np.zeros(a.shape[1])
+    for _ in range(50):
+        p = 1 / (1 + np.exp(-(a @ w)))
+        paso = np.linalg.solve((a * (p * (1 - p))[:, None]).T @ a + castigo, a.T @ (p - malo) + castigo @ w)
+        w -= paso
+        if np.abs(paso).max() < 1e-10:
+            break
+    return {"media": media.tolist(), "desvio": desvio.tolist(), "pesos": w.tolist()}
+
+
+def puntuar(selector: Mapping[str, Sequence[float]], x: np.ndarray) -> np.ndarray:
+    """Probabilidad estimada de quedar fuera de la tolerancia. Menor es más confiable."""
+    w = np.asarray(selector["pesos"])
+    z = (x - np.asarray(selector["media"])) / np.asarray(selector["desvio"])
+    return np.asarray(1 / (1 + np.exp(-(w[0] + z @ w[1:]))))
+
+
+def _pliegue_del_selector(familia: str) -> int:
+    return int(hashlib.sha256(f"selector-d2\n{familia}".encode()).hexdigest(), 16) % 5
+
+
+def puntajes_fuera_de_pliegue(mediciones: Sequence[Mapping[str, Any]]) -> np.ndarray:
+    x = _matriz(mediciones)
+    malo = np.array([m["red"] > TOLERANCIA for m in mediciones], dtype=np.float64)
+    grupo = np.array([_pliegue_del_selector(corpus.familia(m["material"])) for m in mediciones])
+    salida = np.empty(len(x))
+    for k in range(5):
+        salida[grupo == k] = puntuar(ajustar_selector(x[grupo != k], malo[grupo != k]), x[grupo == k])
+    return salida
+
+
+def _casos(mediciones: Iterable[Mapping[str, Any]], puntajes: Iterable[float]) -> list[seleccion.Caso]:
+    return [
+        seleccion.Caso(m["material"], float(p), m["red"] > TOLERANCIA)
+        for m, p in zip(mediciones, puntajes, strict=True)
+    ]
+
+
+def probabilidad_de_confirmar(malos: int, aceptados: int, total: int, reserva: int) -> float:
+    """Chance de que una reserva de ese tamaño confirme el corte, si se repite la proporción observada.
+
+    Usa la media posterior con previa de Jeffreys, para no premiar un corte con cero errores por azar.
+    """
+    if not aceptados:
+        return 0.0
+    riesgo = (malos + 0.5) / (aceptados + 1)
+    n = round(reserva * aceptados / total)
+    if not n:
+        return 0.0
+    chance, k = 0.0, 0
+    while k <= n and gates.cota_superior_binomial(k, n, LIMITES.confianza) <= LIMITES.error_maximo:
+        chance += math.comb(n, k) * riesgo**k * (1 - riesgo) ** (n - k)
+        k += 1
+    return chance
+
+
+def congelar(
+    desarrollo: Sequence[Mapping[str, Any]], calibracion: Sequence[Mapping[str, Any]], tamano_de_la_reserva: int
+) -> dict[str, Any]:
+    """Ajusta el selector y elige el corte. No recibe ninguna medición de la reserva.
+
+    La rejilla sale de los puntajes de desarrollo. La secuencia fija la recorre sobre la unión de desarrollo
+    (fuera de pliegue) y calibración. Entre los cortes que la pasan se usa el que más chance tiene de confirmarse.
+    """
+    x = _matriz(desarrollo)
+    malo = np.array([m["red"] > TOLERANCIA for m in desarrollo], dtype=np.float64)
+    selector = ajustar_selector(x, malo)
+    propios = puntajes_fuera_de_pliegue(desarrollo)
+    casos = _casos(desarrollo, propios) + _casos(calibracion, puntuar(selector, _matriz(calibracion)))
+    rejilla = sorted({float(np.quantile(propios, c)) for c in COBERTURAS_DE_LA_REJILLA})
+    permisivo = seleccion.derivar_corte(casos, rejilla=rejilla, limites=LIMITES)
+    aprobados = [c for c in rejilla if permisivo is not None and c <= permisivo]
+    recorrido = []
+    for corte in rejilla:
+        r = seleccion.evaluar(casos, corte=corte, limites=LIMITES)
+        chance = probabilidad_de_confirmar(r.malos_aceptados, r.aceptados, r.total, tamano_de_la_reserva)
+        recorrido.append(
+            {"corte": corte, "aceptados": r.aceptados, "malos": r.malos_aceptados, "cota": r.cota_superior}
+            | {"chance_de_confirmar": chance, "aprobado": corte in aprobados}
+        )
+    elegido = max((r for r in recorrido if r["aprobado"]), key=lambda r: r["chance_de_confirmar"], default=None)
+    return {
+        "selector": selector | {"rasgos": [*RASGOS_LOGARITMICOS, *RASGOS_LINEALES]},
+        "corte": None if elegido is None else elegido["corte"],
+        "corte_mas_permisivo": permisivo,
+        "limites": asdict(LIMITES),
+        "tolerancia": TOLERANCIA,
+        "recorrido": recorrido,
+    }
+
+
+# --- Red (con torch) ----------------------------------------------------------------------------------
+
+
+def _reducir(campo: np.ndarray, lado: int) -> np.ndarray:
+    k = campo.shape[0] // lado
+    return np.asarray(campo.reshape((lado, k, lado, k) + campo.shape[2:]).mean((1, 3)))
+
+
+def _integrar(normal: np.ndarray) -> np.ndarray:
+    from sky_claw.local.native_parallax.integrate import PONDERACION_DEL_PRODUCTO, Bordes, integrar
+
+    return integrar(normal, bordes=Bordes.PERIODICOS, ponderacion=PONDERACION_DEL_PRODUCTO).altura
+
+
+def _minmax(h: np.ndarray) -> np.ndarray:
+    return np.asarray((h - h.min()) / np.ptp(h)) if np.ptp(h) > 0 else np.zeros_like(h)
+
+
+def _rmse(h: np.ndarray, referencia: np.ndarray) -> float:
+    """Criterio de NP-D0b: sin rango en cualquiera de los dos campos, el caso cuenta como error total."""
+    if np.ptp(h) == 0 or np.ptp(referencia) == 0:
+        return 1.0
+    return float(np.sqrt(np.mean((_minmax(h) - _minmax(referencia)) ** 2)))
+
+
+def preparar(campos: corpus.Campos, dino: Any, *, con_color: bool = True) -> Any:
+    """Lote de un material: reduce a 256, integra, extrae rasgos y baja a la grilla de la red."""
+    import torch
+    import torch.nn.functional as F  # noqa: N812 - alias habitual de torch
+
+    from sky_claw.local.native_parallax.research import np_d2_red as red
+
+    normal = _reducir(campos.normal, red.LADO_DE_ENTRADA)
+    normal /= np.maximum(np.linalg.norm(normal, axis=2, keepdims=True), 1e-9)
+    n = torch.from_numpy(normal).float().permute(2, 0, 1)[None]
+    w = torch.from_numpy(_integrar(normal).copy()).float()[None, None]
+    c = torch.from_numpy(np.round(_reducir(campos.color.astype(np.float64), red.LADO_DE_ENTRADA)) / 255)
+    c = c.float().permute(2, 0, 1)[None]
+    mapa, resumen = red.rasgos(dino, c, n, con_color=con_color)
+    h = torch.from_numpy(_minmax(_reducir(campos.altura, red.LADO_DE_ENTRADA))).float()[None, None]
+    k = red.LADO_DE_ENTRADA // red.LADO
+    w, c, h = (F.avg_pool2d(v, k) for v in (w, c, h))
+    return red.Lote(F.normalize(F.avg_pool2d(n, k), dim=1), w[:, 0], c, mapa, resumen, h[:, 0])
+
+
+def medir_material(campos: corpus.Campos, redes: Sequence[Any], dino: Any, *, con_color: bool = True) -> dict[str, Any]:
+    from sky_claw.local.native_parallax.integrate import Bordes, gradientes_de_normal
+    from sky_claw.local.native_parallax.metrics import acuerdo_normal
+    from sky_claw.local.native_parallax.research import np_d2_red as red
+
+    base = _integrar(campos.normal)
+    lote = preparar(campos, dino, con_color=con_color)
+    prediccion = red.predecir(redes, lote, con_color=con_color)
+    fundida = red.fundir(prediccion.altura, base)
+    g = gradientes_de_normal(campos.normal)
+    reducida = _minmax(_reducir(base, red.LADO))
+    rasgos = prediccion.rasgos | {
+        "cambio": float(np.sqrt(np.mean((reducida - _minmax(prediccion.altura)) ** 2))),
+        "acuerdo_base": acuerdo_normal(campos.normal, base, bordes=Bordes.PERIODICOS).p95_grados,
+        "acuerdo_red": acuerdo_normal(campos.normal, fundida, bordes=Bordes.PERIODICOS).p95_grados,
+        "pendiente": float(np.sqrt(np.mean(g.p**2 + g.q**2))),
+        "media_base": float(_minmax(base).mean()),
+        "media_red": float(_minmax(fundida).mean()),
+    }
+    return {"base": _rmse(base, campos.altura), "red": _rmse(fundida, campos.altura), "rasgos": rasgos}
+
+
+def _huella_archivo(ruta: Path) -> str:
+    return hashlib.sha256(ruta.read_bytes()).hexdigest()
+
+
+def huella_de(valor: Any) -> str:
+    crudo = json.dumps(valor, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(crudo.encode("utf-8")).hexdigest()
+
+
+def _disponibles(registro: Path, datos: Path, grupo: str) -> list[corpus.Material]:
+    todos = [m for m in corpus.leer_registro(registro) if m.grupo == grupo]
+    hay = [m for m in todos if (datos / f"{m.nombre}.npz").exists()]
+    if len(hay) != len(todos):
+        print(f"Faltan {len(todos) - len(hay)} de {len(todos)} materiales de {grupo}")
+    return hay
+
+
+def _cargar_redes(carpeta: Path, dispositivo: str) -> tuple[list[Any], dict[str, str], bool]:
+    import torch
+
+    from sky_claw.local.native_parallax.research import np_d2_red as red
+
+    rutas = sorted(carpeta.glob("pliegue-*.pt"))
+    if not rutas:
+        raise SystemExit(f"No hay redes en {carpeta}")
+    redes, color = [], set()
+    for ruta in rutas:
+        z = torch.load(ruta, map_location=dispositivo, weights_only=True)
+        modelo = red.RedPeriodica(z["receta"]["ancho"]).to(dispositivo)
+        modelo.load_state_dict(z["pesos"])
+        redes.append(modelo.eval())
+        color.add(z["receta"]["con_color"])
+    if len(color) != 1:
+        raise SystemExit("Las redes mezclan recetas con y sin color")
+    return redes, {r.name: _huella_archivo(r) for r in rutas}, color.pop()
+
+
+def _dino(datos: Path, dispositivo: str) -> Any:
+    from sky_claw.local.native_parallax.research import np_d2_red as red
+
+    ruta = datos / "dinov2-small.safetensors"
+    if not ruta.exists():
+        crudo, _ = corpus.pedir(red.URL_DINO)
+        ruta.write_bytes(crudo)
+    return red.DinoV2Small(ruta, dispositivo)
+
+
+def _orden_adquirir(a: argparse.Namespace) -> None:
+    materiales = [m for m in corpus.leer_registro(a.registro) if a.grupo in (None, m.grupo)]
+    fallas = 0
+    for nombre, estado in corpus.adquirir(materiales, a.datos):
+        if estado not in ("ok", "ya"):
+            fallas += 1
+            print(f"{nombre}: {estado}", flush=True)
+    print(f"{len(materiales) - fallas} de {len(materiales)} materiales listos")
+    if fallas:
+        raise SystemExit(1)
+
+
+def _lote_de_desarrollo(a: argparse.Namespace) -> tuple[Any, list[str]]:
+    """Materiales de desarrollo ya reducidos. Se guardan junto a los datos porque prepararlos tarda minutos."""
+    import torch
+
+    from sky_claw.local.native_parallax.research import np_d2_red as red
+
+    campos_del_lote = ("normal", "wls", "color", "mapa", "resumen", "altura")
+    materiales = _disponibles(a.registro, a.datos, "desarrollo")
+    clave = huella_de([[m.nombre, m.huella] for m in materiales] + [not a.sin_color])
+    guardado = a.datos / f"desarrollo-{clave[:16]}.pt"
+    if not guardado.exists():
+        dino, lotes, nombres = _dino(a.datos, a.dispositivo), [], []
+        for m in materiales:
+            campos = corpus.leer(a.datos / f"{m.nombre}.npz")
+            if np.ptp(campos.altura) > 0:
+                lotes.append(preparar(campos, dino, con_color=not a.sin_color))
+                nombres.append(m.nombre)
+        juntos = {c: torch.cat([getattr(x, c) for x in lotes]) for c in campos_del_lote}
+        torch.save({"nombres": nombres, "campos": juntos}, guardado)
+    z = torch.load(guardado, weights_only=True, mmap=True)
+    return red.Lote(*(z["campos"][c] for c in campos_del_lote)), z["nombres"]
+
+
+def _orden_entrenar(a: argparse.Namespace) -> None:
+    import torch
+
+    from sky_claw.local.native_parallax.research import np_d2_red as red
+
+    datos, nombres = _lote_de_desarrollo(a)
+    a.pesos.mkdir(parents=True, exist_ok=True)
+    for k in range(a.pliegues) if a.pliegue is None else [a.pliegue]:
+        propios = [i for i, n in enumerate(nombres) if red.pliegue(corpus.familia(n), a.pliegues) != k]
+        print(f"pliegue {k}: {len(propios)} materiales de {len(nombres)}", flush=True)
+        receta = red.Receta(epocas=a.epocas, ancho=a.ancho, semilla=k, con_color=not a.sin_color)
+        salida = red.entrenar(
+            datos.tomar(torch.tensor(propios)),
+            receta,
+            dispositivo=a.dispositivo,
+            avisar=lambda texto, k=k: print(f"pliegue {k}, {texto}", flush=True),  # type: ignore[misc]
+        )
+        torch.save(salida, a.pesos / f"pliegue-{k}.pt")
+
+
+def _orden_medir(a: argparse.Namespace) -> None:
+    if a.salida.exists():
+        raise SystemExit(f"{a.salida} ya existe: una muestra se mide una sola vez por candidato")
+    redes, huellas, color = _cargar_redes(a.pesos, a.dispositivo)
+    if a.grupo == "reserva":
+        if a.congelado is None:
+            raise SystemExit("La reserva exige --congelado")
+        if json.loads(a.congelado.read_text(encoding="utf-8"))["pesos"] != huellas:
+            raise SystemExit("Las redes no son las del candidato congelado")
+    from sky_claw.local.native_parallax.research import np_d2_red as red
+
+    dino, filas = _dino(a.datos, a.dispositivo), []
+    for m in _disponibles(a.registro, a.datos, a.grupo)[a.parte :: a.partes]:
+        propias = [redes[red.pliegue(corpus.familia(m.nombre), len(redes))]] if a.grupo == "desarrollo" else redes
+        medida = medir_material(corpus.leer(a.datos / f"{m.nombre}.npz"), propias, dino, con_color=color)
+        filas.append({"material": m.nombre, **medida})
+    a.salida.write_text(json.dumps(filas, allow_nan=False), encoding="utf-8")
+    dentro = sum(f["red"] <= TOLERANCIA for f in filas), sum(f["base"] <= TOLERANCIA for f in filas)
+    print(f"{a.grupo}: {len(filas)} materiales. Dentro de tolerancia: red {dentro[0]}, integrador {dentro[1]}")
+
+
+def _leer_mediciones(rutas: Iterable[Path]) -> list[dict[str, Any]]:
+    return [m for r in rutas for m in json.loads(r.read_text(encoding="utf-8"))]
+
+
+def _orden_congelar(a: argparse.Namespace) -> None:
+    if a.salida.exists():
+        raise SystemExit(f"{a.salida} ya existe")
+    desarrollo, calibracion = _leer_mediciones(a.desarrollo), _leer_mediciones(a.calibracion)
+    reserva = [m for m in corpus.leer_registro(a.registro) if m.grupo == "reserva"]
+    _, huellas, color = _cargar_redes(a.pesos, "cpu")
+    candidato = congelar(desarrollo, calibracion, len(reserva)) | {"pesos": huellas, "con_color": color}
+    a.salida.write_text(json.dumps(candidato, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"corte {candidato['corte']}  huella del candidato {huella_de(candidato)}")
+
+
+def _orden_evaluar(a: argparse.Namespace) -> None:
+    candidato = json.loads(a.congelado.read_text(encoding="utf-8"))
+    mediciones = _leer_mediciones(a.mediciones)
+    casos = _casos(mediciones, puntuar(candidato["selector"], _matriz(mediciones)))
+    resultado = seleccion.evaluar(casos, corte=candidato["corte"], limites=LIMITES)
+    print(json.dumps(asdict(resultado) | {"cumple": resultado.cumple}, ensure_ascii=False, indent=1))
+
+
+def main(argumentos: Sequence[str] | None = None) -> None:
+    p = argparse.ArgumentParser(description="Ensayo NP-D2")
+    p.add_argument("--registro", type=Path, default=REGISTRO)
+    ordenes = p.add_subparsers(required=True)
+
+    def orden(nombre: str, funcion: Any) -> argparse.ArgumentParser:
+        o = ordenes.add_parser(nombre)
+        o.set_defaults(funcion=funcion)
+        return o
+
+    o = orden("adquirir", _orden_adquirir)
+    o.add_argument("--datos", type=Path, required=True)
+    o.add_argument("--grupo", choices=corpus.GRUPOS)
+    o = orden("entrenar", _orden_entrenar)
+    o.add_argument("--datos", type=Path, required=True)
+    o.add_argument("--pesos", type=Path, required=True)
+    o.add_argument("--dispositivo", default="cpu")
+    o.add_argument("--epocas", type=int, default=34)
+    o.add_argument("--ancho", type=int, default=16)
+    o.add_argument("--pliegues", type=int, default=4)
+    o.add_argument("--pliegue", type=int, help="entrenar solo este pliegue, para repartir el trabajo")
+    o.add_argument("--sin-color", action="store_true")
+    o = orden("medir", _orden_medir)
+    o.add_argument("--datos", type=Path, required=True)
+    o.add_argument("--pesos", type=Path, required=True)
+    o.add_argument("--grupo", choices=corpus.GRUPOS, required=True)
+    o.add_argument("--salida", type=Path, required=True)
+    o.add_argument("--congelado", type=Path)
+    o.add_argument("--dispositivo", default="cpu")
+    o.add_argument("--parte", type=int, default=0)
+    o.add_argument("--partes", type=int, default=1)
+    o = orden("congelar", _orden_congelar)
+    o.add_argument("--desarrollo", type=Path, nargs="+", required=True)
+    o.add_argument("--calibracion", type=Path, nargs="+", required=True)
+    o.add_argument("--pesos", type=Path, required=True)
+    o.add_argument("--salida", type=Path, required=True)
+    o = orden("evaluar", _orden_evaluar)
+    o.add_argument("--mediciones", type=Path, nargs="+", required=True)
+    o.add_argument("--congelado", type=Path, required=True)
+    a = p.parse_args(argumentos)
+    a.funcion(a)
+
+
+if __name__ == "__main__":
+    main()

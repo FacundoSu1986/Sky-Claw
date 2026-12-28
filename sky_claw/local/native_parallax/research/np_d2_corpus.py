@@ -1,0 +1,309 @@
+"""NP-D2 (research-only). Materiales CC0 del ensayo: partición por familia, descarga verificada y reducción.
+
+La lista de materiales, su grupo y sus huellas están en ``np-d2-red-periodica.json``. Este módulo vuelve a
+bajar cada par desde su fuente oficial, comprueba la huella combinada y guarda los campos de 1024×1024
+**fuera del repositorio**. Fuentes: MatSynth (revisión fijada) y ambientCG 1K-PNG, ambas CC0.
+
+MatSynth se lee por columnas dentro de cada bloque Parquet y necesita ``pyarrow``, que no es dependencia
+del proyecto. Convención de salida: normal DirectX unitaria, altura en [0, 1] y color RGB de 8 bits.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import re
+import tempfile
+import time
+import urllib.request
+import zipfile
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
+
+import numpy as np
+
+from sky_claw.local.native_parallax.bench import matsynth
+
+GRUPOS = ("reserva", "calibracion", "desarrollo")
+BLOQUES = 431
+LADO = 1024
+_URL_MATSYNTH = f"https://huggingface.co/datasets/gvecchio/MatSynth/resolve/{matsynth.REVISION}/"
+_URL_AMBIENTCG = "https://ambientcg.com/get?file={material}_1K-PNG.zip"
+_AGENTE = {"User-Agent": "skyclaw-np-d2-research/1.0"}
+
+
+class DescargaError(RuntimeError):
+    """La fuente no entregó los bytes. El mensaje nombra el servidor y nunca una URL firmada."""
+
+
+class HuellaDistintaError(RuntimeError):
+    """La fuente entregó algo distinto de lo que se midió."""
+
+
+# --- Partición ----------------------------------------------------------------------------------------
+
+
+def _ordenar(sal: str, nombres: Iterable[str]) -> list[str]:
+    return sorted(nombres, key=lambda n: hashlib.sha256(f"{sal}\n{n}".encode()).digest())
+
+
+def bloques_por_grupo() -> dict[str, list[str]]:
+    """Bloques de MatSynth. Los examinados en NP-D0b y NP-D1 quedan en ``examinados``: solo sirven para desarrollo."""
+    todos = [f"data/train-{i:05d}-of-{BLOQUES:05d}.parquet" for i in range(BLOQUES)]
+    sin_d0b = _ordenar("Sky-Claw-MatSynth-d0b-v1", todos)[26:]
+    d1 = set(_ordenar("Sky-Claw-MatSynth-d1-v1", sin_d0b)[:32])
+    libres = _ordenar("Sky-Claw-MatSynth-d2-v1", (b for b in sin_d0b if b not in d1))
+    return {
+        "reserva": libres[:60],
+        "calibracion": libres[60:120],
+        "entrenamiento": libres[120:],
+        "examinados": [b for b in todos if b not in set(libres)],
+    }
+
+
+def familia(material: str) -> str:
+    """Une variantes de un mismo material. En otros autores también une números y tamaños, por precaución."""
+    propio = re.fullmatch(r"([A-Za-z]+?)(\d+)([A-Z]*)", material)
+    if propio:  # identificador de ambientCG: PavingStones070B
+        return "acg:" + re.sub(r"(?<!^)(?=[A-Z])", "_", propio[1]).lower() + "_" + propio[2]
+    nombre = material.casefold()
+    if nombre.startswith("acg_"):
+        return "acg:" + re.sub(r"_[a-z]$", "", nombre[4:])
+    return "ms:" + re.sub(r"(_(large|medium|small|big|\d+k|[a-z]|\d+))+$", "", nombre)
+
+
+# --- Registro -----------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Material:
+    nombre: str
+    grupo: str
+    bloque: int
+    """Número de bloque de MatSynth, o -1 si viene de ambientCG."""
+    indice: int
+    huella: str
+
+
+def leer_registro(ruta: Path) -> tuple[Material, ...]:
+    datos = json.loads(ruta.read_text(encoding="utf-8"))["materiales"]
+    if datos["columnas"] != ["nombre", "grupo", "bloque", "indice", "huella"]:
+        raise ValueError("Columnas inesperadas en el registro de NP-D2")
+    return tuple(Material(*fila) for fila in datos["filas"])
+
+
+def huella_combinada(partes: Mapping[str, str]) -> str:
+    """Una sola huella para el par completo: fila (o zip), normal, altura y color originales."""
+    crudo = json.dumps(dict(partes), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(crudo.encode("ascii")).hexdigest()
+
+
+def _sha256(datos: bytes) -> str:
+    return hashlib.sha256(datos).hexdigest()
+
+
+# --- Red ----------------------------------------------------------------------------------------------
+
+
+def pedir(url: str, cabeceras: Mapping[str, str] | None = None) -> tuple[bytes, Mapping[str, str]]:
+    partes = urlsplit(url)
+    if partes.scheme != "https" or partes.username is not None:
+        raise DescargaError("Solo se admiten direcciones https sin credenciales")
+    motivo = "sin respuesta"
+    for intento in range(5):
+        pedido = urllib.request.Request(url, headers={**_AGENTE, **(cabeceras or {})})
+        try:
+            with urllib.request.urlopen(pedido, timeout=120) as r:  # nosec B310 - esquema https comprobado arriba
+                return r.read(), dict(r.headers)
+        except HTTPError as exc:
+            motivo = f"HTTP {exc.code}"
+            if exc.code not in (429, 500, 502, 503, 504):
+                break
+        except (URLError, TimeoutError, OSError) as exc:
+            motivo = type(exc).__name__
+        time.sleep(2**intento)
+    raise DescargaError(f"{partes.hostname}: {motivo}")
+
+
+class _ArchivoRemoto(io.RawIOBase):
+    """Lectura por rangos: un bloque de MatSynth pesa varios GB y se usan tres columnas."""
+
+    def __init__(self, url: str) -> None:
+        super().__init__()
+        self._url, self._pos = url, 0
+        _, cabeceras = pedir(url, {"Range": "bytes=0-0"})
+        rango = {k.casefold(): v for k, v in cabeceras.items()}.get("content-range", "")
+        if "/" not in rango:
+            raise DescargaError("El servidor no admite lectura por rangos")
+        self._largo = int(rango.rsplit("/", 1)[1])
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self._pos
+
+    def seek(self, desplazamiento: int, origen: int = 0) -> int:
+        self._pos = desplazamiento + (0, self._pos, self._largo)[origen]
+        return self._pos
+
+    def readinto(self, destino: Any) -> int:
+        n = min(len(destino), self._largo - self._pos)
+        if n <= 0:
+            return 0
+        datos, _ = pedir(self._url, {"Range": f"bytes={self._pos}-{self._pos + n - 1}"})
+        if len(datos) != n:
+            raise DescargaError("Rango incompleto")
+        destino[:n] = datos
+        self._pos += n
+        return n
+
+
+# --- Adquisición --------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Campos:
+    normal: np.ndarray
+    altura: np.ndarray
+    color: np.ndarray
+
+
+def guardar(ruta: Path, campos: Campos) -> None:
+    temporal = ruta.with_name("tmp_" + ruta.name)
+    np.savez(
+        temporal, normal=campos.normal.astype(np.float32), altura=campos.altura.astype(np.float32), color=campos.color
+    )
+    temporal.replace(ruta)
+
+
+def leer(ruta: Path) -> Campos:
+    with np.load(ruta) as z:
+        normal = z["normal"].astype(np.float64)
+        normal /= np.maximum(np.linalg.norm(normal, axis=2, keepdims=True), 1e-9)
+        return Campos(normal, z["altura"].astype(np.float64), z["color"])
+
+
+def _color(datos: bytes) -> np.ndarray:
+    from PIL import Image
+
+    with Image.open(io.BytesIO(datos), formats=["PNG", "JPEG"]) as imagen:
+        rgb = imagen.convert("RGB")
+        if rgb.size != (LADO, LADO):
+            rgb = rgb.resize((LADO, LADO), Image.Resampling.BOX)
+        return np.asarray(rgb, dtype=np.uint8)
+
+
+def _sin_nan(valor: Any) -> Any:
+    """Los valores ausentes van como ``null``, igual que en NP-D0b y NP-D1."""
+    if isinstance(valor, dict):
+        return {k: _sin_nan(v) for k, v in valor.items()}
+    if isinstance(valor, list):
+        return [_sin_nan(v) for v in valor]
+    return None if isinstance(valor, float) and valor != valor else valor
+
+
+def adquirir_ambientcg(material: Material) -> Campos:
+    from PIL import Image
+
+    paquete, _ = pedir(_URL_AMBIENTCG.format(material=material.nombre))
+    crudos = {}
+    with zipfile.ZipFile(io.BytesIO(paquete)) as z:
+        for mapa in ("NormalGL", "Displacement", "Color"):
+            nombre = next((n for n in z.namelist() if n.endswith(f"_{mapa}.png")), None)
+            if nombre is None:
+                raise HuellaDistintaError(f"{material.nombre}: falta {mapa}")
+            crudos[mapa] = z.read(nombre)
+    if huella_combinada({k: _sha256(v) for k, v in crudos.items()}) != material.huella:
+        raise HuellaDistintaError(material.nombre)
+    normal = np.asarray(Image.open(io.BytesIO(crudos["NormalGL"])).convert("RGB"), dtype=np.float64) / 127.5 - 1.0
+    normal[..., 1] *= -1.0  # OpenGL → DirectX
+    normal /= np.maximum(np.linalg.norm(normal, axis=2, keepdims=True), 1e-9)
+    altura = np.asarray(Image.open(io.BytesIO(crudos["Displacement"])), dtype=np.float64) / 65535.0
+    return Campos(normal, altura, _color(crudos["Color"]))
+
+
+def adquirir_matsynth(bloque: int, materiales: Iterable[Material]) -> Iterator[tuple[Material, Campos]]:
+    """Todos los materiales pedidos de un bloque. Lee de a una columna: la tabla entera supera 600 MB."""
+    import pyarrow.parquet as pq
+
+    pedidos = {m.indice: m for m in materiales}
+    nombre = f"data/train-{bloque:05d}-of-{BLOQUES:05d}.parquet"
+    archivo = pq.ParquetFile(io.BufferedReader(_ArchivoRemoto(_URL_MATSYNTH + nombre), 1 << 20))
+    inicio = 0
+    for g in range(archivo.num_row_groups):
+        cantidad = archivo.metadata.row_group(g).num_rows
+        locales = {i: m for i, m in pedidos.items() if inicio <= i < inicio + cantidad}
+        if locales:
+            filas = archivo.read_row_group(g, columns=["name", "metadata", "category"]).to_pylist()
+            mapas: dict[str, dict[int, bytes]] = {}
+            for columna in ("normal", "height", "basecolor"):
+                tabla = archivo.read_row_group(g, columns=[columna])
+                mapas[columna] = {i: tabla[columna][i - inicio].as_py()["bytes"] for i in locales}
+            for i, material in locales.items():
+                yield (
+                    material,
+                    _preparar_matsynth(
+                        nombre, material, _sin_nan(filas[i - inicio]), *(mapas[c].pop(i) for c in mapas)
+                    ),
+                )
+        inicio += cantidad
+
+
+def _preparar_matsynth(
+    bloque: str, material: Material, fila: dict[str, Any], normal: bytes, altura: bytes, color: bytes
+) -> Campos:
+    cruda = json.dumps(fila, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode()
+    huellas = {"fila": _sha256(cruda), "normal": _sha256(normal), "altura": _sha256(altura), "color": _sha256(color)}
+    if fila["name"] != material.nombre or huella_combinada(huellas) != material.huella:
+        raise HuellaDistintaError(material.nombre)
+    fuente = matsynth.Fuente(
+        matsynth.REVISION,
+        bloque,
+        material.indice,
+        material.nombre,
+        huellas["fila"],
+        huellas["normal"],
+        huellas["altura"],
+    )
+    with tempfile.TemporaryDirectory() as carpeta:
+        rn, rh = Path(carpeta) / "normal.png", Path(carpeta) / "altura.png"
+        rn.write_bytes(normal)
+        rh.write_bytes(altura)
+        muestra = matsynth.preparar(fuente, cruda, rn, rh)
+    return Campos(muestra.normal, muestra.altura, _color(color))
+
+
+def adquirir(materiales: Iterable[Material], carpeta: Path) -> Iterator[tuple[str, str]]:
+    """Baja lo que falte y sigue ante una falla. Entrega (material, ``ok`` | ``ya`` | motivo)."""
+    carpeta.mkdir(parents=True, exist_ok=True)
+    por_bloque: dict[int, list[Material]] = {}
+    for m in materiales:
+        if (carpeta / f"{m.nombre}.npz").exists():
+            yield m.nombre, "ya"
+        else:
+            por_bloque.setdefault(m.bloque, []).append(m)
+    for m in por_bloque.pop(-1, []):
+        try:
+            guardar(carpeta / f"{m.nombre}.npz", adquirir_ambientcg(m))
+            yield m.nombre, "ok"
+        except (DescargaError, HuellaDistintaError, OSError, zipfile.BadZipFile) as exc:
+            yield m.nombre, f"{type(exc).__name__}: {exc}"
+    for bloque, lista in sorted(por_bloque.items()):
+        faltan = {m.nombre for m in lista}
+        try:
+            for m, campos in adquirir_matsynth(bloque, lista):
+                guardar(carpeta / f"{m.nombre}.npz", campos)
+                faltan.discard(m.nombre)
+                yield m.nombre, "ok"
+        except (DescargaError, HuellaDistintaError, matsynth.MuestraInvalidaError, OSError) as exc:
+            for nombre in sorted(faltan):
+                yield nombre, f"{type(exc).__name__}: {exc}"
