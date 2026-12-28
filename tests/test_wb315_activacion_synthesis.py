@@ -190,3 +190,55 @@ def test_produccion_y_consulta_pasan_por_el_mismo_guard_sin_ejecutar_pipeline():
                         "create_snapshot",
                         "_ensure_synthesis_runner",
                     }
+
+
+def _seleccionar_grupo(d, nombre):
+    contenido = json.loads(d.settings.read_text(encoding="utf8"))
+    contenido["Profiles"][0]["Groups"][1] = _grupo(nombre)
+    d.settings.write_text(json.dumps(contenido), encoding="utf8")
+
+
+@pytest.mark.parametrize("cambio", ["Norte", "Bashed Patch, 0", "overwrite"])
+async def test_entrada_real_rechaza_una_sombra_o_un_grupo_de_salida_en_conflicto(entrada, cambio):
+    d = entrada
+    assert (await d.activacion.responder(await _prever(d), d.persona, True))["success"]
+    assert (await d.septima.consultar_entrada_etapa6())["etapa6"] == "COMMITTED_FRESH"
+    previa = d.a.ruta.read_bytes()
+    if cambio == "overwrite":
+        (d.mo / "overwrite/Norte.esp").write_bytes(b"otro proveedor")
+    else:
+        _seleccionar_grupo(d, cambio)
+
+    observado = await d.abrir().consultar_entrada_etapa6()
+
+    assert (observado["success"], observado["etapa6"]) == (False, "STALE"), observado
+    assert not observado["motor_ejecutado"] and previa == d.a.ruta.read_bytes()
+
+
+@pytest.mark.parametrize("cambio", ["Norte", "Bashed Patch, 0"])
+async def test_previa_y_permiso_no_admiten_la_colision_de_un_grupo(entrada, cambio):
+    d = entrada
+    ficha = await _prever(d)
+    _seleccionar_grupo(d, cambio)
+
+    rechazado = await d.activacion.responder(ficha, d.persona, True)
+
+    assert not rechazado["success"] and rechazado["tx_id"] is None
+    with pytest.raises(ValueError, match="posterior"):
+        await _prever(d)
+    assert not d.qt.destino.exists() and d.a.disponible_wb315(d.clave)
+    assert d.trabajos == [d.id] and d.septima._synthesis_runner is None
+
+
+async def test_cambiar_los_grupos_de_la_previa_exige_otra_pregunta(entrada):
+    d = entrada
+    ficha = await _prever(d)
+    _seleccionar_grupo(d, "Grupo nuevo")
+
+    respuesta = await d.activacion.responder(ficha, d.persona, True)
+
+    assert not respuesta["success"] and respuesta["tx_id"] is None
+    assert not d.qt.destino.exists() and d.a.disponible_wb315(d.clave)
+    assert not (await d.activacion.responder(ficha, d.persona, True))["success"]
+    comprobada = await _prever(d)
+    assert comprobada is not ficha and comprobada.sha256 == ficha.sha256

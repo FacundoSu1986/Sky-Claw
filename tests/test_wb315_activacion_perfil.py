@@ -284,3 +284,46 @@ def test_no_esconder_un_proveedor_anterior_con_un_mod_dependiente(tmp_path, monk
             (d.carpeta / archivo).write_bytes(d.despues[archivo] + (prefijo + b"Synthesis.esp\r\n") * 2)
 
     assert _seis(d, outputs_plugins=("Synthesis.esp",), outputs_mods=("Synthesis Output",)) != FRESCO
+
+
+@pytest.mark.parametrize("capa", ["plugin", "ini", "mismos bytes"])
+def test_sombra_en_overwrite_invalida_las_dos_etapas_sin_cambiar_las_listas(tmp_path, monkeypatch, capa):
+    d = _caso(tmp_path, monkeypatch)
+    assert d.a.confirmar_wb315(d.clave, d.r, d.despues)
+    assert _cinco(d) == _seis(d) == FRESCO
+    nombre = "Norte.ini" if capa == "ini" else "Norte.esp"
+    contenido = (d.mo / "mods/Mayor/Norte.esp").read_bytes() if capa == "mismos bytes" else b"ajeno"
+
+    (d.mo / "overwrite" / nombre).write_bytes(contenido)
+
+    assert dag.capturar_perfil(d.carpeta) == d.despues
+    assert (_cinco(d), _seis(d)) == (dag.StageReadinessState.STALE, dag.StageReadinessState.STALE)
+    assert (d.mo / "overwrite" / nombre).read_bytes() == contenido
+
+
+@pytest.mark.parametrize("plugin", ["NORTE.esp", BP, "Testigo.esp"])
+def test_ninguna_salida_posterior_puede_ser_ya_una_entrada_o_el_propio_parche(tmp_path, monkeypatch, plugin):
+    d = _caso(tmp_path, monkeypatch)
+    assert d.a.confirmar_wb315(d.clave, d.r, d.despues)
+    assert _cinco(d) == _seis(d) == FRESCO
+
+    cinco = dag.evaluar_frescura_de_informe(d.evidencia, perfil=d.carpeta, tx_loot=2, grupos_synthesis=(plugin[:-4],))
+    seis = _seis(d, outputs_plugins=(plugin,))
+
+    assert (cinco, seis) == (dag.StageReadinessState.STALE, dag.StageReadinessState.STALE)
+    assert d.a.leer_recibo(d.clave).wb315 == d.r
+
+
+@pytest.mark.parametrize("nombre", ["Campaña_2.esp", "CAMPAÑA_17.ESP"])
+def test_salida_partida_de_un_grupo_configurado_no_puede_entrar_en_wb(tmp_path, monkeypatch, nombre):
+    from sky_claw.local.mo2 import wb315_salida as salida
+
+    mo, juego, perfil = _perfil(tmp_path, monkeypatch)
+    inv = externo.inventario_perfil(mo, juego, perfil)
+    orden = replace(inv.orden, orden=(*inv.orden.orden, nombre), inactivos=(*inv.orden.inactivos, nombre))
+    parche = tmp_path / BP
+    parche.write_bytes(esperado((A, B, C)))
+
+    salida.comprobar_plugins(orden, inv.entradas, parche, grupos=("Campaña extra",))
+    with pytest.raises(ValueError, match="posterior"):
+        salida.comprobar_plugins(orden, inv.entradas, parche, grupos=("Campaña",))

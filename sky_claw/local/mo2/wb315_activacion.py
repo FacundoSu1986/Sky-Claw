@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from sky_claw.app.db.journal import OperationStatus, TransactionStatus
 from sky_claw.app.db.load_order_coordination import LoadOrderCoordination, LoadOrderTransaction
-from sky_claw.app.db.locks import SnapshotTransactionLock
+from sky_claw.app.db.locks import LockInfo, SnapshotTransactionLock
 from sky_claw.app.orchestrator.preview.action_manifest import build_action_manifest
 from sky_claw.app.orchestrator.preview.flight_report import build_flight_report
 from sky_claw.local.mo2 import wb315_calculo_lectura as calculo
@@ -28,7 +28,7 @@ from sky_claw.local.mo2 import wb315_primarios as primarios
 from sky_claw.local.mo2 import wb315_respaldo as copias
 from sky_claw.local.mo2 import wb315_salida as salida
 from sky_claw.local.mo2 import wb315_transaction as tx
-from sky_claw.local.mo2.candado_de_mods import candado_de_mods
+from sky_claw.local.mo2.candado_de_mods import candado_de_mods, exigir_candado_propio
 from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import activar_wb315 as api
 from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import vista_activa
 from sky_claw.local.mo2.wrye_bash_contract import _path, same_json
@@ -41,7 +41,8 @@ if TYPE_CHECKING:
     from sky_claw.local.mo2.wrye_bash_binding import PreparedWryeBackend
 
 logger = logging.getLogger(__name__)
-AGENTE = "wb315-activacion"
+# El barrido genérico del journal no puede inventar el rollback de un envío a MO2.
+AGENTE = "wb315-native-activation"
 _PLAZO = 180.0
 
 
@@ -73,6 +74,7 @@ class _Datos:
     contexto: str
     originales: str
     ultimo: str
+    configuracion: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,10 +97,12 @@ class _Custodia:
     orden: LoadOrderTransaction
     calculo: calculo.Confirmado
     backend: PreparedWryeBackend
+    mods: LockInfo | None
 
     async def comprobar(self) -> None:
         await self.lease.assert_owned()
         await self.orden.assert_owned()
+        await exigir_candado_propio(self.backend.lock_manager, self.backend.mods_dir, self.mods)
         if (
             self.backend.lectura is None
             or self.backend.lectura.ultimo is not self.calculo
@@ -114,7 +118,7 @@ async def _bajo_reserva(backend: PreparedWryeBackend, c: calculo.Confirmado) -> 
 
     t = c.trabajo
     async with (
-        candado_de_mods(backend.lock_manager, backend.mods_dir),
+        candado_de_mods(backend.lock_manager, backend.mods_dir) as mods,
         _lease_orden(
             estado=t.estado, lock_manager=backend.lock_manager, snapshot_manager=backend.snapshot_manager, agente=AGENTE
         ) as lease,
@@ -123,7 +127,7 @@ async def _bajo_reserva(backend: PreparedWryeBackend, c: calculo.Confirmado) -> 
     ):
         orden.acreditar_cierre()
         async with backend.broker.prestamo_etapa6(construir=False), backend.broker.hold_instance_ownership():
-            custodia = _Custodia(lease, orden, c, backend)
+            custodia = _Custodia(lease, orden, c, backend, mods)
             await custodia.comprobar()
             yield custodia
 
@@ -151,7 +155,8 @@ def _datos(c: calculo.Confirmado, muestra: _Muestra, job_id: str) -> _Datos:
         raise ValueError("El perfil ya nombra la salida.")
     destino = salida.exigir_destino(r.mo, r.juego)
     orden = primarios.capturar(perfil, r.juego).orden()
-    salida.comprobar_plugins(orden, muestra.entradas, t.salida)
+    configuracion, grupos = salida.configuracion_grupos(r.mo, r.perfil)
+    salida.comprobar_plugins(orden, muestra.entradas, t.salida, grupos=grupos)
     informe = lab.read(t.pruebas / "report.json")
     esp = lab.digest(_path(t.salida))
     if esp != informe["result"]["sha256"] or lab.digest(t.pruebas / "report.json") != c.informe:
@@ -177,6 +182,7 @@ def _datos(c: calculo.Confirmado, muestra: _Muestra, job_id: str) -> _Datos:
         dag.huella_de_captura(foto, outputs_plugins=()),
         copias.autoridad(perfil),
         orden.orden[-1],
+        configuracion,
     )
 
 
@@ -297,6 +303,9 @@ async def _comprobar_posterior(custodia: _Custodia, reserva: store.ReservaWB315,
     r = t.revision
     foto = await tx.fenced_io(dag.capturar_perfil, datos.perfil)
     vista = await tx.fenced_io(salida.inspeccionar, r.mo, r.juego, datos.perfil, reserva, foto)
+    configuracion, _ = await tx.fenced_io(salida.configuracion_grupos, r.mo, r.perfil)
+    if configuracion != datos.configuracion:
+        raise ValueError("La configuración de grupos cambió durante la activación.")
     vivo = await r.broker.consultar_vista_wb315(r.mo, r.perfil, list(vista.rutas))
     if (
         vivo != (t.seleccion.turno, datos.cambio.despues)
@@ -328,6 +337,7 @@ class _Operacion:
         clave = salida.clave_de(datos.perfil, r.juego)
         alta = copias.Alta(self.permiso.vista.destino, datos.cambio.esp)
         self.permiso.exigir()
+        await c.comprobar()
         ident = await journal.begin_transaction(description=AGENTE, agent_id=AGENTE)
         self.tx_id = ident
         if type(ident) is not int or ident <= c.calculo.transaccion:
@@ -373,12 +383,16 @@ class _Operacion:
             await tx.fenced_io(alta.crear)
             await c.comprobar()
             await tx.fenced_io(alta.copiar, t.salida)
+            await c.comprobar()
             await tx.fenced_io(salida.exigir_destino, r.mo, r.juego, publicado=reserva.sha256_salida)
             await tx.fenced_io(respaldo.comprobar)
             if await tx.fenced_io(a.pendiente_wb315, clave) != reserva:
                 raise ValueError("Cambió la generación de activación.")
             await dag.exigir_mismo_sort_wb315(journal, datos.perfil, reserva.tx_loot, datos.contexto)
             await tx.fenced_io(salida.revalidar_origen, r.mo, r.juego, datos.perfil, reserva)
+            configuracion, _ = await tx.fenced_io(salida.configuracion_grupos, r.mo, r.perfil)
+            if configuracion != datos.configuracion:
+                raise ValueError("Cambió la configuración de grupos tras la aprobación.")
             await c.comprobar()
             self.permiso.exigir()
             self.enviada = True

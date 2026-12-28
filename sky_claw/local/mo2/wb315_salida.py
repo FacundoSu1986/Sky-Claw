@@ -69,8 +69,11 @@ def exigir_destino(mo: Path, juego: Path, *, publicado: str | None = None) -> Pa
     p = destino(mo)
     mods = p.parent.parent
     _exigir_unico(mods, MOD, presente=publicado is not None)
-    for raiz in (juego / "Data", mo / "overwrite"):
-        _exigir_unico(raiz, ESP, presente=False)
+    _exigir_unico(juego / "Data", ESP, presente=False)
+    # La capa dominante no figura en modlist.txt. La copia se admitió vacía
+    # y ni siquiera un archivo de bytes idénticos conserva su proveedor.
+    if any(_path(mo / "overwrite").iterdir()):
+        raise ValueError("La copia de WB315 requiere Overwrite vacío.")
     for hijo in mods.iterdir():
         if _path(hijo).is_dir() and hijo != p.parent:
             _exigir_unico(hijo, ESP, presente=False)
@@ -97,9 +100,26 @@ def huella_entradas(entradas: dict[str, Entrada], perfil: Path, juego: Path) -> 
     )
 
 
-def comprobar_plugins(orden: Orden, entradas: dict[str, Entrada], privado: Path) -> None:
+def configuracion_grupos(mo: Path, perfil: str) -> tuple[str | None, tuple[str, ...]]:
+    """El Panel portable arranca en control. No buscar settings del usuario ni requerir un motor."""
+    from sky_claw.local.validators.etapas_previas_lods import descubrir_grupos_de_synthesis
+
+    ruta = _path(mo.parent / "WB315/control/PipelineSettings.json")
+    if not ruta.exists():
+        return None, ()
+    antes = lab.digest(ruta)
+    grupos = descubrir_grupos_de_synthesis(settings_path=ruta, profile_identifier=perfil, usar_cwd=False)
+    if not grupos or lab.digest(_path(ruta)) != antes:
+        raise ValueError("No se pudo verificar la configuración de las salidas posteriores.")
+    return antes, grupos
+
+
+def comprobar_plugins(
+    orden: Orden, entradas: dict[str, Entrada], privado: Path, *, grupos: tuple[str, ...] = ()
+) -> None:
     """La primera activación va tras todas las entradas y antes de las etapas posteriores."""
-    if dag._nombres_de_salida_dinamicos(({"loadorder.txt": "\n".join(orden.orden).encode()},), ()) or (
+    lista: Foto = {"loadorder.txt": "\n".join((*orden.orden, ESP)).encode()}
+    if dag._nombres_de_salida_dinamicos((lista,), grupos) or (
         {p.casefold() for p in orden.orden} & {p.casefold() for p in dag.OUTPUTS_PLUGINS_POSTERIORES}
     ):
         raise ValueError("Usá un perfil sin salidas de etapas posteriores para la primera activación.")
@@ -171,7 +191,13 @@ def _comparar_posteriores(post: Foto, actual: Foto, plugins: tuple[str, ...], mo
         observadas = [f for f in _filas(actual, archivo) if f.strip() and not f.lstrip().startswith("#")]
         if len({_nombre(f) for f in observadas}) != len(observadas):
             raise ValueError("Una salida posterior aparece varias veces en el perfil.")
-        nuevos = {n.lower() for n in (mods if modlist else plugins)} - {_nombre(f) for f in previstas}
+        anteriores = {_nombre(f) for f in previstas}
+        salidas = {n.lower() for n in (mods if modlist else plugins)}
+        # El guard ya resolvió grupos, splits y archivos efectivos. Un nombre
+        # previo no puede volverse una salida posterior por una nueva exclusión.
+        if not modlist and salidas & anteriores:
+            raise ValueError("Una salida posterior coincide con un plugin previo o con el Bashed Patch.")
+        nuevos = salidas - anteriores
         if not modlist:
             if observadas[: len(previstas)] != previstas or any(
                 _nombre(f) not in nuevos for f in observadas[len(previstas) :]
@@ -271,7 +297,8 @@ def inspeccionar(
             raise ValueError("Un mod posterior cambió el proveedor de las entradas de WB315.")
     externo.ini_del_perfil(mo, perfil.name, entradas)
     externo.tablas_verificables(orden.orden, entradas)
-    comprobar_plugins(orden, entradas, privado)
+    _, grupos = configuracion_grupos(mo, perfil.name)
+    comprobar_plugins(orden, entradas, privado, grupos=grupos)
     entradas[ESP.lower()] = Entrada(esp, ESP, reserva.sha256_salida)
     if dag.capturar_perfil(perfil) != actual:
         raise ValueError("El perfil cambió al acreditar la salida.")

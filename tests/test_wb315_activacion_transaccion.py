@@ -469,3 +469,110 @@ def test_reconciliar_exige_un_commit_sin_arrancar_programas(ingreso):
 
     assert codigo == 2 and acciones == antes
     assert not (raiz / "WB315/activaciones").exists()
+
+
+async def test_barrido_no_da_por_restaurada_una_activacion_interrumpida_tras_mo2(calculada, monkeypatch):
+    d = calculada
+    ficha = await _prever(d)
+    diario = d.grupo.journal
+
+    async def cortar(*args, **kwargs):
+        raise OSError("corte tras publicar y antes de commit")
+
+    monkeypatch.setattr(diario, "persist_flight_report", cortar)
+    respuesta = await d.activacion.responder(ficha, d.persona, True)
+    ident = respuesta["tx_id"]
+    assert respuesta["recuperacion_pendiente"] and d.qt.destino.read_bytes() == d.privado.read_bytes()
+    assert (await diario.get_transaction(ident)).status is TransactionStatus.PENDING
+    db = await diario._ensure_connected()
+    await db.execute(
+        "UPDATE transactions SET created_at = datetime('now', '-48 hours'), "
+        "owner_pid = NULL, owner_create_time = NULL WHERE transaction_id = ?",
+        (ident,),
+    )
+    await db.commit()
+
+    cambios = await diario.sweep_stale_pending()
+
+    assert (await diario.get_transaction(ident)).status is TransactionStatus.PENDING
+    assert cambios == 0 and d.a.pendiente_wb315(d.clave).tx_activacion == ident
+    assert d.a.leer_recibo(d.clave) is None and _seis(d) != dag.StageReadinessState.COMMITTED_FRESH
+
+
+async def _reemplazar_lease_de_mods(gestor, d):
+    from sky_claw.local.tools_installer import install_lock_resource_id
+
+    recurso = install_lock_resource_id(d.mo / "mods")
+    anterior = await gestor.get_lock_info(recurso)
+    assert anterior is not None and not anterior.is_expired
+    assert await gestor.release_lock(recurso, anterior.agent_id, acquired_at=anterior.acquired_at)
+    nueva = await gestor.acquire_lock(recurso, anterior.agent_id)
+    assert nueva.acquired_at != anterior.acquired_at
+    return nueva
+
+
+@pytest.mark.parametrize("punto", ["copia", "rollback", "commit"])
+async def test_sustituir_solo_candado_de_mods_impide_publicar_o_revertir(calculada, monkeypatch, punto):
+    d = calculada
+    ficha = await _prever(d)
+    gestor = d.grupo.lock_manager
+    original = d.act.tx.fenced_io
+    nuevas = []
+
+    async def intercalar(fn, *args, **kwargs):
+        resultado = await original(fn, *args, **kwargs)
+        tras_copia = getattr(fn, "__func__", None) is d.act.copias.Alta.copiar
+        if (tras_copia and punto != "commit") or (fn is salida.inspeccionar and punto == "commit" and not nuevas):
+            nuevas.append(await _reemplazar_lease_de_mods(gestor, d))
+            if punto == "rollback":
+                raise OSError("corte antes del envío")
+        return resultado
+
+    monkeypatch.setattr(d.act.tx, "fenced_io", intercalar)
+
+    respuesta = await d.activacion.responder(ficha, d.persona, True)
+
+    (vigente,) = nuevas
+    assert (await gestor.get_lock_info(vigente.resource_id)).acquired_at == vigente.acquired_at
+    assert not respuesta["success"] and respuesta["recuperacion_pendiente"] and not respuesta["rollback_verified"]
+    assert d.a.leer_recibo(d.clave) is None
+    assert d.a.pendiente_wb315(d.clave).tx_activacion == respuesta["tx_id"]
+    assert d.qt.destino.read_bytes() == d.privado.read_bytes()
+    if punto != "commit":
+        assert not d.qt.pasos
+    assert (await d.grupo.journal.get_transaction(respuesta["tx_id"])).status is TransactionStatus.PENDING
+    assert _seis(d) != dag.StageReadinessState.COMMITTED_FRESH
+
+
+async def test_reconciliar_no_hace_visible_un_recibo_si_perdio_solo_el_candado_de_mods(calculada, monkeypatch):
+    from sky_claw.local.mo2 import wb315_recuperacion as recuperar
+
+    d = calculada
+    ficha = await _prever(d)
+    with monkeypatch.context() as m:
+        m.setattr(store.AlmacenJSON, "confirmar_wb315", lambda *a: False)
+        r = await d.activacion.responder(ficha, d.persona, True)
+    pendiente = d.a.pendiente_wb315(d.clave)
+    assert pendiente.tx_activacion == r["tx_id"]
+    crear = recuperar.create_rollback_components
+    verificar = dag.exigir_mismo_sort_wb315
+    gestores = []
+    nuevas = []
+
+    def registrar(*args, **kwargs):
+        componentes = crear(*args, **kwargs)
+        gestores.append(componentes.lock_manager)
+        return componentes
+
+    async def intercalar(*args, **kwargs):
+        await verificar(*args, **kwargs)
+        nuevas.append(await _reemplazar_lease_de_mods(gestores[0], d))
+
+    monkeypatch.setattr(recuperar, "create_rollback_components", registrar)
+    monkeypatch.setattr(dag, "exigir_mismo_sort_wb315", intercalar)
+
+    codigo = await asyncio.to_thread(d.invocar, "reconciliar")
+
+    assert len(nuevas) == 1 and codigo == 2
+    assert d.a.pendiente_wb315(d.clave) == pendiente and d.a.leer_recibo(d.clave) is None
+    assert _seis(d) != dag.StageReadinessState.COMMITTED_FRESH

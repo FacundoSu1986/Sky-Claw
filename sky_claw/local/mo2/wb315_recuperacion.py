@@ -14,7 +14,7 @@ from sky_claw.local.mo2 import wb315_inicio as inicio
 from sky_claw.local.mo2 import wb315_respaldo as respaldo
 from sky_claw.local.mo2 import wb315_salida as salida
 from sky_claw.local.mo2 import wb315_transaction as tx
-from sky_claw.local.mo2.candado_de_mods import candado_de_mods
+from sky_claw.local.mo2.candado_de_mods import candado_de_mods, exigir_candado_propio
 from sky_claw.local.mo2.wrye_bash_binding import _reservar_lectura, exigir_commit_calculo
 from sky_claw.local.mo2.wrye_bash_contract import _path
 from sky_claw.local.tools import stage_readiness as dag
@@ -43,8 +43,9 @@ async def reconciliar(s: inicio.Solicitud) -> str:
     async with g.journal as journal:
         try:
             await g.lock_manager.initialize()
+            mods_dir = salida.destino(mo).parent.parent
             async with (
-                candado_de_mods(g.lock_manager, salida.destino(mo).parent.parent),
+                candado_de_mods(g.lock_manager, mods_dir) as mods,
                 _reservar_lectura(estado, g) as (lease, orden),
             ):
                 pendiente = await tx.fenced_io(almacen.pendiente_wb315, clave)
@@ -65,6 +66,7 @@ async def reconciliar(s: inicio.Solicitud) -> str:
                 await dag.exigir_mismo_sort_wb315(journal, perfil, reserva.tx_loot, reserva.contexto_loot)
                 await lease.assert_owned()
                 await orden.assert_owned()
+                await exigir_candado_propio(g.lock_manager, mods_dir, mods)
                 if pendiente is not None and not await tx.fenced_io(almacen.confirmar_wb315, clave, reserva, foto):
                     raise ValueError("Otra operación cambió el recibo.")
                 final = await tx.fenced_io(almacen.leer_recibo, clave)
