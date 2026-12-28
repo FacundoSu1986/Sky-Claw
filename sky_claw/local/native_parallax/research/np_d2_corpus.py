@@ -21,6 +21,7 @@ import tempfile
 import time
 import urllib.request
 import zipfile
+import zlib
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -214,10 +215,14 @@ def guardar(ruta: Path, campos: Campos) -> None:
 
 
 def leer(ruta: Path) -> Campos:
-    with np.load(ruta) as z:
-        normal = z["normal"].astype(np.float64)
-        normal /= np.maximum(np.linalg.norm(normal, axis=2, keepdims=True), 1e-9)
-        return Campos(normal, z["altura"].astype(np.float64), z["color"], z["base"].astype(np.float64))
+    try:
+        with ruta.open("rb") as archivo, np.load(archivo) as z:
+            normal, altura, color, base = (z[c] for c in ("normal", "altura", "color", "base"))
+    except (zipfile.BadZipFile, zlib.error, ValueError, KeyError, EOFError) as exc:
+        raise DescargaError(f"{ruta} está dañado: borralo y repetí adquirir") from exc
+    normal = normal.astype(np.float64)
+    normal /= np.maximum(np.linalg.norm(normal, axis=2, keepdims=True), 1e-9)
+    return Campos(normal, altura.astype(np.float64), color, base.astype(np.float64))
 
 
 def _color(datos: bytes) -> np.ndarray:
@@ -269,8 +274,11 @@ def adquirir_ambientcg(material: Material) -> Campos:
     return Campos(normal, nativa.reducir(altura, LADO), _color(chico["Color"]), base)
 
 
-def adquirir_matsynth(bloque: int, materiales: Iterable[Material]) -> Iterator[tuple[Material, Campos]]:
-    """Todos los materiales pedidos de un bloque. Lee de a una columna: la tabla entera supera 600 MB."""
+def adquirir_matsynth(bloque: int, materiales: Iterable[Material]) -> Iterator[tuple[Material, Campos | Exception]]:
+    """Todos los materiales pedidos de un bloque. Lee de a una columna: la tabla entera supera 600 MB.
+
+    Entrega la falla de un material en su lugar y sigue con los demás. Una falla de descarga corta el bloque.
+    """
     import pyarrow.parquet as pq
 
     pedidos = {m.indice: m for m in materiales}
@@ -287,12 +295,18 @@ def adquirir_matsynth(bloque: int, materiales: Iterable[Material]) -> Iterator[t
                 tabla = archivo.read_row_group(g, columns=[columna])
                 mapas[columna] = {i: tabla[columna][i - inicio].as_py()["bytes"] for i in locales}
             for i, material in locales.items():
-                yield (
-                    material,
-                    _preparar_matsynth(
-                        nombre, material, _sin_nan(filas[i - inicio]), *(mapas[c].pop(i) for c in mapas)
-                    ),
-                )
+                propios = [mapas[c].pop(i) for c in mapas]
+                resultado: Campos | Exception
+                try:
+                    resultado = _preparar_matsynth(nombre, material, _sin_nan(filas[i - inicio]), *propios)
+                except (
+                    HuellaDistintaError,
+                    nativa.SinConvergenciaError,
+                    matsynth.MuestraInvalidaError,
+                    OSError,
+                ) as exc:
+                    resultado = exc
+                yield material, resultado
         inicio += cantidad
 
 
@@ -351,15 +365,10 @@ def adquirir(materiales: Iterable[Material], carpeta: Path) -> Iterator[tuple[st
         faltan = {m.nombre for m in lista}
         try:
             for m, campos in adquirir_matsynth(bloque, lista):
-                guardar(carpeta / f"{m.nombre}.npz", campos)
+                if not isinstance(campos, Exception):
+                    guardar(carpeta / f"{m.nombre}.npz", campos)
                 faltan.discard(m.nombre)
-                yield m.nombre, "ok"
-        except (
-            DescargaError,
-            HuellaDistintaError,
-            nativa.SinConvergenciaError,
-            matsynth.MuestraInvalidaError,
-            OSError,
-        ) as exc:
+                yield m.nombre, f"{type(campos).__name__}: {campos}" if isinstance(campos, Exception) else "ok"
+        except (DescargaError, OSError) as exc:
             for nombre in sorted(faltan):
                 yield nombre, f"{type(exc).__name__}: {exc}"

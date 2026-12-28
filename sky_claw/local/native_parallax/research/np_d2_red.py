@@ -321,6 +321,8 @@ def entrenar(
     """Entrena una red y devuelve el promedio móvil de sus pesos junto con la receta."""
     if datos.altura is None:
         raise ValueError("Entrenar exige la altura de referencia")
+    if len(datos.normal) < receta.tamano_de_lote:
+        raise ValueError(f"Hacen falta al menos {receta.tamano_de_lote} materiales y hay {len(datos.normal)}")
     torch.manual_seed(receta.semilla)
     azar = np.random.default_rng(receta.semilla)
     red = RedPeriodica(receta.ancho).to(dispositivo)

@@ -8,6 +8,8 @@ import contextlib
 import json
 import logging
 import pathlib
+import sys
+from collections.abc import Iterator
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
@@ -887,6 +889,88 @@ def test_el_ejecutable_reutiliza_la_cli_de_parallax_sin_iniciar_la_gui(
     assert fin.value.code == codigo
     esperado = ("verificador", entrada[2:]) if comando == "verificar" else ("generador", entrada[1:])
     assert pasos == [("stage6", entrada), esperado]
+
+
+@contextlib.contextmanager
+def _sin_consola() -> Iterator[None]:
+    """El .exe sin ventana: Python arranca con stdout y stderr en ``None``.
+
+    Va dentro de la prueba y no en un fixture: pytest repone los flujos entre la preparación y la llamada.
+    """
+    anteriores = sys.stdout, sys.stderr
+    sys.stdout = sys.stderr = None
+    try:
+        yield
+    finally:
+        abiertos = {f for f in (sys.stdout, sys.stderr) if f is not None}
+        sys.stdout, sys.stderr = anteriores
+        for flujo in abiertos:
+            flujo.close()
+
+
+@pytest.fixture
+def texto_de_parallax(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> pathlib.Path:
+    from sky_claw import __main__ as app
+
+    monkeypatch.setattr(app, "default_log_dir", lambda: tmp_path / "logs")
+    monkeypatch.setattr(app, "validate_stage6_entry", lambda argv: None)
+    return tmp_path / "logs" / "parallax.txt"
+
+
+def test_el_ejecutable_sin_consola_deja_el_texto_de_parallax_en_un_archivo(texto_de_parallax: pathlib.Path) -> None:
+    """Con el .exe el operador solo veía un código de salida: los avisos y el veredicto se perdían."""
+    from sky_claw import __main__ as app
+
+    for argumento in ("anterior", "último → ñ"):
+        with _sin_consola(), pytest.raises(SystemExit) as fin:
+            app.main(["--parallax", "verificar", argumento, "no existe"])
+        assert fin.value.code not in (0, None)
+    crudo = texto_de_parallax.read_bytes()
+    assert crudo.startswith(b"\xef\xbb\xbf")  # el Bloc de notas y PowerShell 5.1 leen bien los acentos
+    assert "último → ñ" in crudo.decode("utf-8-sig") and "anterior" not in crudo.decode("utf-8-sig")
+
+
+def test_un_fallo_inesperado_de_parallax_sin_consola_deja_su_traceback(
+    texto_de_parallax: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sky_claw import __main__ as app
+    from sky_claw.local.native_parallax import cli
+
+    def romper(argv: list[str]) -> int:
+        print("antes del fallo")
+        raise RuntimeError("motivo del fallo")
+
+    monkeypatch.setattr(cli, "main", romper)
+    with _sin_consola(), pytest.raises(SystemExit) as fin:
+        app.main(["--parallax", "perfil"])
+    assert fin.value.code == app.EXIT_EXCEPCION_NO_MANEJADA
+    texto = texto_de_parallax.read_text(encoding="utf-8-sig")
+    assert "antes del fallo" in texto and "motivo del fallo" in texto
+
+
+def test_parallax_sin_consola_ni_archivo_conserva_el_codigo_de_salida(
+    texto_de_parallax: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sky_claw import __main__ as app
+    from sky_claw.local.native_parallax import cli
+
+    texto_de_parallax.parent.write_text("no es una carpeta", encoding="utf-8")
+    monkeypatch.setattr(cli, "main", lambda argv: print("texto") or 4)
+    with _sin_consola(), pytest.raises(SystemExit) as fin:
+        app.main(["--parallax", "perfil"])
+    assert fin.value.code == 4
+
+
+def test_parallax_con_consola_no_escribe_el_archivo(
+    texto_de_parallax: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from sky_claw import __main__ as app
+    from sky_claw.local.native_parallax import cli
+
+    monkeypatch.setattr(cli, "main", lambda argv: print("en la consola") or 0)
+    with pytest.raises(SystemExit):
+        app.main(["--parallax", "perfil"])
+    assert "en la consola" in capsys.readouterr().out and not texto_de_parallax.exists()
 
 
 def test_la_ayuda_principal_dice_como_generar_y_verificar_parallax() -> None:

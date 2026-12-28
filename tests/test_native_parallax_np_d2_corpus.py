@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 import zipfile
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -147,3 +149,53 @@ def test_los_pliegues_son_los_que_usaron_las_redes_publicadas() -> None:
 
     familias = [corpus.familia(m.nombre) for m in corpus.leer_registro(REGISTRO) if m.grupo == "desarrollo"]
     assert Counter(corpus.pliegue(f) for f in familias) == {0: 359, 1: 369, 2: 419, 3: 379}
+
+
+def test_un_material_que_falla_no_arrastra_a_los_demas_de_su_bloque(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    nombres = ["a", "b", "c"]
+    filas = [{"name": n, "metadata": {}, "category": ""} for n in nombres]
+
+    class Tabla(dict):  # type: ignore[type-arg]
+        def to_pylist(self) -> list[dict[str, object]]:
+            return filas
+
+    class Archivo:
+        num_row_groups = 1
+        metadata = SimpleNamespace(row_group=lambda g: SimpleNamespace(num_rows=3))
+
+        def __init__(self, _: object) -> None: ...
+
+        def read_row_group(self, g: int, columns: list[str]) -> Tabla:
+            return Tabla({c: [SimpleNamespace(as_py=lambda: {"bytes": b""})] * 3 for c in columns})
+
+    campos = corpus.Campos(np.zeros((2, 2, 3)), np.zeros((2, 2)), np.zeros((2, 2, 3), np.uint8), np.zeros((2, 2)))
+
+    def preparar(bloque: str, material: corpus.Material, *_: object) -> corpus.Campos:
+        if material.nombre == "a":
+            raise corpus.HuellaDistintaError("a")
+        return campos
+
+    parquet = SimpleNamespace(ParquetFile=Archivo)
+    monkeypatch.setitem(sys.modules, "pyarrow", SimpleNamespace(parquet=parquet))
+    monkeypatch.setitem(sys.modules, "pyarrow.parquet", parquet)
+    monkeypatch.setattr(corpus, "_ArchivoRemoto", lambda url: io.BytesIO())
+    monkeypatch.setattr(corpus, "_preparar_matsynth", preparar)
+    materiales = [corpus.Material(n, "desarrollo", 7, i, n * 64, n * 64) for i, n in enumerate(nombres)]
+    estados = dict(corpus.adquirir(materiales, tmp_path))
+    assert estados == {"a": "HuellaDistintaError: a", "b": "ok", "c": "ok"}
+    assert sorted(r.name for r in tmp_path.iterdir()) == ["b.npz", "c.npz"]
+
+
+@pytest.mark.parametrize("dano", ["cortado", "alterado", "vacio"])
+def test_un_archivo_danado_se_nombra_para_poder_borrarlo(tmp_path: Path, dano: str) -> None:
+    ruta = tmp_path / "piedra.npz"
+    normal = np.dstack([np.zeros((8, 8)), np.zeros((8, 8)), np.ones((8, 8))])
+    corpus.guardar(ruta, corpus.Campos(normal, np.ones((8, 8)), np.zeros((8, 8, 3), np.uint8), np.ones((8, 8))))
+    assert corpus.leer(ruta).normal.shape == (8, 8, 3)
+    crudo = bytearray(ruta.read_bytes())
+    crudo[300] ^= 0xFF
+    ruta.write_bytes({"cortado": bytes(crudo[: len(crudo) // 2]), "alterado": bytes(crudo), "vacio": b""}[dano])
+    with pytest.raises(corpus.DescargaError, match="piedra.npz está dañado"):
+        corpus.leer(ruta)

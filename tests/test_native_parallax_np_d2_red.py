@@ -106,6 +106,11 @@ def test_entrenar_es_reproducible_y_no_toca_los_datos() -> None:
     assert torch.equal(datos.altura, copia)
 
 
+def test_entrenar_con_menos_materiales_que_un_lote_no_entrega_pesos_sin_entrenar() -> None:
+    with pytest.raises(ValueError, match="al menos 4"):
+        red.entrenar(_lote(3), red.Receta(epocas=1, ancho=8, tamano_de_lote=4), avisar=lambda _: None)
+
+
 def test_dino_exige_la_huella_fijada(tmp_path: Path) -> None:
     ruta = tmp_path / "model.safetensors"
     ruta.write_bytes(b"\x02\x00\x00\x00\x00\x00\x00\x00{}")
@@ -129,14 +134,16 @@ def test_aplicar_escribe_las_dos_alturas_sin_pedir_referencia(tmp_path, monkeypa
     Image.fromarray(np.round((v * 0.5 + 0.5) * 255).astype(np.uint8)).save(tmp_path / "a_n.png")
     Image.fromarray(np.full((64, 64, 3), 128, dtype=np.uint8)).save(tmp_path / "a.png")
     monkeypatch.setattr(ensayo, "_dino", lambda *_: dino)
-    monkeypatch.setattr(ensayo, "_cargar_redes", lambda *_: ([red.RedPeriodica().eval()], {"p": "0"}, True))
+    monkeypatch.setattr(ensayo, "_cargar_redes", lambda *_: ([_red()], {"p": "0"}, True))
     argumentos = ["--normal", "a_n.png", "--color", "a.png", "--datos", ".", "--pesos", ".", "--salida", "sale"]
     completos = [a if a.startswith("--") else str(tmp_path / a) for a in argumentos]
     ensayo.main(["aplicar", *completos])
+    alturas = []
     for nombre in ("integrador", "red"):
         crudo = (tmp_path / "sale" / f"{nombre}.dds").read_bytes()
-        altura = np.frombuffer(crudo[128 : 128 + 256 * 256], np.uint8)
-        assert altura.min() == 0 and altura.max() == 255
+        alturas.append(np.frombuffer(crudo[128 : 128 + 256 * 256], np.uint8).astype(int))
+        assert alturas[-1].min() == 0 and alturas[-1].max() == 255
+    assert np.abs(alturas[0] - alturas[1]).mean() > 1, "red.dds tiene que llevar la corrección de la red"
     assert "rasgos" in json.loads((tmp_path / "sale" / "informe.json").read_text(encoding="utf-8"))
 
 

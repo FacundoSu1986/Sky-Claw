@@ -166,6 +166,23 @@ def test_la_reserva_queda_atada_al_primer_candidato_que_la_abre(
         ensayo._orden_medir(_argumentos(tmp_path, congelado=uno, salida=tmp_path / "tercera.json"))
 
 
+def test_un_corte_al_guardar_no_impide_repetir_la_medicion(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _reserva_medible(tmp_path, monkeypatch)
+    argumentos, original = _argumentos(tmp_path, congelado=tmp_path / "uno.json"), Path.write_text
+
+    def cortar(ruta: Path, texto: str, **k: Any) -> int:
+        original(ruta, texto[: len(texto) // 2], **k)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "write_text", cortar)
+        with pytest.raises(KeyboardInterrupt):
+            ensayo._orden_medir(argumentos)
+    assert not argumentos.salida.exists()
+    ensayo._orden_medir(argumentos)
+    assert len(json.loads(argumentos.salida.read_text(encoding="utf-8"))["filas"]) == 2
+
+
 def test_evaluar_exige_la_reserva_completa_y_el_mismo_candidato(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

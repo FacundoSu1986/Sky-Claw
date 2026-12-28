@@ -460,6 +460,7 @@ from sky_claw.app_context import AppContext  # noqa: E402
 from sky_claw.config import Config, SystemPaths  # noqa: E402
 from sky_claw.local.tools.bodyslide_operador import ACCIONES_DEL_OPERADOR  # noqa: E402
 from sky_claw.logging_config import (  # noqa: E402
+    default_log_dir,
     install_loop_exception_handler,
     install_missing_std_stream_adapters,
     setup_logging,
@@ -1193,9 +1194,31 @@ def _comprobar_parallax_nativo() -> int:
     return 0
 
 
+def _preparar_texto_de_parallax() -> None:
+    """Sin consola, deja en un archivo lo que imprimen los comandos: avisos, veredicto y errores.
+
+    El .exe es ``console=False``. Si nadie redirigió la salida, el operador solo vería un código. El archivo guarda la
+    última corrida, con BOM para que el Bloc de notas y PowerShell 5.1 lean los acentos. Si no se puede crear, la
+    corrida sigue y conserva su código de salida.
+    """
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    ruta = default_log_dir() / "parallax.txt"
+    try:
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        texto = ruta.open("w", encoding="utf-8-sig", errors="backslashreplace", buffering=1)
+    except OSError:
+        _ensure_std_streams()
+        return
+    if sys.stdout is None:
+        sys.stdout = texto
+    if sys.stderr is None:
+        sys.stderr = texto
+
+
 def _ejecutar_parallax(argv: list[str]) -> int:
     """Entrega el control a las mismas dos entradas de consola, incluso en el ejecutable sin ventana."""
-    _ensure_std_streams()
+    _preparar_texto_de_parallax()
     if argv[:1] == ["verificar"]:
         from sky_claw.local.parallax_unattended.corrida import main as verificar
 

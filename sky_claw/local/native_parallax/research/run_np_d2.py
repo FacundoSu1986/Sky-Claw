@@ -12,7 +12,7 @@ Orden del ensayo (cada paso lee lo que dejó el anterior y nada más):
 Uso, desde la raíz del repo y en un entorno con ``torch`` y ``pyarrow``::
 
     python -m sky_claw.local.native_parallax.research.run_np_d2 adquirir --datos D:/np-d2
-    python -m sky_claw.local.native_parallax.research.run_np_d2 entrenar --datos D:/np-d2 --dispositivo cuda
+    python -m sky_claw.local.native_parallax.research.run_np_d2 entrenar --datos D:/np-d2 --pesos D:/np-d2/pesos --dispositivo cuda
 
 Los datos, los pesos y las mediciones intermedias quedan fuera del repositorio. El resultado describe una
 muestra: no publica umbrales ni habilita aprobaciones (``gates.UMBRALES_VIGENTES`` sigue en ``None``).
@@ -264,6 +264,13 @@ def huella_de(valor: Any) -> str:
     return hashlib.sha256(crudo.encode("utf-8")).hexdigest()
 
 
+def _guardar_json(ruta: Path, documento: Any, **opciones: Any) -> None:
+    """Escribe entero o nada: un corte no deja un archivo a medias que impida repetir la orden."""
+    temporal = ruta.with_name("tmp_" + ruta.name)
+    temporal.write_text(json.dumps(documento, allow_nan=False, **opciones), encoding="utf-8")
+    temporal.replace(ruta)
+
+
 def _disponibles(registro: Path, datos: Path, grupo: str) -> list[corpus.Material]:
     todos = [m for m in corpus.leer_registro(registro) if m.grupo == grupo]
     hay = [m for m in todos if (datos / f"{m.nombre}.npz").exists()]
@@ -349,7 +356,9 @@ def _lote_de_desarrollo(a: argparse.Namespace) -> tuple[Any, list[str]]:
 
     campos_del_lote = ("normal", "wls", "color", "mapa", "resumen", "altura")
     materiales = _disponibles(a.registro, a.datos, "desarrollo")
-    clave = huella_de([VERSION_DE_LAS_ENTRADAS, not a.sin_color, [[m.nombre, m.huella] for m in materiales]])
+    clave = huella_de(
+        [VERSION_DE_LAS_ENTRADAS, not a.sin_color, [[m.nombre, m.huella, m.huella_4k] for m in materiales]]
+    )
     guardado = a.datos / f"desarrollo-{clave[:16]}.pt"
     if not guardado.exists():
         dino, lotes, nombres = _dino(a.datos, a.dispositivo), [], []
@@ -428,7 +437,7 @@ def _orden_medir(a: argparse.Namespace) -> None:
         propias = [redes[corpus.pliegue(corpus.familia(m.nombre), len(redes))]] if a.grupo == "desarrollo" else redes
         medida = medir_material(corpus.leer(a.datos / f"{m.nombre}.npz"), propias, dino, con_color=color)
         filas.append({"material": m.nombre, **medida})
-    a.salida.write_text(json.dumps(documento | {"filas": filas}, allow_nan=False), encoding="utf-8")
+    _guardar_json(a.salida, documento | {"filas": filas})
     dentro = sum(f["red"] <= TOLERANCIA for f in filas), sum(f["base"] <= TOLERANCIA for f in filas)
     print(f"{a.grupo}: {len(filas)} materiales. Dentro de tolerancia: red {dentro[0]}, integrador {dentro[1]}")
 
@@ -457,7 +466,7 @@ def _orden_congelar(a: argparse.Namespace) -> None:
     calibracion = _leer_mediciones(a.calibracion, a.registro, grupo="calibracion", pesos=huellas)
     reserva = [m for m in corpus.leer_registro(a.registro) if m.grupo == "reserva"]
     candidato = congelar(desarrollo, calibracion, len(reserva)) | {"pesos": huellas, "con_color": color}
-    a.salida.write_text(json.dumps(candidato, ensure_ascii=False, indent=1), encoding="utf-8")
+    _guardar_json(a.salida, candidato, ensure_ascii=False, indent=1)
     print(f"corte {candidato['corte']}  huella del candidato {huella_de(candidato)}")
 
 

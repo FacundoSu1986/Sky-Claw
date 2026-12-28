@@ -60,7 +60,11 @@ $env:TEMP = $env:TMP = (New-Item -ItemType Directory -Path "$prueba\temporales" 
 $env:SKYCLAW_TEXCONV_EXE = 'G:\Herramientas\texconv.exe'
 $proceso = Start-Process -FilePath $programa -ArgumentList "--parallax autoprueba --informe `"$prueba\autoprueba.json`"" -WindowStyle Hidden -Wait -PassThru
 $proceso.ExitCode
+Get-Content "$env:USERPROFILE\.sky_claw\logs\parallax.txt"
 ```
+
+El ejecutable no abre una consola. El texto de la última corrida (avisos, veredicto y errores) queda en ese archivo, que se
+reemplaza en cada comando de `--parallax`. Si la salida ya está redirigida, el texto va ahí y el archivo no se escribe.
 
 Usá una ventana nueva y cerrala al terminar para que los cambios de entorno queden solo en esa sesión. Esta autoprueba usa
 un mod temporal que se descarta. El comando `verificar` de abajo es para las salidas persistentes de `generar`.

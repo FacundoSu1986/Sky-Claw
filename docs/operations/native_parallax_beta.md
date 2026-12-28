@@ -16,6 +16,7 @@
 
 - **Modo asistido.** El operador genera con la línea de comandos y decide a ojo. Todo lo que se genera queda en revisión (`REVIEW`): el gate de calidad no tiene umbrales validados, así que la herramienta escribe solo si se le pide `--incluir-revision`.
 - Generá con `SkyClawApp-native-parallax.exe --parallax generar` o con `python -m sky_claw --parallax generar`. La GUI y el agente ofrecen diagnósticos de solo lectura.
+  El `.exe` no abre una consola: el texto de la última corrida queda en `%USERPROFILE%\.sky_claw\logs\parallax.txt`.
 - **Lo probado** (una persona, una máquina, un mod de texturas, sin pares a ciegas):
   - Celda de prueba con luz fija: el relieve se notó en **12 de 12** estaciones.
   - A/B del interruptor `--centrado media` (2026-11-06): el operador prefirió el centrado en 2 de 3 pares que miró.

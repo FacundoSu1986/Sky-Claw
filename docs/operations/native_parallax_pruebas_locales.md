@@ -93,8 +93,9 @@ foreach ($grupo in 'desarrollo', 'calibracion') {
 }
 ```
 
-Se abren ocho ventanas. Si alguna falla o hay que apagar el equipo, repetir el mismo comando: continúa donde
-quedó y verifica la huella de cada material. Cuando terminen:
+Se abren ocho ventanas. Si alguna falla o hay que apagar el equipo, repetir el mismo comando: baja solo lo que falta.
+La huella de cada material se verifica al bajarlo, no al repetir. Si más adelante un archivo se daña en el disco, el
+programa se detiene y dice cuál es: borrarlo y repetir `adquirir`. Cuando terminen:
 
 ```powershell
 np-d2 entrenar --datos D:\np-d2\datos --pesos D:\np-d2\pesos --dispositivo cuda --ancho 48 --epocas 150
