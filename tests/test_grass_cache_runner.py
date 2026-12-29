@@ -3707,6 +3707,11 @@ def _setup_brokered_runner_con_evidencia(
     )
 
     class _ReservaFalsa:
+        io_indeterminada = False
+
+        async def drenar_mutacion(self, trabajo: Any, *, plazo: float | None = None) -> Any:
+            return await trabajo
+
         async def assert_owned(self, *, verify_db: bool = True) -> None:
             return None
 
@@ -3903,3 +3908,51 @@ async def test_runner_brokered_bloquea_si_aparece_data_grass_entre_corte_y_open_
         with pytest.raises(OSError, match="grass|Data|proveedores|I-2"):
             await runner._lanzar_ngio_brokered()
         assert len(broker.aperturas) == 0, f"intento {intento}: no debió abrir open_session"
+
+
+@pytest.mark.parametrize("margen", [-0.125, 0.0, 0.125])
+async def test_runner_brokered_descuenta_el_escaneo_final_del_presupuesto(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, margen: float
+) -> None:
+    from types import SimpleNamespace
+
+    runner, game, modlist, broker = _setup_brokered_runner_con_evidencia(tmp_path)
+    broker.admite_ngio = True
+    runner._config = dataclasses.replace(runner._config, backup_root=tmp_path / "estado", min_free_bytes=1)
+    reloj = _RelojFalso()
+    monkeypatch.setattr(
+        gcr_mod, "time", SimpleNamespace(monotonic=reloj.monotonic, time=time.time, strftime=time.strftime)
+    )
+    leer_plugins = gcr_mod.read_enabled_plugins
+    construir = gcr_mod.build_attestation_challenge_for_source
+
+    def escaneo_final(*args: Any, **kwargs: Any) -> Any:
+        resultado = construir(*args, **kwargs)
+        reloj.ahora = runner._config.max_runtime_s - margen
+        return resultado
+
+    def preparar_escaneo(*args: Any, **kwargs: Any) -> Any:
+        resultado = leer_plugins(*args, **kwargs)
+        reloj.ahora = runner._config.max_runtime_s - 0.25
+        monkeypatch.setattr(gcr_mod, "build_attestation_challenge_for_source", escaneo_final)
+        return resultado
+
+    monkeypatch.setattr(gcr_mod, "read_enabled_plugins", preparar_escaneo)
+    # Observar ambos plazos sin iniciar el juego ni entrar en la vigilancia.
+    broker.open_session = AsyncMock(side_effect=OSError("apertura simulada"))
+    esperar = AsyncMock(wraps=asyncio.wait)
+    monkeypatch.setattr(asyncio, "wait", esperar)
+    original = modlist.read_bytes()
+    resultado = await runner.run()
+    assert reloj.ahora == runner._config.max_runtime_s - margen
+    if margen <= 0:
+        broker.open_session.assert_not_awaited()
+        assert resultado.outcome == "timeout"
+        assert runner.terminalidad_integral
+        assert modlist.read_bytes() == original
+        assert not (game / "PrecacheGrass.txt").exists()
+        assert not list(runner._config.overwrite_grass_dir.iterdir())
+    else:
+        broker.open_session.assert_awaited_once()
+        assert broker.open_session.await_args.args[0].timeout_seconds == margen
+        assert esperar.await_args.kwargs["timeout"] == margen
