@@ -68,7 +68,6 @@ from sky_claw.local.native_parallax.export import ExportError
 from sky_claw.local.native_parallax.gates import Decision, GateError, MetricasDeCalidad, Veredicto, decidir, decidir_con
 from sky_claw.local.native_parallax.integrate import (
     PONDERACION_DEL_PRODUCTO,
-    AlturaPlanaError,
     Bordes,
     Centrado,
     FiltroDeIntegracion,
@@ -495,6 +494,13 @@ class InformeDelLote:
 
 
 @dataclass(frozen=True, slots=True)
+class _NormalNeutra:
+    """Entrada válida sin altura que medir. Su huella también debe coincidir con la enumerada."""
+
+    huella_de_la_normal: str
+
+
+@dataclass(frozen=True, slots=True)
 class _Medida:
     altura: NDArray[np.floating[Any]]
     algoritmo: str
@@ -530,7 +536,7 @@ def _huella_acotada(ruta: pathlib.Path) -> str:
         raise OrigenInvalidoError(f"el origen {exc}") from exc
 
 
-def _medir(ruta: pathlib.Path, parametros: ParametrosDelLote, decisor: Decisor) -> _Medida:
+def _medir(ruta: pathlib.Path, parametros: ParametrosDelLote, decisor: Decisor) -> _Medida | _NormalNeutra:
     antes = _huella_acotada(ruta)
     decodificador = NormalDecoder(source_convention=parametros.convencion, dxt5=parametros.dxt5)
     decodificada = decodificador.decode(ruta)
@@ -538,7 +544,7 @@ def _medir(ruta: pathlib.Path, parametros: ParametrosDelLote, decisor: Decisor) 
         raise OrigenInvalidoError("el origen cambió mientras se procesaba: no se sabe qué bytes se decodificaron")
     if decodificada.neutra_uniforme:
         # Con Neumann hasta el medio código de cuantización se integraría como una rampa de rango completo.
-        raise AlturaPlanaError("la normal es neutra y uniforme, sin rango de altura para normalizar")
+        return _NormalNeutra(antes)
     normal = decodificada.normal
     es_dxt5 = decodificada.dds_pixel_format in {"DXT5", "BC3"}
     del decodificada  # La confianza por píxel no participa en la integración ni en las métricas.
@@ -583,7 +589,9 @@ def _medir(ruta: pathlib.Path, parametros: ParametrosDelLote, decisor: Decisor) 
     )
 
 
-def _intentar_medir(ruta: pathlib.Path, parametros: ParametrosDelLote, decisor: Decisor) -> _Medida | str:
+def _intentar_medir(
+    ruta: pathlib.Path, parametros: ParametrosDelLote, decisor: Decisor
+) -> _Medida | _NormalNeutra | str:
     """``_medir``, o el texto de por qué no se pudo si lo que falló es de ESTA textura.
 
     El error se convierte en texto en el mismo hilo que lo sufrió, sin cruzar al bucle de eventos: su traceback retiene los arrays de
@@ -667,7 +675,7 @@ async def _fase_de_calculo(
     # Los canales declarados solo afectan al contenido y a la clave de las texturas que efectivamente son BC3.
     texto_de_parametros = parametros_canonicos(parametros.a_parametros_de_procedencia(es_dxt5=False))
     parametros_dxt5 = parametros_canonicos(parametros.a_parametros_de_procedencia())
-    medida: _Medida | str | None = None
+    medida: _Medida | _NormalNeutra | str | None = None
     for indice, entrada in enumerate(normales):
         if progreso is not None:
             progreso(indice + 1, len(normales), entrada.ruta_de_origen)
@@ -680,6 +688,18 @@ async def _fase_de_calculo(
         if isinstance(entrada, NormalDescubierta) and medida.huella_de_la_normal != entrada.origen.sha256:
             # Aunque vuelva el archivo original antes de publicar, estos bytes se midieron sobre una versión distinta.
             parciales.append(_Parcial(entrada, EstadoDeArchivo.NO_PROCESADA, "la normal cambió desde la enumeración"))
+            continue
+        if isinstance(medida, _NormalNeutra):
+            # Solo el decodificador identifica el neutro. Otros fallos de rango siguen bloqueando retiros.
+            parciales.append(
+                _Parcial(
+                    entrada,
+                    EstadoDeArchivo.EN_REVISION,
+                    "la normal es neutra y uniforme, sin rango de altura para normalizar",
+                    veredicto=Veredicto.REVIEW,
+                    motivos=(MOTIVO_SIN_CONTENIDO,),
+                )
+            )
             continue
         decision = medida.decision
         sin_contenido = not tiene_contenido(medida.amplitud)
@@ -793,7 +813,9 @@ async def _fase_de_escritura(
             # El efecto describe lo anterior, no una publicación de la textura que acabamos de medir.
             if ruta.efecto is EfectoDeSalida.OMITIDA:
                 parcial.salida_anterior = ResultadoDeRuta(ruta.ruta, ruta.efecto, ruta.detalle, huella)
-            parcial.detalle += f" (salida anterior: {ruta.efecto.name})"
+                parcial.detalle += ". Se conservó la salida anterior, que puede seguir en uso."
+            else:
+                parcial.detalle += f" (salida anterior: {ruta.efecto.name})"
             continue
         parcial.efecto = ruta.efecto
         parcial.sha256_salida = huella
@@ -897,6 +919,10 @@ async def procesar_lote(
                 _marcar_sin_confirmar(parciales, interrupcion)
     finally:
         _borrar_trabajo(trabajo)
+    # Sin escritura, incluso ante una interrupción, avisar del posible DDS viejo sin darlo por verificado.
+    for parcial in parciales:
+        if MOTIVO_SIN_CONTENIDO in parcial.motivos and parcial.salida_anterior is None:
+            parcial.detalle += ". Si había una salida anterior, puede seguir en uso."
     archivos = tuple(
         ResultadoDeArchivo(
             ruta_de_origen=p.entrada.ruta_de_origen,
