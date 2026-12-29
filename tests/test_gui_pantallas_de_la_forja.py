@@ -233,3 +233,11 @@ def test_ninguna_regla_queda_atrapada_dentro_de_otra() -> None:
             contenedores.pop()
 
     assert contenedores == []
+
+
+def test_el_gris_que_no_llega_a_contraste_no_pinta_texto() -> None:
+    """``#8a8270`` daba 4,1:1 sobre la placa de «Hielo y fuego»; el texto menor va en ``#a69d88``."""
+    archivos = [a for a in _GUI.rglob("*") if a.suffix in {".py", ".css"}]
+    assert archivos
+    con_gris = [a.name for a in archivos if re.search(r"color:\s*#8a8270", a.read_text(encoding="utf-8"), re.I)]
+    assert con_gris == []

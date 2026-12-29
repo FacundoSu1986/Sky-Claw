@@ -1393,7 +1393,7 @@ def _ritual_feedback_panel() -> None:
                     # El wrapper de ``ui.html`` es el ítem de la fila: reparte el ancho con el texto (#996). Con el
                     # ancho de su contenido, un ``texgen_mod_path`` largo empujaba la × fuera del aviso.
                     ui.html(
-                        f"<div style=\"font-family:'EB Garamond',serif; font-size:11px; color:#8a8270; line-height:1.3;\">"
+                        f"<div style=\"font-family:'EB Garamond',serif; font-size:11px; color:#a69d88; line-height:1.3;\">"
                         f"{detalle}</div>"
                     ).style("flex:1; min-width:0")
         x = ui.element("button").props('aria-label="Cerrar aviso del ritual"').classes("sc-dismiss")
@@ -1508,7 +1508,7 @@ def _ritual_loot_result_panel() -> None:
         notas_tel.append(f"{resumen.tags_condicionales_omitidos} tag(s) condicionales omitidos")
     if notas_tel:
         bloques.append(
-            f"<div style=\"margin-top:3px; font-family:'Spline Sans Mono',monospace; font-size:10px; color:#8a8270;\">Telemetría: {' · '.join(notas_tel)}</div>"
+            f"<div style=\"margin-top:3px; font-family:'Spline Sans Mono',monospace; font-size:10px; color:#a69d88;\">Telemetría: {' · '.join(notas_tel)}</div>"
         )
     lineas_log = resumen.log_fatales or resumen.log_errores
     if lineas_log:
@@ -1525,7 +1525,7 @@ def _ritual_loot_result_panel() -> None:
         partes_verif.append(f"plugins activos preservados={estado_act}")
     if partes_verif:
         bloques.append(
-            f"<div style=\"margin-top:5px; font-family:'Spline Sans Mono',monospace; font-size:10px; color:#8a8270;\">Verificación: {' · '.join(partes_verif)}</div>"
+            f"<div style=\"margin-top:5px; font-family:'Spline Sans Mono',monospace; font-size:10px; color:#a69d88;\">Verificación: {' · '.join(partes_verif)}</div>"
         )
     on_habilitar = _CUTOVER_CALLBACKS.get("habilitar") if resumen.cutover_requerido else None
     on_recuperar = _CUTOVER_CALLBACKS.get("recuperar") if resumen.reserva_pendiente else None
@@ -2498,7 +2498,7 @@ def _mod_row(idx: int, m: dict[str, Any], on_mod: Callable | None) -> None:
         row.on("click", lambda _=None, n=name: on_mod(n))
     with row:
         ui.html(
-            f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:11px; color:#8a8270; width:18px; flex-shrink:0;\">{idx}</span>"
+            f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:11px; color:#a69d88; width:18px; flex-shrink:0;\">{idx}</span>"
             f'<span style="width:9px; height:9px; flex-shrink:0; border-radius:50%; background:{dot}; box-shadow:0 0 7px {dot};"></span>'
             '<div style="flex:1; min-width:0;"><div style="display:flex; align-items:center; gap:9px;">'
             f"<span style=\"font-family:'Cinzel',serif; font-size:14px; color:{name_color}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;\">{_e(name)}</span>{conflict_badge}</div>"
