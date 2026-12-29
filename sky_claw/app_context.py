@@ -3233,6 +3233,9 @@ class AppContext:
         """
         from sky_claw.app.db.load_order_coordination import hay_mutacion_de_load_order_en_vuelo
 
+        coordinador = self.golden_master_coordinator
+        if coordinador is not None and (aviso := coordinador.aviso_cierre_cofre):
+            return aviso
         # Corridas en segundo plano del agente: no todas pasan por el broker (DynDOLOD standalone es un subproceso
         # local). Se enumeran TODOS los gestores; el ancla ``test_el_cierre_consulta_todos_los_gestores_del_agente``
         # rompe si aparece uno nuevo sin consultarse acá.
