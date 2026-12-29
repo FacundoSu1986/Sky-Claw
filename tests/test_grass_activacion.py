@@ -18,6 +18,7 @@ Contrato que congela este archivo (decisiones D-L1..D-L6 aprobadas por el propie
 from __future__ import annotations
 
 import ast
+import asyncio
 import contextlib
 import json
 import os
@@ -570,6 +571,97 @@ async def test_desactivar_con_gch_ya_apagado_retira_el_mod_de_cache(
 
 
 # --------------------------------------------------------------------------- D-L6: reversión honesta
+
+
+@pytest.mark.parametrize("rechazo", ["procesos", "embudo"])
+async def test_una_edicion_ajena_no_autoriza_desactivar(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch, rechazo: str
+) -> None:
+    rig.certificar()
+    externo = rig.modlist.read_bytes().replace(f"-{GCH}".encode(), f"+{GCH}".encode())
+    transiciones: list[bool] = []
+    transicion = rig.mo2.aplicar_transicion_grass
+
+    def _procesos() -> tuple[str, ...]:
+        if rechazo == "procesos" and ga.journals_de_apartado(rig.raiz):
+            rig.modlist.write_bytes(externo)
+            return ("ModOrganizer.exe",)
+        return ()
+
+    async def _intentar(**opciones: Any) -> list[str]:
+        transiciones.append(opciones["activar"])
+        if opciones["activar"]:
+            rig.modlist.write_bytes(externo)
+            raise GrassCacheHelperSinCacheError("rechazo antes de escribir")
+        return await transicion(**opciones)
+
+    monkeypatch.setattr(rig.mo2, "aplicar_transicion_grass", _intentar)
+    resultado = await _activar(rig, almacen, lock_manager, process_lister=_procesos)
+
+    assert transiciones == ([] if rechazo == "procesos" else [True])
+    assert rig.modlist.read_bytes() == externo
+    assert resultado["estado"] == "ACTIVATION_ROLLED_BACK"
+    assert "GCH quedó deshabilitado" not in resultado["message"]
+    assert rig.cgid_en_overwrite() == set(ARTEFACTOS)
+    assert ga.journals_de_apartado(rig.raiz) == []
+    assert _reserva_load_order() == []
+
+
+@pytest.mark.parametrize("fallo", ["verificacion", "cancelacion"])
+async def test_se_revierte_la_escritura_propia_antes_de_salir(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch, fallo: str
+) -> None:
+    rig.certificar()
+    caller = asyncio.current_task()
+    assert caller is not None
+    transicion = rig.mo2.aplicar_transicion_grass
+    escritas: list[bool] = []
+
+    async def _escribir(**opciones: Any) -> list[str]:
+        lineas = await transicion(**opciones)
+        escritas.append(opciones["activar"])
+        if opciones["activar"] and fallo == "cancelacion":
+            caller.cancel()
+            await asyncio.sleep(0)
+        return lineas
+
+    def _fallar(*args: Any, **kwargs: Any) -> None:
+        raise ga.ActivacionNoVerificadaError("falló la comprobación")
+
+    monkeypatch.setattr(rig.mo2, "aplicar_transicion_grass", _escribir)
+    monkeypatch.setattr(ga, "_verificar_activacion", _fallar)
+    if fallo == "cancelacion":
+        with pytest.raises(asyncio.CancelledError):
+            await _activar(rig, almacen, lock_manager)
+    else:
+        assert (await _activar(rig, almacen, lock_manager))["estado"] == "ACTIVATION_ROLLED_BACK"
+
+    assert escritas == [True, False]
+    assert {f"-{GCH}", f"-{MOD}"} <= set(rig.lineas())
+    assert rig.cgid_en_overwrite() == set(ARTEFACTOS)
+    assert _reserva_load_order() == []
+
+
+async def test_si_el_controlador_falla_despues_de_escribir_sin_confirmar_se_retiene_la_reserva(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sin retorno del controlador, un cambio de bytes tampoco prueba quién lo escribió."""
+    rig.certificar()
+    transicion = rig.mo2.aplicar_transicion_grass
+
+    async def _sin_confirmacion(**opciones: Any) -> list[str]:
+        lineas = await transicion(**opciones)
+        if opciones["activar"]:
+            raise OSError("fallo tras el reemplazo")
+        return lineas
+
+    monkeypatch.setattr(rig.mo2, "aplicar_transicion_grass", _sin_confirmacion)
+    resultado = await _activar(rig, almacen, lock_manager)
+
+    assert resultado["estado"] == "ACTIVATION_ROLLBACK_PENDING"
+    assert gp.COMANDO_LIBERAR_RESERVA in resultado["message"]
+    assert _reserva_load_order() == [(ga.AGENT_ID,)]
+    assert rig.cgid_en_overwrite() == set(ARTEFACTOS)
 
 
 async def test_si_falla_la_escritura_del_modlist_se_restaura_el_overwrite_y_el_mod_queda(
