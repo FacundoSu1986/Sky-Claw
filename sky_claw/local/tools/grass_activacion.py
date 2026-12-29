@@ -52,7 +52,7 @@ from sky_claw.app.db.load_order_coordination import (
     ReservaNoRecuperableError,
     estado_reserva,
 )
-from sky_claw.app.db.locks import LockAcquisitionError, LockError, SnapshotTransactionLock
+from sky_claw.app.db.locks import LockAcquisitionError, LockError, LockLeaseLostError, SnapshotTransactionLock
 from sky_claw.app.security.file_permissions import restrict_to_owner
 from sky_claw.app.security.links import link_kind_or_raise, rmtree_link_aware
 from sky_claw.local.frozen_runtime.root_lock import OwnerLiveness, _check_process_liveness
@@ -72,6 +72,7 @@ from sky_claw.local.mo2.grass_consumo import (
 
 # Variante ESTRICTA del lector único (I-4): un ``overwrite`` ilegible no puede leerse como «sin caché».
 from sky_claw.local.mo2.grass_overlay import CARPETA_GRASS, carpeta_grass_estricta
+from sky_claw.local.mo2.vfs import esperar_reemplazo_de_modlist
 from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, parsear_modlist_bytes, read_enabled_mods
 from sky_claw.local.tools import grass_publicacion as gp
 from sky_claw.local.tools._dir_rollback import _esperar_hasta_terminal, mutar_hasta_terminal
@@ -1225,46 +1226,60 @@ async def _activar_bajo_locks(
         return _resultado(estado, f"El mod quedó publicado, pero no se pudo apartar overwrite/Grass: {exc}", **extra)
     pendientes.apartado_abierto = apartado is not None
 
+    async def _escribir() -> None:
+        # El heartbeat pudo detectar una pérdida al ceder el turno a esta tarea.
+        await tx.assert_owned(verify_db=True)
+        await lo_tx.assert_owned(verify_db=True)
+        if _sin_lease():
+            raise LockLeaseLostError("Se perdió la exclusividad antes de escribir el modlist")
+        # Si cancelan la propia tarea, no releer hasta que el hilo de os.replace haya terminado.
+        pendientes.modlist_sin_revertir = True
+        try:
+            with esperar_reemplazo_de_modlist():
+                await mo2.aplicar_transicion_grass(
+                    profile=prep.perfil,
+                    mod_de_cache=prep.mod,
+                    gch=prep.gch,
+                    activar=True,
+                    permiso=PermisoDeActivacionGrass(perfil=prep.perfil, run_id=run_id),
+                )
+        except GrassCacheHelperSinCacheError:
+            pendientes.modlist_sin_revertir = False  # el embudo rechazó antes de escribir
+            raise
+        pendientes.modlist_escrito = True
+        pendientes.modlist_sin_revertir = False
+
     # 4–6. Procesos, escritura única del modlist y verificación. Cualquier fallo revierte 5 y 3, nunca 2.
+    cancelado = False
     try:
         await asyncio.to_thread(gp._exigir_procesos_cerrados, process_lister)
         await tx.assert_owned(verify_db=True)
         await lo_tx.assert_owned(verify_db=True)
-        # Sólo el retorno de la transición acredita la escritura. Si cancelan al llamador
-        # durante el reemplazo atómico, esperamos su desenlace bajo las dos leases.
-        escritura = asyncio.create_task(
-            mo2.aplicar_transicion_grass(
-                profile=prep.perfil,
-                mod_de_cache=prep.mod,
-                gch=prep.gch,
-                activar=True,
-                permiso=PermisoDeActivacionGrass(perfil=prep.perfil, run_id=run_id),
-            )
-        )
+        escritura = asyncio.create_task(_escribir())
         cancelado = await _esperar_hasta_terminal(escritura)
-        pendientes.modlist_sin_revertir = True
-        fallo = escritura.exception()  # propaga CancelledError si se canceló la propia transición
-        pendientes.modlist_escrito = fallo is None
-        # El rechazo del embudo es previo a la escritura. Otros fallos pueden ser posteriores al reemplazo.
-        pendientes.modlist_sin_revertir = fallo is not None and not isinstance(fallo, GrassCacheHelperSinCacheError)
+        escritura.result()
         if cancelado:
-            raise asyncio.CancelledError from fallo
-        if fallo is not None:
-            raise fallo
+            raise asyncio.CancelledError
         await asyncio.to_thread(
             functools.partial(
                 _verificar_activacion, modlist, mods_dir=mods_dir, perfil=prep.perfil, mod=prep.mod, gch=prep.gch
             )
         )
-    except asyncio.CancelledError as exc:
-        if not pendientes.modlist_escrito and not pendientes.modlist_sin_revertir:
-            raise
-        await _revertir(tx, lo_tx, mo2, prep, apartado, modlist, modlist_antes, pendientes, exc, extra)
-        if pendientes.acreditable():
-            lo_tx.acreditar_cierre()
-        raise
-    except Exception as exc:  # noqa: BLE001 — todo fallo de 4–6 se revierte y se clasifica, nunca propaga
-        return await _revertir(tx, lo_tx, mo2, prep, apartado, modlist, modlist_antes, pendientes, exc, extra)
+    except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 — revertir antes de propagar la cancelación
+        # También un rechazo previo a la escritura puede dejar un apartado abierto.
+        # Cancelaciones repetidas del llamador no deben interrumpir la compensación.
+        reversion = asyncio.create_task(
+            _revertir(tx, lo_tx, mo2, prep, apartado, modlist, modlist_antes, pendientes, exc, extra)
+        )
+        cancelado_al_revertir = await _esperar_hasta_terminal(reversion)
+        resultado = reversion.result()
+        if cancelado or cancelado_al_revertir or isinstance(exc, asyncio.CancelledError):
+            if pendientes.acreditable():
+                lo_tx.acreditar_cierre()
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            raise asyncio.CancelledError from exc
+        return resultado
 
     # Confirmación: recién con el modlist verificado se cierra el journal del apartado.
     # Los dos pasos se separan (review CodeRabbit #1212): sin confirmación DURABLE el journal sigue en
@@ -1351,6 +1366,7 @@ async def _revertir(
     if _sin_lease() or isinstance(causa, LockError):
         return _sin_exclusividad()
     problemas: list[str] = []
+    cancelacion: asyncio.CancelledError | None = None
     try:
         if pendientes.modlist_escrito:
             # D-L3: el mod de caché trae los INIs de consumo. Si NO estaba habilitado antes de esta transición,
@@ -1358,29 +1374,38 @@ async def _revertir(
             retirar = not _estaba_habilitado(modlist_antes, prep.mod)
             if _sin_lease():
                 return _sin_exclusividad()
-            await mo2.aplicar_transicion_grass(
-                profile=prep.perfil,
-                mod_de_cache=prep.mod,
-                gch=prep.gch,
-                activar=False,
-                retirar_mod_de_cache=retirar,
-            )
+            with esperar_reemplazo_de_modlist():
+                await mo2.aplicar_transicion_grass(
+                    profile=prep.perfil,
+                    mod_de_cache=prep.mod,
+                    gch=prep.gch,
+                    activar=False,
+                    retirar_mod_de_cache=retirar,
+                )
             pendientes.modlist_sin_revertir = False
         elif pendientes.modlist_sin_revertir:
             # Fallo sin confirmación: un cambio sólo impide acreditar el cierre, nunca autoriza escribir.
             pendientes.modlist_sin_revertir = await asyncio.to_thread(modlist.read_bytes) != modlist_antes
             if pendientes.modlist_sin_revertir:
                 problemas.append("el modlist.txt cambió sin confirmación de la escritura; revisá el perfil")
+    except asyncio.CancelledError as exc:
+        # Cancelación directa de esta tarea: el reemplazo ya terminó, pero sin confirmación
+        # se retiene la reserva. El apartado todavía se puede restaurar bajo ambas leases.
+        cancelacion = exc
     except Exception as exc:  # noqa: BLE001 — se informa; la reserva queda retenida
         problemas.append(f"no se pudo deshabilitar Grass Cache Helper NG: {exc}")
     if apartado is not None:
         if _sin_lease():
+            if cancelacion is not None:
+                raise cancelacion
             return _sin_exclusividad()
         try:
             await mutar_hasta_terminal(apartado.restaurar)
             pendientes.apartado_abierto = False
         except OSError as exc:
             problemas.append(f"overwrite/Grass no se restauró (lo restaura el arranque): {exc}")
+    if cancelacion is not None:
+        raise cancelacion
     detalle = f"La activación falló ({causa}); el mod publicado se conserva."
     if problemas:
         return _resultado(_A.ROLLBACK_PENDIENTE, f"{detalle} {'; '.join(problemas)}.", **extra)

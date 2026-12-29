@@ -27,6 +27,7 @@ import sqlite3
 import subprocess
 import sys
 import textwrap
+import threading
 from typing import Any
 
 import pytest
@@ -642,6 +643,166 @@ async def test_se_revierte_la_escritura_propia_antes_de_salir(
     assert _reserva_load_order() == []
 
 
+@pytest.mark.parametrize(
+    ("fase", "cancelacion_inicial"),
+    [("activar", False), ("activar", True), ("revertir", False), ("revertir", True), ("cancelar_compensacion", False)],
+)
+async def test_no_se_sale_con_reemplazo_del_modlist_en_vuelo(
+    rig: Rig,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    fase: str,
+    cancelacion_inicial: bool,
+) -> None:
+    """Se frena el hilo justo antes del reemplazo real, tanto al activar como al compensar."""
+    rig.certificar()
+    original = os.replace
+    transicion = rig.mo2.aplicar_transicion_grass
+    entrada = threading.Event()
+    continuar = threading.Event()
+    escrituras: list[bytes] = []
+    llamadas: list[bool] = []
+    tareas: list[asyncio.Task[Any]] = []
+
+    def _reemplazar(origen: Any, destino: Any) -> None:
+        if destino != rig.modlist:
+            return original(origen, destino)
+        if llamadas[-1] == (fase == "activar"):
+            entrada.set()
+            assert continuar.wait(10)
+        original(origen, destino)
+        escrituras.append(rig.modlist.read_bytes())
+
+    async def _transicion(**opciones: Any) -> list[str]:
+        tarea = asyncio.current_task()
+        assert tarea is not None
+        tareas.append(tarea)
+        llamadas.append(opciones["activar"])
+        lineas = await transicion(**opciones)
+        if fase == "revertir" and opciones["activar"] and cancelacion_inicial:
+            activacion.cancel()
+        return lineas
+
+    def _fallar(*args: Any, **kwargs: Any) -> None:
+        raise ga.ActivacionNoVerificadaError("fallo después de escribir")
+
+    monkeypatch.setattr(os, "replace", _reemplazar)
+    monkeypatch.setattr(rig.mo2, "aplicar_transicion_grass", _transicion)
+    monkeypatch.setattr(ga, "_verificar_activacion", _fallar)
+    activacion = asyncio.create_task(_activar(rig, almacen, lock_manager))
+    try:
+        assert await asyncio.to_thread(entrada.wait, 10)
+        if fase != "revertir":
+            tareas[-1].cancel()
+            if cancelacion_inicial:
+                activacion.cancel()
+        else:
+            activacion.cancel()
+            await asyncio.sleep(0)
+            activacion.cancel()
+        salidas, _ = await asyncio.wait({activacion}, timeout=0.2)
+        reserva = _reserva_load_order()
+        lease = await lock_manager.get_lock_info(gp.RECURSO)
+    finally:
+        continuar.set()
+    with pytest.raises(asyncio.CancelledError):
+        await activacion
+    assert not salidas
+    assert reserva == [(ga.AGENT_ID,)] and lease is not None
+    assert llamadas == ([True] if fase == "activar" else [True, False])
+    assert len(escrituras) == len(llamadas)
+    assert rig.modlist.read_bytes() == escrituras[-1]
+    assert (f"+{GCH}" in rig.lineas()) == (fase == "activar")
+    assert _reserva_load_order() == ([(ga.AGENT_ID,)] if fase != "revertir" else [])
+    assert rig.cgid_en_overwrite() == set(ARTEFACTOS)
+    assert ga.journals_de_apartado(rig.raiz) == []
+
+
+@pytest.mark.parametrize(("rechazo", "perder_lease"), [(True, False), (True, True), (False, False)])
+async def test_cancelacion_al_rechazar_o_al_entrar_en_la_compensacion(
+    rig: Rig,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    rechazo: bool,
+    perder_lease: bool,
+) -> None:
+    from sky_claw.app.db.locks import SnapshotTransactionLock
+
+    rig.certificar()
+    externo = rig.modlist.read_bytes().replace(f"-{GCH}".encode(), f"+{GCH}".encode())
+    transicion = rig.mo2.aplicar_transicion_grass
+    llamadas: list[bool] = []
+
+    async def _transicion(**opciones: Any) -> list[str]:
+        llamadas.append(opciones["activar"])
+        if rechazo:
+            rig.modlist.write_bytes(externo)
+            if perder_lease:
+                monkeypatch.setattr(SnapshotTransactionLock, "lease_lost", property(lambda self: True))
+            activacion.cancel()
+            raise GrassCacheHelperSinCacheError("rechazo antes de escribir")
+        if not opciones["activar"]:
+            activacion.cancel()
+            await asyncio.sleep(0)
+        lineas = await transicion(**opciones)
+        if opciones["activar"]:
+            activacion.cancel()
+        return lineas
+
+    monkeypatch.setattr(rig.mo2, "aplicar_transicion_grass", _transicion)
+    activacion = asyncio.create_task(_activar(rig, almacen, lock_manager))
+    with pytest.raises(asyncio.CancelledError):
+        await activacion
+    assert llamadas == ([True] if rechazo else [True, False])
+    if rechazo:
+        assert rig.modlist.read_bytes() == externo
+    else:
+        assert {f"-{GCH}", f"-{MOD}"} <= set(rig.lineas())
+    if perder_lease:
+        assert rig.cgid_en_overwrite() == set()
+        assert len(ga.journals_de_apartado(rig.raiz)) == 1
+        assert _reserva_load_order() == [(ga.AGENT_ID,)]
+        return
+    assert rig.cgid_en_overwrite() == set(ARTEFACTOS)
+    assert ga.journals_de_apartado(rig.raiz) == []
+    assert _reserva_load_order() == []
+
+
+@pytest.mark.parametrize("lease", ["grass-cache", "load-order"])
+async def test_perder_lease_al_programar_la_escritura_impide_la_transicion(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch, lease: str
+) -> None:
+    from sky_claw.app.db.locks import SnapshotTransactionLock
+
+    rig.certificar()
+    antes = rig.modlist.read_bytes()
+    comprobar = SnapshotTransactionLock.assert_owned
+    titulares: dict[str, Any] = {}
+    llamadas: list[bool] = []
+
+    async def _comprobar(self: Any, *, verify_db: bool = True) -> None:
+        await comprobar(self, verify_db=verify_db)
+        titulares[self._resource_id] = self
+        if self._resource_id == "load-order" and ga.journals_de_apartado(rig.raiz):
+            # El heartbeat informa la pérdida al ceder el turno, antes de arrancar la hija.
+            asyncio.get_running_loop().call_soon(setattr, titulares[lease], "_lease_lost", True)
+
+    async def _registrar(**opciones: Any) -> list[str]:
+        llamadas.append(opciones["activar"])
+        return []
+
+    monkeypatch.setattr(SnapshotTransactionLock, "assert_owned", _comprobar)
+    monkeypatch.setattr(rig.mo2, "aplicar_transicion_grass", _registrar)
+    resultado = await _activar(rig, almacen, lock_manager)
+    assert llamadas == []
+    assert resultado["estado"] == "HOLD_LEASE_LOST"
+    assert rig.modlist.read_bytes() == antes
+    assert _reserva_load_order() == [(ga.AGENT_ID,)]
+    assert len(ga.journals_de_apartado(rig.raiz)) == 1
+
+
 async def test_si_el_controlador_falla_despues_de_escribir_sin_confirmar_se_retiene_la_reserva(
     rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -649,8 +810,11 @@ async def test_si_el_controlador_falla_despues_de_escribir_sin_confirmar_se_reti
     rig.certificar()
     transicion = rig.mo2.aplicar_transicion_grass
 
+    escritas: list[tuple[bool, bytes]] = []
+
     async def _sin_confirmacion(**opciones: Any) -> list[str]:
         lineas = await transicion(**opciones)
+        escritas.append((opciones["activar"], rig.modlist.read_bytes()))
         if opciones["activar"]:
             raise OSError("fallo tras el reemplazo")
         return lineas
@@ -658,6 +822,7 @@ async def test_si_el_controlador_falla_despues_de_escribir_sin_confirmar_se_reti
     monkeypatch.setattr(rig.mo2, "aplicar_transicion_grass", _sin_confirmacion)
     resultado = await _activar(rig, almacen, lock_manager)
 
+    assert escritas == [(True, rig.modlist.read_bytes())]
     assert resultado["estado"] == "ACTIVATION_ROLLBACK_PENDING"
     assert gp.COMANDO_LIBERAR_RESERVA in resultado["message"]
     assert _reserva_load_order() == [(ga.AGENT_ID,)]
