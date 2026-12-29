@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from sky_claw.app.agent.tools.job_ids import nuevo_id_de_trabajo
+from sky_claw.app.ambito_de_pedido import ambito_de_pedido
 from sky_claw.local.tools.tool_result import aviso_de_historial, es_etapa_pendiente, normalize_tool_result
 
 logger = logging.getLogger(__name__)
@@ -408,6 +409,7 @@ class GestorDeTrabajosDeSynthesis:
             ),
         )
 
+    @ambito_de_pedido()
     async def _correr(self, trabajo: TrabajoDeSynthesis, ejecutar: Callable[[], Awaitable[Any]]) -> None:
         try:
             resultado = _resultado_normalizado(await ejecutar())

@@ -42,6 +42,7 @@ from sky_claw.app.agent.semantic_router import SemanticRouter
 from sky_claw.app.agent.token_budget import TokenBudgetManager
 from sky_claw.app.agent.token_circuit_breaker import TokenCircuitBreaker
 from sky_claw.app.agent.xml_tool_call_parser import extract_tool_calls, has_tool_calls
+from sky_claw.app.ambito_de_pedido import ambito_de_pedido
 from sky_claw.app.core.bootstrap_lock import async_bootstrap_lock
 from sky_claw.app.core.db_lifecycle import BUSY_TIMEOUT_POR_DEFECTO_MS, convertir_a_wal
 from sky_claw.app.core.errors import (
@@ -801,6 +802,7 @@ class LLMRouter:
     # Public entry-point
     # ------------------------------------------------------------------
 
+    @ambito_de_pedido()
     async def chat(
         self,
         user_message: str,

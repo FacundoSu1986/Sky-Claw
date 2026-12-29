@@ -188,6 +188,28 @@ class TestMessagePersistence:
 
 
 class TestChatEndTurn:
+    async def test_las_tools_de_un_turno_comparten_pedido_sin_filtrarlo_al_siguiente(self, router: LLMRouter):
+        from sky_claw.app.ambito_de_pedido import pedido_actual
+
+        vistos = []
+
+        async def ejecutar(*args, **kwargs):
+            vistos.append(pedido_actual())
+            return '{"success":true}'
+
+        ronda = {
+            "stop_reason": "tool_use",
+            "content": [{"type": "tool_use", "id": f"t{n}", "name": "run_synthesis", "input": {}} for n in range(2)],
+        }
+        fin = {"stop_reason": "end_turn", "content": [{"type": "text", "text": "Listo"}]}
+        router._provider.chat = AsyncMock(side_effect=[ronda, fin, ronda, fin])
+        with patch.object(router._tools, "execute", side_effect=ejecutar):
+            for _ in range(2):
+                await router.chat("Ejecutar Synthesis", MagicMock(spec=aiohttp.ClientSession), chat_id="perfil")
+                assert pedido_actual() is None
+        assert len(vistos) == 4 and None not in vistos
+        assert vistos[0] == vistos[1] != vistos[2] == vistos[3]
+
     @pytest.mark.asyncio
     async def test_simple_end_turn(self, router: LLMRouter) -> None:
         api_response = {
