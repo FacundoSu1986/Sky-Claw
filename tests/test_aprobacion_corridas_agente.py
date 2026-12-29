@@ -342,6 +342,7 @@ async def _receta_setup_tools(
     mo2.root = tmp_path
     mo2.data_root = tmp_path
     mo2.mods_dir = mods_dir
+    mo2.inspeccionar_cambio_de_estado = AsyncMock(return_value=None)  # el perfil todavía no lo nombra
     mo2.add_mod_to_modlist = AsyncMock()
     instalador = MagicMock()
     instalador.ensure_ngio = AsyncMock(

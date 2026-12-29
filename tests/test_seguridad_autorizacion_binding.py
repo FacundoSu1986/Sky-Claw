@@ -32,6 +32,7 @@ from sky_claw.app.security.network_gateway import EgressPolicy, NetworkGateway
 from sky_claw.app.security.path_validator import PathValidator
 from sky_claw.local.discovery.scanner import SkyrimEdition
 from sky_claw.local.local_config import LocalConfig
+from sky_claw.local.mo2.vfs import MO2Controller
 from sky_claw.local.tools_installer import (
     ADDRESS_LIBRARY_MOD_NAME,
     COMMUNITY_SHADERS_MOD_NAME,
@@ -108,6 +109,9 @@ class _Mo2Espia:
         self.mods_dir = base / "mods"
         self.data_root = base
         self.activados: list[tuple[str, str]] = []
+
+    async def inspeccionar_cambio_de_estado(self, _name: str, _profile: str, _enable: bool) -> None:
+        """``None``: el perfil no nombra al mod, así que activarlo sí cambia algo."""
 
     async def add_mod_to_modlist(self, name: str, *, profile: str) -> None:
         self.activados.append((name, profile))
@@ -262,6 +266,16 @@ async def test_sec05_download_mod_permite_refresco_de_url_con_misma_identidad() 
 # ---------------------------------------------------------------------------
 
 
+#: Con qué empieza el ``message`` cuando el operador no aprueba la activación.
+PREFIJO_SIN_ACTIVAR = "Instalado en disco pero no activado en el perfil (denegada): "
+
+#: Las dos ramas de ``setup_tools`` que activan mods, con lo que instala cada una.
+MODS_POR_RAMA: dict[str, tuple[str, ...]] = {
+    "ngio": (ADDRESS_LIBRARY_MOD_NAME, NGIO_MOD_NAME),
+    "community_shaders": (ADDRESS_LIBRARY_MOD_NAME, SSE_ENGINE_FIXES_MOD_NAME, COMMUNITY_SHADERS_MOD_NAME),
+}
+
+
 def _escenario_ngio_instalado(
     tmp_path: pathlib.Path,
 ) -> tuple[pathlib.Path, pathlib.Path, ToolsInstaller, NetworkGateway]:
@@ -343,6 +357,9 @@ async def test_sec08_setup_tools_ngio_ya_instalado_no_activa_sin_aprobacion(
     assert entrada["success"] is False
     assert entrada["status"] == "denied"
     assert entrada["activacion"] == "denegada"
+    # Los mods están en disco: lo que se frenó es la activación, no `setup_tools`.
+    assert entrada["message"].startswith(PREFIJO_SIN_ACTIVAR)
+    assert "no se ejecutó" not in entrada["message"]
     assert mo2.activados == []
     assert cfg.ngio_mods is None
     if espera_pedido:
@@ -491,8 +508,99 @@ async def test_sec08_setup_tools_nuevo_con_activacion_denegada_persiste_mods_sin
     assert entrada["status"] == "denied"
     assert entrada["activacion"] == "denegada"
     assert mo2.activados == []
+    # Recién descargado: decir «no se ejecutó» negaría una instalación que sí ocurrió.
+    assert entrada["message"].startswith(PREFIJO_SIN_ACTIVAR)
+    assert "no se ejecutó" not in entrada["message"]
     # Como quedó recién descargado en disco, el registro *_mods sí refleja la instalación.
     assert cfg.community_shaders_mods == [COMMUNITY_SHADERS_MOD_NAME]
+
+
+async def _correr_con_mo2_real(
+    tmp_path: pathlib.Path, herramienta: str, modlist_inicial: str, hitl: Any | None
+) -> tuple[dict[str, Any], pathlib.Path]:
+    """``setup_tools`` de mods ya instalados, con un ``MO2Controller`` real sobre un perfil en disco."""
+    perfil = tmp_path / "MO2" / "profiles" / "Default"
+    perfil.mkdir(parents=True)
+    modlist = perfil / "modlist.txt"
+    modlist.write_text(modlist_inicial, encoding="utf-8-sig")
+    mo2 = MO2Controller(tmp_path / "MO2", path_validator=PathValidator(roots=[tmp_path]))
+    skyrim = tmp_path / "game"
+    skyrim.mkdir()
+    (skyrim / "SkyrimSE.exe").write_bytes(b"MZ")
+    instalador = MagicMock()
+    resultados = [
+        ModInstallResult(mod_name=n, mod_dir=mo2.mods_dir / n, version="v1", already_existed=True)
+        for n in MODS_POR_RAMA[herramienta]
+    ]
+    setattr(instalador, f"ensure_{herramienta}", AsyncMock(return_value=resultados))
+
+    async def _guardar_noop(*_a: Any, **_k: Any) -> None:
+        return None
+
+    with (
+        patch("sky_claw.local.discovery.scanner.detect_skyrim_edition", return_value=SkyrimEdition.SE),
+        patch("sky_claw.local.discovery.scanner.read_skyrim_version", return_value="1.5.97"),
+        patch("sky_claw.local.local_config.guardar_config_bloqueante", _guardar_noop),
+    ):
+        crudo = await setup_tools(
+            tools_installer=instalador,
+            install_dir=tmp_path / "tools",
+            local_cfg=LocalConfig(mo2_root=str(tmp_path / "MO2"), skyrim_path=str(skyrim)),
+            config_path=tmp_path / "config.json",
+            downloader=object(),
+            tools=[herramienta],
+            gateway=NetworkGateway(EgressPolicy(block_private_ips=False)),
+            session=MagicMock(spec=aiohttp.ClientSession),
+            mods_dir=mo2.mods_dir,
+            mo2=mo2,
+            profile="Default",
+            lock_manager=GestorQueConcede(),
+            hitl=hitl,
+        )
+    return json.loads(crudo)[herramienta], modlist
+
+
+@pytest.mark.parametrize("herramienta", sorted(MODS_POR_RAMA))
+async def test_sec08_con_los_mods_ya_activos_no_pregunta(tmp_path: pathlib.Path, herramienta: str) -> None:
+    """Mismo contrato que ``toggle_mod``: sin nada que cambiar no hay nada que aprobar.
+
+    Preguntar igual hacía que repetir ``setup_tools`` (su lista por defecto trae ``ngio``) dijera «no
+    activado» de mods que ya estaban activos, si el operador no contestaba a tiempo.
+    """
+    nombres = MODS_POR_RAMA[herramienta]
+    guard = _GuardEspia(Decision.DENIED)
+    entrada, modlist = await _correr_con_mo2_real(tmp_path, herramienta, "".join(f"+{n}\n" for n in nombres), guard)
+
+    assert guard.pedidos == []
+    assert (entrada["success"], entrada["activacion"], entrada["message"]) == (True, "ok", "")
+    assert entrada["status"] == "already_installed"
+    assert entrada["activados"] == list(nombres)
+    assert modlist.read_text(encoding="utf-8-sig") == "".join(f"+{n}\n" for n in nombres)
+
+
+@pytest.mark.parametrize("herramienta", sorted(MODS_POR_RAMA))
+@pytest.mark.parametrize("aprobar", [True, False], ids=["aprobado", "denegado"])
+async def test_sec08_solo_se_pregunta_por_lo_que_va_a_cambiar(
+    tmp_path: pathlib.Path, herramienta: str, aprobar: bool
+) -> None:
+    """Con una parte ya activa, el pedido nombra solo lo que falta y el resultado no la da por inactiva."""
+    activo, *faltan = MODS_POR_RAMA[herramienta]
+    inicial = f"+{activo}\n-{faltan[0]}\n"
+    guard = _GuardEspia(Decision.APPROVED if aprobar else Decision.DENIED)
+    entrada, modlist = await _correr_con_mo2_real(tmp_path, herramienta, inicial, guard)
+
+    (pedido,) = guard.pedidos
+    assert activo not in pedido["detail"]
+    assert all(n in pedido["detail"] for n in faltan)
+    lineas = set(modlist.read_text(encoding="utf-8-sig").splitlines())
+    if aprobar:
+        assert entrada["success"] is True
+        assert entrada["activados"] == [activo, *faltan]
+        assert {f"+{n}" for n in (activo, *faltan)} <= lineas
+    else:
+        assert entrada["activacion"] == "denegada"
+        assert entrada["activados"] == [activo]
+        assert lineas == {f"+{activo}", f"-{faltan[0]}"}
 
 
 async def test_sec08_registry_pasa_hitl_a_setup_tools(tmp_path: pathlib.Path) -> None:

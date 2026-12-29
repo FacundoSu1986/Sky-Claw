@@ -81,6 +81,10 @@ _AVISO_SYNTHESIS_EXE = (
 )
 
 
+#: Con qué empieza el ``message`` de una activación que no se completó. Los mods quedaron en ``mods/``.
+_SIN_ACTIVAR = "Instalado en disco pero no activado en el perfil"
+
+
 async def _activar_en_modlist(
     mods: list[Any],
     mo2: Any | None,
@@ -104,8 +108,10 @@ async def _activar_en_modlist(
     SEC-08: antes de tomar :func:`candado_de_mods` y mutar ``modlist.txt`` exige aprobación
     humana vía :func:`crear_aprobador` (``setup_tools`` pregunta siempre, sin atajo de «Modo
     local»). Las precondiciones (``mods``, ``mo2``/``profile``, ``lock_manager``) se validan
-    antes de preguntar. La activación va entera bajo :func:`candado_de_mods`: mientras LOOT
-    ordena no se activa nada y el ``message`` dice por qué.
+    antes de preguntar. Igual que ``toggle_mod``, lo que ya está activo en el perfil no se pregunta
+    ni se toca: el pedido nombra solo lo que va a cambiar y, si no falta nada, no hay pedido. La
+    activación va entera bajo :func:`candado_de_mods`: mientras LOOT ordena no se activa nada y el
+    ``message`` dice por qué.
     """
     activados: list[str] = []
     activacion = "no_disponible"
@@ -119,30 +125,32 @@ async def _activar_en_modlist(
         activacion = "fallo"
         error = SIN_CANDADO
     else:
-        perfil_sano = sanitize_for_prompt(str(profile), max_length=128)
-        nombres_mods = ", ".join(sanitize_for_prompt(str(m.mod_name), max_length=128) for m in mods)
-        aprobar = crear_aprobador(
-            hitl,
-            herramienta="setup_tools",
-            motivo=f"Activar {herramienta} en el perfil {perfil_sano} (setup_tools)",
-            detalle=f"Activar en modlist.txt del perfil '{perfil_sano}' los mods de {herramienta}: {nombres_mods}.",
-            plazo=PLAZO_APROBACION_EN_ROUND_S,
-        )
-        rechazo_json = await aprobar()
-        if rechazo_json is not None:
-            datos_rechazo = json.loads(rechazo_json)
-            return {
-                "activados": [],
-                "activacion": "denegada",
-                "status": str(datos_rechazo.get("status", "denied")),
-                "success": False,
-                "message": str(datos_rechazo.get("message", "Activación denegada por el operador.")),
-            }
         try:
-            async with candado_de_mods(lock_manager, mo2.mods_dir):
-                for m in mods:
-                    await mo2.add_mod_to_modlist(m.mod_name, profile=profile)
+            faltan: list[Any] = []
+            for m in mods:
+                cambio = await mo2.inspeccionar_cambio_de_estado(m.mod_name, profile, True)
+                if cambio is not None and cambio.ya_esta:
                     activados.append(m.mod_name)
+                else:
+                    faltan.append(m)
+            if faltan:
+                perfil_sano = sanitize_for_prompt(str(profile), max_length=128)
+                nombres = ", ".join(sanitize_for_prompt(str(m.mod_name), max_length=128) for m in faltan)
+                rechazo_json = await crear_aprobador(
+                    hitl,
+                    herramienta="setup_tools",
+                    motivo=f"Activar {herramienta} en el perfil {perfil_sano} (setup_tools)",
+                    detalle=f"Activar en modlist.txt del perfil '{perfil_sano}' los mods de {herramienta}: {nombres}.",
+                    plazo=PLAZO_APROBACION_EN_ROUND_S,
+                    que_no_paso=f"{_SIN_ACTIVAR} (denegada)",
+                )()
+                if rechazo_json is not None:
+                    # ``status``/``success``/``message`` son los del rechazo, el mismo contrato que las demás tools.
+                    return {**json.loads(rechazo_json), "activados": activados, "activacion": "denegada"}
+                async with candado_de_mods(lock_manager, mo2.mods_dir):
+                    for m in faltan:
+                        await mo2.add_mod_to_modlist(m.mod_name, profile=profile)
+                        activados.append(m.mod_name)
             activacion = "ok" if len(activados) == len(mods) else "parcial"
         except CandadoDeModsError as exc:
             logger.warning("%s quedó sin activar: %s", herramienta, exc)
@@ -156,9 +164,7 @@ async def _activar_en_modlist(
         "activados": activados,
         "activacion": activacion,
         "success": activacion == "ok",
-        "message": ""
-        if activacion == "ok"
-        else (f"Instalado en disco pero no activado en el perfil ({activacion})" + (f": {error}" if error else "")),
+        "message": "" if activacion == "ok" else (f"{_SIN_ACTIVAR} ({activacion})" + (f": {error}" if error else "")),
     }
 
 
