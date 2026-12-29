@@ -1289,7 +1289,7 @@ class SynthesisPipelineService:
                 estado_etapa6 = await asyncio.to_thread(
                     self._readiness_etapa6,
                     outputs_etapa7,
-                    tuple(settings_profile.group_names),
+                    settings_profile.profile_group_names,
                     runner._config.mo2_profile or runner._config.profile,
                     runner._config.mo2_path,
                     runner._config.game_path,
@@ -1445,6 +1445,7 @@ class SynthesisPipelineService:
                                 captura_inicial,
                                 runner._config.profile,
                                 settings_fingerprint,
+                                settings_profile.profile_group_names,
                             )
                 except BaseException as exc:
                     # SnapshotTransactionLock cubre archivos que existían antes;

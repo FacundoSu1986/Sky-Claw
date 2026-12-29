@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
 import pytest
 
-from sky_claw.local.tools.stage_readiness import StageReadinessState
-from tests.test_brokered_synthesis import _escenario_mo2
+from sky_claw.local.tools.stage_readiness import StageReadinessState, capturar_perfil
+from sky_claw.local.tools.synthesis_recibo import guardar_recibos_synthesis
+from tests.test_brokered_synthesis import _escenario_mo2, _sembrar_etapa6_synthesis
 from tests.test_etapas_previas_lods import _resolver, _servicio
 from tests.test_synthesis_promocion_administrada import (
     _ESP_VALIDO,
@@ -88,6 +90,65 @@ async def test_la_etapa7_exige_identidad_del_lote_y_el_perfil(tmp_path, monkeypa
             recibo.write_bytes(b"{")
     evidencia = servicio.verificar_etapas_previas()
     assert evidencia.estados["7"] is not StageReadinessState.COMMITTED_FRESH, evidencia
+
+
+@pytest.mark.parametrize("activado_antes_de_wrye", [True, False])
+async def test_regenerar_un_grupo_conserva_el_perfil_y_el_recibo_del_otro(
+    tmp_path, monkeypatch, activado_antes_de_wrye
+):
+    rutas = _escenario_mo2(tmp_path)
+    monkeypatch.setenv("SYNTHESIS_PIPELINE_SETTINGS", str(rutas["settings"]))
+    monkeypatch.delenv("SYNTHESIS_PROFILE_IDENTIFIER", raising=False)
+    config = json.loads(rutas["settings"].read_bytes())
+    grupos = config["Profiles"][0]["Groups"]
+    grupos[0]["Name"] = "Alpha"
+    beta = json.loads(json.dumps(grupos[0]))
+    beta["Name"] = "Beta"
+    beta["Patchers"][0].update(ID="id-patcher-b", Nickname="PatcherB")
+    grupos.append(beta)
+    rutas["settings"].write_text(json.dumps(config), encoding="utf-8")
+
+    raiz, plugins = rutas["output"], rutas["plugins"]
+    if not activado_antes_de_wrye:
+        _sembrar_etapa6_synthesis(rutas)
+    plugins.with_name("modlist.txt").write_bytes(b"+Sky-Claw Synthesis Output\n+CanaryMod\n")
+    plugins.write_bytes(plugins.read_bytes() + b"*Alpha.esp\n*Beta.esp\n*Beta_2.esp\n")
+    if activado_antes_de_wrye:
+        _sembrar_etapa6_synthesis(rutas)
+    # El arnés debe conservar el recibo original de Wrye Bash en los dos casos.
+    monkeypatch.setattr("tests._recibo_etapa6.sembrar_recibo", lambda **_kw: None)
+    salidas = tuple(raiz / nombre for nombre in ("Alpha.esp", "Beta.esp", "Beta_2.esp"))
+    for ruta in salidas:
+        ruta.write_bytes(_ESP_VALIDO)
+        if ruta != salidas[0]:
+            # Al apartar Alpha, la vista de MO2 mantiene el grupo Beta.
+            (rutas["data_virtual"] / ruta.name).write_bytes(_ESP_VALIDO)
+    guardar_recibos_synthesis(
+        salidas,
+        plugins.parent,
+        capturar_perfil(plugins.parent),
+        "Default",
+        hashlib.sha256(rutas["settings"].read_bytes()).hexdigest(),
+        ("Alpha", "Beta"),
+    )
+    originales = {p.name: p.read_bytes() for p in raiz.iterdir()}
+    resolver = _resolver(rutas["mo2"])
+    resolver.get_skyrim_path.return_value = rutas["game"]
+    lods = _servicio(resolver)
+    assert lods.verificar_etapas_previas().estados["7"] is StageReadinessState.COMMITTED_FRESH
+
+    async def cli(*_args, **_kw):
+        salidas[0].write_bytes(_ESP_VALIDO)
+        return _SALIDA_OK, b"", 0
+
+    resultado, _, _ = await _correr(tmp_path, rutas, _BrokerConCli(rutas, cli))
+    assert resultado["success"] is True, resultado
+    prueba = lods.verificar_etapas_previas()
+    assert prueba.estados["7"] is StageReadinessState.COMMITTED_FRESH, prueba.faltantes
+    assert {p.name: p.read_bytes() for p in raiz.iterdir()} == originales
+    # Un archivo ajeno con prefijo parecido debe seguir contando como entrada.
+    plugins.write_bytes(plugins.read_bytes() + b"*BetaCompat.esp\n")
+    assert lods.verificar_etapas_previas().estados["7"] is StageReadinessState.STALE
 
 
 async def test_si_falla_el_recibo_se_restaura_toda_la_raiz(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

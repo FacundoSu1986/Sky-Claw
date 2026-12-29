@@ -83,13 +83,16 @@ def guardar_recibos_synthesis(
     captura: dict[str, bytes | None],
     perfil_synthesis: str,
     settings_sha256: str,
+    grupos_del_perfil: tuple[str, ...],
 ) -> None:
     """El servicio llama dentro del lock, con el lote validado y antes de confirmar la publicación."""
     if capturar_perfil(perfil) != captura:
         raise ValueError("El perfil de MO2 cambió durante la generación de Synthesis")
     archivos = {ruta.name.lower(): ruta for ruta in salidas}
     grupos = agrupar_salidas([ruta.name for ruta in salidas])
-    entradas = _entradas(captura, tuple(grupos))
+    # Una corrida parcial reemplaza sólo sus grupos. Los ESP de los otros grupos
+    # habilitados siguen siendo salidas, igual que al verificar el perfil completo.
+    entradas = _entradas(captura, grupos_del_perfil)
     for grupo, miembros in grupos.items():
         datos = {
             "esquema": _ESQUEMA,

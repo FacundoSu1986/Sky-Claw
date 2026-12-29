@@ -54,6 +54,7 @@ async def test_estado_posterior_a_publicar_en_ambas_superficies(
             capturar_perfil(perfil),
             "Default",
             hashlib.sha256(rutas["settings"].read_bytes()).hexdigest(),
+            ("Synthesis", "OtroGrupo") if caso == "grupo_faltante" else ("Synthesis",),
         )
     if caso == "incomprobable":
         (perfil / "modlist.txt").unlink()

@@ -24,6 +24,7 @@ def _registrar(rutas: dict[str, Path]) -> None:
         capturar_perfil(perfil),
         perfil.name,
         hashlib.sha256(rutas["settings"].read_bytes()).hexdigest(),
+        ("Synthesis",),
     )
 
 
