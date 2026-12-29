@@ -643,6 +643,101 @@ async def test_se_revierte_la_escritura_propia_antes_de_salir(
     assert _reserva_load_order() == []
 
 
+def _cierre_global_con_reemplazo(tmp: pathlib.Path, estado: pathlib.Path, fase: str) -> None:
+    """Proceso hijo con loop y executor propios. Se detiene el reemplazo real hasta observar los locks."""
+    SystemPaths.runtime_state_dir = classmethod(lambda cls: estado)
+    rig = Rig(tmp)
+    rig.certificar()
+    almacen = AlmacenDeJournal(tmp / "estado" / "grass_publicacion", endurecer=_sin_endurecer)
+    gestor = DistributedLockManager(tmp / "locks.db", max_retries=1)
+    entrar = threading.Event()
+    continuar = threading.Event()
+    salio = threading.Event()
+    original = os.replace
+    escrituras: list[bytes] = []
+    salida: list[bytes] = []
+    observacion: list[Any] = []
+
+    def _reemplazar(origen: Any, destino: Any) -> None:
+        if destino != rig.modlist:
+            return original(origen, destino)
+        if len(escrituras) == (0 if fase == "activar" else 1):
+            entrar.set()
+            assert continuar.wait(10)
+        original(origen, destino)
+        escrituras.append(rig.modlist.read_bytes())
+
+    def _fallar(*args: Any, **kwargs: Any) -> None:
+        raise ga.ActivacionNoVerificadaError("fallo tras activar")
+
+    def _observar() -> None:
+        try:
+            # Si se libera antes, registrar las bases ya cerradas. La prueba de orden
+            # se hace también en el caller, con el reemplazo aún detenido por la barrera.
+            salio.wait(0.5)
+            for db in (tmp / "locks.db", LoadOrderCoordination().db_path):
+                with contextlib.closing(sqlite3.connect(db)) as con:
+                    observacion.append(list(con.execute("SELECT resource_id FROM resource_locks")))
+            observacion.append(_reserva_load_order())
+        finally:
+            continuar.set()
+
+    async def _ejecutar() -> None:
+        try:
+            await _activar(rig, almacen, gestor)
+        except asyncio.CancelledError:
+            salida.extend(escrituras)
+            salio.set()
+            raise
+        finally:
+            await gestor.close()
+
+    observador = threading.Thread(target=_observar)
+
+    async def _principal() -> None:
+        await gestor.initialize()
+        tarea = asyncio.create_task(_ejecutar())
+        assert await asyncio.to_thread(entrar.wait, 10), tarea
+        observador.start()
+        # El retorno dispara la cancelación global de asyncio.run.
+
+    with pytest.MonkeyPatch.context() as parche:
+        parche.setattr(os, "replace", _reemplazar)
+        parche.setattr(ga, "_verificar_activacion", _fallar)
+        asyncio.run(_principal())
+    observador.join()
+    assert observacion == [[("grass-cache",)], [("load-order",)], [(ga.AGENT_ID,)]], observacion
+    assert salio.is_set() and salida == escrituras
+    assert len(escrituras) == (1 if fase == "activar" else 2)
+    assert rig.modlist.read_bytes() == escrituras[-1]
+    assert (f"+{GCH}" in rig.lineas()) == (fase == "activar")
+    assert _reserva_load_order() == [(ga.AGENT_ID,)]
+    assert rig.cgid_en_overwrite() == set(ARTEFACTOS)
+    assert ga.journals_de_apartado(rig.raiz) == []
+
+
+@pytest.mark.parametrize("fase", ["activar", "revertir"])
+def test_cierre_global_no_libera_las_leases_antes_del_reemplazo(tmp_path: pathlib.Path, fase: str) -> None:
+    hijo = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import pathlib, sys\n"
+            "from tests.test_grass_activacion import _cierre_global_con_reemplazo\n"
+            "_cierre_global_con_reemplazo(pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3])",
+            str(tmp_path / "hijo"),
+            str(SystemPaths.runtime_state_dir()),
+            fase,
+        ],
+        env={**os.environ, "SKYCLAW_ISOLATED": "1", "PYTHONPATH": str(RAIZ)},
+        capture_output=True,
+        text=True,
+        timeout=45,
+        check=False,
+    )
+    assert hijo.returncode == 0, hijo.stderr[-2000:]
+
+
 @pytest.mark.parametrize(
     ("fase", "cancelacion_inicial"),
     [("activar", False), ("activar", True), ("revertir", False), ("revertir", True), ("cancelar_compensacion", False)],
