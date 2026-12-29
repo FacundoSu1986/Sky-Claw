@@ -64,6 +64,7 @@ from sky_claw.local.tools.synthesis_runner import (
     SynthesisRunner,
     SynthesisValidationError,
     es_output_de_grupo,
+    validar_lote_synthesis,
 )
 
 if TYPE_CHECKING:
@@ -1403,12 +1404,14 @@ class SynthesisPipelineService:
                         if result.success and not result_outputs:
                             raise SynthesisValidationError("Synthesis returned success without an output ESP")
                         if result.success:
-                            for output_file in result_outputs:
-                                if not await runner.validate_synthesis_esp(output_file):
-                                    raise SynthesisValidationError(
-                                        "ESP validation failed: corrupted or invalid",
-                                        esp_path=output_file,
-                                    )
+                            await validar_lote_synthesis(
+                                runner,
+                                config=runner._config,
+                                grupos=settings_profile.group_names,
+                                salidas=result_outputs,
+                                huella=load_order_fingerprint,
+                                dentro_de_data=self._data_visibility_domain == "physical",
+                            )
 
                         # Pipeline failure → raise para activar rollback.
                         if not result.success:
@@ -1506,7 +1509,9 @@ class SynthesisPipelineService:
                     tx_id,
                     extra={"pipeline_stage": self.PIPELINE_STAGE, "tx_id": tx_id},
                 )
-            logger.error("Pipeline Synthesis falló: %s", exc)
+            logger.error(
+                "Pipeline Synthesis falló: %s", exc, extra={"pipeline_stage": self.PIPELINE_STAGE, "tx_id": tx_id}
+            )
             _rc = getattr(exc, "return_code", None)
             partial_outputs: tuple[pathlib.Path, ...] = ()
             if self._output_path is not None:

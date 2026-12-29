@@ -286,8 +286,8 @@ class BrokeredSynthesisRunner:
     async def _probe_output_files(self, group_names: tuple[str, ...]) -> dict[pathlib.Path, _EspProbe]:
         return await self._local_inspector._probe_output_files(group_names)
 
-    async def validate_synthesis_esp(self, esp_path: pathlib.Path) -> bool:
-        return await self._local_inspector.validate_synthesis_esp(esp_path)
+    async def validate_synthesis_esp(self, esp_path: pathlib.Path, *, disponibles: set[str] | None = None) -> bool:
+        return await self._local_inspector.validate_synthesis_esp(esp_path, disponibles=disponibles)
 
     # --- Atestación VFS ---
 
@@ -538,7 +538,7 @@ class VfsRequiredSynthesisRunner:
         del group_names
         raise SynthesisExecutionError(self._reason)
 
-    async def validate_synthesis_esp(self, esp_path: pathlib.Path) -> bool:
+    async def validate_synthesis_esp(self, esp_path: pathlib.Path, *, disponibles: set[str] | None = None) -> bool:
         del esp_path
         raise SynthesisExecutionError(self._reason)
 
