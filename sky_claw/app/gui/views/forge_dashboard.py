@@ -331,6 +331,21 @@ def _es_enterprise() -> bool:
     return tema_vigente(get_store().get(CLAVE_TEMA)) == ENTERPRISE
 
 
+class _BloqueConTema(ui.element):
+    """La suscripción vive lo que vive el bloque, incluso si se navega durante el guardado."""
+
+    _desvincular: Callable[[], None] | None = None
+
+    def al_cambiar_tema(self, actualizar: Callable[[], None]) -> None:
+        actualizar()
+        self._desvincular = get_store().subscribe(CLAVE_TEMA, actualizar)
+
+    def _handle_delete(self) -> None:
+        if self._desvincular:
+            self._desvincular()
+        super()._handle_delete()
+
+
 def _cb(callbacks: dict[str, Callable], name: str) -> Callable | None:
     fn = callbacks.get(name)
     return fn if callable(fn) else None
@@ -603,24 +618,7 @@ def render_forge_dashboard(
                     rotulo = next((s["label"] for s in _NAV if s["key"] == active_section), active_section)
                     ui.html(f"<h1>{_e(rotulo)}</h1>").classes("sc-titulo-pagina")
                 if active_section in ("Dashboard", "Panel"):
-                    with ui.element("div").classes("sc-tablero"):
-                        _hero(active, conflicts, callbacks)
-                        _stats(active, pending, conflicts, storage)
-                        if _es_enterprise():
-                            with ui.element("div").classes("sc-mesa"):
-                                with ui.element("section").classes("sc-herramientas"):
-                                    _rituales(callbacks)
-                                _actividad(mods, callbacks)
-                            _respaldo_y_diagnostico(callbacks)
-                        else:
-                            # El orden del DOM y del teclado coincide en cada tema.
-                            bloques = (_respaldo_y_diagnostico, _rituales)
-                            if get_store().get(CLAVE_TEMA) == HIELO:
-                                bloques = (_rituales, _respaldo_y_diagnostico)
-                            for bloque in bloques:
-                                bloque(callbacks)
-                            _actividad(mods, callbacks)
-                            _filacteria()
+                    _tablero(active, pending, conflicts, storage, mods, callbacks)
                 elif active_section == "Mods":
                     _mods_screen(mods, callbacks, search_query)
                 elif active_section == "Conflicts":
@@ -633,10 +631,48 @@ def render_forge_dashboard(
                     _placeholder(active_section, callbacks)
 
 
-def _actividad(mods: list[dict[str, Any]], callbacks: dict[str, Callable[..., Any]]) -> None:
-    with ui.element("div").classes("sc-dos"):
-        _orden_carga(mods, callbacks)
-        _asistente_panel(callbacks)
+def _tablero(
+    active: int,
+    pending: int,
+    conflicts: int,
+    storage: float,
+    mods: list[dict[str, Any]],
+    callbacks: dict[str, Callable[..., Any]],
+) -> None:
+    """Reorganiza sólo el Panel. El cofre y el chat conservan sus campos y sus callbacks."""
+    with _BloqueConTema("div").classes("sc-tablero") as tablero:
+        inicio = ui.element("div").style(_FRAGMENTO)
+        with ui.element("div") as mesa:
+            herramientas = ui.element("section")
+            with ui.element("div").classes("sc-dos"):
+                orden = ui.element("div").style(_FRAGMENTO)
+                _asistente_panel(callbacks)
+        with ui.element("div").style(_FRAGMENTO) as respaldo:
+            _respaldo_y_diagnostico(callbacks)
+        pie = ui.element("div").style(_FRAGMENTO)
+
+    def actualizar() -> None:
+        empresa = _es_enterprise()
+        # El orden del DOM y del teclado coincide en cada tema. Se mueve el mismo
+        # cofre, sin reiniciar su consulta ni borrar las rutas que se estén editando.
+        mesa.classes(replace="sc-mesa" if empresa else "")
+        herramientas.classes(replace="sc-herramientas" if empresa else "")
+        if empresa:
+            respaldo.move(tablero, 2)
+        else:
+            respaldo.move(mesa, 1 if get_store().get(CLAVE_TEMA) == HIELO else 0)
+        with inicio.clear():
+            _hero(active, conflicts, callbacks)
+            _stats(active, pending, conflicts, storage)
+        with herramientas.clear():
+            _rituales(callbacks)
+        with orden.clear():
+            _orden_carga(mods, callbacks)
+        with pie.clear():
+            if not empresa:
+                _filacteria()
+
+    tablero.al_cambiar_tema(actualizar)
 
 
 def _respaldo_y_diagnostico(callbacks: dict[str, Callable]) -> None:
@@ -2635,15 +2671,9 @@ def _asistente_panel(callbacks: dict[str, Callable]) -> None:
 
 
 def _asistente(chat_messages: list[dict[str, Any]], is_thinking: bool, callbacks: dict[str, Callable]) -> None:
-    with ui.element("section").classes("sc-placa sc-panel sc-panel--frio"):
+    with _BloqueConTema("section").classes("sc-placa sc-panel sc-panel--frio") as asistente:
         with ui.element("div").classes("sc-panel-cab"):
-            ui.html(
-                f"{enterprise.icono('asistente')}<h2>Asistente</h2>"
-                if _es_enterprise()
-                else f'<span class="sc-ranura" aria-hidden="true">{emblema_html("cuervo", 41)}</span>'
-                "<div><div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.06em; color:#ecdfc2;\">Asistente Arcano</div>"
-                "<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:12.5px; color:#a69d88;\">Consejero de la forja</div></div>"
-            ).style(_FRAGMENTO)
+            cabecera = ui.html().style(_FRAGMENTO)
             on_new_chat = _cb(callbacks, "on_new_chat")
             nueva = (
                 ui.element("button")
@@ -2667,15 +2697,9 @@ def _asistente(chat_messages: list[dict[str, Any]], is_thinking: bool, callbacks
                 "position:relative; flex:1; min-height:212px; max-height:420px; overflow-y:auto; padding:16px 18px; display:flex; flex-direction:column; gap:13px;"
             )
         ):
-            if not chat_messages:
-                saludo = (
-                    "¿Qué querés revisar de tu instalación?"
-                    if _es_enterprise()
-                    else "¡Salve, Dovahkiin! Soy tu Asistente Arcano. ¿Qué deseas forjar hoy?"
-                )
-                _chat_bubble(saludo, is_user=False)
+            bienvenida = ui.html() if not chat_messages else None
             for c in chat_messages:
-                _chat_bubble(str(c.get("content", "")), is_user=bool(c.get("is_user", False)))
+                ui.html(_burbuja_html(str(c.get("content", "")), is_user=bool(c.get("is_user", False))))
             if is_thinking:
                 ui.html(
                     "<div style=\"display:flex; align-items:center; gap:8px; color:#a39a85; font-family:'EB Garamond',serif; font-style:italic; font-size:13px;\">"
@@ -2691,7 +2715,7 @@ def _asistente(chat_messages: list[dict[str, Any]], is_thinking: bool, callbacks
         ):
             on_send = _cb(callbacks, "on_send_message")
             chat_input = (
-                ui.input(placeholder="Habla, y escucharé…" if not _es_enterprise() else "Escribí un mensaje…")
+                ui.input(placeholder="Habla, y escucharé…")
                 .classes("sc-chat-input")
                 .props(
                     'dense borderless dark aria-label="Mensaje al asistente" input-style="color:#e8e2d4; font-family:EB Garamond,serif; font-size:14.5px"'
@@ -2734,8 +2758,30 @@ def _asistente(chat_messages: list[dict[str, Any]], is_thinking: bool, callbacks
                     '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#1c130a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>'
                 )
 
+    indicacion_forja = chat_input.props["placeholder"]
 
-def _chat_bubble(text: str, is_user: bool) -> None:
+    def actualizar() -> None:
+        empresa = _es_enterprise()
+        cabecera.content = (
+            f"{enterprise.icono('asistente')}<h2>Asistente</h2>"
+            if empresa
+            else f'<span class="sc-ranura" aria-hidden="true">{emblema_html("cuervo", 41)}</span>'
+            "<div><div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.06em; color:#ecdfc2;\">Asistente Arcano</div>"
+            "<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:12.5px; color:#a69d88;\">Consejero de la forja</div></div>"
+        )
+        chat_input.props["placeholder"] = "Escribí un mensaje…" if empresa else indicacion_forja
+        if bienvenida is not None:
+            saludo = (
+                "¿Qué querés revisar de tu instalación?"
+                if empresa
+                else "¡Salve, Dovahkiin! Soy tu Asistente Arcano. ¿Qué deseas forjar hoy?"
+            )
+            bienvenida.content = _burbuja_html(saludo, is_user=False)
+
+    asistente.al_cambiar_tema(actualizar)
+
+
+def _burbuja_html(text: str, is_user: bool) -> str:
     if is_user:
         wrap = "display:flex; justify-content:flex-end;"
         who, who_color, who_align = "TÚ", "#a39a85", "text-align:right;"
@@ -2750,7 +2796,7 @@ def _chat_bubble(text: str, is_user: bool) -> None:
             "background:rgba(255,255,255,.045); color:#d8cfba; border:1px solid rgba(255,255,255,.09);"
             " border-radius:9px 9px 9px 2px;"
         )
-    ui.html(
+    return (
         f'<div class="sc-mensaje" data-propio="{int(is_user)}" style="{wrap}"><div style="max-width:82%;">'
         f"<div style=\"font-family:'Spline Sans Mono',monospace; font-size:10px; letter-spacing:.1em; color:{who_color}; margin-bottom:4px; {who_align}\">{who}</div>"
         f"<div style=\"padding:9px 13px; font-family:'EB Garamond',serif; font-size:14px; line-height:1.45; {bubble}\">{_e(text)}</div></div></div>"
@@ -2762,14 +2808,17 @@ def _filacteria() -> None:
     ui.html('<div class="sc-filacteria">«Que tu orden de carga sea estable y tu juego, eterno.»</div>')
 
 
+def _rotulo_html(texto: str, empresa: str) -> str:
+    """Los rótulos simples cambian por CSS sin reconstruir los campos en edición."""
+    if not empresa:
+        return _e(texto)
+    return f'<span class="sc-rotulo-forja">{_e(texto)}</span><span class="sc-rotulo-empresa">{_e(empresa)}</span>'
+
+
 def _cabecera_de_seccion_html(emblema: str, titulo: str, *, empresa: str = "") -> str:
-    """El título de Ajustes cambia por CSS para no reconstruir el formulario en edición."""
-    rotulo = _e(titulo)
-    if empresa:
-        rotulo = f'<span class="sc-rotulo-forja">{rotulo}</span><span class="sc-rotulo-empresa">{_e(empresa)}</span>'
     return (
         f'<div class="sc-seccion-cab">{medallon_html(emblema, lado=52)}'
-        f'<h2 class="sc-seccion-titulo">{rotulo}</h2></div>'
+        f'<h2 class="sc-seccion-titulo">{_rotulo_html(titulo, empresa)}</h2></div>'
     )
 
 
@@ -2778,9 +2827,10 @@ def _tono_de_texto(color: str) -> str:
     return f"color-mix(in oklab, {color} 72%, #fff)"
 
 
-def _vacio_html(emblema: str, texto: str, tono: str = ACCENT) -> str:
+def _vacio_html(emblema: str, texto: str, tono: str = ACCENT, *, empresa: str = "") -> str:
     """Seam puro: una pantalla o un apartado sin nada que mostrar."""
-    return f'<div class="sc-vacio" style="--sc-tono:{tono};">{emblema_html(emblema, 72)}<div>{_e(texto)}</div></div>'
+    rotulo = _rotulo_html(texto, empresa)
+    return f'<div class="sc-vacio" style="--sc-tono:{tono};">{emblema_html(emblema, 72)}<div>{rotulo}</div></div>'
 
 
 def _mods_screen(mods: list[dict[str, Any]], callbacks: dict[str, Callable], search_query: str = "") -> None:
@@ -2856,7 +2906,7 @@ def _conflicts_screen(
                 .style("flex-shrink:0; padding:9px 18px; font-size:12px; letter-spacing:.06em;")
             )
             with scan_btn:
-                ui.html("Detectar conflictos" if _es_enterprise() else "Detectar disputas")
+                ui.html(_rotulo_html("Detectar disputas", "Detectar conflictos"))
             scan_btn.on("click", lambda _=None: on_scan())
         # F6: análisis profundo de records vía xEdit (lento, requiere SSEEdit).
         # Estilo secundario para distinguirlo del escaneo liviano de arriba.
@@ -2871,10 +2921,14 @@ def _conflicts_screen(
                 ui.html("Análisis profundo (xEdit)")
             deep_btn.on("click", lambda _=None: on_deep())
     if not conflicts:
-        texto = (
-            "No hay conflictos pendientes." if _es_enterprise() else "No hay disputas — tu orden de carga está en paz."
+        ui.html(
+            _vacio_html(
+                "conflicts",
+                "No hay disputas — tu orden de carga está en paz.",
+                GREEN,
+                empresa="No hay conflictos pendientes.",
+            )
         )
-        ui.html(_vacio_html("conflicts", texto, GREEN))
     else:
         on_resolve = _cb(callbacks, "on_conflict_resolve")
         with ui.element("div").classes("sc-placa sc-lista").style(f"--sc-tono:{RED};"):
@@ -3473,15 +3527,17 @@ def _downloads_screen(downloads: dict[str, Any], callbacks: dict[str, Callable])
         with ui.element("div").style("max-width:860px; margin-bottom:24px;"):
             _edicto(pending, on_respond)
     else:
-        texto = (
-            "No hay descargas pendientes de aprobación."
-            if _es_enterprise()
-            else "El guardián descansa — no hay descargas esperando aprobación."
+        ui.html(
+            _vacio_html(
+                "pending",
+                "El guardián descansa — no hay descargas esperando aprobación.",
+                GREEN,
+                empresa="No hay descargas pendientes de aprobación.",
+            )
         )
-        ui.html(_vacio_html("pending", texto, GREEN))
 
     # ── Registro de la Puerta ──
-    registro = "Historial de actividad" if _es_enterprise() else "REGISTRO DE LA PUERTA"
+    registro = _rotulo_html("REGISTRO DE LA PUERTA", "Historial de actividad")
     ui.html(
         '<div style="display:flex; align-items:center; gap:16px; margin:8px 0 14px;">'
         f"<h3 style=\"margin:0; font-family:'Cinzel',serif; font-weight:700; font-size:14px; letter-spacing:.18em; color:#c9b998;\">{registro}</h3>"

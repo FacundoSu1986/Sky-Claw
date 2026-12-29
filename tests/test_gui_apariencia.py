@@ -306,7 +306,7 @@ async def test_selector_aplica_solo_el_tema_y_revierte_si_no_se_puede_guardar(pe
 
 @pytest.mark.parametrize(("tema", "otro"), _CAMBIOS)
 async def test_la_pagina_real_aplica_cada_transicion_sin_perder_ediciones(tmp_path, monkeypatch, tema, otro):
-    """Dos ventanas con la página de producción, sin dobles: cortar una conexión del tema tiene que romper acá."""
+    """Conserva vistas ya dibujadas, como al navegar antes de que termine la escritura del tema."""
     import asyncio
 
     from nicegui import Client, core, ui
@@ -325,10 +325,27 @@ async def test_la_pagina_real_aplica_cada_transicion_sin_perder_ediciones(tmp_pa
     def clases_activas(elemento):
         return clases_de_temas.intersection(elemento.classes)
 
+    def comprobar_panel(cliente, esperado):
+        # Una clase en la raíz no alcanza. La estructura, el orden de teclado y la acción
+        # del héroe también tienen que corresponder al tema recién guardado.
+        elementos = list(cliente.content.descendants())
+        clases = [clase for e in elementos for clase in e.classes]
+        assert (clases.index("sc-rituales") < clases.index("sc-cofre")) is (esperado != "forja")
+        assert clases.count("sc-mesa") == int(esperado == "enterprise")
+        assert clases.count("sc-ritual") == len(vista._RITUALS)
+        assert clases.count("sc-cofre") == clases.count("sc-chat-input") == 1
+        html = "".join(str(getattr(e, "content", "")) for e in elementos)
+        assert ("Gestionar mods" in html) is (esperado == "enterprise")
+        assert ("PREPARAR JUEGO" in html) is (esperado != "enterprise")
+        assert ("Asistente Arcano" in html) is (esperado != "enterprise")
+        assert ("¿Qué querés revisar" in html) is (esperado == "enterprise")
+        entrada = next(e for e in elementos if "sc-chat-input" in e.classes)
+        assert ("Escribí" in entrada.props["placeholder"]) is (esperado == "enterprise")
+
     ventanas = []
     modales = []
     try:
-        for seccion in ("Dashboard", "Settings"):
+        for seccion in ("Dashboard", "Conflicts", "Downloads", "Settings"):
             gui.get_store().set("active_section", seccion)
             with Client(ui.page("/apariencia"), request=None) as cliente:
                 ventanas.append(cliente)
@@ -338,10 +355,15 @@ async def test_la_pagina_real_aplica_cada_transicion_sin_perder_ediciones(tmp_pa
             assert clases_activas(cliente.content) == _CLASES[tema]
             assert clases_activas(modal) == _CLASES[tema], "Quasar lleva el modal a <body>: necesita la clase propia"
             assert sum(e.props.get("aria-current") == "page" for e in cliente.elements.values()) == 1
-        panel, ajustes = ventanas
-        clases = [clase for e in panel.elements.values() for clase in e.classes]
-        assert (clases.index("sc-rituales") < clases.index("sc-cofre")) is (tema != "forja")
-        assert ("sc-mesa" in clases) is (tema == "enterprise")
+        panel, conflictos, descargas, ajustes = ventanas
+        comprobar_panel(panel, tema)
+        mensaje = next(e for e in panel.elements.values() if "sc-chat-input" in e.classes)
+        mensaje.set_value("Mensaje sin enviar")
+        cofre = next(e for e in panel.elements.values() if "sc-cofre" in e.classes)
+        carpeta = next(e for e in cofre.descendants() if isinstance(e, ui.input))
+        carpeta.set_value("Carpeta sin guardar")
+        numero = next(e for e in descargas.elements.values() if isinstance(e, ui.input) and "sc-campo" in e.classes)
+        numero.set_value("1452")
 
         (selector,) = [
             e for e in ajustes.elements.values() if isinstance(e, ui.toggle) and e.options == apariencia.TEMAS
@@ -353,13 +375,25 @@ async def test_la_pagina_real_aplica_cada_transicion_sin_perder_ediciones(tmp_pa
         async with asyncio.timeout(10):
             while not selector.enabled or gui.get_store().get("tema_gui") != otro:
                 await asyncio.sleep(0.01)
-        for elemento in (panel.content, ajustes.content, *modales):
+        for elemento in [*(v.content for v in ventanas), *modales]:
             assert clases_activas(elemento) == _CLASES[otro]
+        comprobar_panel(panel, otro)
+        for vista_abierta, etiquetas in (
+            (conflictos, ("Detectar conflictos", "No hay conflictos pendientes.")),
+            (descargas, ("Historial de actividad", "No hay descargas pendientes de aprobación.")),
+        ):
+            html = "".join(str(getattr(e, "content", "")) for e in vista_abierta.elements.values())
+            for etiqueta in etiquetas:
+                assert f'<span class="sc-rotulo-empresa">{etiqueta}</span>' in html
+        assert not numero.is_deleted and numero.value == "1452"
+        assert not mensaje.is_deleted and mensaje.value == "Mensaje sin enviar"
+        assert not carpeta.is_deleted and carpeta.value == "Carpeta sin guardar"
         assert not campo.is_deleted and campo.value == "Edición sin guardar"
         assert tomllib.loads(ruta.read_text(encoding="utf-8"))["tema_gui"] == otro
     finally:
         for cliente in ventanas:
             cliente.delete()
+    assert not gui.get_store()._subscribers.get(apariencia.CLAVE_TEMA)
 
 
 def test_el_selector_se_repinta_en_las_otras_ventanas():
