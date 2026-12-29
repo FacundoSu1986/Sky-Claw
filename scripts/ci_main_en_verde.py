@@ -277,16 +277,22 @@ def _reevaluar_pr(
     del_pr = [corrida for corrida in corridas if corrida["event"] == "pull_request"]
     if not del_pr:
         return "sin corrida del gate (su check falta y eso ya bloquea)"
-    corrida = del_pr[0]
-    if corrida["status"] != "completed":
-        # Un gate en curso pudo haber leído las corridas de main ANTES de que terminara la que disparó esta
-        # reevaluación: saltearlo dejaría su veredicto viejo fijo hasta el próximo evento del PR. Se espera y se re-corre.
-        _esperar_a_que_termine(corrida["databaseId"], ejecutar, esperar, presupuesto)
-    jobs = [job for job in _jobs_de(ejecutar, corrida["databaseId"]) if job["name"] == NOMBRE_DEL_GATE]
-    if len(jobs) != 1 or not isinstance(jobs[0].get("databaseId"), int):
-        raise ValueError(f"la corrida {corrida['databaseId']} no tiene exactamente un job «{NOMBRE_DEL_GATE}»")
-    ejecutar(["run", "rerun", str(corrida["databaseId"]), "--job", str(jobs[0]["databaseId"])])
-    return f"re-evaluado (corrida {corrida['databaseId']})"
+    for corrida in del_pr:
+        if corrida["status"] != "completed":
+            # Un gate en curso pudo haber leído las corridas de main ANTES de que terminara la que disparó esta
+            # reevaluación: saltearlo dejaría su veredicto viejo fijo hasta el próximo evento del PR. Se espera y se re-corre.
+            _esperar_a_que_termine(corrida["databaseId"], ejecutar, esperar, presupuesto)
+        todos = _jobs_de(ejecutar, corrida["databaseId"])
+        if not todos:
+            # Cancelada por la concurrencia antes de arrancar un job (varias etiquetas a la vez): no publicó ningún check,
+            # así que no hay veredicto suyo que refrescar. El vigente es el de la siguiente.
+            continue
+        jobs = [job for job in todos if job["name"] == NOMBRE_DEL_GATE]
+        if len(jobs) != 1 or not isinstance(jobs[0].get("databaseId"), int):
+            raise ValueError(f"la corrida {corrida['databaseId']} no tiene exactamente un job «{NOMBRE_DEL_GATE}»")
+        ejecutar(["run", "rerun", str(corrida["databaseId"]), "--job", str(jobs[0]["databaseId"])])
+        return f"re-evaluado (corrida {corrida['databaseId']})"
+    raise ValueError(f"ninguna de las {len(del_pr)} corridas del gate para este commit llegó a tener jobs")
 
 
 def reevaluar(ejecutar: Ejecutor = _gh, esperar: Espera = time.sleep) -> int:

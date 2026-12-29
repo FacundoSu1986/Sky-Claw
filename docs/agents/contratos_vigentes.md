@@ -30,8 +30,11 @@ todavía puede marcarla como deshecha más adelante, y por eso el aviso lo dice.
 primero**: si el disco va antes que la base, un fallo del journal ya no revierte nada y hay que avisar. DynDOLOD hace
 las dos cosas: sus cierres con handoff (resume y supersede) confirman el disco primero y avisan; el cierre sin handoff
 commitea primero, su fallo revierte la salida y sale como error. Pandora también avisa cuando deja la transacción
-`PENDING` a propósito porque no pudo restaurar `Settings.json` (#1215). En lo que vuelve al agente el aviso va antes
-que las listas y la consola: el router corta el JSON por posición (`MAX_TOOL_RESULT_CHARS`). Test ancla:
+`PENDING` a propósito porque no pudo restaurar `Settings.json` (#1215). En lo que vuelve al agente el aviso no depende
+del orden de las claves: si el JSON pasa `MAX_TOOL_RESULT_CHARS`, el router acorta los campos largos y deja enteros los
+cortos (`sky_claw/app/agent/recorte_de_resultado.py`, ancla `tests/test_recorte_de_resultado_de_tool.py`). Y si un
+texto parece una instrucción, el router bloquea ese texto y no el resultado, así que un éxito no llega como fallo (ancla
+`tests/test_seguridad_dato_dudoso_no_tapa_el_resto.py`). Test ancla:
 `tests/test_commit_de_historial.py`, que enumera por AST cada commit de `sky_claw/` por (función, método) y congela por
 qué su fallo no queda callado.
 

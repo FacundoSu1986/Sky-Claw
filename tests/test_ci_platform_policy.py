@@ -285,7 +285,8 @@ def test_cada_shard_corre_su_parte_con_cobertura_y_deja_su_manifiesto() -> None:
     }
     assert _lineas_de_run(paso) == [
         "New-Item -ItemType Directory -Force shard-out | Out-Null",
-        "python -m pytest -p scripts.ci_particion --cov=sky_claw --cov=scripts --cov-report= tests/",
+        "python -m pytest -p scripts.ci_particion -rs --junitxml=shard-out/pytest.xml "
+        "--cov=sky_claw --cov=scripts --cov-report= tests/",
     ]
     # Sin ``shell``: PowerShell, el shell por defecto de Windows y el que usaba el job único. Con ``bash`` dos tests que
     # asumen un proceso sin privilegios fallaron en el primer ensayo de CI (#966) y con PowerShell pasan: el resultado
@@ -453,6 +454,30 @@ def test_posix_conserva_una_senal_informativa_acotada() -> None:
 
     objetivos_configurados = sorted(token for token in tokens if token.startswith("tests/"))
     assert objetivos_configurados == sorted(OBJETIVOS_POSIX)
+
+
+def test_posix_complementario_cubre_casos_unicos_fuera_de_la_seleccion_original() -> None:
+    """El CI obligatorio valida las referencias aunque el job de Ubuntu sea informativo."""
+    paso = _paso_por_id(_jobs()["test-posix-core"], "run_posix_complementarios")
+    lista = "tests/posix_complementarios.txt"
+    lineas = _lineas_de_run(paso)
+    assert lineas[0] == f"python -m pytest -q -rs --junitxml=posix-complementarios.xml @{lista}"
+    assert "if len(casos) != esperados or raiz.find('.//skipped') is not None:" in lineas
+
+    objetivos = (RAIZ / lista).read_text(encoding="utf-8").splitlines()
+    assert len(objetivos) == len(set(objetivos)) == 71
+    for objetivo in objetivos:
+        ruta, *partes = objetivo.partition("[")[0].split("::")
+        assert re.fullmatch(r"tests/test_\w+\.py", ruta) and len(partes) in (1, 2), objetivo
+        assert ruta not in OBJETIVOS_POSIX and objetivo.partition("[")[0] not in OBJETIVOS_POSIX
+        cuerpo = ast.parse((RAIZ / ruta).read_text(encoding="utf-8")).body
+        if len(partes) == 2:
+            clases = [n for n in cuerpo if isinstance(n, ast.ClassDef) and n.name == partes[0]]
+            assert len(clases) == 1, objetivo
+            cuerpo = clases[0].body
+        assert any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == partes[-1] for n in cuerpo), (
+            objetivo
+        )
 
 
 def test_objetivos_posix_apuntan_a_tests_reales_y_cubren_skip_win32_de_etapa6() -> None:

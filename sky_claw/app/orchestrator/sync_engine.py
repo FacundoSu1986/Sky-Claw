@@ -19,11 +19,12 @@ import configparser
 import contextlib
 import logging
 import pathlib
+import sys
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import aiohttp
 from pydantic import BaseModel, ConfigDict, Field
@@ -64,7 +65,7 @@ from sky_claw.local.mo2.version_de_mod import hay_version_mas_nueva, para_mostra
 _tracer = _get_tracer("sky_claw.sync_engine")
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable, Collection, Coroutine
+    from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Coroutine
 
     from sky_claw.app.db.async_registry import AsyncModRegistry
     from sky_claw.app.db.journal import OperationType
@@ -258,6 +259,7 @@ class SyncEngine:
         fetch_retry_wait: Any = None,
     ) -> None:
         self._mo2 = mo2
+        self._candado_importacion = asyncio.Lock()
         self._masterlist = masterlist
         self._registry = registry
         self._cfg = config or SyncConfig()
@@ -276,6 +278,7 @@ class SyncEngine:
         # bandwidth, exhausting file descriptors, and triggering Nexus Mods
         # rate-limiting / IP bans.
         self._download_semaphore = asyncio.Semaphore(3)
+        self._cambios_pendientes: set[asyncio.Task[Any]] = set()
         self._shutdown_event = asyncio.Event()
         # Retry wait strategy; override in tests to avoid real sleeps
         self._fetch_retry_wait = (
@@ -290,11 +293,20 @@ class SyncEngine:
     # Lifecycle & Shutdown
     # ------------------------------------------------------------------
 
+    def cerrar_admision_de_mods(self) -> None:
+        """Impide nuevos cambios sin interrumpir los que ya poseen los candados."""
+        self._shutdown_event.set()
+
+    @property
+    def cambios_cerrados(self) -> bool:
+        return self._shutdown_event.is_set()
+
     async def shutdown(self) -> None:
         """Gracefully shuts down the engine, cancelling pending tasks."""
         logger.info("SyncEngine shutting down...")
-        self._shutdown_event.set()
+        self.cerrar_admision_de_mods()
 
+        demora = await esperar_cambios_de_mods(self, 5.0)
         if self._download_tasks:
             logger.info("Cancelling %d background download tasks...", len(self._download_tasks))
             for task in self._download_tasks:
@@ -313,6 +325,8 @@ class SyncEngine:
                 len(self._rollback_cleanup_tasks),
             )
             await asyncio.gather(*self._rollback_cleanup_tasks, return_exceptions=True)
+        if demora is not None:
+            raise demora
 
         logger.info("SyncEngine shutdown complete.")
 
@@ -962,14 +976,16 @@ class SyncEngine:
 
     async def importar_lista(self, profile: str) -> None:
         """Pone la lista de mods de la base al día con la de MO2, sin consultar a Nexus."""
-        mods = [mod async for mod in self._mods_de_mo2(profile)]
-        metas = await run_off_loop(partial(_metas_de_mo2, [nombre for nombre, _ in mods], self._mo2.mods_dir))
-        await self._registry.sincronizar_con_mo2(
-            [
-                ModDeMO2(nombre, meta.nexus_id, activo, para_mostrar(meta.version))
-                for (nombre, activo), meta in zip(mods, metas, strict=True)
-            ]
-        )
+        # El candado SQL por sí solo deja que una lectura vieja termine después de la nueva.
+        async with self._candado_importacion:
+            mods = [mod async for mod in self._mods_de_mo2(profile)]
+            metas = await run_off_loop(partial(_metas_de_mo2, [nombre for nombre, _ in mods], self._mo2.mods_dir))
+            await self._registry.sincronizar_con_mo2(
+                [
+                    ModDeMO2(nombre, meta.nexus_id, activo, para_mostrar(meta.version))
+                    for (nombre, activo), meta in zip(mods, metas, strict=True)
+                ]
+            )
 
     async def run(
         self,
@@ -1245,6 +1261,98 @@ class SyncEngine:
         await self._registry.log_tasks_batch(log_rows)
         if batch_success_count:
             record_sync_success(batch_success_count)
+
+
+# El refresco es auxiliar: incluye la espera del candado y la lectura de metadatos.
+_PLAZO_RELECTURA = 10.0
+_PLAZO_CANCELACION = 2.0
+
+
+_Resultado = TypeVar("_Resultado")
+_cambios_sin_motor: set[asyncio.Task[Any]] = set()
+
+
+async def esperar_cambios_de_mods(motor: SyncEngine | None, plazo: float) -> TimeoutError | None:
+    """Espera sólo los cambios de esta sesión. El cierre debe liberar los demás recursos aun si vence el plazo."""
+    if motor is None:
+        return None
+    tareas = {t for t in getattr(motor, "_cambios_pendientes", ()) if not t.done() and t is not asyncio.current_task()}
+    if tareas:
+        _, pendientes = await asyncio.wait(tareas, timeout=plazo)
+        if pendientes:
+            return TimeoutError(f"{len(pendientes)} cambio(s) de mods sin terminar tras {plazo:.3f}s durante el cierre")
+    return None
+
+
+def _recoger_cambio(tarea: asyncio.Task[Any]) -> None:
+    if not tarea.cancelled() and (error := tarea.exception()) is not None:
+        logger.warning("Falló el cambio de mods tras cancelar la solicitud", exc_info=error)
+
+
+class CambiosDeModsCerradosError(RuntimeError):
+    """La sesión ya no acepta cambios en el perfil."""
+
+
+async def cambiar_y_releer_mods(
+    cambio: Callable[[], Awaitable[_Resultado]], sync_engine: SyncEngine | None, profile: str | None
+) -> _Resultado:
+    """Cancela la operación pendiente, pero deja terminar el reemplazo y la relectura.
+
+    El chat o el panel sólo esperan hasta el plazo de cancelación. La tarea conserva
+    los candados durante el reemplazo en hilo y después relee con su propio plazo.
+    """
+    from sky_claw.local.mo2.vfs import esperar_reemplazo_de_modlist
+
+    # Sin await entre la admisión y el registro: el cierre verá toda tarea admitida.
+    if getattr(sync_engine, "cambios_cerrados", False) is True:
+        raise CambiosDeModsCerradosError("La sesión se está cerrando. No se modificó el perfil.")
+    releyendo = False
+
+    async def _ejecutar() -> _Resultado:
+        nonlocal releyendo
+        try:
+            with esperar_reemplazo_de_modlist():
+                return await cambio()
+        finally:
+            releyendo = True
+            if profile:
+                await releer_mods_de_mo2(sync_engine, profile)
+
+    tarea = asyncio.create_task(_ejecutar())
+    # Registrar antes de ceder el control: stop() puede empezar mientras se propaga la cancelación.
+    pendientes = getattr(sync_engine, "_cambios_pendientes", _cambios_sin_motor)
+    pendientes.add(tarea)
+    tarea.add_done_callback(pendientes.discard)
+    try:
+        await asyncio.wait({tarea})
+    except asyncio.CancelledError:
+        # No dejar viva una aprobación pendiente ni cancelar una importación ya iniciada.
+        if not releyendo:
+            tarea.cancel()
+        tarea.add_done_callback(_recoger_cambio)
+        await asyncio.wait({tarea}, timeout=_PLAZO_CANCELACION)
+        raise
+    return tarea.result()
+
+
+async def releer_mods_de_mo2(sync_engine: SyncEngine | None, profile: str) -> None:
+    """Vuelve a leer la lista de MO2 tras un cambio: el panel, el contador y el agente miran la base.
+
+    Si no se puede releer, el cambio que ya se hizo en MO2 sigue valiendo: queda un aviso en el log
+    y no se pisa el resultado de quien llama.
+    """
+    if sync_engine is None:
+        return
+    try:
+        # El finally también corre ante CancelledError explícito, sin Task.cancel().
+        plazo = _PLAZO_CANCELACION if isinstance(sys.exception(), asyncio.CancelledError) else _PLAZO_RELECTURA
+        async with asyncio.timeout(plazo):
+            await sync_engine.importar_lista(profile)
+    except Exception:
+        logger.warning(
+            "No se pudo releer la lista de mods de MO2; el panel puede mostrar datos viejos.",
+            exc_info=True,
+        )
 
 
 @dataclass(frozen=True)

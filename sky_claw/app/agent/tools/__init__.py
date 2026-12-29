@@ -23,6 +23,7 @@ from collections.abc import Callable
 from typing import Any
 
 from sky_claw.app.comandos import construir_bashed_patch, ordenar_loot
+from sky_claw.app.orchestrator.sync_engine import CambiosDeModsCerradosError, cambiar_y_releer_mods
 from sky_claw.app.security.keyring_reader import leer_secreto_de_keyring
 from sky_claw.app.security.path_validator import assert_safe_component
 from sky_claw.config import SystemPaths
@@ -110,6 +111,12 @@ from .xedit_operaciones import esquema, operar_xedit
 from .xedit_readonly_tool import run_xedit_script
 
 logger = logging.getLogger(__name__)
+
+#: Tools que cambian los mods de MO2. Al terminar, bien, mal o cortadas, la base se vuelve a igualar a MO2.
+#: ``tests/test_panel_de_mods_tras_el_chat.py`` la compara contra el código: una tool nueva que cambie mods lo rompe.
+HERRAMIENTAS_QUE_CAMBIAN_MODS: frozenset[str] = frozenset(
+    {"install_mod_from_archive", "restore_mod", "setup_tools", "toggle_mod", "uninstall_mod"}
+)
 
 
 def _safe_keyring_get(name: str) -> str | None:
@@ -636,12 +643,17 @@ class AsyncToolRegistry:
             raise PermissionError(f"Tool '{name}' not allowed in session {self._session_id!r}")
 
         # Single Source of Truth: centralized validation gate
+        # Sin params_model la tool no recibe parámetros.
+        kwargs: dict[str, Any] = {}
         if td.params_model is not None:
-            validated = td.params_model.model_validate(arguments, strict=True)
-            return await td.fn(**validated.model_dump())
+            kwargs = td.params_model.model_validate(arguments, strict=True).model_dump()
 
-        # Fallback for tools without a params_model (no parameters)
-        return await td.fn()
+        if name in HERRAMIENTAS_QUE_CAMBIAN_MODS:
+            try:
+                return await cambiar_y_releer_mods(lambda: td.fn(**kwargs), self._sync_engine, self._mo2_profile)
+            except CambiosDeModsCerradosError as exc:
+                return json.dumps({"success": False, "message": str(exc)})
+        return await td.fn(**kwargs)
 
     def _register_builtins(self) -> None:
         # DB
@@ -1149,6 +1161,7 @@ class AsyncToolRegistry:
 
 
 __all__ = [
+    "HERRAMIENTAS_QUE_CAMBIAN_MODS",
     "AdmitirPluginNativoParams",
     "AnalyzeConflictsParams",
     "AsyncToolRegistry",
