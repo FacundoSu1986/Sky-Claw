@@ -2289,6 +2289,7 @@ class CoordinadorTelegramGoldenMaster:
             registro = await self._ejecutar_en_worker(
                 _trabajo_abortar_pendiente,
                 cancelacion_event=cancelacion_pedida,
+                aviso_cierre="una reversión del sellado del cofre",
             )
             if isinstance(registro, _ResultadoAbortadoPorCierre) or self._cerrado:
                 return
