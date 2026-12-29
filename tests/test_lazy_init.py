@@ -7,7 +7,9 @@ Verifies the two-phase startup pattern:
 
 from __future__ import annotations
 
+import os
 import pathlib
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -117,42 +119,41 @@ class TestResolveConfigPath:
 
 
 # ---------------------------------------------------------------------------
-# 4. _apply_config_to_env (removed — method no longer exists in AppContext)
+# 4. Inicio con credenciales explícitas
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skip(reason="_apply_config_to_env no longer exists in AppContext")
-class TestApplyConfigToEnv:
-    def test_anthropic_key_injected(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Anthropic key from config sets ANTHROPIC_API_KEY env var."""
-        from sky_claw.__main__ import AppContext
+@pytest.mark.parametrize("proveedor", ["anthropic", "deepseek", "openai"])
+@pytest.mark.parametrize("previa", [None, "del-entorno"], ids=["ausente", "existente"])
+async def test_arranque_entrega_la_clave_sin_publicarla_en_el_entorno(
+    proveedor: str, previa: str | None, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La clave configurada llega a la fábrica y el entorno conserva su valor original."""
+    from sky_claw import app_context
 
-        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-        monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    class FabricaAlcanzadaError(Exception):
+        """Corta el arranque antes de abrir la base o contactar a servicios externos."""
 
-        cfg = Config(pathlib.Path("/tmp/fake_config.toml"))
-        cfg._data["anthropic_api_key"] = "sk-ant-test-key-1234"
+    variable = f"{proveedor.upper()}_API_KEY"
+    if previa is None:
+        monkeypatch.delenv(variable, raising=False)
+    else:
+        monkeypatch.setenv(variable, previa)
 
-        AppContext._apply_config_to_env(cfg)
+    args = MagicMock(provider=proveedor, mo2_root=tmp_path, profile="Default", mode="gui")
+    ctx = app_context.AppContext(args)
+    ctx.config_path = tmp_path / "config.toml"
+    cfg = SimpleNamespace(mo2_root="", skyrim_path=str(tmp_path), llm_api_key="generica")
+    setattr(cfg, f"{proveedor}_api_key", "de-configuracion")
+    with (
+        patch.object(app_context, "Config", return_value=cfg),
+        patch.object(app_context, "create_provider", side_effect=FabricaAlcanzadaError) as crear,
+        pytest.raises(FabricaAlcanzadaError),
+    ):
+        await ctx._start_full_inner()
 
-        import os
-
-        assert os.environ["ANTHROPIC_API_KEY"] == "sk-ant-test-key-1234"
-
-    def test_env_var_not_overwritten(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Existing env var is NOT overwritten by config."""
-        from sky_claw.__main__ import AppContext
-
-        monkeypatch.setenv("ANTHROPIC_API_KEY", "env-original")
-
-        cfg = Config(pathlib.Path("/tmp/fake_config.toml"))
-        cfg._data["anthropic_api_key"] = "sk-ant-should-not-replace"
-
-        AppContext._apply_config_to_env(cfg)
-
-        import os
-
-        assert os.environ.get("ANTHROPIC_API_KEY") == "env-original"
+    crear.assert_called_once_with(provider_name=proveedor, model="", api_key="de-configuracion")
+    assert os.environ.get(variable) == previa
 
 
 # ---------------------------------------------------------------------------
