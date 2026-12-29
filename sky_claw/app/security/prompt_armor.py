@@ -19,6 +19,8 @@ Design invariants:
 - Fail-closed: integrity validation rejects on ANY violation.
 - CDATA escaping prevents the LLM from interpreting external content as
   prompt instructions, even if the content contains injection patterns.
+- Nada de lo que entra a un bloque puede cerrarlo, tampoco si después se
+  normaliza: ``<`` y ``>``, y sus variantes de ancho, salen como entidades.
 """
 
 from __future__ import annotations
@@ -44,6 +46,19 @@ _EXTERNAL_DATA_TAG_RE = re.compile(r"<(/?external_data)", re.IGNORECASE)
 
 # CDATA end sequence that could break encapsulation — must be escaped.
 _CDATA_CLOSER = "]]>"
+
+# Los únicos caracteres que NFKC convierte en ``<`` o ``>`` (un test recorre Unicode entero). Escapar solo la etiqueta
+# escrita tal cual no alcanza: el saneo posterior quita invisibles y traduce homoglifos, y la puede armar recién ahí.
+_SIGNOS_DE_ETIQUETA = str.maketrans(
+    {
+        "<": "&lt;",
+        "\ufe64": "&lt;",
+        "\uff1c": "&lt;",
+        ">": "&gt;",
+        "\ufe65": "&gt;",
+        "\uff1e": "&gt;",
+    }
+)
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -196,7 +211,7 @@ class PromptArmor:
             content = content[: self._config.max_external_block_size]
             truncated = True
 
-        # Escape CDATA closers to prevent breaking encapsulation
+        # Escape CDATA closers and tag signs to prevent breaking encapsulation
         escaped = self._escape_cdata(content)
 
         result = f'<external_data source="{source}">\n<![CDATA[{escaped}]]>\n</external_data>'
@@ -262,12 +277,14 @@ class PromptArmor:
 
     @staticmethod
     def _escape_cdata(text: str) -> str:
-        """Escape CDATA closing sequences to prevent encapsulation breakout.
+        """Escape CDATA closing sequences and tag signs to prevent encapsulation breakout.
 
         Replaces ``]]>`` with ``]]]]><![CDATA[>`` which is the standard
-        way to include literal ``]]>`` inside a CDATA section.
+        way to include literal ``]]>`` inside a CDATA section. Any other
+        ``<`` or ``>`` becomes an entity (``_SIGNOS_DE_ETIQUETA``).
         """
-        return text.replace(_CDATA_CLOSER, "]]]]><![CDATA[>")
+        partes = text.split(_CDATA_CLOSER)
+        return "]]]]><![CDATA[>".join(parte.translate(_SIGNOS_DE_ETIQUETA) for parte in partes)
 
 
 # ---------------------------------------------------------------------------
