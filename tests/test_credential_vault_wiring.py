@@ -11,6 +11,7 @@ comportamiento actual se preserva).
 from __future__ import annotations
 
 import argparse
+import os
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -226,7 +227,11 @@ class TestReloadProviderConVault:
         try:
             await vault.set_secret("deepseek_api_key", _API_KEY)
             router = LLMRouter(vault=vault)
-            assert await router.reload_provider("deepseek") is True
+            # El router también debe preservar el entorno después de llamar a la fábrica.
+            with patch.dict(os.environ), patch("os.putenv") as escribir, patch("os.unsetenv") as borrar:
+                assert await router.reload_provider("deepseek") is True
+                assert not escribir.called
+                assert not borrar.called
         finally:
             await vault.close()
 
