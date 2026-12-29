@@ -226,6 +226,38 @@ def test_dds_bc1_usa_el_camino_rgb_sin_reconstruir_z(tmp_path: Path) -> None:
     assert resultado.dds_pixel_format == "DXT1"
 
 
+@pytest.mark.parametrize(("fourcc", "dxgi"), [(b"DXT5", None), (b"DX10", 76), (b"DX10", 77)])
+@pytest.mark.parametrize("convencion", list(ConvencionNormal))
+def test_dxt5_solo_con_canales_declarados_y_sin_confundir_rojo_con_alfa(
+    tmp_path: Path, fourcc: bytes, dxgi: int | None, convencion: ConvencionNormal
+) -> None:
+    # El mismo bloque da X negativa en RGB y positiva en AG. Los índices apuntan al extremo 0 de cada canal.
+    bloque = struct.pack("<B7xHHI", 180, (8 << 11) | (40 << 5) | 31, 0, 0)
+    ruta = _escribir(tmp_path, "n.dds", _dds(4, 4, bloque, fourcc=fourcc, dxgi=dxgi))
+    with pytest.raises(FormatoNoSoportadoError, match="--dxt5"):
+        NormalDecoder().decode(ruta)
+
+    assert {c.value for c in decode.CanalesDXT5} == {"rechazar", "rgb", "ag"}
+    rgb = NormalDecoder(convencion, dxt5=decode.CanalesDXT5.RGB).decode(ruta)
+    ag = NormalDecoder(convencion, dxt5=decode.CanalesDXT5.AG).decode(ruta)
+    signo_y = -1 if convencion is ConvencionNormal.OPENGL else 1
+    x, y = 180 / 255 * 2 - 1, (162 / 255 * 2 - 1) * signo_y
+    np.testing.assert_allclose(rgb.normal[0, 0], _vector((66, 162, 255)) * (1, signo_y, 1), atol=1e-12)
+    np.testing.assert_allclose(ag.normal[0, 0], (x, y, np.sqrt(1 - x * x - y * y)), atol=1e-12)
+    assert not rgb.z_reconstructed and ag.z_reconstructed
+    assert ag.clamped_pixels == 0
+
+
+def test_dxt5_ag_reconstruye_z_y_acota_los_pixeles_fuera_del_disco(tmp_path: Path) -> None:
+    bloque = struct.pack("<B7xHHI", 255, 0, 0, 0)
+    ruta = _escribir(tmp_path, "n.dds", _dds(4, 4, bloque, fourcc=b"DXT5"))
+
+    ag = NormalDecoder(dxt5=decode.CanalesDXT5.AG).decode(ruta)
+
+    assert ag.clamped_pixels == 16
+    np.testing.assert_allclose(ag.normal[0, 0], (1 / np.sqrt(2), -1 / np.sqrt(2), 0), atol=1e-12)
+
+
 def test_dds_bc7_modo6_solido_da_el_valor_esperado(tmp_path: Path) -> None:
     # (c << 1) | p con p = 1: R = 201, G = 129, B = 255
     bloque = _bloque_bc7_modo6(r=100, g=64, b=127)

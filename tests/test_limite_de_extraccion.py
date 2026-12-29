@@ -64,8 +64,11 @@ LECTORES_DE_XML = {
     ("sky_claw/local/fomod/installer.py", "_read_fomod_xml_7z"),
     ("sky_claw/local/fomod/installer.py", "_read_fomod_xml_rar"),
 }
-#: Script de investigación, no corre en la app: saca dos texturas con nombre fijo del zip que él mismo baja.
-FUERA_DE_LA_APP = {("sky_claw/local/native_parallax/research/fetch_exp_m3_primary_corpus.py", "ambientcg_entry")}
+#: Scripts de investigación, no corren en la app: leen en memoria texturas con nombre fijo del zip que ellos mismos bajan.
+FUERA_DE_LA_APP = {
+    ("sky_claw/local/native_parallax/research/fetch_exp_m3_primary_corpus.py", "ambientcg_entry"),
+    ("sky_claw/local/native_parallax/research/np_d2_corpus.py", "_paquete_de_ambientcg"),
+}
 
 
 def _abre_un_comprimido(nodo: ast.AST) -> bool:

@@ -310,13 +310,14 @@ def test_si_el_disco_no_confirma_el_contenido_no_se_reemplaza_el_informe_anterio
 ) -> None:
     """Un disco lleno puede decirlo recién acá: reemplazar igual sería cambiar un informe bueno por uno que quizá no está."""
     informe = mundo / "informe.json"
-    informe.write_text('{"anterior": true}\n', encoding="utf-8")
+    assert _correr(mundo, "autoprueba")[0] == CODIGO_OK
+    anterior = informe.read_bytes()
     assert _espiar_el_disco(monkeypatch, informe, no_confirma="temporal") == []
 
     codigo, texto = _correr(mundo, "generar")
 
     assert codigo == CODIGO_DE_USO and "No se procesó ninguna textura" in texto
-    assert json.loads(informe.read_text(encoding="utf-8")) == {"anterior": True}
+    assert informe.read_bytes() == anterior
     assert sorted(p.name for p in mundo.glob("*informe*")) == ["informe.json"]
 
 
@@ -373,7 +374,8 @@ def test_si_el_informe_no_se_puede_escribir_se_dice_al_empezar_y_no_se_procesa_n
 ) -> None:
     """Antes se calculaba y se publicaba todo y recién ahí se avisaba: un lote largo terminaba sin poder auditarse."""
     informe = mundo / "informe.json"
-    informe.write_text('{"anterior": true}\n', encoding="utf-8")
+    assert _correr(mundo, "autoprueba")[0] == CODIGO_OK
+    anterior = informe.read_bytes()
     _sin_poder_escribir_el_informe(monkeypatch, informe, desde_la_vez=1)
     llamadas: list[Any] = []
 
@@ -384,8 +386,27 @@ def test_si_el_informe_no_se_puede_escribir_se_dice_al_empezar_y_no_se_procesa_n
     assert ultima.startswith(f"Error: no se puede escribir el informe en {informe}: ")
     assert "No se procesó ninguna textura" in ultima and "--informe" in ultima  # qué pasó y qué hacer
     assert llamadas == [] and not (mundo / "mods" / NOMBRE_DEL_MOD_DE_SALIDA).exists()
-    assert json.loads(informe.read_text(encoding="utf-8")) == {"anterior": True}
+    assert informe.read_bytes() == anterior
     assert sorted(p.name for p in mundo.glob("*informe*")) == ["informe.json"]
+
+
+@pytest.mark.parametrize("comando", _COMANDOS)
+def test_dos_corridas_no_pueden_disputarse_el_informe_aunque_tengan_distintas_salidas(
+    mundo: pathlib.Path,  # noqa: F811
+    comando: str,
+) -> None:
+    import asyncio
+
+    from sky_claw.app.core.bootstrap_lock import async_bootstrap_lock
+
+    async def intentar() -> tuple[int, str]:
+        async with async_bootstrap_lock(mundo / "informe.json", timeout=2):
+            return await asyncio.to_thread(_correr, mundo, comando)
+
+    codigo, texto = asyncio.run(intentar())
+    assert codigo == CODIGO_SALIDA_OCUPADA and "informe" in texto
+    assert not (mundo / "informe.json").exists()
+    assert not (mundo / "mods" / NOMBRE_DEL_MOD_DE_SALIDA).exists()
 
 
 def test_el_producto_llega_al_lote_por_un_solo_camino_que_es_el_que_marca_el_informe() -> None:

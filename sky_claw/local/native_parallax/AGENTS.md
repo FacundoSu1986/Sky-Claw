@@ -33,6 +33,11 @@ La política clean-room, `docs/design/research/native-parallax/` y
   `research/normal_from_height.py`; `tests/test_native_parallax_bench_sintetico.py` las compara con research
   como oráculo y congela la especificación del corpus. Cambiar una fórmula en un lado sin el otro rompe ese
   test a propósito: decidí cuál manda.
+- `bench/matsynth.py` admite originales de MatSynth solo con evidencia CC0 por fila y la revisión fijada.
+  `experiments/calibracion.py` usa `medicion.medir_textura` y reserva la prueba antes de evaluar el candidato.
+  Las anclas son `test_native_parallax_matsynth.py`, `test_native_parallax_calibracion_real.py` y
+  `test_native_parallax_ensayo_real.py` en `tests/`. El [informe](../../../docs/design/research/native-parallax/np-d0b-matsynth-2026-12-27.md)
+  conserva las mediciones y huellas. Las imágenes se mantienen fuera del repositorio.
 
 - `integrate.py` (NP-I0) reimplementa el solver de research; `tests/test_native_parallax_integrate.py` lo compara
   con research como oráculo. La convención de frecuencias vive SOLO en `espectral.py` y numpy se importa de forma
@@ -45,6 +50,21 @@ La política clean-room, `docs/design/research/native-parallax/` y
   `integrar` pasa `ponderacion=PONDERACION_DEL_PRODUCTO` (hoy el lote y la medición: lo que se publica y lo que mide el gate
   salen del MISMO integrador); el ancla por AST y la enumeración de los formatos de entrada aceptados están en
   `tests/test_native_parallax_normales_fuera_de_dominio.py`. Ver ADR 0014, "Actualización: integración ponderada".
+- `--filtro coherencia` es experimental. `_coherencia.py` recibe la grilla, los pesos y las pendientes de
+  `integrate.py` después de converger. El filtro se aplica antes de medir y normalizar. Se registra al activarlo,
+  tiene una clave de caché distinta y queda en `REVIEW` aunque el decisor anterior aceptara el material.
+  La calibración y las simulaciones separan sus mediciones. Anclas en `test_native_parallax_coherencia.py`,
+  `test_native_parallax_ensayo_coherencia.py` y el censo de llamadores de `integrar`.
+  [Experimento NP-D1](../../../docs/design/research/native-parallax/np-d1-coherencia.md).
+- `research/np_d2_*.py` y `research/run_np_d2.py` (NP-D2) son el ensayo de la red correctora. Necesitan `torch` y
+  `pyarrow`, que no son dependencias del proyecto, y el producto no los importa. **La reserva de NP-D2 no se mide ni
+  se mira** hasta tener un candidato congelado con `apto_para_reserva: true`: sirve una sola vez. `medir` y `pareja`
+  la rechazan. Al abrirla, `medir` escribe junto al registro `np-d2-red-periodica.reserva-abierta.json`, que la ata a ese
+  candidato: se commitea y no se borra. Cada medición lleva las huellas de sus redes y `congelar` exige que coincidan.
+  `experiments/seleccion.py` elige el corte con cota de muestra finita y no publica umbrales.
+  **No reduzcas una normal antes de integrarla**: integrá a la resolución original y reducí la altura (de 126 a 172
+  aciertos sobre 390). Anclas en `test_native_parallax_np_d2_*.py`, `test_native_parallax_seleccion.py` y
+  `test_native_parallax_ensayo_red.py`. [Informe](../../../docs/design/research/native-parallax/np-d2-red-periodica.md).
 - `metrics.py` (NP-Q0a) son métricas que DESCRIBEN, no deciden: no hay umbrales ni gates ahí (se derivan del
   benchmark, ADR 0014 §6) y `rango_dinamico` exige los percentiles. La derivada H → gradientes y la inversa
   normal → gradientes tienen UNA definición (`espectral.gradientes_espectrales`, `integrate.gradientes_de_normal`):
@@ -135,6 +155,14 @@ La política clean-room, `docs/design/research/native-parallax/` y
   el error de medir se vuelve texto DENTRO del hilo que lo sufrió: si cruza al bucle de eventos, su traceback puede retener los arrays cuando ya empezó la textura siguiente. La carpeta de
   entrada la enumera `provider.py` (`cli.descubrir_normales_de_carpeta` es un adaptador delgado); el exportador real se ata al `texconv` verificado con `crear_exportador_texconv` y
   `cli.py`/`lote.py` están en el censo de `tests/test_texconv_invariant.py` (nombran `texconv` como dato o como argumento; no lanzan procesos).
+  Se reserva también el nombre del informe entre sus dos escrituras. Se coteja la normal con la huella de la enumeración y se
+  vuelve a comprobar la selección antes de abrir la sesión. Para retirar se exigen **cero omisiones** en ambas lecturas.
+  Un fallo de cálculo cancela el retiro. El informe toma las huellas del manifiesto final y distingue la `salida_anterior`
+  conservada de la medición que no se escribió. Las anclas en `test_native_parallax_cli.py`, `test_native_parallax_cli_generar_perfil.py`, `test_native_parallax_lote.py` y
+  `test_parallax_unattended_corrida.py` cubren cambios de prioridad, caché y sustitución de archivos.
+  DXT5/BC3 exige canales explícitos. Solo las normales de ese formato incorporan la opción a su clave de caché
+  (`test_dxt5_explicito_cambia_solo_la_procedencia_y_la_cache_de_las_normales_bc3`).
+  El ejecutable reenvía `--parallax` a la misma CLI y reserva `verificar` para la entrada de solo lectura.
   Guía para probarlo en un rig real: `docs/operations/native_parallax_prueba_en_rig.md`. Ver ADR 0014, "Actualización de NP-A0a".
   `cli.py perfil` (NP-A0e) es un diagnóstico de SOLO lectura sobre el `modlist.txt` de un perfil MO2 (usa `mo2/ganadores.py`): dice si
   otro mod, `overwrite` o un mod de control tapa la entrada que se mediría o la salida que se publicaría (#792 H12), y si la salida tapa el

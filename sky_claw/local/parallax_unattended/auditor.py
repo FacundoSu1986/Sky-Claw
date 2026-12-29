@@ -41,6 +41,7 @@ decodificar los 262.144 bloques de una 2048².
 from __future__ import annotations
 
 import enum
+import hashlib
 import math
 import os
 import pathlib
@@ -60,6 +61,9 @@ from .veredicto import (
     EFECTOS_QUE_DEJAN_ARCHIVO,
     ESTADOS_CONOCIDOS,
     VERSIONES_DEL_LOTE_CONOCIDAS,
+    InformeInvalidoError,
+    _huella_de_salida,
+    _leer_salida_anterior,
 )
 
 #: Desviación estándar mínima del campo de altura, sobre 255. Ver el docstring del módulo.
@@ -98,6 +102,7 @@ _DIMENSION_TEXTURA_2D: Final[int] = 3
 _DX10_MISC_CUBEMAP: Final[int] = 0x4
 _DDSCAPS2_CUBEMAP_O_VOLUMEN: Final[int] = 0x200 | 0x200000
 _DDSD_ALTO_Y_ANCHO: Final[int] = 0x2 | 0x4
+_DDSD_MIPMAPCOUNT: Final[int] = 0x20000
 _DDSD_PROFUNDIDAD: Final[int] = 0x800000
 _DDPF_FOURCC: Final[int] = 0x4
 _CARACTERES_PROHIBIDOS_RUTA: Final[frozenset[str]] = frozenset('<>:"|?*\\')
@@ -127,6 +132,7 @@ class CodigoDeHallazgo(enum.StrEnum):
     NO_ES_DDS = "no_es_dds"
     DIMENSIONES_INVALIDAS = "dimensiones_invalidas"
     TAMANO_INCOHERENTE = "tamano_incoherente"
+    HUELLA_DIVERGENTE = "huella_divergente"
     ALTURA_PLANA = "altura_plana"
     RETIRADA_PRESENTE = "retirada_presente"
 
@@ -148,6 +154,7 @@ HALLAZGOS_DE_FALLA: Final[frozenset[CodigoDeHallazgo]] = frozenset(
         CodigoDeHallazgo.NO_ES_DDS,
         CodigoDeHallazgo.DIMENSIONES_INVALIDAS,
         CodigoDeHallazgo.TAMANO_INCOHERENTE,
+        CodigoDeHallazgo.HUELLA_DIVERGENTE,
         CodigoDeHallazgo.RETIRADA_PRESENTE,
     }
 )
@@ -164,6 +171,7 @@ class _RutaRechazadaError(Exception):
 @dataclass(frozen=True, slots=True)
 class _ObjetivoDeAuditoria:
     ruta: str
+    sha256_salida: str | None = None
     desviacion_declarada: float | None = None
     #: ``RETIRADA``: el informe dice que el archivo ya no está; se exige su ausencia, no su contenido.
     debe_estar_ausente: bool = False
@@ -178,6 +186,7 @@ class CabeceraDDS:
     profundidad: int
     dxgi_format: int | None = None
     es_2d_simple: bool = True
+    declara_mips: bool = False
 
     @property
     def bytes_de_cabecera(self) -> int:
@@ -246,6 +255,7 @@ def _leer_cabecera(datos: bytes) -> CabeceraDDS:
         profundidad=1 if profundidad == 0 and not (banderas & _DDSD_PROFUNDIDAD) else profundidad,
         dxgi_format=dxgi_format,
         es_2d_simple=es_2d_simple,
+        declara_mips=bool(banderas & _DDSD_MIPMAPCOUNT),
     )
 
 
@@ -336,6 +346,8 @@ def _sd_bc4(datos: bytes, cabecera: CabeceraDDS) -> float:
 
 
 def _validar_sintaxis_relativa(relativa: str) -> list[str]:
+    if len(relativa) > 200:
+        raise _RutaRechazadaError("la ruta declarada supera los 200 caracteres del contrato de salida")
     if "\x00" in relativa:
         raise _RutaRechazadaError(f"{relativa!r} contiene un byte nulo")
     if any(ord(c) < 0x20 or ord(c) > 0x7E for c in relativa):
@@ -350,6 +362,8 @@ def _validar_sintaxis_relativa(relativa: str) -> list[str]:
     if any(c in _CARACTERES_PROHIBIDOS_RUTA for c in relativa):
         raise _RutaRechazadaError(f"{relativa!r} contiene caracteres o separadores no admitidos")
     partes = relativa.split("/")
+    if partes[0].casefold() != "textures" or not partes[-1].casefold().endswith("_p.dds") or len(partes[-1]) <= 6:
+        raise _RutaRechazadaError(f"{relativa!r} no es un mapa de altura bajo textures/")
     if not partes or any(parte in ("", ".", "..") for parte in partes):
         raise _RutaRechazadaError(f"{relativa!r} tiene segmentos vacíos o relativos")
     for parte in partes:
@@ -394,12 +408,7 @@ def _desviacion_de_entrada(entrada: Mapping[str, object], posicion: int) -> floa
     if not isinstance(amplitud, Mapping):
         raise _RutaRechazadaError(f"archivos[{posicion}].amplitud no es un objeto")
     desviacion = amplitud.get("desviacion")
-    if (
-        isinstance(desviacion, bool)
-        or not isinstance(desviacion, (int, float))
-        or not math.isfinite(desviacion)
-        or not (0.0 <= float(desviacion) <= 1.0)
-    ):
+    if isinstance(desviacion, bool) or not isinstance(desviacion, (int, float)) or not (0 <= desviacion <= 1):
         raise _RutaRechazadaError(f"archivos[{posicion}].amplitud.desviacion = {desviacion!r} es inválida")
     return float(desviacion)
 
@@ -439,11 +448,16 @@ def _objetivos_declarados(informe: Mapping[str, object]) -> tuple[_ObjetivoDeAud
             raise _RutaRechazadaError(f"archivos[{posicion}].ruta_de_salida = {ruta!r} está duplicada")
         vistas.add(clave)
         desviacion = _desviacion_de_entrada(entrada, posicion)
+        huella = _huella_de_salida(entrada, efecto)
+        previa = _leer_salida_anterior(entrada, ruta, estado, efecto)
+        if previa is not None:
+            # La amplitud nueva corresponde al cálculo retenido. Del DDS anterior solo consta su identidad.
+            objetivos.append(_ObjetivoDeAuditoria(ruta=previa.ruta, sha256_salida=previa.sha256_salida))
 
         if estado == "ESCRITA":
             if efecto not in EFECTOS_QUE_DEJAN_ARCHIVO:
                 raise _RutaRechazadaError(f"archivos[{posicion}] declara ESCRITA con efecto {efecto!r}")
-            objetivos.append(_ObjetivoDeAuditoria(ruta=ruta, desviacion_declarada=desviacion))
+            objetivos.append(_ObjetivoDeAuditoria(ruta=ruta, sha256_salida=huella, desviacion_declarada=desviacion))
         elif estado in ("EN_REVISION", "NO_PROCESADA", "SIN_CONFIRMAR"):
             if efecto is not None:
                 raise _RutaRechazadaError(f"archivos[{posicion}] declara {estado} con efecto {efecto!r}")
@@ -467,8 +481,9 @@ def _objetivos_declarados(informe: Mapping[str, object]) -> tuple[_ObjetivoDeAud
             efecto = entrada.get("efecto")
             if not isinstance(efecto, str) or efecto not in EFECTOS_CONOCIDOS or efecto in ("PUBLICADA", "REEMPLAZADA"):
                 raise _RutaRechazadaError(f"otras_rutas[{posicion}].efecto = {efecto!r} es inválido")
+            huella = _huella_de_salida(entrada, efecto)
             if efecto in EFECTOS_QUE_DEJAN_ARCHIVO:
-                objetivos.append(_ObjetivoDeAuditoria(ruta=ruta))
+                objetivos.append(_ObjetivoDeAuditoria(ruta=ruta, sha256_salida=huella))
             elif efecto == "RETIRADA":
                 objetivos.append(_ObjetivoDeAuditoria(ruta=ruta, debe_estar_ausente=True))
 
@@ -488,13 +503,15 @@ def _leer_bytes_acotados(destino: pathlib.Path) -> tuple[bytes | None, Hallazgo 
                 Hallazgo("", CodigoDeHallazgo.TAMANO_EXCESIVO, f"{identidad.st_size} bytes, tope {MAXIMO_DE_BYTES}"),
                 "",
             )
-        datos = archivo.read(MAXIMO_DE_BYTES + 1)
+        datos = archivo.read(identidad.st_size + 1)
     if len(datos) > MAXIMO_DE_BYTES:
         return (
             None,
             Hallazgo("", CodigoDeHallazgo.TAMANO_EXCESIVO, f"{len(datos)} bytes, tope {MAXIMO_DE_BYTES}"),
             "",
         )
+    if len(datos) != identidad.st_size:
+        return None, None, "el tamaño cambió durante la lectura"
     return datos, None, ""
 
 
@@ -511,12 +528,26 @@ def _auditar_una(objetivo: _ObjetivoDeAuditoria, destino: pathlib.Path) -> tuple
     if exceso is not None:
         return Hallazgo(ruta, exceso.codigo, exceso.detalle), False
     assert datos is not None
+    if objetivo.sha256_salida is not None and hashlib.sha256(datos).hexdigest() != objetivo.sha256_salida:
+        return Hallazgo(
+            ruta, CodigoDeHallazgo.HUELLA_DIVERGENTE, "los bytes no coinciden con el manifiesto de la corrida"
+        ), False
 
     try:
         cabecera = _leer_cabecera(datos)
     except _DdsInvalidoError as exc:
         return Hallazgo(ruta, CodigoDeHallazgo.NO_ES_DDS, str(exc)), False
-    if not _dimensiones_plausibles(cabecera):
+    # Los informes anteriores sin huellas conservan su diagnóstico genérico y nunca alcanzan PASS.
+    # Si los bytes se declaran producto del generador, se exige su cadena completa, hasta el mip de 1x1.
+    lados = (cabecera.ancho, cabecera.alto)
+    if not _dimensiones_plausibles(cabecera) or (
+        objetivo.sha256_salida is not None
+        and (
+            not cabecera.declara_mips
+            or cabecera.mips != max(lados).bit_length()
+            or any(lado & (lado - 1) for lado in lados)
+        )
+    ):
         return (
             Hallazgo(
                 ruta,
@@ -578,7 +609,7 @@ def auditar(informe: Mapping[str, object], raiz_de_salida: pathlib.Path) -> Info
 
     try:
         objetivos = _objetivos_declarados(informe)
-    except _RutaRechazadaError as exc:
+    except (_RutaRechazadaError, InformeInvalidoError) as exc:
         return InformeDeAuditoria(
             verificados=(),
             hallazgos=(Hallazgo("", CodigoDeHallazgo.INFORME_INVALIDO, str(exc)),),
@@ -635,24 +666,28 @@ def auditar(informe: Mapping[str, object], raiz_de_salida: pathlib.Path) -> Info
             hallazgos.append(Hallazgo(ruta, CodigoDeHallazgo.NO_LEGIBLE, f"no se pudo resolver la ruta: {exc}"))
             continue
         try:
-            existe = os.path.lexists(destino) if objetivo.debe_estar_ausente else destino.is_file()
-        except (OSError, RuntimeError, ValueError) as exc:
-            hallazgos.append(Hallazgo(ruta, CodigoDeHallazgo.NO_LEGIBLE, f"no se pudo inspeccionar: {exc}"))
-            continue
-        if objetivo.debe_estar_ausente:
-            if existe:
+            if objetivo.debe_estar_ausente:
+                # lexists también puede devolver False ante acceso denegado. Solo ENOENT acredita la retirada.
+                try:
+                    destino.lstat()
+                except FileNotFoundError:
+                    continue
                 hallazgos.append(
                     Hallazgo(
                         ruta, CodigoDeHallazgo.RETIRADA_PRESENTE, f"el informe la declara RETIRADA y sigue en {raiz}"
                     )
                 )
+                continue
+            existe = destino.is_file()
+        except (OSError, RuntimeError, ValueError) as exc:
+            hallazgos.append(Hallazgo(ruta, CodigoDeHallazgo.NO_LEGIBLE, f"no se pudo inspeccionar: {exc}"))
             continue
         if not existe:
             hallazgos.append(Hallazgo(ruta, CodigoDeHallazgo.NO_EXISTE, f"el informe la declara y no está en {raiz}"))
             continue
         try:
             hallazgo, verificado = _auditar_una(objetivo, destino)
-        except (OSError, RuntimeError, ValueError, _DdsInvalidoError) as exc:
+        except (OSError, RuntimeError, ValueError, MemoryError, _DdsInvalidoError) as exc:
             hallazgo, verificado = (
                 Hallazgo(ruta, CodigoDeHallazgo.NO_LEGIBLE, f"fallo inesperado auditando artefacto: {exc}"),
                 False,

@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 #: ``tests/test_gui_guia_etapa9.py``): la vista lo lee, nunca decide.
 STORE_KEY_CHECKLIST_ETAPA9 = "checklist_etapa9"
 
-_NO_SE_PUDO_REVISAR = "No pude revisar la lista. Probá «Revisar de nuevo»."
+_NO_SE_PUDO_REVISAR = "No pude revisar la lista. Probá «Revisar» otra vez."
 
 
 @dataclass(frozen=True, slots=True)

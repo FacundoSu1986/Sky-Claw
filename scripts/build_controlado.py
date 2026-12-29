@@ -661,10 +661,48 @@ def evaluar_veredicto_tecnico(
     }
 
 
+# Un hook puede exportar la identidad de su repositorio. Ni cwd ni «git -C»
+# anulan esas variables. El test enumera las que declara «git rev-parse --local-env-vars».
+_GIT_LOCALES = frozenset(
+    {
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_CONFIG",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_DIR",
+        "GIT_GRAFT_FILE",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_PREFIX",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_SHALLOW_FILE",
+        "GIT_WORK_TREE",
+    }
+)
+
+
+def entorno_git_fuentes() -> dict[str, str]:
+    """Usa el repositorio indicado para el build y su archivo de fuentes, sin modificar el proceso padre."""
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k.upper() not in _GIT_LOCALES and not k.upper().startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))
+    }
+    # Una referencia de reemplazo no puede cambiar el contenido de un commit ya identificado.
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    return env
+
+
 def _entorno_limpio_base() -> dict[str, str]:
     """Construye un entorno saneado sin ``PIP_*`` ni ``VIRTUAL_ENV`` para crear el venv (B09)."""
     vars_prohibidas = frozenset({"PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "VIRTUAL_ENV"})
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PIP_") and k.upper() not in vars_prohibidas}
+    env = {
+        k: v
+        for k, v in entorno_git_fuentes().items()
+        if not k.upper().startswith("PIP_") and k.upper() not in vars_prohibidas
+    }
     env["PYTHONNOUSERSITE"] = "1"
     return env
 
@@ -726,11 +764,14 @@ def capturar_identidad_fuente(
     lock_build_path: Path,
 ) -> dict[str, Any]:
     """Captura estado git y digests SHA-256 de los inputs efectivos que afectan la compilación (B18)."""
+    env = entorno_git_fuentes()
     try:
-        sha = subprocess.check_output(["git", "-C", str(repo_root), "rev-parse", "HEAD"], text=True).strip()
-        tree = subprocess.check_output(["git", "-C", str(repo_root), "rev-parse", "HEAD^{tree}"], text=True).strip()
+        sha = subprocess.check_output(["git", "-C", str(repo_root), "rev-parse", "HEAD"], text=True, env=env).strip()
+        tree = subprocess.check_output(
+            ["git", "-C", str(repo_root), "rev-parse", "HEAD^{tree}"], text=True, env=env
+        ).strip()
         status = subprocess.check_output(
-            ["git", "-C", str(repo_root), "status", "--porcelain=v1"], text=True
+            ["git", "-C", str(repo_root), "status", "--porcelain=v1"], text=True, env=env
         ).splitlines()
         clean = len(status) == 0
         dirty_count = len(status)
@@ -760,9 +801,12 @@ def capturar_identidad_fuente(
 
 
 def _estado_git(repo_root: Path) -> dict[str, Any]:
+    env = entorno_git_fuentes()
     try:
-        sha = subprocess.check_output(["git", "-C", str(repo_root), "rev-parse", "HEAD"], text=True).strip()
-        status = subprocess.check_output(["git", "-C", str(repo_root), "status", "--porcelain"], text=True).splitlines()
+        sha = subprocess.check_output(["git", "-C", str(repo_root), "rev-parse", "HEAD"], text=True, env=env).strip()
+        status = subprocess.check_output(
+            ["git", "-C", str(repo_root), "status", "--porcelain"], text=True, env=env
+        ).splitlines()
         return {
             "commit": sha,
             "source_tree_clean": len(status) == 0,

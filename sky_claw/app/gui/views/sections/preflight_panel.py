@@ -27,14 +27,9 @@ _BANNER_LABELS: dict[str, str] = {
     "red": "Bloqueado: resolvé los checks en rojo antes de lanzar el Ritual.",
 }
 
-#: Estilo (punto de color del check + fondo/borde del banner) por estado. Mismo
-#: lenguaje visual que el resto del Operations Hub.
-_STATUS_STYLES: dict[str, dict[str, str]] = {
-    "green": {"dot": "text-[#22c55e]", "banner": "bg-[#052e16] text-[#86efac] border-[#166534]"},
-    "yellow": {"dot": "text-[#f59e0b]", "banner": "bg-[#3a2a00] text-[#fcd34d] border-[#92400e]"},
-    "red": {"dot": "text-[#ef4444]", "banner": "bg-[#3f1212] text-[#fca5a5] border-[#991b1b]"},
-}
-_DEFAULT_STYLE: dict[str, str] = {"dot": "text-[#9ca3af]", "banner": "bg-[#0f0f0f] text-[#9ca3af] border-[#1f2937]"}
+#: Color por estado (el del veredicto y el del rombo de cada check): el mismo lenguaje que el resto de la Forja.
+_STATUS_COLORS: dict[str, str] = {"green": "#8fcb9e", "yellow": "#e0b341", "red": "#ee9088"}
+_DEFAULT_COLOR = "#b8b1a0"
 
 
 def build_preflight_view_model(report: dict[str, Any]) -> dict[str, Any]:
@@ -77,21 +72,20 @@ def create_preflight_panel(report: dict[str, Any]) -> None:
     esta función es glue fino de NiceGUI.
     """
     vm = build_preflight_view_model(report)
-    banner_style = _STATUS_STYLES.get(vm["status"], _DEFAULT_STYLE)["banner"]
+    tono = _STATUS_COLORS.get(vm["status"], _DEFAULT_COLOR)
 
-    with ui.element("div").classes("bg-[#0f0f0f] border border-[#1f2937] rounded-2xl p-6 gap-4"):
-        ui.label("Preflight").classes("text-white font-bold text-lg")
+    # Sin caja propia: la placa y la × las pone el aviso que lo contiene (``_ritual_preflight_panel``).
+    ui.label("Preflight").classes("sc-seccion-titulo")
 
-        # --- Banner agregado: el veredicto del semáforo de un vistazo ---
-        with ui.element("div").classes(f"{banner_style} border rounded-xl px-4 py-2"):
-            ui.label(vm["banner"]["label"]).classes("text-sm font-medium")
+    # --- Banner agregado: el veredicto del semáforo de un vistazo ---
+    ui.label(vm["banner"]["label"]).classes("sc-preflight-veredicto").style(f"--sc-tono:{tono};")
 
-        # --- Un bloque por sensor: severidad + resumen + remediación ---
-        for check in vm["checks"]:
-            dot = _STATUS_STYLES.get(check["status"], _DEFAULT_STYLE)["dot"]
-            with ui.element("div").classes("border-l-2 border-[#374151] pl-3 mt-2 gap-1"):
-                with ui.row().classes("items-center gap-2"):
-                    ui.label("●").classes(f"{dot} text-xs")
-                    ui.label(f"{check['name']}: {check['summary']}").classes("text-[#d1d5db] text-sm font-medium")
+    # --- Un bloque por sensor: severidad + resumen + remediación ---
+    for check in vm["checks"]:
+        color = _STATUS_COLORS.get(check["status"], _DEFAULT_COLOR)
+        with ui.element("div").classes("sc-preflight-check"):
+            ui.label("◆").props('aria-hidden="true"').style(f"color:{color}; font-size:11px; line-height:22px;")
+            with ui.element("div").style("flex:1; min-width:0;"):
+                ui.label(f"{check['name']}: {check['summary']}")
                 for detail in check["details"]:
-                    ui.label(detail).classes("text-[#9ca3af] text-xs")
+                    ui.label(detail).classes("sc-preflight-detalle")

@@ -22,7 +22,7 @@ from typing import Any
 from sky_claw.app.agent.tools.aprobacion_corridas import Aprobador
 from sky_claw.app.comandos import ordenar_loot
 from sky_claw.app.security.hitl import Decision, new_hitl_request_id
-from sky_claw.app.security.sanitize import sanear_preservando_identidad, sanitize_for_prompt
+from sky_claw.app.security.sanitize import sanear_sin_alias, sanitize_for_prompt
 from sky_claw.local.mo2.candado_de_mods import SIN_CANDADO, CandadoDeModsError, candado_de_mods
 from sky_claw.local.mo2.grass_consumo import GCH_DLL_REL, GrassCacheHelperSinCacheError, contiene_grass_cache_helper
 from sky_claw.local.mo2.papelera import resumir
@@ -64,19 +64,9 @@ async def check_load_order(mo2: Any, *, profile: str) -> str:
     entries: list[dict[str, Any]] = []
     idx = 0
     async for mod_name, enabled in mo2.read_modlist(profile):
-        # El nombre es la clave de las acciones posteriores. Un alias saneado podría señalar otra carpeta.
-        nombre = sanear_preservando_identidad(mod_name, max_length=256)
-        if nombre != mod_name:
-            return json.dumps(
-                {
-                    "success": False,
-                    "message": "No se puede mostrar la lista sin alterar un nombre. Revisá el perfil en MO2.",
-                    "profile": profile,
-                    "load_order": [],
-                },
-                ensure_ascii=False,
-            )
-        entries.append({"index": idx, "name": nombre, "enabled": enabled})
+        # El nombre es la clave de las acciones posteriores. Si el saneo lo cambia va marcado, para que no señale otra
+        # carpeta; el resto de la lista se muestra igual.
+        entries.append({"index": idx, "name": sanear_sin_alias(mod_name, max_length=256), "enabled": enabled})
         idx += 1
     payload: dict[str, Any] = {"profile": profile, "load_order": entries}
     serializado = json.dumps(payload, ensure_ascii=False)
