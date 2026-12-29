@@ -57,6 +57,7 @@ from sky_claw.local.tools.output_targets import (
 )
 from sky_claw.local.tools.patcher_pipeline import PatcherPipeline
 from sky_claw.local.tools.stage_guard_messages import ACCION_POR_ETAPA, registrar_denegacion
+from sky_claw.local.tools.synthesis_recibo import guardar_recibos_synthesis
 from sky_claw.local.tools.synthesis_runner import (
     SynthesisConfig,
     SynthesisExecutionError,
@@ -942,6 +943,7 @@ class SynthesisPipelineService:
         mo2_esperado: pathlib.Path,
         game_esperado: pathlib.Path,
         mods_dir_esperado: object = _SIN_MODS_DIR_ESPERADO,
+        captura_para_publicar: dict[str, bytes | None] | None = None,
     ) -> str:
         """Consulta la evidencia durable del perfil real, incluso en el sandbox.
 
@@ -1020,7 +1022,7 @@ class SynthesisPipelineService:
                 and destino.parent == destino_administrado.parent
                 else ()
             )
-            return evaluar_etapa6(
+            estado = evaluar_etapa6(
                 perfil=perfil,
                 game=game,
                 mo2=mo2,
@@ -1032,6 +1034,9 @@ class SynthesisPipelineService:
                 captura=captura_actual,
                 recibo=recibo,
             ).value
+            if captura_para_publicar is not None and estado == StageReadinessState.COMMITTED_FRESH.value:
+                captura_para_publicar.update(captura_actual)
+            return estado
         except OSError as exc:
             logger.warning("Etapa 6 STALE: no se pudo inspeccionar el perfil o el recibo: %s", exc)
             return StageReadinessState.STALE.value
@@ -1279,6 +1284,9 @@ class SynthesisPipelineService:
 
                 # La evidencia del perfil se observa sólo después de adquirir el lock.
                 outputs_etapa7 = tuple(dict.fromkeys(path.name for path in (*output_base_paths, *output_files_before)))
+                # Reutilizar la foto ya verificada bajo el lock. La publicación
+                # sólo la vuelve a leer para comprobar que sigue estable.
+                captura_inicial: dict[str, bytes | None] = {}
                 estado_etapa6 = await asyncio.to_thread(
                     self._readiness_etapa6,
                     outputs_etapa7,
@@ -1287,6 +1295,7 @@ class SynthesisPipelineService:
                     runner._config.mo2_path,
                     runner._config.game_path,
                     mods_dir_esperado=self._mods_dir_esperado,
+                    captura_para_publicar=captura_inicial,
                 )
                 if estado_etapa6 != "COMMITTED_FRESH":
                     raise SynthesisExecutionError(
@@ -1422,6 +1431,22 @@ class SynthesisPipelineService:
                                 raise SynthesisExecutionError(
                                     f"Salida administrada no confirmada: {sombra.summary} {', '.join(sombra.details)}"
                                 )
+                        # El recibo participa del mismo rollback que la salida. En la ruta
+                        # histórica directa no hay clon ni move-aside que lo proteja.
+                        if promocion_administrada or self._output_path is not None:
+                            perfil_mo2 = (
+                                runner._config.mo2_path
+                                / "profiles"
+                                / (runner._config.mo2_profile or runner._config.profile)
+                            )
+                            await mutar_hasta_terminal(
+                                guardar_recibos_synthesis,
+                                result_outputs,
+                                perfil_mo2,
+                                captura_inicial,
+                                runner._config.profile,
+                                settings_fingerprint,
+                            )
                 except BaseException as exc:
                     # SnapshotTransactionLock cubre archivos que existían antes;
                     # retirar también los nuevos _2/_3 es la mitad restante del

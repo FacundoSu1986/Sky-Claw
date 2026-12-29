@@ -2,16 +2,29 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import pytest
 
 from sky_claw.local.tools.dyndolod_service import DynDOLODPipelineService
-from sky_claw.local.tools.stage_readiness import StageReadinessState
+from sky_claw.local.tools.stage_readiness import StageReadinessState, capturar_perfil
+from sky_claw.local.tools.synthesis_recibo import guardar_recibos_synthesis
 from sky_claw.local.validators.etapas_previas_lods import descubrir_plugins_de_synthesis
 from tests._symlink_guard import symlink_guard
 from tests.test_brokered_synthesis import _construir_tes4, _escenario_mo2, _sembrar_etapa6_synthesis
 from tests.test_etapas_previas_lods import _resolver, _servicio
+
+
+def _registrar(rutas: dict[str, Path]) -> None:
+    perfil = rutas["plugins"].parent
+    guardar_recibos_synthesis(
+        tuple(sorted(rutas["output"].glob("*.esp"))),
+        perfil,
+        capturar_perfil(perfil),
+        perfil.name,
+        hashlib.sha256(rutas["settings"].read_bytes()).hexdigest(),
+    )
 
 
 @pytest.fixture
@@ -35,6 +48,7 @@ def perfil_activo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[DynD
     with rutas["plugins"].open("ab") as archivo:
         archivo.write(b"*Synthesis.esp\n")
     (rutas["output"] / "Synthesis.esp").write_bytes(_construir_tes4(["Skyrim.esm", "MiModVirtual.esp"]))
+    _registrar(rutas)
 
     resolver = _resolver(rutas["mo2"])
     resolver.get_skyrim_path.return_value = rutas["game"]
@@ -54,6 +68,7 @@ def _agregar_split(rutas: dict[str, Path]) -> None:
     with rutas["plugins"].open("ab") as archivo:
         archivo.write(b"*Synthesis_2.esp\n")
     (rutas["output"] / "Synthesis_2.esp").write_bytes(_construir_tes4(["Skyrim.esm", "Synthesis.esp"]))
+    _registrar(rutas)
 
 
 def test_desactivar_el_mod_de_salida_sin_tocar_plugins_bloquea_la_etapa_7(perfil_activo):
@@ -66,14 +81,22 @@ def test_el_split_retirado_no_invalida_wrye_bash_y_bloquea_solo_si_sigue_activo(
     servicio, rutas = perfil_activo
     _agregar_split(rutas)
     (rutas["output"] / "Synthesis_2.esp").unlink()
+    _registrar(rutas)
     evidencia = servicio.verificar_etapas_previas()
     assert evidencia.dependencias_bloqueantes() == ("7",)
     orden = rutas["plugins"].read_bytes().replace(b"*Synthesis_2.esp", b"Synthesis_2.esp")
     rutas["plugins"].write_bytes(orden)
     assert servicio.verificar_etapas_previas().completas()
-    # Un nombre parecido ajeno al grupo sí cambia las entradas de Wrye Bash.
+    # Un nombre parecido ajeno al grupo cambia las entradas de Wrye Bash y de Synthesis.
     rutas["plugins"].write_bytes(orden + b"*SynthesisAdicional_2.esp\n")
-    assert servicio.verificar_etapas_previas().dependencias_bloqueantes() == ("6",)
+    assert servicio.verificar_etapas_previas().dependencias_bloqueantes() == ("6", "7")
+
+
+def test_un_mod_ajeno_no_reemplaza_la_publicacion_si_se_desactiva_el_administrado(perfil_activo):
+    servicio, rutas = perfil_activo
+    (rutas["mods"] / "CanaryMod" / "Synthesis.esp").write_bytes(_construir_tes4(["Skyrim.esm", "OtroModVirtual.esp"]))
+    rutas["modlist"].write_bytes(b"-Sky-Claw Synthesis Output\n+CanaryMod\n")
+    assert "7" in servicio.verificar_etapas_previas().dependencias_bloqueantes()
 
 
 @symlink_guard

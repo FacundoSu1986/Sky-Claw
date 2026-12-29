@@ -359,6 +359,8 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # P0-B: `evaluar_etapa6` parsea la captura con `parsear_modlist_bytes` y delega en
         # `bashed_patch_en_overlay` para verificar el parche ganador. Solo lectura, sensible a prioridad.
         "sky_claw/local/tools/stage_readiness.py",
+        # Synthesis usa la captura canónica en orden de prioridad para verificar el ESP que recibe MO2.
+        "sky_claw/local/validators/synthesis_perfil.py",
         # BodySlide 2d-2c-2b: `published_shadowed` lee el perfil con `read_enabled_mods` y `indexar_ganadores`
         # resuelve qué mod de MAYOR prioridad tapa cada malla publicada. Interpreta la prioridad ⇒ Family A;
         # es solo lectura e informativo (no bloquea la publicación).

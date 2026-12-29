@@ -17,9 +17,9 @@ leer:
   con cualquier grafía, en el ``overwrite`` de MO2 o en un mod habilitado del ``modlist.txt``
   (lector único: ``sky_claw.local.mo2.grass_overlay``).
 
-**No** prueba que se hayan regenerado DESPUÉS del último cambio de load order:
-eso exige un registro de corridas por etapa que el repo no tiene. Un artefacto
-viejo pasa el guard; un pipeline que nunca corrió esas etapas, no.
+Se cotejan los recibos del Bashed Patch y de cada grupo administrado de Synthesis.
+Una salida externa histórica sin recibo sólo acredita visibilidad, orden y masters.
+La antigüedad de la caché de pasto queda fuera de esta comprobación.
 
 **Fail-closed.** Sin perfil MO2 (standalone), con un ``plugins.txt`` ilegible o
 un ``modlist.txt`` malformado, la etapa se declara faltante: "no lo pude leer"
@@ -661,12 +661,13 @@ def verificar_etapas_previas_de_lods(
         else:
             bashed_habilitado = PLUGIN_DE_WRYE_BASH.casefold() in {p.casefold() for p in lista_habilitados}
             motivos7 = _motivos_de_etapa7(lista_habilitados, plugins_de_synthesis)
-            if captura is not None and not motivos7:
+            if captura is not None and perfil is not None and not motivos7:
                 try:
                     verificar_synthesis_activa(
                         activos=lista_habilitados,
                         salidas=plugins_de_synthesis or (PLUGIN_DE_SYNTHESIS,),
-                        modlist=captura["modlist.txt"],
+                        perfil=perfil,
+                        captura=captura,
                         mods_dir=mods_dir,
                         overwrite=overwrite_dir,
                         game=game if _es_directorio_utilizable(game) else None,

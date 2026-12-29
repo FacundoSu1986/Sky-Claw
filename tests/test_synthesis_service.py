@@ -1910,15 +1910,20 @@ async def test_sandbox_consulta_recibo_canonico_no_staging(
     staging = StagingJournal(mock_journal)
     synthesis_service._journal = staging
     synthesis_service._output_path = copia
+
+    async def publicar(*args, **kwargs):
+        from tests._perfil_mo2_sintetico import sembrar_synthesis
+
+        sembrar_synthesis(copia)
+        return _make_success_result(salida)
+
     with (
         patch.object(StagingJournal, "get_last_operation", side_effect=AssertionError("no consultar staging")),
-        patch.object(
-            SynthesisRunner, "run_pipeline", new_callable=AsyncMock, return_value=_make_success_result(salida)
-        ),
-        patch.object(SynthesisRunner, "validate_synthesis_esp", new_callable=AsyncMock, return_value=True),
+        patch.object(SynthesisRunner, "run_pipeline", publicar),
     ):
         resultado = await synthesis_service.execute_pipeline(patcher_ids=["patcher_a"])
     assert resultado["success"]
+    assert len(list(copia.glob("*.json.mohidden"))) == 1
     mock_journal.begin_transaction.assert_awaited_once()
 
 

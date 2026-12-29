@@ -791,6 +791,7 @@ def test_los_resolutores_de_identidad_estan_enumerados() -> None:
         "sky_claw/local/mo2/brokered_bodyslide.py",
         "sky_claw/local/mo2/wb315_candidate_lab.py",
         "sky_claw/local/tools/synthesis_activacion.py",
+        "sky_claw/local/validators/synthesis_perfil.py",
         # PR-L grass cache: política del embudo y verificación de la activación.
         "sky_claw/local/mo2/grass_consumo.py",
         "sky_claw/local/tools/grass_activacion.py",

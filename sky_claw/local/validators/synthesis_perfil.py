@@ -13,6 +13,7 @@ from sky_claw.local.mo2.plugin_sources import implicit_official_masters
 from sky_claw.local.mo2.vfs_attestation import parsear_modlist_bytes
 from sky_claw.local.tools.output_targets import SYNTHESIS_MANAGED_MOD_NAME
 from sky_claw.local.tools.synthesis_activacion import PLUGINS_DE_LOD, agrupar_salidas, splits_ajenos_al_lote
+from sky_claw.local.tools.synthesis_recibo import verificar_recibos_synthesis
 from sky_claw.local.tools.synthesis_runner import exigir_masters_disponibles, masters_de_salida
 
 
@@ -31,7 +32,7 @@ def _ganadores(
     overwrite: pathlib.Path | None,
     data: pathlib.Path | None,
     buscados: set[str],
-) -> dict[str, pathlib.Path]:
+) -> tuple[dict[str, pathlib.Path], pathlib.Path | None]:
     """Sólo se inspeccionan raíces. Ningún nombre tomado del perfil o del ESP arma una ruta."""
     carpetas: dict[str, pathlib.Path] = {}
     if mods and mods_dir is None:
@@ -59,19 +60,22 @@ def _ganadores(
                 vistos.add(clave)
                 if clave not in ganadores:
                     ganadores[clave] = pathlib.Path(entrada.path)
-    return ganadores
+    return ganadores, carpetas.get(_clave_de_mod(SYNTHESIS_MANAGED_MOD_NAME))
 
 
 def verificar_synthesis_activa(
     *,
     activos: Sequence[str],
     salidas: Sequence[str],
-    modlist: bytes | None,
+    perfil: pathlib.Path,
+    captura: dict[str, bytes | None],
     mods_dir: pathlib.Path | None,
     overwrite: pathlib.Path | None,
     game: pathlib.Path | None,
+    exigir_recibo: bool = False,
 ) -> None:
     """Verifica en la misma captura orden, archivos ganadores y masters, sin releer el perfil."""
+    modlist = captura["modlist.txt"]
     if modlist is None:
         raise ValueError("No hay modlist.txt para resolver los archivos de Synthesis")
     mods = parsear_modlist_bytes(modlist)
@@ -87,7 +91,7 @@ def verificar_synthesis_activa(
     orden = [nombre.lower() for nombre in activos]
     if len(orden) != len(set(orden)):
         raise ValueError("El orden de carga contiene plugins activos duplicados")
-    ganadores = _ganadores(
+    ganadores, raiz_administrada = _ganadores(
         mods=mods,
         mods_dir=mods_dir,
         overwrite=overwrite,
@@ -95,7 +99,6 @@ def verificar_synthesis_activa(
         buscados=set(orden) | disponibles,
     )
     disponibles.intersection_update(ganadores)
-    administrado = _clave_de_mod(SYNTHESIS_MANAGED_MOD_NAME)
     exigir_administrado = bool(_coincidencias_de_mod(mods, SYNTHESIS_MANAGED_MOD_NAME))
     hay_lod = False
     for clave in orden:
@@ -105,7 +108,7 @@ def verificar_synthesis_activa(
                 raise FileNotFoundError(f"No hay copia visible de {clave} en el perfil de MO2")
             if hay_lod:
                 raise ValueError(f"{ruta.name} debe cargar antes de los plugins de LOD")
-            if exigir_administrado and _clave_de_mod(ruta.parent.name) != administrado:
+            if exigir_administrado and ruta.parent != raiz_administrada:
                 raise ValueError(f"{ruta} tapa o sustituye la salida de {SYNTHESIS_MANAGED_MOD_NAME}")
             masters = masters_de_salida(ruta)
             exigir_masters_disponibles(ruta, masters, disponibles)
@@ -120,3 +123,14 @@ def verificar_synthesis_activa(
         hay_lod |= clave in PLUGINS_DE_LOD
     if not esperados.issubset(disponibles):
         raise FileNotFoundError("Hay salidas de Synthesis sin activar en MO2")
+    settings = os.environ.get("SYNTHESIS_PIPELINE_SETTINGS")
+    verificar_recibos_synthesis(
+        ganadores=ganadores,
+        salidas=salidas,
+        captura=captura,
+        perfil=perfil,
+        perfil_synthesis=os.environ.get("SYNTHESIS_PROFILE_IDENTIFIER") or perfil.name,
+        settings=pathlib.Path(settings) if settings else None,
+        raiz_administrada=raiz_administrada if raiz_administrada and _propia(raiz_administrada) else None,
+        obligatorio=exigir_administrado or exigir_recibo,
+    )
