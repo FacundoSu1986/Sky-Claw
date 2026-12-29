@@ -32,6 +32,17 @@ _CLAVES_SENSIBLES = (
 )
 
 
+def clave_generica_es_de(proveedor: str, guardado: object) -> bool:
+    """¿La clave genérica ``llm_api_key`` sirve para ``proveedor``?
+
+    La genérica no dice de quién es: pertenece al proveedor guardado en la config. Usarla para otro le mandaría a
+    una empresa la clave de otra. Toda superficie que elige proveedor consulta esta regla antes de guardar el
+    cambio (ancla: ``tests/test_clave_generica_por_proveedor.py``).
+    """
+    nombre = proveedor.strip().lower()
+    return bool(nombre) and isinstance(guardado, str) and nombre == guardado.strip().lower()
+
+
 # ----------------------------------------------------------------------------
 # Lock de PROCESO para el ciclo leer-mergear-escribir de `Config.save()`
 # ----------------------------------------------------------------------------

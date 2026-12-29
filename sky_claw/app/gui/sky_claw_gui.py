@@ -119,7 +119,7 @@ from sky_claw.app.gui.views.forge_dashboard import (
     modo_local_enabled,
 )
 from sky_claw.app.gui.views.sections.arranque import aviso_del_cierre, contenido_del_arranque, pantalla_de_arranque
-from sky_claw.config import Config
+from sky_claw.config import Config, clave_generica_es_de
 from sky_claw.local.mo2.version_de_mod import MOTIVO_SIN_COMPARAR
 
 if TYPE_CHECKING:
@@ -693,7 +693,7 @@ def save_settings(
                 has_generic = bool(keyring.get_password("sky_claw", "llm_api_key"))
             except Exception:
                 has_generic = False
-            if not (provider == current_provider and has_generic):
+            if not (has_generic and clave_generica_es_de(provider, current_provider)):
                 return f"Ingresá la API Key de {provider}: no hay una clave guardada para ese proveedor"
 
     # Secretos → keyring, solo si el usuario tipeó algo (vacío = conservar).

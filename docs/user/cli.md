@@ -27,6 +27,9 @@ En `oneshot` y `security`, `command` es posicional; no existe `--command`.
 resuelve desde la configuración específica del proveedor; no existe una flag
 `--model`.
 
+Cada proveedor usa su propia API key. Si pedís con `--provider` uno distinto del
+guardado y no tiene clave, Sky-Claw no usa la del anterior: el chat avisa que falta.
+
 > **Ollama todavía no funciona:** el gateway de red bloquea `localhost` (pendiente P6 en
 > [`docs/pending_ooda_status.md`](../pending_ooda_status.md)). Usá un proveedor con API key.
 
