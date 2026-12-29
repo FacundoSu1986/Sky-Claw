@@ -407,13 +407,15 @@ async def test_lectura_trabada_no_retiene_el_proceso_ni_encola_otra_consulta(mon
 
     monkeypatch.setattr(cofre, "_estado_en_disco", leer)
     monkeypatch.setattr(cofre, "_opciones_del_cofre", demorar)
-    preparacion = SimpleNamespace(siguiente_paso=demorar)
+    preparacion_simulada = SimpleNamespace(siguiente_paso=demorar)
     telegram = SimpleNamespace(
         cofre_disponible=True, trabajando=False, desenlace_cofre="", tiene_solicitud_abierta=False
     )
     objetivo = None if lectura == "configurar" else object()
     guardar = AsyncMock()
-    tarjeta = cofre.ControladorCofre(lambda: objetivo, lambda: telegram, lambda: preparacion, configurar=guardar)
+    tarjeta = cofre.ControladorCofre(
+        lambda: objetivo, lambda: telegram, lambda: preparacion_simulada, configurar=guardar
+    )
     if lectura == "configurar":
         trabajo = tarjeta.configurar(
             copia_skyrim="", carpeta_cofre="", carpeta_arranque="", carpeta_steam="", instancia_mo2=""
@@ -433,5 +435,7 @@ async def test_lectura_trabada_no_retiene_el_proceso_ni_encola_otra_consulta(mon
         liberar.set()
         with pytest.raises(asyncio.CancelledError):
             await tarea
-        await asyncio.to_thread(hilos[0].join, 2)
+        if hilos and hilos[0].daemon:
+            await asyncio.to_thread(hilos[0].join, 2)
+            assert not hilos[0].is_alive()
     guardar.assert_not_awaited()
