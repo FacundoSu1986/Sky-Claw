@@ -96,6 +96,8 @@ PROTECCIONES_PREVIAS: dict[str, tuple[str, ...]] = {
     "generate_bashed_patch": ("wrye_bash_service",),
     # Sin el gestor publicado no hay etapa 9 remota: la tool corta antes de preguntar.
     "generate_lods": ("lod_jobs",),
+    # SEC-08: activar en modlist.txt exige el gestor de candados (y tools_installer en precondiciones).
+    "setup_tools": ("lock_manager",),
 }
 
 
@@ -322,6 +324,63 @@ async def _receta_generate_lods(
     return _Corrida(resultado, bool(servicio.llamadas))
 
 
+async def _receta_setup_tools(
+    tmp_path: pathlib.Path, hitl: Any, precondiciones: bool, quitar: tuple[str, ...] = ()
+) -> _Corrida:
+    """Activación de NGIO ya instalado desde ``setup_tools`` (SEC-08)."""
+    from sky_claw.local.discovery.scanner import SkyrimEdition
+    from sky_claw.local.local_config import LocalConfig
+    from sky_claw.local.tools_installer import ModInstallResult
+    from tests._candado_libre import GestorQueConcede
+
+    mods_dir = tmp_path / "mods"
+    mods_dir.mkdir(parents=True, exist_ok=True)
+    skyrim = tmp_path / "game"
+    skyrim.mkdir(parents=True, exist_ok=True)
+    (skyrim / "SkyrimSE.exe").write_bytes(b"MZ")
+    mo2 = MagicMock()
+    mo2.root = tmp_path
+    mo2.data_root = tmp_path
+    mo2.mods_dir = mods_dir
+    mo2.inspeccionar_cambio_de_estado = AsyncMock(return_value=None)  # el perfil todavía no lo nombra
+    mo2.add_mod_to_modlist = AsyncMock()
+    instalador = MagicMock()
+    instalador.ensure_ngio = AsyncMock(
+        return_value=[
+            ModInstallResult(
+                mod_name="No Grass In Objects NG",
+                mod_dir=mods_dir / "No Grass In Objects NG",
+                version="1.0",
+                already_existed=True,
+            )
+        ]
+    )
+    kwargs: dict[str, Any] = {
+        "tools_installer": instalador if precondiciones else None,
+        "install_dir": tmp_path / "tools",
+        "local_cfg": LocalConfig(mo2_root=str(tmp_path), skyrim_path=str(skyrim)),
+        "config_path": tmp_path / "config.json",
+        "downloader": MagicMock(),
+        "gateway": MagicMock(),
+        "mo2_profile": "Default",
+        "lock_manager": GestorQueConcede(),
+    }
+    kwargs.update(dict.fromkeys(quitar))
+    reg = AsyncToolRegistry(registry=MagicMock(), mo2=mo2, sync_engine=MagicMock(), hitl=hitl, **kwargs)
+
+    async def _guardar_noop(*_a: Any, **_k: Any) -> None:
+        return None
+
+    with (
+        patch("sky_claw.app.agent.tools.external_tools.aiohttp.ClientSession", return_value=MagicMock(closed=True)),
+        patch("sky_claw.local.discovery.scanner.detect_skyrim_edition", return_value=SkyrimEdition.SE),
+        patch("sky_claw.local.local_config.guardar_config_bloqueante", _guardar_noop),
+    ):
+        crudo = json.loads(await reg.execute("setup_tools", {"tools": ["ngio"]}))
+    resultado = crudo.get("ngio", crudo)
+    return _Corrida(resultado, mo2.add_mod_to_modlist.called)
+
+
 RECETAS: dict[str, Receta] = {
     "run_loot_sort": _receta_loot,
     "run_pandora": _receta_pandora,
@@ -330,6 +389,7 @@ RECETAS: dict[str, Receta] = {
     "uninstall_mod": _receta_desinstalar,
     "generate_bashed_patch": _receta_bashed_patch,
     "generate_lods": _receta_generate_lods,
+    "setup_tools": _receta_setup_tools,
 }
 
 #: Plazo que cada tool pasa al guard: las que corren dentro del round vencen antes que él.
@@ -342,7 +402,111 @@ PLAZOS_ESPERADOS: dict[str, float | None] = {
     "generate_bashed_patch": PLAZO_APROBACION_EN_ROUND_S,
     # SEC-01: la etapa 9 asistida pregunta DENTRO del round, antes de lanzar el trabajo.
     "generate_lods": PLAZO_APROBACION_EN_ROUND_S,
+    # SEC-08: la activación en modlist.txt de setup_tools pregunta dentro del round.
+    "setup_tools": PLAZO_APROBACION_EN_ROUND_S,
 }
+
+#: Partición exhaustiva de las tools del registro (SEC-09). Agregar una tool nueva sin
+#: clasificarla en una de estas clases (o en ``HERRAMIENTAS_CON_APROBACION_DE_CORRIDA``) rompe el ancla.
+#: Mapea cada tool a ``(ruta_modulo, nombre_funcion_o_clase)`` para verificar ``.request_approval(...)``
+#: dentro del ámbito exacto (evita que un hermano sano tape a un hermano sin aprobación).
+HERRAMIENTAS_CON_HITL_DIRECTO: dict[str, tuple[str, str]] = {
+    "download_mod": ("sky_claw/app/agent/tools/nexus_tools.py", "download_mod"),
+    "install_mod_from_archive": ("sky_claw/app/agent/tools/system_tools.py", "install_mod_from_archive"),
+    "admitir_plugin_nativo": ("sky_claw/app/agent/tools/xedit_bridge_tools.py", "_pedir_aprobacion_de_admision"),
+    "save_bodyslide_preset": ("sky_claw/app/agent/tools/bodyslide_tools.py", "guardar_preset_bodyslide"),
+    "save_bodyslide_winner": ("sky_claw/app/agent/tools/bodyslide_tools.py", "guardar_ganador_bodyslide"),
+    "fijar_preset_synthesis": ("sky_claw/local/tools/synthesis_fuentes_git.py", "resolver_refs_remotos"),
+    # ``operar_xedit`` envuelve las tres operaciones de ``CON_APROBACION`` con ``HitlGateMiddleware(hitl)``.
+    "xedit_patch_create": ("sky_claw/app/orchestrator/tool_strategies/middleware.py", "HitlGateMiddleware"),
+    "xedit_refresh": ("sky_claw/app/orchestrator/tool_strategies/middleware.py", "HitlGateMiddleware"),
+    "xedit_admit_snapshot": ("sky_claw/app/orchestrator/tool_strategies/middleware.py", "HitlGateMiddleware"),
+}
+
+
+def _verificar_request_approval_en_objetivo(arbol: ast.AST, objetivo: str) -> bool:
+    """Devuelve True si el ``def``/``async def``/``class`` llamado ``objetivo`` invoca ``.request_approval(...)``."""
+    nodos_objetivo = [
+        nodo
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and nodo.name == objetivo
+    ]
+    if not nodos_objetivo:
+        return False
+    return any(
+        isinstance(hijo, ast.Call) and isinstance(hijo.func, ast.Attribute) and hijo.func.attr == "request_approval"
+        for nodo_objetivo in nodos_objetivo
+        for hijo in ast.walk(nodo_objetivo)
+    )
+
+
+HERRAMIENTAS_SOLO_LECTURA: frozenset[str] = frozenset(
+    {
+        "search_mod",
+        "search_nexus",
+        "check_load_order",
+        "detect_conflicts",
+        "run_xedit_script",
+        "auditar_plugin_nativo",
+        "preview_mod_installer",
+        "resolve_fomod",
+        "analyze_esp_conflicts",
+        "bodyslide_status",
+        "synthesis_status",
+        "lods_status",
+        "diagnosticar_crash",
+        "diagnosticar_parallax_perfil",
+        "evaluar_parallax_elegibilidad",
+        # Operaciones de solo lectura / vista previa de ``xedit_bridge_catalogo.CATALOGO``.
+        "xedit_status",
+        "xedit_job",
+        "xedit_plugins",
+        "xedit_plugin_contents",
+        "xedit_query",
+        "xedit_record",
+        "xedit_element",
+        "xedit_references",
+        "xedit_check",
+        "xedit_conflict",
+        "xedit_conflicts",
+        "xedit_snapshot",
+        "xedit_proposal",
+        "xedit_patch_preview",
+    }
+)
+
+#: Tools mutantes fuera de HITL en esta capa, con motivo explícito.
+HERRAMIENTAS_MUTANTES_EXENTAS: dict[str, str] = {
+    "install_mod": "Solo registra metadata del mod en DB vía SyncEngine; no escribe mods/ ni ejecuta binarios.",
+    "restore_mod": "Solo deshace un uninstall_mod ya aprobado devolviendo el mod desde la papelera.",
+    "launch_game": "Política base lock-only (#217): inicia Skyrim vía MO2 sin mutar el perfil.",
+    "close_game": "Política base lock-only (#217): cierra el árbol MO2/Skyrim lanzado por esta instancia.",
+    "run_synthesis": (
+        "Standalone pide HITL post-run en sandbox_promotion y Fase 1 pide HITL de egress; "
+        "brokered sin HITL es límite declarado en ADR 0019."
+    ),
+}
+
+
+def _validar_particion_del_registry(tools_registradas: set[str]) -> None:
+    """Exige que las 4 clases sean disjuntas por pares y cubran exactamente ``tools_registradas``."""
+    clases = {
+        "aprobacion_de_corrida": set(HERRAMIENTAS_CON_APROBACION_DE_CORRIDA),
+        "hitl_directo": set(HERRAMIENTAS_CON_HITL_DIRECTO),
+        "solo_lectura": set(HERRAMIENTAS_SOLO_LECTURA),
+        "mutantes_exentas": set(HERRAMIENTAS_MUTANTES_EXENTAS),
+    }
+    nombres = list(clases)
+    for i, nombre_a in enumerate(nombres):
+        for nombre_b in nombres[i + 1 :]:
+            solapamiento = sorted(clases[nombre_a] & clases[nombre_b])
+            assert not solapamiento, f"tools duplicadas entre {nombre_a} y {nombre_b}: {solapamiento}"
+    union = set().union(*clases.values())
+    sin_clasificar = sorted(tools_registradas - union)
+    inexistentes = sorted(union - tools_registradas)
+    assert not sin_clasificar, f"tools del registry sin clasificar en la política HITL: {sin_clasificar}"
+    assert not inexistentes, f"tools clasificadas que ya no están en el registry: {inexistentes}"
+
 
 HERRAMIENTAS = sorted(HERRAMIENTAS_CON_APROBACION_DE_CORRIDA)
 #: Las que «Modo local» libera: todas menos las que preguntan siempre.
@@ -366,6 +530,8 @@ def test_el_conjunto_de_tools_con_aprobacion_esta_congelado() -> None:
                 "uninstall_mod",
                 # SEC-01: paridad de autorización con la GUI (``HitlGateMiddleware``).
                 "generate_lods",
+                # SEC-08: activar mods en ``modlist.txt`` exige aprobación humana.
+                "setup_tools",
             }
         )
         == HERRAMIENTAS_CON_APROBACION_DE_CORRIDA
@@ -373,8 +539,8 @@ def test_el_conjunto_de_tools_con_aprobacion_esta_congelado() -> None:
 
 
 def test_las_que_preguntan_siempre_estan_congeladas() -> None:
-    """Sacar o apagar un mod cambia lo que el operador armó a mano: «Modo local» no lo libera, igual que instalar."""
-    assert frozenset({"toggle_mod", "uninstall_mod"}) == HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE
+    """Sacar, activar o apagar un mod cambia lo que el operador armó a mano: «Modo local» no lo libera."""
+    assert frozenset({"toggle_mod", "uninstall_mod", "setup_tools"}) == HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE
     assert HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE <= HERRAMIENTAS_CON_APROBACION_DE_CORRIDA
 
 
@@ -388,6 +554,49 @@ def test_las_tools_con_aprobacion_estan_registradas() -> None:
     assert set(reg.tools) >= HERRAMIENTAS_CON_APROBACION_DE_CORRIDA
 
 
+def test_todas_las_tools_del_registry_estan_clasificadas_en_la_politica_hitl() -> None:
+    """SEC-09: una tool nueva en ``AsyncToolRegistry`` rompe este ancla hasta clasificarla."""
+    reg = _registry(pathlib.Path("."), None)
+    _validar_particion_del_registry(set(reg.tools))
+    with pytest.raises(AssertionError, match="mutante_sin_clasificar"):
+        _validar_particion_del_registry(set(reg.tools) | {"mutante_sin_clasificar"})
+
+
+def test_cada_tool_con_hitl_directo_invoca_request_approval_en_su_modulo() -> None:
+    """SEC-09: cada ámbito listado en ``HERRAMIENTAS_CON_HITL_DIRECTO`` invoca ``.request_approval(...)``."""
+    from sky_claw.local.tools.xedit_bridge_catalogo import CON_APROBACION
+
+    raiz = pathlib.Path(__file__).resolve().parent.parent
+    for tool, (ruta_rel, objetivo) in HERRAMIENTAS_CON_HITL_DIRECTO.items():
+        ruta = raiz / ruta_rel
+        assert ruta.is_file(), f"{tool}: no existe {ruta_rel}"
+        arbol = ast.parse(ruta.read_text(encoding="utf-8"), filename=str(ruta))
+        assert _verificar_request_approval_en_objetivo(arbol, objetivo), (
+            f"{tool}: {ruta_rel}:{objetivo} no invoca request_approval"
+        )
+
+    # Ancla de hermanos para xEdit Bridge: quitar una operación de CON_APROBACION o el gate de operar_xedit rompe esto.
+    xedit_en_directo = {t for t in HERRAMIENTAS_CON_HITL_DIRECTO if t.startswith("xedit_")}
+    assert frozenset({"xedit_patch_create", "xedit_refresh", "xedit_admit_snapshot"}) == CON_APROBACION
+    assert xedit_en_directo == CON_APROBACION
+
+    ruta_op = raiz / "sky_claw/app/agent/tools/xedit_operaciones.py"
+    arbol_op = ast.parse(ruta_op.read_text(encoding="utf-8"), filename=str(ruta_op))
+    [fn_operar] = [n for n in ast.walk(arbol_op) if isinstance(n, ast.AsyncFunctionDef) and n.name == "operar_xedit"]
+    usa_con_aprobacion = any(
+        isinstance(n, ast.Compare)
+        and any(isinstance(op, ast.In) for op in n.ops)
+        and any(isinstance(c, ast.Name) and c.id == "CON_APROBACION" for c in n.comparators)
+        for n in ast.walk(fn_operar)
+    )
+    usa_middleware = any(
+        isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "HitlGateMiddleware"
+        for n in ast.walk(fn_operar)
+    )
+    assert usa_con_aprobacion, "operar_xedit no verifica CON_APROBACION"
+    assert usa_middleware, "operar_xedit no envuelve CON_APROBACION con HitlGateMiddleware"
+
+
 def test_el_plazo_en_el_round_vence_antes_que_el_round_y_deja_margen_a_la_corrida() -> None:
     assert PLAZO_APROBACION_EN_ROUND_S > 0
     assert PLAZO_APROBACION_EN_ROUND_S + 30 <= DEFAULT_TOOL_ROUND_TIMEOUT
@@ -396,7 +605,15 @@ def test_el_plazo_en_el_round_vence_antes_que_el_round_y_deja_margen_a_la_corrid
 def test_las_tools_que_esperan_en_el_round_son_las_de_plazo_propio() -> None:
     assert (
         frozenset(
-            {"run_loot_sort", "run_pandora", "generate_bashed_patch", "toggle_mod", "uninstall_mod", "generate_lods"}
+            {
+                "run_loot_sort",
+                "run_pandora",
+                "generate_bashed_patch",
+                "toggle_mod",
+                "uninstall_mod",
+                "generate_lods",
+                "setup_tools",
+            }
         )
         == HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND
     )
