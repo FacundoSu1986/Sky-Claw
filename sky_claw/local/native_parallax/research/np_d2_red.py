@@ -30,6 +30,8 @@ import torch
 import torch.nn.functional as F  # noqa: N812 - alias habitual de torch
 from torch import nn
 
+from sky_claw.local.native_parallax.research._entrenamiento import exigir_entrenamiento_local
+
 TOLERANCIA = 0.05
 LADO = 128
 LADO_DE_ENTRADA = 256
@@ -319,6 +321,7 @@ def entrenar(
     datos: Lote, receta: Receta, *, dispositivo: str = "cpu", avisar: Callable[[str], None] = print
 ) -> dict[str, Any]:
     """Entrena una red y devuelve el promedio móvil de sus pesos junto con la receta."""
+    exigir_entrenamiento_local()
     if datos.altura is None:
         raise ValueError("Entrenar exige la altura de referencia")
     if len(datos.normal) < receta.tamano_de_lote:
