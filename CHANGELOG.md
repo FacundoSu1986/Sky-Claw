@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Los números de Orden de carga se leen mejor en «Hielo y fuego».** El gris que usaban no llegaba al contraste recomendado; tampoco lo usan ya las notas de resultados. Ancla: `tests/test_gui_pantallas_de_la_forja.py`.
 - **En una ventana baja el menú lateral ya no esconde secciones.** Con 800 px de alto no se veía «Ajustes» y con 640 no quedaba ninguna. Ahora el emblema se achica y, si hace falta, scrollea el lateral entero.
 - **Se lee lo que escribís en «Resolver», «Liberar cuarentena», «Habilitar orden de carga» y «Recuperar orden de carga».** El texto salía negro sobre fondo oscuro, y esas ventanas se estiraban a casi todo el ancho.
 - **Textos y foco de la GUI:** el aviso de la guía de DynDOLOD nombra el botón que existe («Revisar»), el de «ya hay una etapa 9 corriendo» dice dónde se ve el paso actual, el título no se aplasta en ventanas angostas, la cantidad de mods y los estados «Inactivo», «OK» y «FALLÓ» tienen contraste suficiente, y los selectores de Ajustes y los íconos de cada mod muestran el foco del teclado.
