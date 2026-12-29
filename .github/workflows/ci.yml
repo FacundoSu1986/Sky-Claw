@@ -40,6 +40,8 @@ permissions:
 # and will be forced off on 2026-06-02 and removed 2026-09-16.
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  # Se comprueban el integrador y los resultados de investigación sin ajustar la red ni el selector.
+  SKYCLAW_SIN_ENTRENAMIENTO: "1"
 
 jobs:
   # ── Gate 1: Code Quality ─────────────────────────────────────
