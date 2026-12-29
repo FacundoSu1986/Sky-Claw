@@ -28,7 +28,7 @@ import threading
 import time
 from collections import namedtuple
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import psutil as psutil_real
 import pytest
@@ -3706,11 +3706,11 @@ def _setup_brokered_runner_con_evidencia(
         broker_activo=broker_activo,
     )
 
+    from sky_claw.app.db.load_order_coordination import LoadOrderTransaction
+
     class _ReservaFalsa:
         io_indeterminada = False
-
-        async def drenar_mutacion(self, trabajo: Any, *, plazo: float | None = None) -> Any:
-            return await trabajo
+        drenar_mutacion = LoadOrderTransaction.drenar_mutacion
 
         async def assert_owned(self, *, verify_db: bool = True) -> None:
             return None
@@ -3910,16 +3910,35 @@ async def test_runner_brokered_bloquea_si_aparece_data_grass_entre_corte_y_open_
         assert len(broker.aperturas) == 0, f"intento {intento}: no debió abrir open_session"
 
 
-@pytest.mark.parametrize("margen", [-0.125, 0.0, 0.125])
+@pytest.mark.parametrize(
+    ("margen", "cancelar", "divergencia", "esperado"),
+    [
+        (-0.125, False, False, "timeout"),
+        (0.0, False, False, "timeout"),
+        (0.125, False, False, "spawn_failed"),  # El broker simula un OSError al abrir.
+        (0.125, True, False, "cancelled"),
+        (0.0, True, False, "cancelled"),
+        (0.0, True, True, "spawn_failed"),  # El rechazo del perfil tiene prioridad.
+    ],
+)
 async def test_runner_brokered_descuenta_el_escaneo_final_del_presupuesto(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, margen: float
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    margen: float,
+    cancelar: bool,
+    divergencia: bool,
+    esperado: str,
 ) -> None:
     from types import SimpleNamespace
 
     runner, game, modlist, broker = _setup_brokered_runner_con_evidencia(tmp_path)
     broker.admite_ngio = True
     runner._config = dataclasses.replace(runner._config, backup_root=tmp_path / "estado", min_free_bytes=1)
-    reloj = _RelojFalso()
+    evento = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    inicio = 37.0
+    reloj = _RelojFalso(ahora=inicio)
+    limite = inicio + runner._config.max_runtime_s
     monkeypatch.setattr(
         gcr_mod, "time", SimpleNamespace(monotonic=reloj.monotonic, time=time.time, strftime=time.strftime)
     )
@@ -3928,12 +3947,16 @@ async def test_runner_brokered_descuenta_el_escaneo_final_del_presupuesto(
 
     def escaneo_final(*args: Any, **kwargs: Any) -> Any:
         resultado = construir(*args, **kwargs)
-        reloj.ahora = runner._config.max_runtime_s - margen
+        reloj.ahora = limite - margen
+        if cancelar:
+            loop.call_soon_threadsafe(evento.set)
+        if divergencia:
+            return dataclasses.replace(resultado, profile_fingerprint="0" * 64)
         return resultado
 
     def preparar_escaneo(*args: Any, **kwargs: Any) -> Any:
         resultado = leer_plugins(*args, **kwargs)
-        reloj.ahora = runner._config.max_runtime_s - 0.25
+        reloj.ahora = limite - 0.25
         monkeypatch.setattr(gcr_mod, "build_attestation_challenge_for_source", escaneo_final)
         return resultado
 
@@ -3942,12 +3965,15 @@ async def test_runner_brokered_descuenta_el_escaneo_final_del_presupuesto(
     broker.open_session = AsyncMock(side_effect=OSError("apertura simulada"))
     esperar = AsyncMock(wraps=asyncio.wait)
     monkeypatch.setattr(asyncio, "wait", esperar)
+    crear = Mock(wraps=gcr_mod.VfsJob.create)
+    monkeypatch.setattr(gcr_mod.VfsJob, "create", crear)
     original = modlist.read_bytes()
-    resultado = await runner.run()
-    assert reloj.ahora == runner._config.max_runtime_s - margen
-    if margen <= 0:
+    resultado = await runner.run(cancel_event=evento)
+    assert reloj.ahora == limite - margen
+    assert evento.is_set() is cancelar
+    if cancelar or margen <= 0:
+        assert [llamada.kwargs["tool_id"] for llamada in crear.call_args_list] == ["health"]
         broker.open_session.assert_not_awaited()
-        assert resultado.outcome == "timeout"
         assert runner.terminalidad_integral
         assert modlist.read_bytes() == original
         assert not (game / "PrecacheGrass.txt").exists()
@@ -3956,3 +3982,5 @@ async def test_runner_brokered_descuenta_el_escaneo_final_del_presupuesto(
         broker.open_session.assert_awaited_once()
         assert broker.open_session.await_args.args[0].timeout_seconds == margen
         assert esperar.await_args.kwargs["timeout"] == margen
+    assert resultado.success is False
+    assert (resultado.outcome, resultado.cancelled) == (esperado, esperado == "cancelled")

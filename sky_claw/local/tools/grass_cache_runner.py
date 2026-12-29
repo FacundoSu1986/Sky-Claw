@@ -394,6 +394,10 @@ class GrassCacheRunResult:
     evidencia: dict[str, Any] = field(default_factory=dict)
 
 
+class _CancelacionAntesDeAbrirNgioError(OSError):
+    """El operador canceló durante el escaneo final, antes de remitir el job NGIO."""
+
+
 class _PlazoGlobalNgioError(TimeoutError):
     """El escaneo final consumió el plazo global antes de remitir el job NGIO."""
 
@@ -996,6 +1000,9 @@ class GrassCacheRunner:
                     if self._vfs_broker is None and spawn_no_creado(exc):
                         self._spawn_solicitado[intento] = False
                     raise
+                except _CancelacionAntesDeAbrirNgioError as exc:
+                    await self._cerrar_y_verificar(None, cancel)
+                    return self._resultado("cancelled", str(exc), crash_count, await self._snapshot_cache())
                 except _PlazoGlobalNgioError as exc:
                     await self._cerrar_y_verificar(None, cancel)
                     return self._resultado("timeout", str(exc), crash_count, await self._snapshot_cache())
@@ -1422,7 +1429,7 @@ class GrassCacheRunner:
                 raise OSError("MO2 modificó el perfil NGIO antes de abrir la sesión NGIO")
             if self._cancel_evento is not None and self._cancel_evento.is_set():
                 self._apertura_ngio_cerrada = True
-                raise OSError("cancelado antes de abrir la sesión NGIO")
+                raise _CancelacionAntesDeAbrirNgioError("Cancelado antes de abrir la sesión NGIO.")
             restante = self._config.max_runtime_s - (time.monotonic() - self._start_mono)
             if restante <= 0:
                 self._apertura_ngio_cerrada = True
