@@ -452,6 +452,7 @@ def assign_kill_on_close_job(pid: int, *, reanudar: bool = False) -> int | None:
     process_terminate = 0x0001
     process_set_quota = 0x0100
     process_suspend_resume = 0x0800
+    process_query_limited_information = 0x1000
 
     class _BasicLimit(ctypes.Structure):
         _fields_ = [
@@ -495,6 +496,8 @@ def assign_kill_on_close_job(pid: int, *, reanudar: bool = False) -> int | None:
         k32.SetInformationJobObject.restype = wintypes.BOOL
         k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
         k32.OpenProcess.restype = wintypes.HANDLE
+        k32.GetProcessId.argtypes = [wintypes.HANDLE]
+        k32.GetProcessId.restype = wintypes.DWORD
         k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
         k32.AssignProcessToJobObject.restype = wintypes.BOOL
         k32.CloseHandle.argtypes = [wintypes.HANDLE]
@@ -510,13 +513,22 @@ def assign_kill_on_close_job(pid: int, *, reanudar: bool = False) -> int | None:
             logger.debug("assign_kill_on_close_job: SetInformationJobObject falló (err=%s)", ctypes.get_last_error())
             k32.CloseHandle(job)
             return None
-        acceso = process_terminate | process_set_quota | (process_suspend_resume if reanudar else 0)
+        acceso = process_terminate | process_set_quota | process_query_limited_information
+        if reanudar:
+            acceso |= process_suspend_resume
         hproc = k32.OpenProcess(acceso, False, pid)
         if not hproc:
             logger.debug("assign_kill_on_close_job: OpenProcess(PID %s) falló (err=%s)", pid, ctypes.get_last_error())
             k32.CloseHandle(job)
             return None
         try:
+            # ``OpenProcess`` ignora los dos bits bajos del PID: pedir 4242, que no existe, abre el 4240. Atar a ese
+            # vecino lo mataría al cerrar el job, así que solo se ata al proceso pedido.
+            abierto = k32.GetProcessId(hproc)
+            if abierto != pid:
+                logger.debug("assign_kill_on_close_job: se pidió el PID %s y Windows abrió el %s", pid, abierto)
+                k32.CloseHandle(job)
+                return None
             if not k32.AssignProcessToJobObject(job, hproc):
                 logger.debug(
                     "assign_kill_on_close_job: AssignProcessToJobObject falló (err=%s)", ctypes.get_last_error()
