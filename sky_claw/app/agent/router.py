@@ -40,6 +40,7 @@ from sky_claw.app.agent.providers import (
     DEFAULT_PROVIDER_CHAT_TIMEOUT,
     LLMProvider,
     ModeloNoDisponibleError,
+    OllamaProvider,
     create_provider,
 )
 from sky_claw.app.agent.reasoning_filter import ocultar_razonamiento, quitar_bloques_de_razonamiento
@@ -1014,6 +1015,9 @@ class LLMRouter:
                     # nunca corre y el breaker quedaría atascado en HALF_OPEN rechazando
                     # todo. record_failure lo devuelve a OPEN para re-armar el recovery.
                     self._circuit_breaker.record_failure()
+                    # El conector falló antes de enviar el POST. Otros cortes sí pueden llegar tras el envío.
+                    if isinstance(exc, aiohttp.ClientConnectorError):
+                        return "⚠️ No se pudo conectar con el proveedor. Revisá la conexión y volvé a intentarlo."
                     if isinstance(
                         exc,
                         (
@@ -1023,6 +1027,8 @@ class LLMRouter:
                             aiohttp.ClientPayloadError,
                         ),
                     ):
+                        if isinstance(provider_snapshot, OllamaProvider):
+                            return "⚠️ Se agotó el plazo o se cortó la conexión con Ollama. Revisá el servicio local."
                         return (
                             "⚠️ Se agotó el plazo o se cortó la conexión con el proveedor. "
                             "Verificá si hubo un cobro antes de volver a enviar el mensaje."
