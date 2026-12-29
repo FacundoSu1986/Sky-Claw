@@ -386,3 +386,52 @@ def test_copiar_skyrim_lee_cada_carpeta_una_vez_antes_de_copiar(preparacion, pro
     juego = {ruta: veces for ruta, veces in leidos.items() if ruta.endswith(_JUEGO)}
     assert juego
     assert set(juego.values()) == {1}, juego
+
+
+@pytest.mark.parametrize("lectura", ["estado", "configurar", "solicitar"])
+async def test_lectura_trabada_no_retiene_el_proceso_ni_encola_otra_consulta(monkeypatch, lectura):
+    loop = asyncio.get_running_loop()
+    inicio = asyncio.Event()
+    liberar = threading.Event()
+    hilos = []
+    estado = cofre.EstadoCofre("Listo", acciones=("preparar",))
+
+    def demorar(*args):
+        hilos.append(threading.current_thread())
+        loop.call_soon_threadsafe(inicio.set)
+        assert liberar.wait(5)
+        return estado if lectura == "estado" else None
+
+    def leer(*args):
+        return demorar() if lectura == "estado" and not hilos else estado
+
+    monkeypatch.setattr(cofre, "_estado_en_disco", leer)
+    monkeypatch.setattr(cofre, "_opciones_del_cofre", demorar)
+    preparacion = SimpleNamespace(siguiente_paso=demorar)
+    telegram = SimpleNamespace(
+        cofre_disponible=True, trabajando=False, desenlace_cofre="", tiene_solicitud_abierta=False
+    )
+    objetivo = None if lectura == "configurar" else object()
+    guardar = AsyncMock()
+    tarjeta = cofre.ControladorCofre(lambda: objetivo, lambda: telegram, lambda: preparacion, configurar=guardar)
+    if lectura == "configurar":
+        trabajo = tarjeta.configurar(
+            copia_skyrim="", carpeta_cofre="", carpeta_arranque="", carpeta_steam="", instancia_mo2=""
+        )
+    elif lectura == "solicitar":
+        trabajo = tarjeta.solicitar("preparar")
+    else:
+        trabajo = tarjeta.estado()
+    tarea = asyncio.create_task(trabajo)
+    try:
+        await asyncio.wait_for(inicio.wait(), 2)
+        if lectura != "configurar":
+            assert await asyncio.wait_for(tarjeta.estado(), 2) == estado
+        assert hilos[0].daemon
+    finally:
+        tarea.cancel()
+        liberar.set()
+        with pytest.raises(asyncio.CancelledError):
+            await tarea
+        await asyncio.to_thread(hilos[0].join, 2)
+    guardar.assert_not_awaited()
