@@ -279,16 +279,19 @@ async def test_si_el_instalador_no_devuelve_componentes_no_hay_exito_vacuo(
 
 
 # ── Contrato del agente: el vocabulario de ``activacion`` ────────────────────────
-@pytest.mark.parametrize("herramienta", ["ngio", "community_shaders"])
+_ACTIVACIONES_COMUNES = [
+    (None, True, False, "ok", 99),  # 99 = todos
+    (1, True, False, "parcial", 1),
+    (0, True, False, "fallo", 0),
+    (None, False, False, "no_disponible", 0),
+]
+
+
 @pytest.mark.parametrize(
-    ("falla_en", "con_mo2", "vacia", "activacion", "n_activados"),
-    [
-        (None, True, False, "ok", 99),  # 99 = todos
-        (1, True, False, "parcial", 1),
-        (0, True, False, "fallo", 0),
-        (None, False, False, "no_disponible", 0),
-        (None, True, True, "vacio", 0),
-    ],
+    ("falla_en", "con_mo2", "vacia", "activacion", "n_activados", "herramienta"),
+    [(*caso, herramienta) for caso in _ACTIVACIONES_COMUNES for herramienta in MODS_POR_HERRAMIENTA]
+    # Solo Community Shaders puede devolver una lista vacía de componentes.
+    + [(None, True, True, "vacio", 0, "community_shaders")],
 )
 async def test_el_agente_reporta_activacion_y_activados_sin_pisar_success(
     tmp_path: pathlib.Path,
@@ -301,8 +304,6 @@ async def test_el_agente_reporta_activacion_y_activados_sin_pisar_success(
     n_activados: int,
 ) -> None:
     """``success`` es exactamente ``activacion == "ok"`` y ``message`` es vacío solo en éxito."""
-    if vacia and herramienta == "ngio":
-        pytest.skip("`ensure_ngio` nunca devuelve []: rama inalcanzable para NGIO")
     mods = MODS_POR_HERRAMIENTA[herramienta]
     inst = _instancia(
         tmp_path,
