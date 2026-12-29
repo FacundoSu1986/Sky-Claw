@@ -771,7 +771,7 @@ def test_si_windows_abre_otro_proceso_no_se_lo_ata_al_job(monkeypatch) -> None:
     assert sorted(llamada.args[0] for llamada in win32.CloseHandle.call_args_list) == [77, 99]
 
 
-def test_el_job_real_no_mata_al_vecino_de_un_pid_inexistente() -> None:
+def test_el_job_real_no_mata_al_vecino_de_un_pid_inexistente(kernel32_real) -> None:
     """Regresión: un test con un PID inventado cortó pytest a mitad de un shard, y el paso salió con código 0."""
     if sys.platform != "win32":
         pytest.skip("Job Objects solo existen en Windows")
@@ -786,6 +786,12 @@ def test_el_job_real_no_mata_al_vecino_de_un_pid_inexistente() -> None:
         assert job is None
         with pytest.raises(subprocess.TimeoutExpired):
             vecino.wait(timeout=1.0)
+
+        # Control: con su PID exacto el Job sí lo ata y lo mata. Contra un kernel32 simulado, esto falla.
+        job = _process.assign_kill_on_close_job(vecino.pid)
+        assert job is not None
+        _process.close_job(job)
+        vecino.wait(timeout=10.0)
     finally:
         vecino.kill()
         vecino.communicate()
