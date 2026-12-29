@@ -453,6 +453,55 @@ def test_una_corrida_sin_el_job_del_gate_pasa_el_pr_a_borrador() -> None:
     assert gh.borradores() == [1]
 
 
+def test_una_corrida_sin_ningun_job_no_tapa_a_la_que_publico_el_check() -> None:
+    """Varias etiquetas puestas a la vez (Dependabot al abrir el PR) crean corridas en el mismo segundo, y la concurrencia
+    cancela algunas antes de que arranque un job. GitHub puede listarlas primero, pero no publicaron ningún check: el
+    veredicto a refrescar es el de la corrida siguiente (PRs #1000, #1116 y #1323)."""
+    gh = GhFalso(
+        prs_abiertos=[{"number": 1, "headRefOid": "a" * 40, "headRefName": "rama-1", "isDraft": False}],
+        corridas_del_gate={"a" * 40: [_corrida_del_gate(n) for n in (63, 62, 61, 51)]},
+        jobs_por_corrida={63: [], 62: [], 61: _job_del_gate(601), 51: _job_del_gate(501)},
+    )
+
+    assert gate.reevaluar(gh) == 0
+    assert gh.reruns() == [["run", "rerun", "61", "--job", "601"]]
+    assert gh.borradores() == []
+
+
+def test_un_gate_en_curso_que_termina_cancelado_sin_jobs_no_tapa_al_anterior() -> None:
+    gh = GhFalso(
+        prs_abiertos=[{"number": 1, "headRefOid": "a" * 40, "headRefName": "rama-1", "isDraft": False}],
+        corridas_del_gate={"a" * 40: [_corrida_del_gate(61, estado="queued"), _corrida_del_gate(51)]},
+        jobs_por_corrida={61: [], 51: _job_del_gate(501)},
+        estados_sucesivos={61: ["completed"]},
+    )
+
+    assert gate.reevaluar(gh, EsperaFalsa()) == 0
+    assert gh.reruns() == [["run", "rerun", "51", "--job", "501"]]
+
+
+@pytest.mark.parametrize(
+    "jobs",
+    [
+        pytest.param({61: [], 51: []}, id="ninguna-tiene-jobs"),
+        pytest.param({61: [{"name": "otro", "databaseId": 1}], 51: _job_del_gate(501)}, id="con-jobs-pero-sin-el-gate"),
+        pytest.param({61: _job_del_gate(601) * 2, 51: _job_del_gate(501)}, id="el-gate-repetido"),
+    ],
+)
+def test_solo_se_saltea_la_corrida_vacia_lo_demas_falla_cerrado(jobs: dict[int, list[dict[str, Any]]]) -> None:
+    """Saltear una corrida CON jobs pero sin el gate escondería un cambio en el workflow; y si ninguna tiene jobs, no hay
+    veredicto que refrescar (PR #1109). En los dos casos el PR se bloquea, como antes."""
+    gh = GhFalso(
+        prs_abiertos=[{"number": 1, "headRefOid": "a" * 40, "headRefName": "rama-1", "isDraft": False}],
+        corridas_del_gate={"a" * 40: [_corrida_del_gate(61), _corrida_del_gate(51)]},
+        jobs_por_corrida=jobs,
+        borrador_falla={1},
+    )
+
+    assert gate.reevaluar(gh) == 1
+    assert gh.reruns() == []
+
+
 def test_si_no_puede_pasarlo_a_borrador_el_job_queda_en_rojo() -> None:
     """El único caso en que un PR queda SIN protección: el job tiene que quedar rojo, a la vista."""
     gh = GhFalso(
