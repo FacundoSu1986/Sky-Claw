@@ -50,6 +50,7 @@ from sky_claw.local.validators.etapas_previas_lods import (
     evidencia_desde_motivos,
     verificar_etapas_previas_de_lods,
 )
+from tests._perfil_mo2_sintetico import sembrar_synthesis
 
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
 FRESH = StageReadinessState.COMMITTED_FRESH
@@ -74,6 +75,7 @@ def test_la_clasificacion_de_motivos_esta_congelada() -> None:
         "BASHED_PATCH_NO_HABILITADO": (("6",), ("MISSING", "STALE")),
         "ETAPA6_SIN_FRESCURA": (("6",), ("MISSING", "STALE")),
         "SYNTHESIS_NO_HABILITADO": (("7",), ("MISSING",)),
+        "SYNTHESIS_SALIDA_NO_VERIFICABLE": (("7",), ("MISSING", "STALE")),
         "SYNTHESIS_V2_NO_VERIFICABLE": (("7",), ("STALE",)),
         "SPLITS_NO_CONTIGUOS": (("7",), ("STALE",)),
         "SPLITS_DESORDENADOS": (("7",), ("STALE",)),
@@ -140,6 +142,7 @@ def _perfil(
     (perfil / "modlist.txt").write_bytes(modlist)
     overwrite = mo2 / "overwrite"
     overwrite.mkdir()
+    sembrar_synthesis(overwrite)
     if grass:
         (overwrite / "Grass").mkdir()
         (overwrite / "Grass" / "Tamrielx0001y0002.cgid").write_bytes(b"cgid")
@@ -246,6 +249,13 @@ def _captura_fallida(tmp: pathlib.Path, mp: pytest.MonkeyPatch) -> EvidenciaDeEt
     return _con_raices(rutas, tmp)
 
 
+def _synthesis_sin_archivo(tmp: pathlib.Path, _mp: pytest.MonkeyPatch) -> EvidenciaDeEtapasPrevias:
+    rutas = _perfil(tmp, plugins=_COMPLETO)
+    almacen = _sembrar_recibo(rutas, tmp)
+    (rutas["overwrite_dir"] / "Synthesis.esp").unlink()
+    return _con_raices(rutas, tmp, almacen)
+
+
 def _modlist_capturada_invalida(tmp: pathlib.Path, _mp: pytest.MonkeyPatch) -> EvidenciaDeEtapasPrevias:
     rutas = _perfil(tmp, plugins=_COMPLETO, modlist=b"linea-sin-prefijo\n")
     return _con_raices(rutas, tmp)
@@ -275,13 +285,14 @@ ESCENARIOS: dict[CodigoDeMotivo, tuple[Escenario, dict[str, StageReadinessState]
     CodigoDeMotivo.BASHED_PATCH_NO_HABILITADO: (_bashed_patch_deshabilitado, {"6": MISSING, "7": FRESH, "8": FRESH}),
     CodigoDeMotivo.ETAPA6_SIN_FRESCURA: (_etapa6_sin_recibo, {"6": MISSING, "7": FRESH, "8": FRESH}),
     CodigoDeMotivo.SYNTHESIS_NO_HABILITADO: (_synthesis_deshabilitado, {"6": FRESH, "7": MISSING, "8": FRESH}),
+    CodigoDeMotivo.SYNTHESIS_SALIDA_NO_VERIFICABLE: (_synthesis_sin_archivo, {"6": FRESH, "7": MISSING, "8": FRESH}),
     CodigoDeMotivo.SYNTHESIS_V2_NO_VERIFICABLE: (_v2_no_verificable, {"6": FRESH, "7": STALE, "8": FRESH}),
     CodigoDeMotivo.SPLITS_NO_CONTIGUOS: (_splits_no_contiguos, {"6": FRESH, "7": STALE, "8": FRESH}),
     CodigoDeMotivo.SPLITS_DESORDENADOS: (_splits_desordenados, {"6": FRESH, "7": STALE, "8": FRESH}),
     CodigoDeMotivo.ORDEN_DE_GRUPOS: (_orden_de_grupos, {"6": FRESH, "7": STALE, "8": FRESH}),
     CodigoDeMotivo.PLUGINS_TXT_ILEGIBLE: (_plugins_ilegible, {"6": STALE, "7": STALE, "8": FRESH}),
     CodigoDeMotivo.CAPTURA_DE_PERFIL_FALLIDA: (_captura_fallida, {"6": STALE, "7": STALE, "8": STALE}),
-    CodigoDeMotivo.MODLIST_CAPTURADA_INVALIDA: (_modlist_capturada_invalida, {"6": MISSING, "7": FRESH, "8": STALE}),
+    CodigoDeMotivo.MODLIST_CAPTURADA_INVALIDA: (_modlist_capturada_invalida, {"6": MISSING, "7": STALE, "8": STALE}),
     CodigoDeMotivo.GRASS_CACHE_NO_VISIBLE: (_sin_grass, {"6": FRESH, "7": FRESH, "8": MISSING}),
     CodigoDeMotivo.VERIFICACION_FALLIDA: (_verificacion_fallida, {"6": STALE, "7": STALE, "8": STALE}),
     CodigoDeMotivo.RAIZ_FALTANTE_ETAPA6: (_raiz_faltante, {"6": STALE, "7": FRESH, "8": FRESH}),

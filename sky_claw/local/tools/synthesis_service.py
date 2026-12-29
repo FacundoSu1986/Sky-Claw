@@ -951,7 +951,6 @@ class SynthesisPipelineService:
         producía falsos ``STALE`` (#1170). Un cambio real entre ambos momentos
         corta fail-closed antes de snapshots / ``begin_transaction``.
         """
-        from sky_claw.local.loot.outcome import parse_load_order_bytes
         from sky_claw.local.tools.etapa6_testigos import almacen_por_defecto, clave_de_testigo
         from sky_claw.local.tools.stage_readiness import StageReadinessState, capturar_perfil, evaluar_etapa6
         from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
@@ -1007,16 +1006,6 @@ class SynthesisPipelineService:
             # D4: el perfil se captura UNA vez; la misma foto da los nombres de salida y es la que
             # evalúa ``evaluar_etapa6``, que sólo relee el disco para comprobar que no cambió.
             captura_actual = capturar_perfil(perfil)
-            outputs = set(outputs_plugins)
-            for foto in (recibo.captura, captura_actual):
-                for archivo in ("plugins.txt", "loadorder.txt"):
-                    contenido = foto[archivo]
-                    if contenido is None:
-                        continue
-                    for entrada, _ in parse_load_order_bytes(contenido.removeprefix(b"\xef\xbb\xbf")):
-                        candidato = entrada.strip().decode("utf-8")
-                        if any(es_output_de_grupo(candidato, grupo) for grupo in grupos):
-                            outputs.add(candidato)
             mods_resueltos = mods if isinstance(mods, pathlib.Path) else None
             destino = synthesis_output_target(
                 mo2=mo2, override=self._output_path, mods_dir=mods_resueltos, administrada=self._salida_administrada
@@ -1036,7 +1025,8 @@ class SynthesisPipelineService:
                 game=game,
                 mo2=mo2,
                 mods_dir=mods if isinstance(mods, pathlib.Path) else None,
-                outputs_plugins=tuple(outputs),
+                outputs_plugins=outputs_plugins,
+                grupos_synthesis=grupos,
                 outputs_mods=mods_salida,
                 almacen=almacen,
                 captura=captura_actual,

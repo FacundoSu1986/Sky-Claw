@@ -21,11 +21,12 @@ from typing import Any
 from sky_claw.local.mo2.ganadores import _coincidencias_de_mod
 from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, read_enabled_mods
 from sky_claw.local.tools.output_targets import SYNTHESIS_MANAGED_MOD_NAME
+from sky_claw.local.tools.synthesis_runner import es_output_de_grupo
 
 #: Plugins de LOD que deben cargar DESPUÉS de las salidas de Synthesis (ADR 0019 §2.3).
-_PLUGINS_DE_LOD: frozenset[str] = frozenset({"dyndolod.esm", "dyndolod.esp", "occlusion.esp"})
+PLUGINS_DE_LOD: frozenset[str] = frozenset({"dyndolod.esm", "dyndolod.esp", "occlusion.esp"})
 
-_SPLIT = re.compile(r"(?P<grupo>.+)_(?P<n>[0-9]+)", re.IGNORECASE)
+_SPLIT = re.compile(r"(?P<grupo>.+)_(?P<n>[2-9]|[1-9][0-9]+)")
 
 
 class DiffDeActivacionError(RuntimeError):
@@ -42,6 +43,8 @@ class DiffDeActivacion:
     grupos_no_contiguos: tuple[str, ...]
     despues_de_lod: tuple[str, ...]
     cambios_requeridos: tuple[str, ...]
+    splits_obsoletos: tuple[str, ...] = ()
+    orden_de_grupos_incorrecto: bool = False
     aplicado: bool = False
 
     def to_dict(self) -> dict[str, Any]:
@@ -53,6 +56,8 @@ class DiffDeActivacion:
             "grupos_no_contiguos": list(self.grupos_no_contiguos),
             "despues_de_lod": list(self.despues_de_lod),
             "cambios_requeridos": list(self.cambios_requeridos),
+            "splits_obsoletos": list(self.splits_obsoletos),
+            "orden_de_grupos_incorrecto": self.orden_de_grupos_incorrecto,
             "aplicado": self.aplicado,
         }
 
@@ -84,7 +89,7 @@ def _estado_del_mod(modlist_path: pathlib.Path) -> str:
     return "deshabilitado" if _coincidencias_de_mod(deshabilitados, SYNTHESIS_MANAGED_MOD_NAME) else "ausente"
 
 
-def _grupos(salidas: Sequence[str]) -> dict[str, list[tuple[int, str]]]:
+def agrupar_salidas(salidas: Sequence[str]) -> dict[str, list[tuple[int, str]]]:
     """Agrupa las salidas por grupo, cada una con su número de split (1 para ``<Grupo>.esp``).
 
     ``<X>_<N>.esp`` es split de ``X`` solo si ``N >= 2`` y ``<X>.esp`` también es salida de la corrida;
@@ -95,12 +100,25 @@ def _grupos(salidas: Sequence[str]) -> dict[str, list[tuple[int, str]]]:
     for nombre in salidas:
         stem = pathlib.PurePath(nombre).stem
         coincidencia = _SPLIT.fullmatch(stem)
-        if coincidencia and int(coincidencia["n"]) >= 2 and coincidencia["grupo"].lower() in stems:
+        if coincidencia and coincidencia["grupo"].lower() in stems:
+            if len(coincidencia["n"]) > 255:
+                raise DiffDeActivacionError(f"Número de split inválido para {nombre!r}")
             base = stems[coincidencia["grupo"].lower()]
             grupos.setdefault(base, []).append((int(coincidencia["n"]), nombre))
         else:
             grupos.setdefault(stem, []).append((1, nombre))
     return grupos
+
+
+def splits_ajenos_al_lote(activos: Sequence[str], salidas: Sequence[str]) -> tuple[str, ...]:
+    """Sólo cuentan las familias regeneradas. Una corrida parcial no retira grupos ajenos."""
+    esperados = {nombre.lower() for nombre in salidas}
+    grupos = agrupar_salidas(salidas)
+    return tuple(
+        nombre
+        for nombre in activos
+        if nombre.lower() not in esperados and any(es_output_de_grupo(nombre, grupo) for grupo in grupos)
+    )
 
 
 def calcular_diff_de_activacion(*, perfil: pathlib.Path, salidas: Sequence[str]) -> DiffDeActivacion:
@@ -127,20 +145,29 @@ def calcular_diff_de_activacion(*, perfil: pathlib.Path, salidas: Sequence[str])
         if activo:
             activos.add(clave)
 
-    nombres = sorted(dict.fromkeys(pathlib.PurePath(s).name for s in salidas), key=str.lower)
+    # La secuencia del runner lleva el orden declarado en PipelineSettings.json.
+    lote = tuple(dict.fromkeys(pathlib.PurePath(s).name for s in salidas))
+    nombres = sorted(lote, key=str.lower)
+    grupos = agrupar_salidas(lote)
+    obsoletos = splits_ajenos_al_lote([p[1:].strip() for p in plugins if p.startswith("*")], lote)
     ausentes = tuple(n for n in nombres if n.lower() not in orden)
     inactivos = tuple(n for n in nombres if n.lower() in orden and n.lower() not in activos)
 
     no_contiguos: list[str] = []
-    for base, miembros in _grupos(nombres).items():
+    ultimo = -1
+    invertidos = False
+    for base, miembros in grupos.items():
         posiciones = [orden.get(nombre.lower()) for _, nombre in sorted(miembros)]
         indices = [i for i in posiciones if i is not None]
+        if indices:
+            invertidos |= min(indices) < ultimo
+            ultimo = max(ultimo, max(indices))
         if len(indices) != len(posiciones):
             continue  # ya informado como ausente; la contigüidad se evalúa con el grupo completo
         if any(b != a + 1 for a, b in zip(indices, indices[1:], strict=False)):
             no_contiguos.append(base)
 
-    primer_lod = min((i for clave, i in orden.items() if clave in _PLUGINS_DE_LOD), default=None)
+    primer_lod = min((i for clave, i in orden.items() if clave in PLUGINS_DE_LOD), default=None)
     despues_de_lod = tuple(
         n for n in nombres if primer_lod is not None and n.lower() in orden and orden[n.lower()] > primer_lod
     )
@@ -150,6 +177,9 @@ def calcular_diff_de_activacion(*, perfil: pathlib.Path, salidas: Sequence[str])
         cambios.append(f"Habilitar '+{SYNTHESIS_MANAGED_MOD_NAME}' en modlist.txt (hoy: {estado}).")
     cambios.extend(f"Agregar y activar {n} en plugins.txt." for n in ausentes)
     cambios.extend(f"Activar {n} en plugins.txt." for n in inactivos)
+    cambios.extend(f"Desactivar el split obsoleto {n} en plugins.txt." for n in obsoletos)
+    if invertidos:
+        cambios.append("Ordenar los grupos en plugins.txt según PipelineSettings.json: " + ", ".join(grupos))
     cambios.extend(f"Dejar adyacentes y ordenados los splits de {g} en plugins.txt." for g in sorted(no_contiguos))
     cambios.extend(f"Mover {n} antes de los plugins de LOD (DynDOLOD/Occlusion)." for n in despues_de_lod)
 
@@ -158,6 +188,8 @@ def calcular_diff_de_activacion(*, perfil: pathlib.Path, salidas: Sequence[str])
         plugins_ausentes=ausentes,
         plugins_inactivos=inactivos,
         grupos_no_contiguos=tuple(sorted(no_contiguos)),
+        splits_obsoletos=obsoletos,
+        orden_de_grupos_incorrecto=invertidos,
         despues_de_lod=despues_de_lod,
         cambios_requeridos=tuple(cambios),
     )

@@ -172,6 +172,7 @@ def evaluar_etapa6(
     captura: dict[str, bytes | None],
     outputs_mods: Iterable[str] = (),
     recibo: ReciboEtapa6 | None = None,
+    grupos_synthesis: Iterable[str] = (),
 ) -> StageReadinessState:
     """Evalúa el recibo y el parche ganador; no convierte E/S incierta en éxito.
 
@@ -200,7 +201,11 @@ def evaluar_etapa6(
         if not isinstance(captura, dict):
             raise TypeError("la captura del perfil no es un dict")
         actual = dict(captura)
-        outputs = tuple(outputs_plugins)
+        # Las salidas de Synthesis pueden cambiar de cantidad en ambas direcciones.
+        # Sólo se excluye el grupo declarado y sus splits exactos en las dos fotos.
+        grupos = tuple(grupos_synthesis)
+        dinamicos = nombres_de_salida_synthesis((recibo.captura, actual), grupos) if grupos else set()
+        outputs = (*outputs_plugins, *dinamicos)
         mods_salida = tuple(outputs_mods)
         if huella_de_captura(actual, outputs_plugins=outputs, outputs_mods=mods_salida) != huella_de_captura(
             recibo.captura, outputs_plugins=outputs, outputs_mods=mods_salida
@@ -309,22 +314,17 @@ def _decodificar_evidencia(
     return captura, huella_base, huella, tuple(plugins), tuple(mods)
 
 
-def _nombres_de_salida_dinamicos(
+def nombres_de_salida_synthesis(
     capturas: tuple[dict[str, bytes | None], ...], grupos_synthesis: Iterable[str]
 ) -> set[str]:
-    """Nombres de outputs aparecidos DESPUÉS del sort, derivados de bytes capturados.
+    """Nombres concretos de los grupos y splits en las capturas, sin releer el perfil.
 
-    Los grupos de Synthesis llegan por parámetro explícito (mismo contrato que
-    ``SynthesisPipelineService._readiness_etapa6``); jamás se escanea el disco ni
-    se usa ``Path.cwd()``. La familia ``Synthesis`` es canónica y se reconoce sin
-    parámetro. Las salidas de DynDOLOD NO se infieren por prefijo: son los nombres
-    EXACTOS de ``OUTPUTS_PLUGINS_POSTERIORES`` (``dyndolod_guia``). Un patrón
-    ``DynDOLOD*`` excluía plugins de terceros que LOOT sí ordena, y moverlos tras
-    el sort devolvía ``COMMITTED_FRESH`` (auditoría #1183, M1).
+    Los grupos llegan por parámetro explícito. Las salidas de DynDOLOD nunca se
+    infieren por prefijo: los nombres de terceros cuentan como entradas (#1183, M1).
     """
     from sky_claw.local.tools.synthesis_runner import es_output_de_grupo
 
-    grupos = tuple(dict.fromkeys(("Synthesis", *grupos_synthesis)))
+    grupos = tuple(dict.fromkeys(grupos_synthesis))
     nombres: set[str] = set()
     for captura in capturas:
         for archivo in ("plugins.txt", "loadorder.txt"):
@@ -332,7 +332,7 @@ def _nombres_de_salida_dinamicos(
             if not isinstance(datos, bytes):
                 continue
             for entrada, _ in parse_load_order_bytes(datos.removeprefix(b"\xef\xbb\xbf")):
-                nombre = entrada.strip().decode("utf-8", errors="replace")
+                nombre = entrada.strip().decode("utf-8")
                 if any(es_output_de_grupo(nombre, grupo) for grupo in grupos):
                     nombres.add(nombre)
     return nombres
@@ -368,7 +368,7 @@ def evaluar_frescura_de_informe(
             logger.warning("Etapa 5 STALE: la huella commiteada no coincide con las listas de outputs declaradas")
             return StageReadinessState.STALE
         actual = capturar_perfil(perfil)
-        dinamicos = _nombres_de_salida_dinamicos((guardada, actual), grupos_synthesis)
+        dinamicos = nombres_de_salida_synthesis((guardada, actual), ("Synthesis", *grupos_synthesis))
         efectivos = tuple(sorted({*plugins, *outputs_plugins_extra, *dinamicos}))
         efectivos_mods = tuple(sorted({*mods, *outputs_mods_extra}))
         # Frescura SIMÉTRICA (mismo patrón que ``evaluar_etapa6``): se re-hashean
