@@ -404,6 +404,28 @@ def test_neumann_corrige_el_codigo_dominante_en_los_canales_de_cada_formato(
         np.testing.assert_array_equal(ajustado.confidence, np.clip(ajustado.normal[..., 2], 0.0, 1.0))
 
 
+@pytest.mark.parametrize("eje", [0, 1])
+@pytest.mark.parametrize("desvio", [-0.025, 0.025])
+def test_una_mayoria_pequena_no_introduce_una_rampa_en_una_onda_tenue(
+    tmp_path: pathlib.Path, eje: int, desvio: float
+) -> None:
+    # El segundo armónico hace que el reparto de los códigos 127 y 128 sea 66 a 62, no 64 a 64.
+    y, x = (np.indices((128, 128)) + 0.5) * (6 * np.pi / 128)
+    h = 0.00024 * (np.cos(x) + np.cos(y) + desvio * np.sin(2 * x))
+    p = 0.00024 * 6 * np.pi * (-np.sin(x) + 2 * desvio * np.cos(2 * x))
+    q = -0.00024 * 6 * np.pi * np.sin(y)
+    if eje == 1:
+        h, p, q = h.T, q.T, p.T
+    v = np.stack((-p, -q, np.ones_like(p)), axis=-1)
+    v /= np.linalg.norm(v, axis=-1, keepdims=True)
+    rgb = np.rint((v + 1) * 127.5).astype(np.uint8)
+    assert sorted(np.unique(rgb[..., eje], return_counts=True)[1]) == [62 * 128, 66 * 128]
+    ruta = tmp_path / "onda.png"
+    imagen.fromarray(rgb).save(ruta)
+    medida = _medir(ruta, ParametrosDelLote(bordes=Bordes.NEUMANN), decidir)
+    assert _correlacion(medida.altura, h) > 0.95
+
+
 def test_el_empate_de_codigos_conserva_la_onda_tenue_y_una_inclinacion_real_no_se_recentra(
     tmp_path: pathlib.Path,
 ) -> None:
@@ -433,7 +455,7 @@ def test_solo_neumann_versiona_el_tratamiento_del_neutro_y_lo_aplica_al_lote(
     imagen.fromarray(pixeles).save(ruta)
     parametros = ParametrosDelLote(bordes=bordes)
     modo = bordes is Bordes.NEUMANN
-    assert parametros.a_parametros_de_procedencia().get("neutro") == ("mayoria-por-eje-v1" if modo else None)
+    assert parametros.a_parametros_de_procedencia().get("neutro") == ("balance-por-eje-v1" if modo else None)
     n = decode.NormalDecoder(centrar_neutro=modo).decode(ruta).normal
     z = integrar(n, bordes=bordes, ponderacion=integrate.PONDERACION_DEL_PRODUCTO).altura
     np.testing.assert_allclose(_medir(ruta, parametros, decidir).altura, (z - z.min()) / np.ptp(z), atol=1e-12)

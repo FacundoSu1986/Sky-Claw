@@ -336,7 +336,7 @@ class ParametrosDelLote:
             "percentil_alto": None if self.percentil_alto is None else float(self.percentil_alto),
         }
         if self.bordes is Bordes.NEUMANN:
-            procedencia["neutro"] = "mayoria-por-eje-v1"
+            procedencia["neutro"] = "balance-por-eje-v1"
         if self.filtro is not FiltroDeIntegracion.NINGUNO:
             procedencia["filtro"] = self.filtro.value
         if self.centrado is not Centrado.NINGUNO:

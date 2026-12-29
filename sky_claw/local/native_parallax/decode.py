@@ -307,9 +307,11 @@ def _centrar_neutro(
                 centro_del_detalle = (int(canal.sum()) - codigo * cantidad) / (canal.size - cantidad)
                 if abs(centro_del_detalle - codigo) < abs(centro_del_detalle - 127.5):
                     break
-            # Solo el código central con mayoría estricta. Poner ambos a cero borraría ondas tenues.
+            # Las dos muestras simétricas pueden codificar una onda tenue. Compensar solo el exceso
+            # de la mayoritaria: si aparecen 66 y 62 veces, el factor es 62/66, no cero.
+            opuestos = int((canal == 255 - codigo).sum())
             # Tras reconstruir Z se mantienen el dominio del píxel y la pendiente del otro eje.
-            vector[..., eje][coincide & (vector[..., 2] > 0.0)] = 0.0
+            vector[..., eje][coincide & (vector[..., 2] > 0.0)] *= opuestos / cantidad
             break
 
 
