@@ -12,7 +12,8 @@ terminación de descendientes en el worker. Lo que contiene hoy es:
 - el Job con nombre se crea antes del proceso, y el proceso nace dentro (`job_list_v1`) o el bridge lo asigna por
   handle (`late_assign_v1`, el MO2 original); sin un proveedor admitido no hay `launch_ack`;
 - el worker espera a verse dentro de ESE Job antes de hacer nada; si no entra, sale con 72 sin abrir un socket y
-  termina el árbol el bridge, dueño del Job (`vfs_arranque.abortar_por_identidad`);
+  el bridge, dueño del Job, termina lo que haya en él (`vfs_arranque.abortar_por_identidad`). **Límite:** un proceso
+  creado antes de la asignación por handle nace fuera del Job, y ya nadie lo busca por PID: puede quedar vivo;
 - siguen igual el fence de supervisión (#856), `worker_exit` solo con el Job vacío y la cuarentena (#980).
 
 **Evidencia de rig anterior a #1246, sin repetir sobre el árbol nuevo:** DynDOLOD (2026-11-22), Synthesis (2026-12-08)

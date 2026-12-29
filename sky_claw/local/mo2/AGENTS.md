@@ -52,8 +52,9 @@ raíz.
   CUALQUIER Job—, exige `KILL_ON_JOB_CLOSE` sin breakaway y contabilidad consistente del Job (`activos >= 1`,
   `totales >= activos`), y **cierra su handle** (`KILL_ON_JOB_CLOSE` solo dispara al cerrarse el último). Desde
   #1246 el worker no enumera, adopta ni termina descendientes por PID/PPID: ante falla, `abortar_por_identidad`
-  (`vfs_arranque.py`) registra `ERROR`/`CRITICAL`, delega la terminación del árbol al bridge dueño del Job y sale
-  con 72 sin abrir un socket. Cualquier falla, incluida la de construir la API de Windows, es un `JobIdentityError`
+  (`vfs_arranque.py`) registra `ERROR`/`CRITICAL`, sale con 72 sin abrir un socket y deja la terminación al
+  bridge, que solo alcanza a los procesos de SU Job: uno creado antes de la asignación por handle queda fuera y puede
+  seguir vivo. Cualquier falla, incluida la de construir la API de Windows, es un `JobIdentityError`
   (no un error crudo); si la verificación y el cierre del handle fallan a la vez, viaja la causa de la verificación
   y el cierre se registra. El broker solo autoriza con el nombre pedido en el ack **y** en el
   `hello`. El HMAC acredita la autenticidad del canal y la consulta del Job acredita pertenencia.
