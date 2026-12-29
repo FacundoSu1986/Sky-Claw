@@ -26,12 +26,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import pathlib
 from typing import TYPE_CHECKING, Any
 
 from sky_claw.local.tools.cierre_historial import commitear_o_avisar
 
 if TYPE_CHECKING:
-    import pathlib
     from collections.abc import Callable
 
     from sky_claw.app.core.path_resolver import RaicesDeInstanciaMO2
@@ -74,6 +74,7 @@ class ExecuteSynthesisPipelineStrategy:
         synthesis_backend: str = "standalone",
         raices_mo2_provider: Callable[[], RaicesDeInstanciaMO2] | None = None,
         profile_getter: Callable[[], str] | None = None,
+        game_path_provider: Callable[[], pathlib.Path | None] | None = None,
     ) -> None:
         from sky_claw.local.mo2.brokered_synthesis import dominio_de_visibilidad_del_backend
 
@@ -83,6 +84,7 @@ class ExecuteSynthesisPipelineStrategy:
         self._synthesis_backend = synthesis_backend
         self._raices_mo2_provider = raices_mo2_provider
         self._profile_getter = profile_getter
+        self._game_path_provider = game_path_provider
         #: PR-2b3: ``True`` ⇔ el servicio promueve la raíz administrada (misma función que el servicio).
         self.corre_sin_clon = dominio_de_visibilidad_del_backend(synthesis_backend) == "virtual_usvfs"
         # Referencias fuertes a las resoluciones de journal post-cancelación
@@ -258,6 +260,8 @@ class ExecuteSynthesisPipelineStrategy:
             # tocó el real).
             await self._emit_flight_report(real_journal, tx_id=tx_id, clone=captured.get("clone") if promoted else None)
 
+        if promoted and isinstance(result, dict) and result.get("success") is True:
+            return await self._resultado_publicado(result, tx_id=tx_id)
         return result
 
     async def _ejecutar_sin_clon(self, filtered: dict[str, Any]) -> dict[str, Any]:
@@ -271,37 +275,64 @@ class ExecuteSynthesisPipelineStrategy:
         service = self._service_factory(None, journal)
         result = await service.execute_pipeline(**filtered)
         await self._emit_flight_report(real_journal, tx_id=journal.ultima_tx, clone=None)
-        if isinstance(result, dict) and result.get("success"):
-            result["activacion"] = await self._diff_de_activacion(result, tx_id=journal.ultima_tx)
+        if isinstance(result, dict) and result.get("success") is True:
+            return await self._resultado_publicado(result, tx_id=journal.ultima_tx)
         return result
 
-    async def _diff_de_activacion(self, result: dict[str, Any], *, tx_id: int | None) -> dict[str, Any]:
-        """Diff de ``modlist.txt``/``plugins.txt`` del perfil, sin mutarlos (ADR 0019 §2.3).
-
-        Es informativo: un perfil ilegible o inseguro se reporta como ``disponible=False`` y nunca
-        convierte en fallo una corrida que ya confirmó su salida.
-        """
-        from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
-        from sky_claw.local.tools.synthesis_activacion import calcular_diff_de_activacion
+    async def _resultado_publicado(self, result: dict[str, Any], *, tx_id: int | None) -> dict[str, Any]:
+        """Luego de confirmar la TX, una activación pendiente jamás implica que se deshizo la salida."""
+        from sky_claw.app.security.path_validator import PathViolationError
+        from sky_claw.local.tools.synthesis_activacion import resultado_de_publicacion
+        from sky_claw.local.tools.synthesis_runner import SynthesisValidationError
 
         try:
-            if self._raices_mo2_provider is None:
-                raise ValueError("la strategy no tiene cableado el proveedor de raíces de MO2")
-            if self._profile_getter is None:
-                raise ValueError("la strategy no tiene cableado el proveedor del perfil")
-            perfil = self._profile_getter()
-            assert_safe_component(perfil, field="profile")
-            directorio = self._raices_mo2_provider().data_root / "profiles" / perfil
-            salidas = [str(s) for s in result.get("output_esps") or ()]
-            diff = await asyncio.to_thread(calcular_diff_de_activacion, perfil=directorio, salidas=salidas)
-        except (OSError, UnicodeDecodeError, ValueError, PathViolationError, RuntimeError) as exc:
+            activacion = await asyncio.to_thread(self._inspeccionar_activacion, result)
+        except (OSError, ValueError, TypeError, RuntimeError, PathViolationError, SynthesisValidationError) as exc:
             logger.warning(
                 "Diff de activación de Synthesis no disponible: %s",
                 exc,
                 extra={"pipeline_stage": 7, "tx_id": tx_id},
             )
-            return {"disponible": False, "motivo": str(exc), "aplicado": False}
-        return {"disponible": True, **diff.to_dict()}
+            activacion = {"disponible": False, "perfil_listo": False, "motivo": str(exc), "aplicado": False}
+        return resultado_de_publicacion(result, activacion)
+
+    def _inspeccionar_activacion(self, result: dict[str, Any]) -> dict[str, Any]:
+        from sky_claw.app.security.path_validator import assert_safe_component
+        from sky_claw.local.tools.stage_readiness import capturar_perfil
+        from sky_claw.local.tools.synthesis_activacion import calcular_diff_de_captura
+        from sky_claw.local.validators.synthesis_perfil import verificar_synthesis_activa
+
+        if self._raices_mo2_provider is None:
+            raise ValueError("la strategy no tiene cableado el proveedor de raíces de MO2")
+        if self._profile_getter is None:
+            raise ValueError("la strategy no tiene cableado el proveedor del perfil")
+        perfil = assert_safe_component(self._profile_getter(), field="profile")
+        raices = self._raices_mo2_provider()
+        directorio = raices.data_root / "profiles" / perfil
+        try:
+            captura = capturar_perfil(directorio)
+        except OSError as exc:
+            raise ValueError(f"No se pudieron comprobar modlist.txt y plugins.txt del perfil: {exc}") from exc
+        archivos = result.get("output_esps") or ([result["output_esp"]] if result.get("output_esp") else [])
+        if not archivos:
+            raise ValueError("El resultado de Synthesis no identifica los archivos publicados")
+        salidas = [pathlib.PurePath(ruta).name for ruta in archivos]
+        diff = calcular_diff_de_captura(captura=captura, salidas=salidas, administrada=self.corre_sin_clon)
+        if diff.cambios_requeridos:
+            return {"disponible": True, "perfil_listo": False, **diff.to_dict()}
+        verificar_synthesis_activa(
+            activos=diff.activos,
+            salidas=salidas,
+            perfil=directorio,
+            captura=captura,
+            mods_dir=getattr(raices, "mods_dir", None),
+            overwrite=raices.data_root / "overwrite",
+            game=self._game_path_provider() if self._game_path_provider is not None else None,
+            exigir_recibo=True,
+        )
+        if self._profile_getter() != perfil or capturar_perfil(directorio) != captura:
+            raise ValueError("El perfil activo cambió al confirmar Synthesis")
+        return {"disponible": True, "perfil_listo": True, **diff.to_dict()}
 
     async def _emit_flight_report(self, journal: Any, *, tx_id: int | None, clone: SandboxClone | None) -> None:
         """Compone y persiste el FlightReport de la TX ya resuelta (T-28, best-effort).

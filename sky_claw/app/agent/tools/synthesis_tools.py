@@ -42,11 +42,11 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from sky_claw.app.agent.tools.job_ids import nuevo_id_de_trabajo
-from sky_claw.local.tools.tool_result import aviso_de_historial
+from sky_claw.local.tools.tool_result import aviso_de_historial, es_etapa_pendiente, normalize_tool_result
 
 logger = logging.getLogger(__name__)
 
-EstadoDeTrabajo = Literal["en_curso", "exitoso", "fallido", "cancelado"]
+EstadoDeTrabajo = Literal["en_curso", "exitoso", "pendiente_activacion", "fallido", "cancelado"]
 TipoDeTrabajo = Literal["corrida", "instalacion", "preset"]
 
 #: Cómo se nombra cada tipo de trabajo en los avisos al operador.
@@ -116,6 +116,9 @@ _CLAVES_DEL_ESTADO = (
     "patchers_executed",
     "sandbox",
     "activacion",
+    "build_success",
+    "perfil_listo",
+    "pendiente",
     # Instalación del CLI (PR-4b2): lo que ``setup_tools`` devolvía en línea.
     "status",
     "exe_path",
@@ -165,6 +168,14 @@ def _resultado_normalizado(crudo: object) -> dict[str, Any]:
     """El dict del dispatcher. Algo que no sea un objeto es un fallo, nunca un éxito."""
     if not isinstance(crudo, dict):
         return {"success": False, "message": "la corrida devolvió una respuesta que no es un objeto"}
+    if crudo.get("reason") == "CircuitBreakerTripped":
+        return {
+            **crudo,
+            "success": False,
+            "message": "La protección contra bucles detuvo el pedido antes de ejecutar Synthesis. Revisá los pedidos repetidos antes de reanudar.",
+        }
+    if "success" not in crudo:
+        return {**crudo, "success": False, "message": normalize_tool_result(crudo)["message"]}
     return crudo
 
 
@@ -242,6 +253,9 @@ def _estado_serializado(trabajo: TrabajoDeSynthesis | None, limite: int = PRESUP
             "reason": str(crudo.get("reason") or "")[:120],
             "message": str(crudo.get("message") or "")[:300],
         }
+        for campo in ("build_success", "perfil_listo", "pendiente"):
+            if isinstance(crudo.get(campo), bool):
+                minimo["resultado"][campo] = crudo[campo]
         if (aviso := aviso_de_historial(crudo)) is not None:
             minimo["resultado"]["aviso_historial"] = aviso[:_MAXIMO_DETALLE]
     return json.dumps({"success": True, "message": "", "trabajo": minimo}, ensure_ascii=False, default=str)
@@ -250,9 +264,14 @@ def _estado_serializado(trabajo: TrabajoDeSynthesis | None, limite: int = PRESUP
 def _aviso_de_fin(trabajo: TrabajoDeSynthesis) -> str:
     duracion = round(((trabajo.terminado_en or time.time()) - trabajo.iniciado_en) / 60, 1)
     nombre = _NOMBRE_DEL_TRABAJO[trabajo.tipo]
+    if trabajo.estado == "pendiente_activacion":
+        detalle = str((trabajo.resultado or {}).get("message") or "Activación pendiente en MO2.")[:_MAXIMO_DETALLE]
+        aviso = aviso_de_historial(trabajo.resultado)
+        return f"⚠️ {detalle}" + (f"\n⚠️ {aviso}" if aviso is not None else "")
     if trabajo.estado == "exitoso":
         aviso = aviso_de_historial(trabajo.resultado)
-        return f"✅ {nombre} terminó en {duracion} min." + (f"\n⚠️ {aviso}" if aviso is not None else "")
+        perfil = " Perfil de MO2 verificado." if trabajo.tipo == "corrida" else ""
+        return f"✅ {nombre} terminó en {duracion} min.{perfil}" + (f"\n⚠️ {aviso}" if aviso is not None else "")
     if trabajo.estado == "cancelado":
         return f"⏹️ {nombre} se canceló tras {duracion} min (Sky-Claw se cerró)."
     detalle = str((trabajo.resultado or {}).get("message") or "error sin detalle")[:_MAXIMO_DETALLE]
@@ -345,8 +364,9 @@ class GestorDeTrabajosDeSynthesis:
             instrucciones=(
                 "Synthesis corre en segundo plano: Sky-Claw le avisa al operador por su canal cuando termina, y "
                 "synthesis_status devuelve el estado y el resultado. En standalone el resultado se aplica recién "
-                "cuando alguien lo aprueba en el panel de aprobaciones de la GUI; sin esa aprobación vence y se "
-                "descarta. No vuelvas a lanzarlo mientras tanto."
+                "cuando alguien lo aprueba en el panel de aprobaciones de la GUI. Sin esa aprobación se "
+                "descarta. Si el estado es pendiente_activacion, revisá el perfil en MO2 antes de avanzar. "
+                "No vuelvas a lanzarlo mientras tanto."
             ),
         )
 
@@ -401,8 +421,16 @@ class GestorDeTrabajosDeSynthesis:
                 extra={"pipeline_stage": 7, "tx_id": None},
             )
             resultado = {"success": False, "message": f"error inesperado de Synthesis: {exc}"}
+        if trabajo.tipo == "corrida" and resultado.get("success") is True:
+            from sky_claw.local.tools.synthesis_activacion import resultado_de_publicacion
+
+            activacion = resultado.get("activacion")
+            resultado = resultado_de_publicacion(resultado, activacion if isinstance(activacion, dict) else {})
         trabajo.resultado = resultado
-        trabajo.estado = "exitoso" if resultado.get("success") is True else "fallido"
+        if trabajo.tipo == "corrida" and es_etapa_pendiente(resultado):
+            trabajo.estado = "pendiente_activacion"
+        else:
+            trabajo.estado = "exitoso" if resultado.get("success") is True else "fallido"
         trabajo.terminado_en = time.time()
         await self._avisar(_aviso_de_fin(trabajo))
 

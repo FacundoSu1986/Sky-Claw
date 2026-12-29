@@ -79,7 +79,7 @@ def verificar_synthesis_activa(
     if modlist is None:
         raise ValueError("No hay modlist.txt para resolver los archivos de Synthesis")
     mods = parsear_modlist_bytes(modlist)
-    esperados = {nombre.lower() for nombre in salidas}
+    esperados = {nombre.lower(): nombre for nombre in salidas}
     obsoletos = splits_ajenos_al_lote(activos, salidas)
     if obsoletos:
         raise ValueError("Splits activos ajenos al lote actual: " + ", ".join(obsoletos))
@@ -105,7 +105,7 @@ def verificar_synthesis_activa(
         ruta = ganadores.get(clave)
         if clave in esperados:
             if ruta is None:
-                raise FileNotFoundError(f"No hay copia visible de {clave} en el perfil de MO2")
+                raise FileNotFoundError(f"No hay copia visible de {esperados[clave]} en el perfil de MO2")
             if hay_lod:
                 raise ValueError(f"{ruta.name} debe cargar antes de los plugins de LOD")
             if exigir_administrado and ruta.parent != raiz_administrada:
@@ -121,7 +121,7 @@ def verificar_synthesis_activa(
         if ruta is not None:
             disponibles.add(clave)
         hay_lod |= clave in PLUGINS_DE_LOD
-    if not esperados.issubset(disponibles):
+    if not esperados.keys() <= disponibles:
         raise FileNotFoundError("Hay salidas de Synthesis sin activar en MO2")
     settings = os.environ.get("SYNTHESIS_PIPELINE_SETTINGS")
     verificar_recibos_synthesis(

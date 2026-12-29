@@ -129,7 +129,8 @@ async def test_brokered_corre_el_servicio_sin_clon_contra_el_journal_real(tmp_pa
     result = await strategy.execute({"patcher_ids": ["a"], "tool_name": "x"})
 
     # Assert
-    assert result["success"] is True
+    assert result["build_success"] is True
+    assert result["success"] is False and result["pendiente"] is True
     assert vistos and vistos[0][0] is None, "sin output_path: el servicio promueve la raíz administrada"
     real_journal.begin_transaction.assert_awaited_once()
     assert emitidos == [(41, None)], "la caja negra se cierra con la TX real y sin traducción de clon"
@@ -152,7 +153,8 @@ async def test_brokered_sin_perfil_legible_informa_el_diff_como_no_disponible(tm
 
     result = await strategy.execute({})
 
-    assert result["success"] is True, "el diff es informativo: nunca convierte un éxito en fallo"
+    assert result["build_success"] is True, "la salida ya se confirmó, aunque falte verificar su activación"
+    assert result["success"] is False and result["pendiente"] is True
     assert result["activacion"]["disponible"] is False
     assert "modlist.txt" in result["activacion"]["motivo"]
 

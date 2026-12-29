@@ -924,8 +924,8 @@ class AsyncToolRegistry:
         self._tools["run_synthesis"] = ToolDescriptor(
             name="run_synthesis",
             description=(
-                "Run the Synthesis patcher pipeline as a background job and return immediately with a job id; "
-                "the operator is notified on their channel when it finishes (in standalone mode they also "
+                "Run the Synthesis patcher pipeline as a background job and return immediately with a job id. "
+                "The operator is notified on their channel when it finishes (in standalone mode they also "
                 "approve the result before it is applied). Check the state and the result with synthesis_status."
             ),
             params_model=RunSynthesisParams,
@@ -937,7 +937,8 @@ class AsyncToolRegistry:
             name="synthesis_status",
             description=(
                 "Report the state of the current or last Synthesis background job and, once it ended, its "
-                "result (read-only)."
+                "result (read-only). For a pipeline run, require perfil_listo=true to proceed. When the state is "
+                "pendiente_activacion, show the required MO2 changes and stop before generating LODs."
             ),
             params_model=None,
             fn=lambda: synthesis_status(self._synthesis_jobs),
