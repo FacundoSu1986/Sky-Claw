@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from sky_claw.local.native_parallax import cli, provider
+from sky_claw.local.native_parallax import cli, diagnostico_perfil, provider
 from sky_claw.local.native_parallax.cli import (
     CODIGO_CON_FALLOS,
     CODIGO_DE_USO,
@@ -33,7 +33,7 @@ from sky_claw.local.native_parallax.cli import (
 )
 from sky_claw.local.native_parallax.diagnostico_texconv import DiagnosticoDeTexconv, EstadoDeTexconv
 from sky_claw.local.native_parallax.export import TexconvNoCoincideError, generar_mips
-from sky_claw.local.native_parallax.integrate import Bordes, Centrado
+from sky_claw.local.native_parallax.integrate import Bordes, Centrado, FiltroDeIntegracion
 from sky_claw.local.native_parallax.lote import EstadoDeArchivo, InformeDelLote, ParametrosDelLote
 from sky_claw.local.native_parallax.output import NOMBRE_DEL_MOD_DE_SALIDA, RutaDeSalidaInvalidaError
 from sky_claw.local.native_parallax.output_writer import SalidaOcupadaError
@@ -280,11 +280,54 @@ def test_con_incluir_revision_se_escriben_las_salidas_y_se_informan(mundo: pathl
     assert json.loads((mundo / "informe.json").read_text(encoding="utf-8"))["conteos"]["ESCRITA"] == 2
 
 
+def test_la_cli_solo_filtra_a_pedido_y_conserva_la_revision(mundo: pathlib.Path) -> None:
+    assert {f.value for f in FiltroDeIntegracion} == {"coherencia", "ninguno"}
+    informe = mundo / "informe.json"
+    for opciones, efecto in [
+        ([], "PUBLICADA"),
+        (["--filtro", "ninguno"], "OMITIDA"),
+        (["--filtro", "coherencia"], "REEMPLAZADA"),
+        (["--filtro", "coherencia"], "OMITIDA"),
+        ([], "REEMPLAZADA"),
+    ]:
+        codigo, texto = _generar(mundo, "--incluir-revision", *opciones)
+        assert codigo == CODIGO_OK, texto
+        datos = json.loads(informe.read_bytes())
+        if "coherencia" in opciones:
+            assert datos["parametros"]["filtro"] == "coherencia"
+        else:
+            assert "filtro" not in datos["parametros"]
+        assert [a["efecto"] for a in datos["archivos"]] == [efecto, efecto]
+        assert all(a["veredicto"] == "REVIEW" for a in datos["archivos"])
+    with pytest.raises(SystemExit):
+        _generar(mundo, "--filtro", "otro")
+
+
+def test_dxt5_explicito_cambia_solo_la_procedencia_y_la_cache_de_las_normales_bc3(mundo: pathlib.Path) -> None:
+    ruta = mundo / "entrada" / _CARPETA / "muro01_n.dds"
+    with imagen.open(ruta) as original:
+        rgba = original.convert("RGBA")
+        rgba.putalpha(original.getchannel("R"))
+    rgba.save(ruta, format="DDS", pixel_format="DXT5")
+    informe = mundo / "informe.json"
+    codigo, texto = _generar(mundo, "--incluir-revision")
+    assert codigo == CODIGO_CON_FALLOS and "--dxt5" in texto
+    assert "dxt5" not in json.loads(informe.read_bytes())["parametros"]
+
+    for canales, efecto in [("rgb", "PUBLICADA"), ("rgb", "OMITIDA"), ("ag", "REEMPLAZADA"), ("ag", "OMITIDA")]:
+        codigo, texto = _generar(mundo, "--incluir-revision", "--dxt5", canales)
+        assert codigo == CODIGO_OK, texto
+        datos = json.loads(informe.read_bytes())
+        assert datos["parametros"]["dxt5"] == canales
+        assert [a["efecto"] for a in datos["archivos"]] == [efecto, "OMITIDA"]
+
+
 def test_los_argumentos_llegan_a_los_parametros_del_lote(mundo: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
     capturado: dict[str, Any] = {}
 
     async def falso(normales: Any, **kwargs: Any) -> InformeDelLote:
         capturado.update(kwargs)
+        kwargs["al_empezar"]()
         return InformeDelLote(parametros=kwargs["parametros"], archivos=(), otras_rutas=(), encoder=None)
 
     monkeypatch.setattr(cli, "procesar_lote", falso)
@@ -334,6 +377,7 @@ def test_el_centrado_llega_a_los_parametros_del_lote_y_apagado_no_cambia_nada(
 
     async def falso(normales: Any, **kwargs: Any) -> InformeDelLote:
         capturados.append(kwargs["parametros"])
+        kwargs["al_empezar"]()
         return InformeDelLote(parametros=kwargs["parametros"], archivos=(), otras_rutas=(), encoder=None)
 
     monkeypatch.setattr(cli, "procesar_lote", falso)
@@ -437,6 +481,39 @@ def test_los_codigos_de_salida_de_una_salida_ocupada_y_de_una_interrupcion(
     codigo, texto = _generar(mundo)
 
     assert codigo == codigo_esperado and texto.strip()
+
+
+@pytest.mark.parametrize("abreviada", ["--incluir", "--retirar", "--inclu", "--ret"])
+def test_escribir_revisiones_y_retirar_exigen_la_opcion_completa(abreviada: str) -> None:
+    with pytest.raises(SystemExit) as salida:
+        construir_parser().parse_args(["generar", "--carpeta", "entrada", "--mods", "mods", abreviada])
+    assert salida.value.code == CODIGO_DE_USO
+
+
+def test_no_se_publica_lo_medido_sobre_una_normal_que_cambio_y_volvio(
+    mundo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sky_claw.local.native_parallax import lote
+
+    medir = lote._medir
+    objetivo = mundo / "entrada" / _CARPETA / "muro01_n.dds"
+    original = objetivo.read_bytes()
+
+    def medir_otra(ruta: pathlib.Path, *args: Any) -> Any:
+        if ruta != objetivo:
+            return medir(ruta, *args)
+        try:
+            _escribir_normal(ruta, fase=0.75)
+            return medir(ruta, *args)
+        finally:
+            ruta.write_bytes(original)
+
+    monkeypatch.setattr(lote, "_medir", medir_otra)
+    codigo, _ = _generar(mundo, "--incluir-revision")
+
+    assert codigo == CODIGO_CON_FALLOS
+    assert not (mundo / "mods" / NOMBRE_DEL_MOD_DE_SALIDA / _CARPETA / "muro01_p.dds").exists()
+    assert "cambi" in json.loads((mundo / "informe.json").read_bytes())["archivos"][0]["detalle"]
 
 
 def test_el_parser_exige_lo_que_no_tiene_valor_por_defecto() -> None:
@@ -589,6 +666,49 @@ def test_exigir_completa_no_aborta_por_omisiones_deliberadas(tmp_path: pathlib.P
     assert len(omitidas) == 1 and "alfa_n.dds" in omitidas[0]
 
 
+@pytest.mark.parametrize("causa", ["vacia", "autoral"])
+def test_con_retirar_una_normal_presente_pero_omitida_no_pierde_su_salida(mundo: pathlib.Path, causa: str) -> None:
+    assert _generar(mundo, "--incluir-revision")[0] == CODIGO_OK
+    raiz = mundo / "mods" / NOMBRE_DEL_MOD_DE_SALIDA
+    informe = mundo / "informe.json"
+    manifiesto = raiz / ".skyclaw-output/manifest.json"
+    anteriores = {p: p.read_bytes() for p in (informe, manifiesto, *raiz.rglob("*_p.dds"))}
+    assert len(anteriores) == 4
+    carpeta = mundo / "entrada" / _CARPETA
+    if causa == "vacia":
+        (carpeta / "muro01_n.dds").write_bytes(b"")
+    else:
+        _tocar(carpeta / "muro01_p.dds")
+
+    codigo, texto = _generar(mundo, "--incluir-revision", "--retirar-no-incluidas")
+
+    assert {p: p.read_bytes() for p in anteriores if p.is_file()} == anteriores
+    assert codigo == CODIGO_DE_USO and "retirar" in texto and "muro01_n.dds" in texto
+    # Sin retiro la otra entrada se sigue procesando.
+    assert _generar(mundo, "--incluir-revision")[0] == CODIGO_OK
+    assert (raiz / _CARPETA / "muro01_p.dds").is_file()
+
+
+@pytest.mark.parametrize("motivo", list(provider.MotivoDeOmision), ids=lambda m: m.name)
+def test_ninguna_omision_del_proveedor_autoriza_retirar(
+    mundo: pathlib.Path, monkeypatch: pytest.MonkeyPatch, motivo: provider.MotivoDeOmision
+) -> None:
+    # Incluye los casos que Windows no puede reproducir sin privilegios o sin distinguir mayúsculas.
+    a, b = descubrir_normales_de_carpeta(mundo / "entrada")[0]
+    vista = provider.Descubrimiento(
+        normales=(b,),
+        omitidas=(provider.Omitida(a.ruta_de_origen, motivo, "se omitió la primera"),),
+        completo=motivo not in provider.MOTIVOS_QUE_DEJAN_LO_NO_OBSERVADO,
+    )
+    monkeypatch.setattr(diagnostico_perfil, "descubrir_normales", lambda *_args, **_kwargs: vista)
+
+    codigo, texto = _generar(mundo, "--incluir-revision", "--retirar-no-incluidas")
+
+    assert codigo == CODIGO_DE_USO and a.ruta_de_origen in texto
+    assert not (mundo / "informe.json").exists()
+    assert not (mundo / "mods" / NOMBRE_DEL_MOD_DE_SALIDA).exists()
+
+
 def test_con_retirar_una_enumeracion_incompleta_aborta_y_no_borra_las_salidas_anteriores(
     mundo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -695,6 +815,77 @@ def test_con_retirar_una_carpeta_sin_normales_sigue_siendo_un_error_de_uso_y_no_
     assert all(p.is_file() for p in previas)
 
 
+@pytest.mark.parametrize("comando", ["generar", "autoprueba"])
+def test_el_informe_no_reemplaza_otro_documento_ni_siquiera_si_es_json(mundo: pathlib.Path, comando: str) -> None:
+    informe = mundo / "informe.json"
+    original = b'{"ajustes": "del operador"}'
+    informe.write_bytes(original)
+
+    codigo, texto = _correr(mundo, *_comando(comando, mundo))
+
+    assert informe.read_bytes() == original
+    assert codigo == CODIGO_DE_USO and "--informe" in texto
+    assert not (mundo / "mods" / NOMBRE_DEL_MOD_DE_SALIDA).exists()
+
+
+@pytest.mark.parametrize("comando", ["generar", "autoprueba"])
+def test_un_temporal_preexistente_no_se_trunca_ni_se_borra(mundo: pathlib.Path, comando: str) -> None:
+    temporal = mundo / f".informe.json.{os.getpid()}.tmp"
+    temporal.write_bytes(b"del operador")
+
+    codigo, _ = _correr(mundo, *_comando(comando, mundo))
+
+    assert temporal.is_file() and temporal.read_bytes() == b"del operador"
+    assert codigo == CODIGO_OK
+
+
+@pytest.mark.parametrize("comando", ["generar", "autoprueba"])
+def test_el_informe_final_no_pisa_una_marca_que_cambio_de_dueno(mundo: pathlib.Path, comando: str) -> None:
+    informe = mundo / "informe.json"
+    externo = b'{"corrida": {"id": "ajena", "estado": "EN_CURSO"}}'
+
+    async def exportador(altura: Any) -> _Resultado:
+        informe.write_bytes(externo)
+        return await _exportador_falso(altura)
+
+    codigo, _ = _correr(mundo, *_comando(comando, mundo), fabrica=_fabrica(exportador))
+
+    assert informe.read_bytes() == externo
+    assert codigo == CODIGO_CON_FALLOS
+    assert not (mundo / "mods" / NOMBRE_DEL_MOD_DE_SALIDA).exists()
+
+
+@pytest.mark.parametrize("comando", ["generar", "autoprueba"])
+def test_un_informe_malformado_no_da_traceback_ni_se_reemplaza(mundo: pathlib.Path, comando: str) -> None:
+    informe = mundo / "informe.json"
+    assert _correr(mundo, *_comando("autoprueba", mundo))[0] == CODIGO_OK
+    datos = json.loads(informe.read_bytes())
+    datos["corrida"]["estado"] = ["EN_CURSO"]
+    informe.write_text(json.dumps(datos), encoding="utf-8")
+
+    codigo, texto = _correr(mundo, *_comando(comando, mundo))
+
+    assert codigo == CODIGO_DE_USO and "--informe" in texto
+    assert json.loads(informe.read_bytes()) == datos
+
+
+def test_no_se_retirara_una_textura_que_reaparecio_durante_el_calculo(mundo: pathlib.Path) -> None:
+    assert _generar(mundo, "--incluir-revision")[0] == CODIGO_OK
+    anterior = mundo / "mods" / NOMBRE_DEL_MOD_DE_SALIDA / _CARPETA / "muro02_p.dds"
+    datos = anterior.read_bytes()
+    entrada = mundo / "entrada" / _CARPETA / "muro02_n.dds"
+    entrada.unlink()
+
+    async def exportador(altura: Any) -> _Resultado:
+        _escribir_normal(entrada)
+        return await _exportador_falso(altura)
+
+    codigo, _ = _generar(mundo, "--incluir-revision", "--retirar-no-incluidas", fabrica=_fabrica(exportador))
+
+    assert codigo == CODIGO_CON_FALLOS
+    assert anterior.read_bytes() == datos
+
+
 def test_un_informe_junto_al_mod_pero_fuera_de_el_sigue_funcionando(mundo: pathlib.Path) -> None:
     codigo, _ = _generar(mundo, "--incluir-revision", "--informe", str(mundo / "mods" / "informe_parallax.json"))
 
@@ -759,6 +950,32 @@ def test_sin_base_de_estado_la_cli_coordina_en_la_base_durable_por_usuario_y_no_
     assert codigo == CODIGO_OK
     assert (estado / "native_parallax_output").is_dir()
     assert list(otro_cwd.iterdir()) == []
+
+
+@pytest.mark.parametrize("comando", ["generar", "autoprueba"])
+def test_sin_las_dependencias_del_perfil_nativo_no_se_inicia_ninguna_corrida(
+    mundo: pathlib.Path, monkeypatch: pytest.MonkeyPatch, comando: str
+) -> None:
+    import sys
+
+    monkeypatch.setitem(sys.modules, "numpy", None)
+    codigo, texto = _correr(mundo, *_comando(comando, mundo))
+    assert codigo == CODIGO_DE_USO and "native-parallax" in texto
+    assert not (mundo / "informe.json").exists()
+    assert not (mundo / "mods" / NOMBRE_DEL_MOD_DE_SALIDA).exists()
+
+
+@pytest.mark.parametrize("comando", ["generar", "autoprueba"])
+def test_sin_espacio_para_temporales_la_cli_informa_el_fallo_y_no_publica(
+    mundo: pathlib.Path, monkeypatch: pytest.MonkeyPatch, comando: str
+) -> None:
+    def sin_espacio(*args: Any, **kwargs: Any) -> str:
+        raise OSError("sin espacio para temporales")
+
+    monkeypatch.setattr(cli.tempfile, "mkdtemp", sin_espacio)
+    codigo, texto = _correr(mundo, *_comando(comando, mundo))
+    assert codigo == CODIGO_CON_FALLOS and "sin espacio para temporales" in texto
+    assert not (mundo / "mods" / NOMBRE_DEL_MOD_DE_SALIDA).exists()
 
 
 def test_la_autoprueba_borra_su_carpeta_temporal_sin_atravesar_enlaces(
@@ -1137,6 +1354,7 @@ def test_el_informe_json_queda_legible_ordenado_y_con_acentos(tmp_path: pathlib.
     salida = io.StringIO()
 
     corrida = cli._nueva_corrida(["textures/x_n.dds: ilegible"], None)
+    cli._marcar_en_curso(_informe_de_muestra().parametros, corrida, str(destino))
     cli._escribir_informe(_informe_de_muestra(), corrida, str(destino), salida)
 
     texto = destino.read_text(encoding="utf-8")

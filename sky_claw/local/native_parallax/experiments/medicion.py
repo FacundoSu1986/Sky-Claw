@@ -53,6 +53,7 @@ from sky_claw.local.native_parallax.integrate import (
     AlturaPlanaError,
     Bordes,
     EntradaInvalidaError,
+    FiltroDeIntegracion,
     ModoNormalizacion,
     integrar,
     normalizar_altura,
@@ -168,6 +169,7 @@ def medir_textura(
     es_control_negativo: bool,
     altura_verdadera: NDArray[np.float64],
     bordes: Bordes,
+    filtro: FiltroDeIntegracion = FiltroDeIntegracion.NINGUNO,
 ) -> Medicion:
     """Integra ``normal``, calcula las métricas del gate con los MISMOS ``bordes`` y el error contra la verdad.
 
@@ -176,7 +178,7 @@ def medir_textura(
     con que se hizo para que no se mezclen mediciones de bordes distintos en una misma derivación.
     """
     # La MISMA integración que publica el lote: si no, los límites derivados medirían otro algoritmo.
-    integrada = integrar(normal, bordes=bordes, ponderacion=PONDERACION_DEL_PRODUCTO)
+    integrada = integrar(normal, bordes=bordes, ponderacion=PONDERACION_DEL_PRODUCTO, filtro=filtro)
     acuerdo = acuerdo_normal(normal, integrada.altura, bordes=bordes)
     metricas = MetricasDeCalidad.desde_metricas(
         acuerdo,
@@ -191,10 +193,18 @@ def medir_textura(
         es_control_negativo=es_control_negativo,
         metricas=metricas,
         error_de_altura=_error_de_altura(integrada.altura, altura_verdadera),
+        filtro=filtro,
     )
 
 
-def _descripcion_del_corpus_medido(n_filas: int, n_cols: int, bordes: Bordes, escenarios: tuple[Escenario, ...]) -> str:
+def _descripcion_del_corpus_medido(
+    n_filas: int,
+    n_cols: int,
+    bordes: Bordes,
+    escenarios: tuple[Escenario, ...],
+    *,
+    filtro: FiltroDeIntegracion = FiltroDeIntegracion.NINGUNO,
+) -> str:
     """JSON canónico de lo que se midió y cómo (incluye la versión de las métricas y la de la medición)."""
     contenido = {
         "version_de_la_medicion": VERSION_DE_LA_MEDICION,
@@ -205,10 +215,18 @@ def _descripcion_del_corpus_medido(n_filas: int, n_cols: int, bordes: Bordes, es
         "convencion": "directx",
         "escenarios": [escenario.nombre for escenario in escenarios],
     }
+    if filtro is not FiltroDeIntegracion.NINGUNO:
+        contenido["filtro"] = filtro.value
     return json.dumps(contenido, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
-def medir_corpus_sintetico(n_filas: int, n_cols: int, *, bordes: Bordes) -> CorpusMedido:
+def medir_corpus_sintetico(
+    n_filas: int,
+    n_cols: int,
+    *,
+    bordes: Bordes,
+    filtro: FiltroDeIntegracion = FiltroDeIntegracion.NINGUNO,
+) -> CorpusMedido:
     """Mide cada caso de ``ESPECIFICACION_V1`` en cada escenario, en grilla ``(n_filas, n_cols)``.
 
     Solo con bordes periódicos (ver el docstring del módulo). La grilla y los bordes se validan ANTES de generar nada.
@@ -234,10 +252,11 @@ def medir_corpus_sintetico(n_filas: int, n_cols: int, *, bordes: Bordes) -> Corp
                     es_control_negativo=es_control,
                     altura_verdadera=elemento.altura,
                     bordes=bordes,
+                    filtro=filtro,
                 )
             )
     return CorpusMedido(
         mediciones=tuple(mediciones),
         huella=huella_especificacion(ESPECIFICACION_V1),
-        descripcion=_descripcion_del_corpus_medido(n_filas, n_cols, bordes, escenarios),
+        descripcion=_descripcion_del_corpus_medido(n_filas, n_cols, bordes, escenarios, filtro=filtro),
     )

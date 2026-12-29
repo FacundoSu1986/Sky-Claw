@@ -171,6 +171,52 @@ def test_con_perfil_y_sin_nadie_que_tape_procesa_lo_mismo_y_no_avisa(mundo: Mund
     assert _motivos_del_perfil(mundo) == set()
 
 
+@pytest.mark.parametrize("cambio", ["orden", "deshabilitado", "normal", "autoral", "overwrite"])
+def test_si_cambia_la_entrada_o_el_perfil_durante_el_calculo_no_se_publica(mundo: Mundo, cambio: str) -> None:
+    mundo.modlist(f"+{NOMBRE_DEL_MOD_DE_SALIDA}", f"+{_MOD}")
+    mundo.salida.mkdir()
+    llamadas = 0
+
+    async def exportador(altura: Any) -> Any:
+        nonlocal llamadas
+        llamadas += 1
+        if llamadas == 2:
+            if cambio == "orden":
+                mundo.modlist(f"+{_MOD}", f"+{NOMBRE_DEL_MOD_DE_SALIDA}")
+            elif cambio == "deshabilitado":
+                mundo.modlist(f"+{NOMBRE_DEL_MOD_DE_SALIDA}", f"-{_MOD}")
+            elif cambio == "normal":
+                _escribir_normal(mundo.mods / _MOD / _N1, fase=2.0)
+            elif cambio == "autoral":
+                mundo.otro_mod(_MOD, _P1)
+            else:
+                ruta = mundo.data / "overwrite" / _N1
+                ruta.parent.mkdir(parents=True)
+                ruta.write_bytes(b"ahora gana overwrite")
+        return await _exportador_falso(altura)
+
+    codigo, _ = _con_perfil(mundo, fabrica=_fabrica(exportador))
+
+    assert llamadas == 2
+    assert codigo == cli.CODIGO_CON_FALLOS
+    assert _escritas(mundo) == []
+    informe = _informe(mundo)
+    assert informe["interrupcion"] and "cambi" in informe["interrupcion"]
+    assert informe["conteos"]["NO_ESCRITA"] == 2
+    assert decidir_corrida(mundo.informe, mundo.salida).veredicto is VeredictoDelLote.FAIL
+
+
+def test_el_informe_nunca_reemplaza_el_modlist_del_perfil(mundo: Mundo) -> None:
+    mundo.modlist(f"+{_MOD}")
+    destino = mundo.data / "profiles" / "Default" / "modlist.txt"
+    original = destino.read_bytes()
+    codigo, texto = _con_perfil(mundo, "--informe", str(destino))
+
+    assert destino.read_bytes() == original
+    assert codigo == CODIGO_DE_USO and "--informe" in texto
+    assert not mundo.salida.exists()
+
+
 def test_el_informe_nombra_el_mod_como_figura_en_mo2_y_no_como_se_lo_escribio(mundo: Mundo) -> None:
     mundo.modlist(f"+{NOMBRE_DEL_MOD_DE_SALIDA}", f"+{_MOD}")
     mundo.salida.mkdir(parents=True)

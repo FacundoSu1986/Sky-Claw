@@ -37,8 +37,10 @@ PAQUETE = RAIZ / "sky_claw" / "local" / "native_parallax"
 MODULOS_DE_PRODUCTO_ESPERADOS = frozenset(
     {
         "__init__.py",
+        "_coherencia.py",
         "_extra.py",
         "bench/__init__.py",
+        "bench/matsynth.py",
         "bench/sintetico.py",
         "cli.py",
         "decode.py",
@@ -47,9 +49,11 @@ MODULOS_DE_PRODUCTO_ESPERADOS = frozenset(
         "elegibilidad.py",
         "espectral.py",
         "experiments/__init__.py",
+        "experiments/calibracion.py",
         "experiments/convencion.py",
         "experiments/medicion.py",
         "experiments/revision.py",
+        "experiments/seleccion.py",
         "export.py",
         "gates.py",
         "integrate.py",

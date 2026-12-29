@@ -7,6 +7,7 @@ Verifies the two-phase startup pattern:
 
 from __future__ import annotations
 
+import os
 import pathlib
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -117,42 +118,56 @@ class TestResolveConfigPath:
 
 
 # ---------------------------------------------------------------------------
-# 4. _apply_config_to_env (removed — method no longer exists in AppContext)
+# 4. Inicio con credenciales explícitas
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skip(reason="_apply_config_to_env no longer exists in AppContext")
-class TestApplyConfigToEnv:
-    def test_anthropic_key_injected(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Anthropic key from config sets ANTHROPIC_API_KEY env var."""
-        from sky_claw.__main__ import AppContext
+@pytest.mark.parametrize("proveedor", ["anthropic", "deepseek", "openai"])
+@pytest.mark.parametrize("previa", [None, "del-entorno"], ids=["ausente", "existente"])
+async def test_arranque_entrega_la_clave_sin_publicarla_en_el_entorno(
+    proveedor: str, previa: str | None, tmp_path: pathlib.Path
+) -> None:
+    """El arranque pasa la clave específica a la fábrica sin exponerla en el entorno."""
+    from sky_claw import app_context
 
-        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-        monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    class BaseAlcanzadaError(Exception):
+        """Corta después de crear el proveedor, antes de abrir la base."""
 
-        cfg = Config(pathlib.Path("/tmp/fake_config.toml"))
-        cfg._data["anthropic_api_key"] = "sk-ant-test-key-1234"
+    args = MagicMock(provider=proveedor, mo2_root=tmp_path, profile="Default", mode="gui", operator_chat_id=None)
+    ctx = app_context.AppContext(args)
+    ctx.config_path = tmp_path / "config.toml"
+    ctx.config_path.write_text("skyrim_path = '.'\n", encoding="utf-8")
+    claves = {"llm_api_key": "generica", f"{proveedor}_api_key": "de-configuracion"}
+    variable = f"{proveedor.upper()}_API_KEY"
 
-        AppContext._apply_config_to_env(cfg)
+    # Restaurar también las variables que no existían, incluso si falla una aserción.
+    with patch.dict(os.environ):
+        if previa is None:
+            os.environ.pop(variable, None)
+        else:
+            os.environ[variable] = previa
+        antes = dict(os.environ)
 
-        import os
+        def comprobar_entorno() -> None:
+            # Un fallo debe mostrar solo nombres, nunca los valores del entorno.
+            cambios = {k for k in antes.keys() | os.environ.keys() if antes.get(k) != os.environ.get(k)}
+            assert not cambios
 
-        assert os.environ["ANTHROPIC_API_KEY"] == "sk-ant-test-key-1234"
+        def crear_proveedor(**kwargs: str) -> MagicMock:
+            comprobar_entorno()
+            return MagicMock(model="modelo")
 
-    def test_env_var_not_overwritten(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Existing env var is NOT overwritten by config."""
-        from sky_claw.__main__ import AppContext
+        with (
+            patch("sky_claw.config.keyring.get_password", side_effect=lambda servicio, clave: claves.get(clave)),
+            patch.object(app_context, "create_provider", side_effect=crear_proveedor) as crear,
+            patch.object(ctx.database, "initialize", side_effect=BaseAlcanzadaError) as abrir,
+            pytest.raises(BaseAlcanzadaError),
+        ):
+            await ctx._start_full_inner()
 
-        monkeypatch.setenv("ANTHROPIC_API_KEY", "env-original")
-
-        cfg = Config(pathlib.Path("/tmp/fake_config.toml"))
-        cfg._data["anthropic_api_key"] = "sk-ant-should-not-replace"
-
-        AppContext._apply_config_to_env(cfg)
-
-        import os
-
-        assert os.environ.get("ANTHROPIC_API_KEY") == "env-original"
+        crear.assert_called_once_with(provider_name=proveedor, model="", api_key="de-configuracion")
+        abrir.assert_awaited_once_with()
+        comprobar_entorno()
 
 
 # ---------------------------------------------------------------------------

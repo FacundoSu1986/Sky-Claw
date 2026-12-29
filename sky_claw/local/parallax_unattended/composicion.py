@@ -41,17 +41,15 @@ from .veredicto import (
 def _rutas_dudosas(hallazgos: tuple[Hallazgo, ...], no_verificados: tuple[str, ...]) -> tuple[str, ...]:
     """Rutas que el post-check no pudo aprobar, con hallazgo o sin verificar."""
 
-    rutas: list[str] = []
-    for ruta in [h.ruta for h in hallazgos] + list(no_verificados):
-        if ruta and ruta not in rutas:
-            rutas.append(ruta)
-    return tuple(rutas)
+    return tuple(dict.fromkeys(r for r in [*(h.ruta for h in hallazgos), *no_verificados] if r))
 
 
 def _detalle(verificados: tuple[str, ...], hallazgos: tuple[Hallazgo, ...], no_verificados: tuple[str, ...]) -> str:
-    return (
+    resumen = (
         f"{len(verificados)} artefactos verificados, {len(hallazgos)} con hallazgo, {len(no_verificados)} sin verificar"
     )
+    codigos = ", ".join(sorted({h.codigo.value for h in hallazgos}))
+    return f"{resumen} ({codigos})" if codigos else resumen
 
 
 def combinar(decision: DecisionDelLote, auditoria: InformeDeAuditoria) -> DecisionDelLote:
@@ -77,10 +75,7 @@ def combinar(decision: DecisionDelLote, auditoria: InformeDeAuditoria) -> Decisi
     ) and MotivoDelLote.ARTEFACTO_NO_CONFIABLE not in motivos:
         motivos.append(MotivoDelLote.ARTEFACTO_NO_CONFIABLE)
 
-    rutas = list(decision.rutas)
-    for ruta in _rutas_dudosas(hallazgos, auditoria.no_verificados):
-        if ruta not in rutas:
-            rutas.append(ruta)
+    rutas = dict.fromkeys((*decision.rutas, *_rutas_dudosas(hallazgos, auditoria.no_verificados)))
 
     if decision.veredicto is VeredictoDelLote.INCONSISTENTE or any(m in MOTIVOS_DE_INCONSISTENCIA for m in motivos):
         veredicto = VeredictoDelLote.INCONSISTENTE

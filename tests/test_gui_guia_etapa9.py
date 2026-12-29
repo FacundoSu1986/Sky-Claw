@@ -227,7 +227,7 @@ async def test_revisar_checklist_sin_servicio_o_con_falla_no_rompe_y_lo_dice() -
     servicio = MagicMock()
     servicio.verificar_checklist = AsyncMock(side_effect=RuntimeError("disco caído"))
     await revisar_checklist(supervisor=SimpleNamespace(dyndolod_service=servicio), store=store, run_texgen=True)
-    assert store.get(STORE_KEY_CHECKLIST_ETAPA9) == {"error": "No pude revisar la lista. Probá «Revisar de nuevo»."}
+    assert store.get(STORE_KEY_CHECKLIST_ETAPA9) == {"error": "No pude revisar la lista. Probá «Revisar» otra vez."}
 
 
 def test_la_clave_del_checklist_solo_la_escribe_su_controlador() -> None:

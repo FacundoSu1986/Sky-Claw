@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import pathlib
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 import keyring.errors
 import pytest
@@ -70,14 +72,29 @@ def _make_ctx(monkeypatch: pytest.MonkeyPatch, *, router: Any, keys: dict[str, s
     return ctx, created
 
 
-async def test_reload_usa_clave_del_provider_y_hace_swap(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("proveedor", ["anthropic", "deepseek", "openai"])
+@pytest.mark.parametrize("previa", [None, "del-entorno"], ids=["ausente", "existente"])
+async def test_reload_usa_clave_del_provider_y_hace_swap(
+    proveedor: str, previa: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """El proveedor recibe la clave específica y el cambio de router no la publica en el entorno."""
     router = _make_router()
-    ctx, created = _make_ctx(monkeypatch, router=router, keys={"anthropic_api_key": "sk-ant"})
-    ok = await ctx.reload_llm_provider("anthropic")
-    assert ok is True
-    assert created["provider_name"] == "anthropic"
-    assert created["api_key"] == "sk-ant"
-    assert router._provider.name == "anthropic"
+    claves = {f"{proveedor}_api_key": "especifica", "llm_api_key": "generica"}
+    ctx, created = _make_ctx(monkeypatch, router=router, keys=claves)
+    variable = f"{proveedor.upper()}_API_KEY"
+    with patch.dict(os.environ):
+        if previa is None:
+            os.environ.pop(variable, None)
+        else:
+            os.environ[variable] = previa
+        antes = dict(os.environ)
+        assert await ctx.reload_llm_provider(proveedor) is True
+        # Ante una diferencia, mostrar solo los nombres de las variables.
+        cambios = {k for k in antes.keys() | os.environ.keys() if antes.get(k) != os.environ.get(k)}
+        assert not cambios
+    assert created["provider_name"] == proveedor
+    assert created["api_key"] == "especifica"
+    assert router._provider.name == proveedor
 
 
 async def test_reload_api_key_explicita_tiene_prioridad(monkeypatch: pytest.MonkeyPatch) -> None:

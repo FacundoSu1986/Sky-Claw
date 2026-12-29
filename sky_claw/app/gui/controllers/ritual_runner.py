@@ -22,6 +22,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from sky_claw.app.orchestrator.sync_engine import CambiosDeModsCerradosError, cambiar_y_releer_mods
 from sky_claw.app.security.hitl import (
     CATEGORIA_DYNDOLOD_CONFIGURACION_LISTA,
     CATEGORIA_DYNDOLOD_ETAPAS_PREVIAS_ASISTIDO,
@@ -1383,6 +1384,11 @@ async def run_ritual_install(
             )
             return
     elif tool_key == "community_shaders":
+        # Conservar el motor de esta sesión incluso si stop() limpia el contexto durante la descarga.
+        motor_mods = getattr(app_context, "sync_engine", None)
+        if getattr(motor_mods, "cambios_cerrados", False) is True:
+            store.set(STORE_KEY_RITUAL_FEEDBACK, {"text": "La sesión se está cerrando.", "type": "warning"})
+            return
         # Community Shaders se instala como mods de MO2 (clase NGIO, no SKSE):
         # requiere mo2_root + ruta/edición/versión del juego del snapshot y el
         # NexusDownloader de app_context (Address Library y Engine Fixes viven
@@ -1515,6 +1521,12 @@ async def run_ritual_install(
                 return
 
         if tool_key == "community_shaders":
+            if getattr(motor_mods, "cambios_cerrados", False) is True:
+                store.set(
+                    STORE_KEY_RITUAL_FEEDBACK,
+                    {"text": "La sesión se está cerrando. No se activó Community Shaders.", "type": "warning"},
+                )
+                return
             # Contrato NGIO: activar en modlist.txt del perfil de sesión y persistir
             # los nombres. Sin `+Nombre` USVFS no monta los mods.
             mods = list(result) if result is not None else []
@@ -1540,29 +1552,37 @@ async def run_ritual_install(
             activacion_ok = False
             motivo_activacion = ""
             que_hacer = "Reintentá o activá los mods a mano en MO2."
-            if not mods:
-                motivo_activacion = "el instalador no devolvió componentes"
-            elif mo2 is not None and profile:
-                try:
-                    # El mismo candado que toma el agente: mientras LOOT ordena no se activa nada.
-                    # En esta rama ``install_dir`` es ``mods/``: la carpeta donde se acaba de instalar.
-                    async with candado_de_mods(getattr(app_context, "lock_manager", None), install_dir):
-                        for m in mods:
-                            await mo2.add_mod_to_modlist(m.mod_name, profile=profile)
-                            activados.append(m.mod_name)
-                    activacion_ok = len(activados) == len(mods)
-                    if not activacion_ok:
-                        motivo_activacion = "la activación quedó parcial"
-                except CandadoDeModsError as exc:
-                    # Acá NO se sugiere activarlos a mano: es lo que arruina el orden que LOOT está armando.
-                    logger.warning("Community Shaders quedó sin activar: %s", exc)
-                    motivo_activacion = "no se activó en el perfil"
-                    que_hacer = str(exc)
-                except Exception:  # noqa: BLE001 — degradar feedback, no perder el resultado en disco
-                    logger.exception("Activación en modlist falló para Community Shaders (ritual)")
-                    motivo_activacion = "falló la escritura en modlist.txt"
-            else:
-                motivo_activacion = "no hay MO2 o perfil en el contexto de esta sesión"
+
+            async def _activar() -> None:
+                nonlocal activacion_ok, motivo_activacion, que_hacer
+                if not mods:
+                    motivo_activacion = "el instalador no devolvió componentes"
+                elif mo2 is not None and profile:
+                    try:
+                        # El mismo candado que toma el agente: mientras LOOT ordena no se activa nada.
+                        # En esta rama ``install_dir`` es ``mods/``: la carpeta donde se acaba de instalar.
+                        async with candado_de_mods(getattr(app_context, "lock_manager", None), install_dir):
+                            for m in mods:
+                                await mo2.add_mod_to_modlist(m.mod_name, profile=profile)
+                                activados.append(m.mod_name)
+                        activacion_ok = len(activados) == len(mods)
+                        if not activacion_ok:
+                            motivo_activacion = "la activación quedó parcial"
+                    except CandadoDeModsError as exc:
+                        # Acá NO se sugiere activarlos a mano: es lo que arruina el orden que LOOT está armando.
+                        logger.warning("Community Shaders quedó sin activar: %s", exc)
+                        motivo_activacion = "no se activó en el perfil"
+                        que_hacer = str(exc)
+                    except Exception:  # noqa: BLE001 — degradar feedback, no perder el resultado en disco
+                        logger.exception("Activación en modlist falló para Community Shaders (ritual)")
+                        motivo_activacion = "falló la escritura en modlist.txt"
+                else:
+                    motivo_activacion = "no hay MO2 o perfil en el contexto de esta sesión"
+
+            try:
+                await cambiar_y_releer_mods(_activar, motor_mods, profile)
+            except CambiosDeModsCerradosError as exc:
+                motivo_activacion = str(exc)
 
             if persistencia_ok and activacion_ok:
                 store.set(

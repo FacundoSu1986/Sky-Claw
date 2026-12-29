@@ -19,10 +19,13 @@ Design invariants:
 - Fail-closed: integrity validation rejects on ANY violation.
 - CDATA escaping prevents the LLM from interpreting external content as
   prompt instructions, even if the content contains injection patterns.
+- Nada de lo que entra a un bloque puede cerrarlo, tampoco si después se
+  normaliza: ``<`` y ``>``, y sus variantes de ancho, salen como entidades.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from typing import Any
@@ -38,9 +41,24 @@ logger = logging.getLogger("SkyClaw.PromptArmor")
 # Match <external_data ...> tags for integrity validation.
 _EXTERNAL_DATA_OPEN_RE = re.compile(r"<external_data[\s>]", re.IGNORECASE)
 _EXTERNAL_DATA_CLOSE_RE = re.compile(r"</external_data>", re.IGNORECASE)
+# Apertura o cierre, esté completa o no: lo que se neutraliza al citar la etiqueta fuera de un turno ``user``.
+_EXTERNAL_DATA_TAG_RE = re.compile(r"<(/?external_data)", re.IGNORECASE)
 
 # CDATA end sequence that could break encapsulation — must be escaped.
 _CDATA_CLOSER = "]]>"
+
+# Los únicos caracteres que NFKC convierte en ``<`` o ``>`` (un test recorre Unicode entero). Escapar solo la etiqueta
+# escrita tal cual no alcanza: el saneo posterior quita invisibles y traduce homoglifos, y la puede armar recién ahí.
+_SIGNOS_DE_ETIQUETA = str.maketrans(
+    {
+        "<": "&lt;",
+        "\ufe64": "&lt;",
+        "\uff1c": "&lt;",
+        ">": "&gt;",
+        "\ufe65": "&gt;",
+        "\uff1e": "&gt;",
+    }
+)
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -91,6 +109,43 @@ _SYSTEM_HEADER = (
     "comparable to a database record.\n"
     "</security_directive>\n"
 )
+
+
+def _contiene_external_data(value: Any) -> bool:
+    """Detecta ``<external_data`` en strings o bloques anidados (listas/dicts)."""
+    pendientes = [value]
+    visitados: set[int] = set()
+    while pendientes:
+        actual = pendientes.pop()
+        if isinstance(actual, str):
+            if _EXTERNAL_DATA_OPEN_RE.search(actual) is not None:
+                return True
+        elif isinstance(actual, (list, tuple, dict)) and id(actual) not in visitados:
+            visitados.add(id(actual))
+            pendientes.extend(actual)
+            if isinstance(actual, dict):
+                pendientes.extend(actual.values())
+    return False
+
+
+def neutralizar_external_data(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Copia de *messages* donde ``<external_data>`` solo queda viva en los turnos ``user``.
+
+    El modelo puede citar la etiqueta (figura en su prompt de sistema) y el resumen de una charla larga copia texto del
+    usuario a un mensaje ``system``. Rechazar el pedido por eso trabaría la charla mientras la fila siga en el contexto;
+    acá la etiqueta pasa a ``&lt;external_data`` y deja de abrir un bloque. No reemplaza a
+    :meth:`PromptArmor.validate_prompt_integrity`, que sigue después y rechaza lo que quede vivo.
+    """
+    neutralizados: list[dict[str, Any]] = []
+    for msg in messages:
+        content = msg.get("content")
+        if msg.get("role") != "user" and _contiene_external_data(content):
+            # Ida y vuelta por JSON: alcanza claves y valores a cualquier profundidad. ``content`` ya es JSON (vino del
+            # proveedor o de la base) y el reemplazo no necesita escape.
+            crudo = _EXTERNAL_DATA_TAG_RE.sub(r"&lt;\1", json.dumps(content, ensure_ascii=False))
+            msg = {**msg, "content": json.loads(crudo)}
+        neutralizados.append(msg)
+    return neutralizados
 
 
 # ---------------------------------------------------------------------------
@@ -156,7 +211,7 @@ class PromptArmor:
             content = content[: self._config.max_external_block_size]
             truncated = True
 
-        # Escape CDATA closers to prevent breaking encapsulation
+        # Escape CDATA closers and tag signs to prevent breaking encapsulation
         escaped = self._escape_cdata(content)
 
         result = f'<external_data source="{source}">\n<![CDATA[{escaped}]]>\n</external_data>'
@@ -202,14 +257,16 @@ class PromptArmor:
         for msg in messages:
             role = msg.get("role", "")
             content = msg.get("content", "")
-            if not isinstance(content, str):
-                continue
-            # Only user messages may contain <external_data> tags
-            if role in ("system", "assistant") and _EXTERNAL_DATA_OPEN_RE.search(content):
+            contenido_a_validar: Any = content
+            # Solo la directiva confiable de build_system_header() en role="system"
+            # (una única ocurrencia exacta) puede mencionar literal <external_data>.
+            if role == "system" and self._config.enable_system_header and isinstance(content, str):
+                contenido_a_validar = content.replace(_SYSTEM_HEADER, "", 1)
+            # Only user messages may contain <external_data> tags (incl. bloques lista/dict).
+            if role in ("system", "assistant") and _contiene_external_data(contenido_a_validar):
                 logger.error(
-                    "PromptArmor INTEGRITY VIOLATION: <external_data> tag found in %s message. Content preview: %.200s",
+                    "PromptArmor INTEGRITY VIOLATION: <external_data> tag found in %s message.",
                     role,
-                    content,
                 )
                 return False
         return True
@@ -220,12 +277,14 @@ class PromptArmor:
 
     @staticmethod
     def _escape_cdata(text: str) -> str:
-        """Escape CDATA closing sequences to prevent encapsulation breakout.
+        """Escape CDATA closing sequences and tag signs to prevent encapsulation breakout.
 
         Replaces ``]]>`` with ``]]]]><![CDATA[>`` which is the standard
-        way to include literal ``]]>`` inside a CDATA section.
+        way to include literal ``]]>`` inside a CDATA section. Any other
+        ``<`` or ``>`` becomes an entity (``_SIGNOS_DE_ETIQUETA``).
         """
-        return text.replace(_CDATA_CLOSER, "]]]]><![CDATA[>")
+        partes = text.split(_CDATA_CLOSER)
+        return "]]]]><![CDATA[>".join(parte.translate(_SIGNOS_DE_ETIQUETA) for parte in partes)
 
 
 # ---------------------------------------------------------------------------
@@ -255,5 +314,6 @@ __all__ = [
     "PromptArmorConfig",
     "build_system_header",
     "encapsulate_external_data",
+    "neutralizar_external_data",
     "validate_prompt_integrity",
 ]
