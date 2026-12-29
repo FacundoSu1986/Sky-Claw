@@ -221,11 +221,14 @@ def boton_copia_wb(
 
         with (
             dialogo,
-            ui.card().style(
-                "width:600px; max-width:94vw; background:#141a1d; color:#e8e2d4; border:1px solid #806a42; padding:24px;"
+            ui.element("div")
+            .classes("sc-placa sc-placa--modal")
+            .style(
+                "width:min(600px, 92vw); max-width:none; padding:22px 24px; color:#e8e2d4;"
+                "display:flex; flex-direction:column; gap:16px;"
             ),
         ):
-            ui.label("Copia de perfil · Wrye Bash").style("font:600 19px Cinzel,serif; color:#e7d6ad;")
+            ui.label("Copia de perfil · Wrye Bash").classes("sc-seccion-titulo")
             ui.label(
                 "Se crea una copia nueva sin historial. La sesión actual no cambia. Construir el parche requiere otra aprobación. Esta operación no inicia programas ni activa parches."
             )
@@ -233,38 +236,63 @@ def boton_copia_wb(
                 origen = (
                     ui.select([], label="Origen", on_change=lambda _: solicitar("origen"))
                     .props("outlined dark dense")
-                    .classes("w-full")
+                    .classes("sc-campo w-full")
                 )
-                perfil = ui.select([], label="Perfil").props("outlined dark dense").classes("w-full")
-                destino = ui.select([], label="Destino").props("outlined dark dense").classes("w-full")
-            btn_alta = ui.button("Agregar biblioteca o destino", on_click=alternar_alta).props(
-                "flat dense no-caps color=sc-tema text-color=sc-tema"
+                perfil = ui.select([], label="Perfil").props("outlined dark dense").classes("sc-campo w-full")
+                destino = ui.select([], label="Destino").props("outlined dark dense").classes("sc-campo w-full")
+            btn_alta = (
+                ui.button("Agregar biblioteca o destino", on_click=alternar_alta)
+                .classes("sc-btn sc-btn--ghost")
+                .props("flat no-caps color=sc-tema text-color=sc-tema")
+                .style("align-self:flex-start;")
             )
             with ui.column().classes("w-full") as panel_alta:
-                bib_nombre = ui.input(label="Nombre de biblioteca").props("outlined dark dense").classes("w-full")
-                bib_ruta = ui.input(label="Ruta de biblioteca MO2").props("outlined dark dense").classes("w-full")
-                btn_reg_bib = ui.button("Agregar biblioteca", on_click=lambda: solicitar("reg_bib")).props(
-                    "outline dense no-caps color=sc-tema text-color=sc-tema"
+                bib_nombre = (
+                    ui.input(label="Nombre de biblioteca").props("outlined dark dense").classes("sc-campo w-full")
                 )
-                dest_nombre = ui.input(label="Nombre de destino").props("outlined dark dense").classes("w-full")
-                dest_ruta = ui.input(label="Ruta de carpeta destino").props("outlined dark dense").classes("w-full")
-                btn_reg_dest = ui.button("Agregar destino", on_click=lambda: solicitar("reg_dest")).props(
-                    "outline dense no-caps color=sc-tema text-color=sc-tema"
+                bib_ruta = (
+                    ui.input(label="Ruta de biblioteca MO2").props("outlined dark dense").classes("sc-campo w-full")
+                )
+                btn_reg_bib = (
+                    ui.button("Agregar biblioteca", on_click=lambda: solicitar("reg_bib"))
+                    .classes("sc-btn sc-btn--ghost")
+                    .props("flat no-caps color=sc-tema text-color=sc-tema")
+                )
+                dest_nombre = (
+                    ui.input(label="Nombre de destino").props("outlined dark dense").classes("sc-campo w-full")
+                )
+                dest_ruta = (
+                    ui.input(label="Ruta de carpeta destino").props("outlined dark dense").classes("sc-campo w-full")
+                )
+                btn_reg_dest = (
+                    ui.button("Agregar destino", on_click=lambda: solicitar("reg_dest"))
+                    .classes("sc-btn sc-btn--ghost")
+                    .props("flat no-caps color=sc-tema text-color=sc-tema")
                 )
             panel_alta.set_visibility(False)
             resumen = ui.label().style("white-space:pre-wrap; overflow-wrap:anywhere; max-width:100%;")
             aviso = ui.label().props("role=status").style("color:#f0d9a8; overflow-wrap:anywhere; max-width:100%;")
             with ui.row().classes("w-full justify-end"):
-                cancelar = ui.button("Cancelar", on_click=cerrar).props("flat no-caps color=sc-tema text-color=sc-tema")
-                revisar = ui.button("Revisar copia", on_click=lambda: solicitar("revisar")).props(
-                    "no-caps color=sc-tema text-color=sc-tema"
+                cancelar = (
+                    ui.button("Cancelar", on_click=cerrar)
+                    .classes("sc-btn sc-btn--ghost")
+                    .props("flat no-caps color=sc-tema text-color=sc-tema")
                 )
-                aprobar = ui.button("Aprobar copia", on_click=lambda: solicitar("aprobar")).props(
-                    "no-caps color=sc-tema text-color=sc-tema"
+                revisar = (
+                    ui.button("Revisar copia", on_click=lambda: solicitar("revisar"))
+                    .classes("sc-btn sc-btn--gold")
+                    .props("flat no-caps color=sc-tema text-color=sc-tema")
+                )
+                aprobar = (
+                    ui.button("Aprobar copia", on_click=lambda: solicitar("aprobar"))
+                    .classes("sc-btn sc-btn--gold")
+                    .props("flat no-caps color=sc-tema text-color=sc-tema")
                 )
                 aprobar.set_visibility(False)
-                abrir_copia = ui.button("Abrir sesión de la copia", on_click=lambda: solicitar("abrir_sesion")).props(
-                    "no-caps color=sc-tema text-color=sc-tema"
+                abrir_copia = (
+                    ui.button("Abrir sesión de la copia", on_click=lambda: solicitar("abrir_sesion"))
+                    .classes("sc-btn sc-btn--gold")
+                    .props("flat no-caps color=sc-tema text-color=sc-tema")
                 )
                 abrir_copia.set_visibility(False)
 
@@ -272,4 +300,6 @@ def boton_copia_wb(
         create_tracked_task(ejecutar("abrir", tab), name="gui-copia-wb-abrir")
 
     with ui.element("div").style("margin-bottom:16px;"):
-        ui.button("Preparar copia de perfil", on_click=abrir).props("outline no-caps color=sc-tema text-color=sc-tema")
+        ui.button("Preparar copia de perfil", on_click=abrir).classes("sc-btn sc-btn--ghost").props(
+            "flat no-caps color=sc-tema text-color=sc-tema"
+        )

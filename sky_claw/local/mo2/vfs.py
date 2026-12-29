@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import datetime
 import logging
 import os
@@ -30,7 +31,7 @@ import psutil
 from sky_claw.sin_consola import creationflags_sin_consola
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Coroutine
+    from collections.abc import AsyncGenerator, Coroutine, Iterator
 
     from sky_claw.app.security.path_validator import PathValidator
 
@@ -78,6 +79,19 @@ def _rmtree_force(path: pathlib.Path) -> None:
 DEFAULT_SPAWN_TIMEOUT = 5
 
 
+_esperar_reemplazo = contextvars.ContextVar("esperar_reemplazo_modlist", default=False)
+
+
+@contextlib.contextmanager
+def esperar_reemplazo_de_modlist() -> Iterator[None]:
+    """Retiene los candados durante el rename sólo en la tarea que va a releer tras cancelar."""
+    token = _esperar_reemplazo.set(True)
+    try:
+        yield
+    finally:
+        _esperar_reemplazo.reset(token)
+
+
 async def _write_modlist_atomic(path: pathlib.Path, lines: list[str], *, bom: bool = True) -> None:
     """Write *lines* to *path* with UTF-8 BOM, using an atomic tmp->rename swap.
 
@@ -91,7 +105,14 @@ async def _write_modlist_atomic(path: pathlib.Path, lines: list[str], *, bom: bo
     try:
         async with aiofiles.open(tmp, mode="w", encoding="utf-8-sig" if bom else "utf-8") as fh:
             await fh.writelines(normalised)
-        await asyncio.to_thread(os.replace, tmp, path)
+        if _esperar_reemplazo.get():
+            # Cancelar el await no detiene os.replace en su hilo. Sólo esta
+            # fase necesita terminar antes de que el chat relea el perfil.
+            from sky_claw.local.tools._dir_rollback import mutar_hasta_terminal
+
+            await mutar_hasta_terminal(os.replace, tmp, path)
+        else:
+            await asyncio.to_thread(os.replace, tmp, path)
     except Exception:
         # Clean up orphaned tmp if write or rename fails
         with contextlib.suppress(OSError):

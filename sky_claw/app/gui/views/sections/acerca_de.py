@@ -17,10 +17,7 @@ _TEXTO = "color:#d7c9ac; font-size:15px; line-height:1.4; overflow-wrap:anywhere
 
 
 def crear_tarjeta_acerca_de(abrir_documento: Callable[[str], None]) -> None:
-    """Muestra los avisos legales; ``abrir_documento`` recibe la clave de ``DOCUMENTOS_VISIBLES``."""
-    ui.label("Acerca de Sky-Claw").props("role=heading aria-level=2").style(
-        "font-family:'Cinzel',serif; font-weight:700; font-size:16px; color:#ecd9a8;"
-    )
+    """Muestra los avisos legales, sin título: lo pone Ajustes, como en sus otras placas. ``abrir_documento`` recibe la clave de ``DOCUMENTOS_VISIBLES``."""
     ui.label(f"Versión {__version__}").style(_TEXTO)
     for linea in AVISO_LEGAL:
         ui.label(linea).style(_TEXTO)

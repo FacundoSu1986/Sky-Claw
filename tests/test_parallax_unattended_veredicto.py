@@ -33,6 +33,7 @@ import pytest
 from sky_claw.local.native_parallax import diagnostico_perfil
 from sky_claw.local.native_parallax.cli import EstadoDeLaCorrida
 from sky_claw.local.native_parallax.gates import Veredicto as VeredictoDelGenerador
+from sky_claw.local.native_parallax.integrate import FiltroDeIntegracion
 from sky_claw.local.native_parallax.lote import (
     VERSION_DEL_LOTE,
     EstadoDeArchivo,
@@ -62,7 +63,7 @@ from sky_claw.local.parallax_unattended.veredicto import (
     dictar,
 )
 
-_HUELLA = "d" * 64
+_HUELLA = "dcfdec10244e02cf5037fba089c55fb7e1326b1c8181742d77d15fa5cb5eef06"
 _ENCODER = {"texconv_version": "may2026", "texconv_sha256": _HUELLA}
 _CORRIDA = {
     "id": "c" * 32,
@@ -88,6 +89,7 @@ def _archivo(
         "efecto": efecto,
         "veredicto": veredicto,
         "motivos": [],
+        "sha256_salida": "b" * 64 if efecto in EFECTOS_QUE_DEJAN_ARCHIVO else None,
         "metricas": None,
         "detalle": "",
     }
@@ -149,6 +151,30 @@ def test_una_sola_en_revision_alcanza_para_no_ser_pass() -> None:
 
     assert decision.veredicto is VeredictoDelLote.REVIEW
     assert decision.rutas == ("textures/b_p.dds",)
+
+
+def test_ningun_informe_filtrado_puede_pasar_con_una_autoaceptacion_contradictoria() -> None:
+    # Contrato del JSON. Las recetas cubren también futuros filtros de la CLI.
+    assert {f.value for f in FiltroDeIntegracion} == {"ninguno", "coherencia"}
+    for nombre in ("ninguno", "coherencia"):
+        for veredicto in sorted(VEREDICTOS_CONOCIDOS):
+            informe = _informe([_archivo("textures/a_p.dds", veredicto=veredicto)])
+            informe["parametros"] = {"filtro": nombre}
+            decision = dictar(informe)
+            if veredicto == "REVIEW":
+                assert decision.veredicto is VeredictoDelLote.REVIEW
+            elif nombre == "coherencia":
+                assert decision.veredicto is VeredictoDelLote.INCONSISTENTE
+                assert codigo_de_salida(decision) == 2
+            else:
+                assert decision.veredicto is VeredictoDelLote.PASS
+
+
+@pytest.mark.parametrize("parametros", [None, [], {"filtro": None}, {"filtro": []}, {"filtro": "otro"}])
+def test_parametros_de_filtro_invalidos_no_se_interpretan_como_algoritmo_anterior(parametros: object) -> None:
+    informe = _informe([_archivo("textures/a_p.dds")])
+    informe["parametros"] = parametros
+    assert dictar(informe).veredicto is VeredictoDelLote.INCONSISTENTE
 
 
 def test_lote_limpio_es_pass() -> None:
@@ -249,6 +275,22 @@ def test_artefacto_publicado_sin_registro_del_codificador_es_inconsistente() -> 
 
     assert decision.veredicto is VeredictoDelLote.INCONSISTENTE
     assert MotivoDelLote.ENCODER_NO_REGISTRADO in decision.motivos
+
+
+@pytest.mark.parametrize("ausencia", ["sin_clave", "nulo"])
+def test_sin_censo_de_otras_rutas_no_se_certifica_la_corrida(ausencia: str) -> None:
+    informe = _informe([_archivo()])
+    if ausencia == "nulo":
+        informe["otras_rutas"] = None
+    else:
+        del informe["otras_rutas"]
+    assert dictar(informe).veredicto is VeredictoDelLote.INCONSISTENTE
+
+
+@pytest.mark.parametrize("motivos", [["SIN_UMBRALES"], ["SIN_CONTENIDO"], "", {}, [None], None])
+def test_autoaceptar_con_motivos_de_revision_o_un_censo_invalido_es_inconsistente(motivos: object) -> None:
+    archivo = {**_archivo(), "motivos": motivos}
+    assert dictar(_informe([archivo])).veredicto is VeredictoDelLote.INCONSISTENTE
 
 
 def test_sin_artefacto_el_codificador_no_hace_falta() -> None:
@@ -469,6 +511,14 @@ def test_todo_motivo_pertenece_a_exactamente_un_grupo() -> None:
         assert grupos == 1, f"{motivo} está en {grupos} grupos"
 
 
+def test_la_version_y_la_huella_admitidas_coinciden_con_el_pin_del_productor() -> None:
+    from sky_claw.local.native_parallax.export import TEXCONV_PIN_VIGENTE
+    from sky_claw.local.parallax_unattended import veredicto
+
+    assert TEXCONV_PIN_VIGENTE is not None
+    assert (TEXCONV_PIN_VIGENTE.version, TEXCONV_PIN_VIGENTE.sha256) == veredicto._ENCODER_VERIFICADO
+
+
 def test_los_estados_conocidos_son_los_cinco_del_generador() -> None:
     assert {"ESCRITA", "EN_REVISION", "NO_PROCESADA", "NO_ESCRITA", "SIN_CONFIRMAR"} == ESTADOS_CONOCIDOS
     assert {e.name for e in EstadoDeArchivo} == ESTADOS_CONOCIDOS
@@ -518,12 +568,7 @@ def test_los_motivos_no_se_repiten() -> None:
 
 
 def _archivo_escrito_ok() -> dict[str, object]:
-    return {
-        "ruta_de_salida": "textures/a_p.dds",
-        "estado": "ESCRITA",
-        "efecto": "PUBLICADA",
-        "veredicto": "AUTO_ACCEPT",
-    }
+    return _archivo()
 
 
 def test_un_lote_con_texturas_omitidas_al_enumerar_es_review_y_no_pass() -> None:
