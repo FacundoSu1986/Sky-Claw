@@ -17,12 +17,23 @@ from __future__ import annotations
 
 import contextlib
 import html as _html
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from nicegui import app, ui
 
-from sky_claw.app.gui.controllers.apariencia import CLAVE_TEMA, ENTERPRISE, HIELO, TEMAS, tema_vigente
+from sky_claw.app.gui.controllers.apariencia import (
+    CLARO,
+    CLAVE_MODO_ENTERPRISE,
+    CLAVE_TEMA,
+    ENTERPRISE,
+    HIELO,
+    MODOS_ENTERPRISE,
+    OSCURO,
+    TEMAS,
+    modo_enterprise_vigente,
+    tema_vigente,
+)
 from sky_claw.app.gui.controllers.bodyslide_traba_controller import (
     TEXTO_DEL_BOTON,
     hay_avisos_de_bodyslide,
@@ -336,9 +347,9 @@ class _BloqueConTema(ui.element):
 
     _desvincular: Callable[[], None] | None = None
 
-    def al_cambiar_tema(self, actualizar: Callable[[], None]) -> None:
+    def al_cambiar(self, clave: str, actualizar: Callable[[], None]) -> None:
         actualizar()
-        self._desvincular = get_store().subscribe(CLAVE_TEMA, actualizar)
+        self._desvincular = get_store().subscribe(clave, actualizar)
 
     def _handle_delete(self) -> None:
         if self._desvincular:
@@ -672,7 +683,7 @@ def _tablero(
             if not empresa:
                 _filacteria()
 
-    tablero.al_cambiar_tema(actualizar)
+    tablero.al_cambiar(CLAVE_TEMA, actualizar)
 
 
 def _respaldo_y_diagnostico(callbacks: dict[str, Callable]) -> None:
@@ -2025,6 +2036,36 @@ def _bodyslide_eleccion_panel() -> None:
 
 
 # ── HEADER ─────────────────────────────────────────────────────────────────────
+def _atajo_modo_enterprise(on_modo: Callable[[str], Awaitable[str | None]]) -> None:
+    """Cambia el color desde cualquier pantalla sin perder la búsqueda o el borrador del chat."""
+    store = get_store()
+    with _BloqueConTema("button").classes("sc-cambiar-modo").props('type="button"') as boton:
+        dibujo = ui.html().style(_FRAGMENTO)
+
+    def destino() -> str:
+        return CLARO if modo_enterprise_vigente(store.get(CLAVE_MODO_ENTERPRISE)) == OSCURO else OSCURO
+
+    def actualizar() -> None:
+        modo = destino()
+        boton.props["aria-label"] = boton.props["title"] = f"Usar modo {modo}"
+        dibujo.content = enterprise.icono("sol" if modo == CLARO else "luna")
+
+    async def alternar() -> None:
+        if boton.props.get("disabled") or not _es_enterprise():
+            return
+        boton.props["disabled"] = True
+        try:
+            error = await on_modo(destino())
+            if error is not None:
+                ui.notify(error, type="negative")
+        finally:
+            if not boton.is_deleted:
+                boton.props.pop("disabled", None)
+
+    boton.al_cambiar(CLAVE_MODO_ENTERPRISE, actualizar)
+    boton.on("click", alternar)
+
+
 def _header(
     section: str,
     callbacks: dict[str, Callable],
@@ -2085,6 +2126,9 @@ def _header(
         ):
             _hud_panel()
             _modo_local_panel()
+            on_modo = _cb(callbacks, "on_modo_enterprise")
+            if on_modo is not None:
+                _atajo_modo_enterprise(on_modo)
             # Botón de Ajustes (A2): antes era un <button> decorativo sin handler.
             # Ahora navega a la sección "Settings" vía el callback de navegación.
             gear = (
@@ -2778,7 +2822,7 @@ def _asistente(chat_messages: list[dict[str, Any]], is_thinking: bool, callbacks
             )
             bienvenida.content = _burbuja_html(saludo, is_user=False)
 
-    asistente.al_cambiar_tema(actualizar)
+    asistente.al_cambiar(CLAVE_TEMA, actualizar)
 
 
 def _burbuja_html(text: str, is_user: bool) -> str:
@@ -3270,32 +3314,57 @@ def _open_documento_legal_dialog(documento: str) -> None:
     dialog.open()
 
 
-@ui.refreshable
-def _selector_de_tema(on_tema: Callable) -> None:
-    """Sólo se repinta este control al cambiar la apariencia en otra ventana."""
-    store = get_store()
+def _selector_visual(
+    nombre: str, opciones: dict[str, str], vigente: Callable[[], str], guardar: Callable[[str], Awaitable[str | None]]
+) -> ui.toggle:
     selector = (
-        ui.toggle(TEMAS, value=tema_vigente(store.get(CLAVE_TEMA)))
+        ui.toggle(opciones, value=vigente())
         .classes("sc-toggle")
-        .props('unelevated no-caps toggle-color=sc-tema toggle-text-color=sc-tema aria-label="Apariencia"')
+        .props("unelevated no-caps toggle-color=sc-tema toggle-text-color=sc-tema")
         .style("align-self:flex-start;")
     )
+    selector.props["aria-label"] = nombre
 
-    async def _cambiar_tema(evento: Any) -> None:
+    async def elegir(evento: Any) -> None:
         # Restituir la selección tras un error también dispara on_value_change.
-        if evento.value == tema_vigente(store.get(CLAVE_TEMA)):
+        if evento.value == vigente():
             return
         selector.disable()
         try:
-            error = await on_tema(evento.value)
+            error = await guardar(evento.value)
             if error is not None:
-                selector.set_value(tema_vigente(store.get(CLAVE_TEMA)))
+                if not selector.is_deleted:
+                    selector.set_value(vigente())
                 ui.notify(error, type="negative")
         finally:
             if not selector.is_deleted:
                 selector.enable()
 
-    selector.on_value_change(_cambiar_tema)
+    selector.on_value_change(elegir)
+    return selector
+
+
+@ui.refreshable
+def _selector_de_tema(on_tema: Callable[[str], Awaitable[str | None]]) -> None:
+    """Sólo se repinta este control al cambiar la apariencia en otra ventana."""
+    store = get_store()
+    _selector_visual("Apariencia", TEMAS, lambda: tema_vigente(store.get(CLAVE_TEMA)), on_tema)
+
+
+def _selector_modo_enterprise(on_modo: Callable[[str], Awaitable[str | None]]) -> None:
+    store = get_store()
+
+    def vigente() -> str:
+        return modo_enterprise_vigente(store.get(CLAVE_MODO_ENTERPRISE))
+
+    with _BloqueConTema("div").classes("sc-color-enterprise") as bloque:
+        ui.label("Modo de Enterprise")
+        selector = _selector_visual("Modo de Enterprise", MODOS_ENTERPRISE, vigente, on_modo)
+
+    def sincronizar() -> None:
+        selector.set_value(vigente())
+
+    bloque.al_cambiar(CLAVE_MODO_ENTERPRISE, sincronizar)
 
 
 def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -> None:
@@ -3338,9 +3407,12 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
         with ui.element("section").classes("sc-placa sc-seccion"):
             ui.html(_cabecera_de_seccion_html("community_shaders", "Apariencia"))
             _selector_de_tema(on_tema)
+            on_modo = _cb(callbacks, "on_modo_enterprise")
+            if on_modo is not None:
+                _selector_modo_enterprise(on_modo)
             ui.html(
                 f'<span class="sc-ayuda" style="{_HINT}">Forja es el tema predeterminado. '
-                "Tu elección se guarda al cambiar de tema.</span>"
+                "Los cambios de apariencia se guardan automáticamente.</span>"
             )
 
     # ── Identidad (cierra A3: el header pinta estos valores) ──

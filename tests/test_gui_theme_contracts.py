@@ -1741,6 +1741,8 @@ _CONSUMIDORES_FRAGMENTO = frozenset(
     {
         "_nav_item",
         "_modo_local_panel",
+        # El grid del botón centra el sol o la luna del modo de Enterprise.
+        "_atajo_modo_enterprise",
         "_header",
         "_hero",
         "_ritual_card",

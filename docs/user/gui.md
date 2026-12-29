@@ -48,11 +48,17 @@ una tarjeta visible como prueba de que el ejecutable o el perfil sean válidos.
 
 ## Apariencia
 
-En **Ajustes → Apariencia** elegí **Enterprise** para usar el panel claro con
-navegación azul. El cambio se guarda al elegirlo y se aplica en las ventanas abiertas.
-Podés volver a **Forja**, el tema predeterminado, o a **Hielo y fuego** desde el mismo
-selector. Cambiar de tema conserva los campos que estás editando. Para guardar esos
-campos usá **Guardar Ajustes**.
+En **Ajustes → Apariencia** elegí entre **Forja** (el tema predeterminado),
+**Hielo y fuego** y **Enterprise**.
+
+**Enterprise** arranca en **Oscuro**. Para pasar a **Claro** usá el botón del sol
+en la barra superior. Para volver a **Oscuro** usá el de la luna. También podés
+elegir el color en **Ajustes → Apariencia → Modo de Enterprise**.
+
+El tema y el color se guardan al elegirlos y se aplican en todas las ventanas
+abiertas. Sky-Claw recuerda el color al reiniciar y al volver a Enterprise desde
+otro tema. Los demás campos que estás editando se conservan como borradores.
+Para guardarlos usá **Guardar Ajustes**.
 
 En Enterprise, **Gestionar mods** abre el inventario. **Herramientas** reúne los
 rituales, su estado y la acción disponible. Si aparece **Ver motivo**, el escaneo aún
@@ -60,7 +66,9 @@ no terminó o falta un instalador automático. El orden de carga y el asistente 
 a la derecha o debajo, según el ancho. El cofre y el diagnóstico de cierres siguen en
 el mismo panel, después de las herramientas.
 
-![Panel de Enterprise con indicadores, herramientas, orden de carga y asistente en un perfil de prueba](assets/panel-enterprise.png)
+![Panel de Enterprise en modo oscuro con herramientas, orden de carga y asistente en un perfil de prueba](assets/panel-enterprise.png)
+
+[Ver el mismo panel en modo claro](assets/panel-enterprise-claro.png).
 
 **Integridad** es una estimación basada en la cantidad de conflictos registrados.
 Parte del 100 %, resta cinco puntos por conflicto y tiene un mínimo del 60 %.

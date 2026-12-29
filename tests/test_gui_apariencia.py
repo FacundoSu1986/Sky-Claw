@@ -15,7 +15,7 @@ from sky_claw.app.gui.state import ReactiveStore
 from sky_claw.app.gui.views.forge_dashboard import PREFERENCIAS_DE_APROBACION
 from sky_claw.config import Config
 
-_CLASES = {"forja": set(), "hielo_fuego": {"sc-hielo"}, "enterprise": {"sc-enterprise"}}
+_CLASES = {"forja": set(), "hielo_fuego": {"sc-hielo"}, "enterprise": {"sc-enterprise", "sc-oscuro"}}
 _CAMBIOS = [(origen, destino) for origen in _CLASES for destino in _CLASES if origen != destino]
 
 
@@ -84,6 +84,49 @@ async def test_fallo_de_escritura_no_anuncia_ni_aplica_el_tema(perfil):
     assert perfil.read_text(encoding="utf-8") == "valor = ["
 
 
+@pytest.mark.parametrize("valor", [None, False, 1, "auto", "claro oscuro", ["claro"], {"color": "claro"}])
+async def test_enterprise_arranca_oscuro_y_rechaza_un_modo_invalido(perfil, monkeypatch, valor):
+    cfg = Config(perfil)
+    cfg._data["tema_gui"] = "enterprise"
+    if valor is not None:
+        cfg._data["modo_enterprise"] = valor
+    cfg.save()
+    inicial = perfil.read_bytes()
+    store = _arranque(perfil, monkeypatch)
+    assert store.get("modo_enterprise") == "oscuro"
+    assert await apariencia.guardar_modo_enterprise(perfil, valor, store)
+    assert store.get("modo_enterprise") == "oscuro"
+    assert perfil.read_bytes() == inicial
+
+
+async def test_modo_de_enterprise_se_recuerda_sin_cambiar_de_tema_ni_guardar_otros_campos(perfil, monkeypatch):
+    perfil.write_text('tema_gui = "enterprise"\nuser_role = "Arquera"\nllm_provider = "ollama"\n', encoding="utf-8")
+    store = _arranque(perfil, monkeypatch)
+    for elegido in ("claro", "oscuro"):
+        antes = tomllib.loads(perfil.read_text(encoding="utf-8"))
+        assert await apariencia.guardar_modo_enterprise(perfil, elegido, store) is None
+        assert store.get("modo_enterprise") == elegido
+        assert store.get("tema_gui") == "enterprise"
+        assert tomllib.loads(perfil.read_text(encoding="utf-8")) == {**antes, "modo_enterprise": elegido}
+        assert await apariencia.guardar_tema(perfil, "forja", store) is None
+        assert gui.save_settings(perfil, {"llm_provider": "ollama"}) is None
+        store = _arranque(perfil, monkeypatch)
+        assert store.get("tema_gui") == "forja"
+        assert store.get("modo_enterprise") == elegido
+        assert await apariencia.guardar_tema(perfil, "enterprise", store) is None
+        assert _arranque(perfil, monkeypatch).get("modo_enterprise") == elegido
+
+
+@pytest.mark.parametrize("archivo", ["perfil.json", "config.toml"])
+async def test_fallo_al_guardar_el_modo_no_altera_el_color(tmp_path, archivo):
+    perfil = tmp_path / archivo
+    perfil.write_text("valor = [", encoding="utf-8")
+    store = ReactiveStore({"tema_gui": "enterprise", "modo_enterprise": "claro"})
+    assert await apariencia.guardar_modo_enterprise(perfil, "oscuro", store)
+    assert store.get("modo_enterprise") == "claro"
+    assert perfil.read_text(encoding="utf-8") == "valor = ["
+
+
 def test_el_tema_se_propaga_a_las_ventanas_abiertas_y_se_desvincula_al_cerrar():
     store = ReactiveStore()
     clientes = [set(), set()]
@@ -101,10 +144,17 @@ def test_el_tema_se_propaga_a_las_ventanas_abiertas_y_se_desvincula_al_cerrar():
     store.set("tema_gui", "hielo_fuego")
     assert clientes == [{"sc-hielo"}, {"sc-hielo"}]
     store.set("tema_gui", "enterprise")
+    assert clientes == [_CLASES["enterprise"], _CLASES["enterprise"]]
+    store.set("modo_enterprise", "claro")
     assert clientes == [{"sc-enterprise"}, {"sc-enterprise"}]
     cierres[0]()
+    store.set("modo_enterprise", "oscuro")
+    assert clientes == [{"sc-enterprise"}, _CLASES["enterprise"]]
     store.set("tema_gui", "forja")
     assert clientes == [{"sc-enterprise"}, set()]
+    store.set("modo_enterprise", "claro")
+    store.set("tema_gui", "enterprise")
+    assert clientes == [{"sc-enterprise"}, {"sc-enterprise"}]
 
 
 def test_medallas_cubren_todas_las_tarjetas_sin_repetir_motivos():
@@ -155,6 +205,7 @@ def test_enterprise_ilustra_todos_los_indicadores_y_herramientas_sin_recursos_ex
     from sky_claw.app.gui.views import enterprise, forge_dashboard
 
     claves = {k["emblema"] for k in forge_dashboard._KPIS} | {r["tool"] for r in forge_dashboard._RITUALS}
+    claves.update({"sol", "luna"})
     dibujos = {enterprise.icono(clave) for clave in claves}
     assert len(dibujos) == len(claves)
     for dibujo in dibujos | {enterprise.MARCA, enterprise.PAISAJE}:
@@ -378,6 +429,31 @@ async def test_la_pagina_real_aplica_cada_transicion_sin_perder_ediciones(tmp_pa
         for elemento in [*(v.content for v in ventanas), *modales]:
             assert clases_activas(elemento) == _CLASES[otro]
         comprobar_panel(panel, otro)
+        if otro == "enterprise":
+            # Tanto Ajustes como el acceso rápido cambian sólo el color en todas las
+            # ventanas y en los diálogos que Quasar saca del árbol de la página.
+            (color,) = [
+                e
+                for e in ajustes.elements.values()
+                if isinstance(e, ui.toggle) and e.options == apariencia.MODOS_ENTERPRISE
+            ]
+            (atajo,) = [e for e in panel.elements.values() if "sc-cambiar-modo" in e.classes]
+            accion = next(e for e in panel.elements.values() if "sc-ritual-btn" in e.classes)
+            assert color.value == "oscuro" and atajo.props["aria-label"] == "Usar modo claro"
+            color.set_value("claro")
+            async with asyncio.timeout(10):
+                while gui.get_store().get("modo_enterprise") != "claro":
+                    await asyncio.sleep(0.01)
+            for elemento in [*(v.content for v in ventanas), *modales]:
+                assert clases_activas(elemento) == {"sc-enterprise"}
+            assert atajo.props["aria-label"] == "Usar modo oscuro"
+            (evento,) = atajo._event_listeners.values()
+            await evento.handler()
+            assert color.value == "oscuro" and atajo.props["aria-label"] == "Usar modo claro"
+            assert not accion.is_deleted
+            for elemento in [*(v.content for v in ventanas), *modales]:
+                assert clases_activas(elemento) == _CLASES[otro]
+            assert tomllib.loads(ruta.read_text(encoding="utf-8"))["modo_enterprise"] == "oscuro"
         for vista_abierta, etiquetas in (
             (conflictos, ("Detectar conflictos", "No hay conflictos pendientes.")),
             (descargas, ("Historial de actividad", "No hay descargas pendientes de aprobación.")),
@@ -394,6 +470,46 @@ async def test_la_pagina_real_aplica_cada_transicion_sin_perder_ediciones(tmp_pa
         for cliente in ventanas:
             cliente.delete()
     assert not gui.get_store()._subscribers.get(apariencia.CLAVE_TEMA)
+    assert not gui.get_store()._subscribers.get("modo_enterprise")
+
+
+async def test_los_dos_controles_de_color_se_recuperan_si_falla_el_guardado(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from nicegui import Client, core, ui
+
+    from sky_claw.app.gui.views import forge_dashboard as vista
+
+    store = ReactiveStore({"tema_gui": "enterprise", "modo_enterprise": "oscuro"})
+    monkeypatch.setattr(vista, "get_store", lambda: store)
+    monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+    mensajes = []
+    monkeypatch.setattr(ui, "notify", lambda texto, **_: mensajes.append(texto))
+    guardar = AsyncMock(return_value="No se pudo guardar")
+    with Client(ui.page("/color"), request=None) as cliente:
+        try:
+            vista.render_forge_dashboard(
+                {}, [], [], False, {"on_tema": AsyncMock(), "on_modo_enterprise": guardar}, active_section="Settings"
+            )
+            (color,) = [
+                e
+                for e in cliente.elements.values()
+                if isinstance(e, ui.toggle) and e.options == apariencia.MODOS_ENTERPRISE
+            ]
+            (atajo,) = [e for e in cliente.elements.values() if "sc-cambiar-modo" in e.classes]
+            color.set_value("claro")
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            assert color.enabled and color.value == "oscuro"
+            (evento,) = atajo._event_listeners.values()
+            await evento.handler()
+            assert not atajo.props.get("disabled")
+            assert atajo.props["aria-label"] == "Usar modo claro"
+            assert guardar.await_count == 2
+            assert mensajes == ["No se pudo guardar"] * 2
+        finally:
+            cliente.delete()
 
 
 def test_el_selector_se_repinta_en_las_otras_ventanas():

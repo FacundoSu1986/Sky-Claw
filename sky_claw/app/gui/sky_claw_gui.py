@@ -40,7 +40,14 @@ from sky_claw.app.gui.controllers import (
     ModController,
     NavigationController,
 )
-from sky_claw.app.gui.controllers.apariencia import CLAVE_TEMA, guardar_tema, tema_vigente
+from sky_claw.app.gui.controllers.apariencia import (
+    CLAVE_MODO_ENTERPRISE,
+    CLAVE_TEMA,
+    guardar_modo_enterprise,
+    guardar_tema,
+    modo_enterprise_vigente,
+    tema_vigente,
+)
 from sky_claw.app.gui.controllers.arranque_controller import STORE_KEY_ARRANQUE
 from sky_claw.app.gui.controllers.bodyslide_traba_controller import (
     STORE_KEY_BODYSLIDE_TRABA,
@@ -591,6 +598,7 @@ def _ensure_identity_loaded(config_path: Path) -> None:
         state = get_app_state_instance()
         state.user_display_name = str(cfg._data.get("user_display_name") or state.user_display_name)
         state.user_role = str(cfg._data.get("user_role") or state.user_role)
+        store.set(CLAVE_MODO_ENTERPRISE, modo_enterprise_vigente(cfg._data.get(CLAVE_MODO_ENTERPRISE)))
         store.set(CLAVE_TEMA, tema_vigente(cfg._data.get(CLAVE_TEMA)))
     except Exception:
         logger.exception("No se pudo cargar la identidad desde %s; se usan los defaults", config_path)
@@ -1388,6 +1396,7 @@ def main_page() -> None:
 
     callbacks["on_settings_save"] = _on_settings_save
     callbacks["on_tema"] = lambda tema: guardar_tema(runtime.config_path, tema, get_store())
+    callbacks["on_modo_enterprise"] = lambda modo: guardar_modo_enterprise(runtime.config_path, modo, get_store())
 
     # A3: identidad del header data-driven desde el estado, sembrado desde el
     # TOML la primera vez (editable en Ajustes).

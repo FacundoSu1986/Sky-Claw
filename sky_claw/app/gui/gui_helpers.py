@@ -7,7 +7,14 @@ from pathlib import Path
 from nicegui import Client, ui
 from nicegui.element import Element
 
-from sky_claw.app.gui.controllers.apariencia import CLAVE_TEMA, ENTERPRISE, HIELO
+from sky_claw.app.gui.controllers.apariencia import (
+    CLAVE_MODO_ENTERPRISE,
+    CLAVE_TEMA,
+    ENTERPRISE,
+    HIELO,
+    OSCURO,
+    modo_enterprise_vigente,
+)
 from sky_claw.app.gui.state import ReactiveStore, get_store
 
 CSS_PATH = Path(__file__).parent / "styles.css"
@@ -35,10 +42,14 @@ def aplicar_tema(elemento: Element, store: ReactiveStore) -> None:
             elemento.classes(add=clase)
         else:
             elemento.classes(remove=clase)
+    if tema == ENTERPRISE and modo_enterprise_vigente(store.get(CLAVE_MODO_ENTERPRISE)) == OSCURO:
+        elemento.classes(add="sc-oscuro")
+    else:
+        elemento.classes(remove="sc-oscuro")
 
 
 def vincular_tema(client: Client, store: ReactiveStore) -> None:
-    """Una suscripción por ventana, fuera del árbol que main_page reconstruye."""
+    """Un vínculo por ventana, fuera del árbol que main_page reconstruye."""
 
     def actualizar() -> None:
         aplicar_tema(client.content, store)
@@ -49,7 +60,14 @@ def vincular_tema(client: Client, store: ReactiveStore) -> None:
                 aplicar_tema(elemento, store)
 
     actualizar()
-    client.on_delete(store.subscribe(CLAVE_TEMA, actualizar))
+    cancelar_tema = store.subscribe(CLAVE_TEMA, actualizar)
+    cancelar_modo = store.subscribe(CLAVE_MODO_ENTERPRISE, actualizar)
+
+    def desvincular() -> None:
+        cancelar_tema()
+        cancelar_modo()
+
+    client.on_delete(desvincular)
 
 
 def _load_css() -> None:
