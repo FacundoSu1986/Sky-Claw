@@ -47,6 +47,7 @@ class DiffDeActivacion:
     cambios_requeridos: tuple[str, ...]
     splits_obsoletos: tuple[str, ...] = ()
     orden_de_grupos_incorrecto: bool = False
+    orden_esperado: tuple[str, ...] = ()
     aplicado: bool = False
     activos: tuple[str, ...] = ()  # sólo para verificar el perfil, no se publica el load order
 
@@ -61,6 +62,7 @@ class DiffDeActivacion:
             "cambios_requeridos": list(self.cambios_requeridos),
             "splits_obsoletos": list(self.splits_obsoletos),
             "orden_de_grupos_incorrecto": self.orden_de_grupos_incorrecto,
+            "orden_esperado": list(self.orden_esperado),
             "aplicado": self.aplicado,
         }
 
@@ -160,8 +162,8 @@ def calcular_diff_de_captura(
 
     # La secuencia del runner lleva el orden declarado en PipelineSettings.json.
     lote = tuple(dict.fromkeys(pathlib.PurePath(s).name for s in salidas))
-    nombres = sorted(lote, key=str.lower)
     grupos = agrupar_salidas(lote)
+    nombres = tuple(nombre for miembros in grupos.values() for _, nombre in sorted(miembros))
     obsoletos = splits_ajenos_al_lote(tuple(activos.values()), lote)
     ausentes = tuple(n for n in nombres if n.lower() not in orden)
     inactivos = tuple(n for n in nombres if n.lower() in orden and n.lower() not in activos)
@@ -188,7 +190,7 @@ def calcular_diff_de_captura(
     cambios: list[str] = []
     if administrada and estado != "habilitado":
         cambios.append(f"Habilitar '+{SYNTHESIS_MANAGED_MOD_NAME}' en modlist.txt (hoy: {estado}).")
-    cambios.extend(f"Agregar y activar {n} en plugins.txt." for n in ausentes)
+    cambios.extend(f"Agregar y activar {n} en plugins.txt antes de los plugins de LOD." for n in ausentes)
     cambios.extend(f"Activar {n} en plugins.txt." for n in inactivos)
     cambios.extend(f"Desactivar el split obsoleto {n} en plugins.txt." for n in obsoletos)
     if invertidos:
@@ -204,6 +206,7 @@ def calcular_diff_de_captura(
         grupos_no_contiguos=tuple(sorted(no_contiguos)),
         splits_obsoletos=obsoletos,
         orden_de_grupos_incorrecto=invertidos,
+        orden_esperado=nombres,
         despues_de_lod=despues_de_lod,
         cambios_requeridos=tuple(cambios),
     )

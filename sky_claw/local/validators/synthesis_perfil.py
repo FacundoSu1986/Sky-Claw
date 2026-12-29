@@ -4,17 +4,15 @@ from __future__ import annotations
 
 import os
 import pathlib
-import stat
 from collections.abc import Sequence
 
-from sky_claw.app.security.links import reject_unclassified_reparse_point
 from sky_claw.local.mo2.ganadores import GanadoresError, _clave_de_mod, _coincidencias_de_mod, _es_carpeta_propia
 from sky_claw.local.mo2.plugin_sources import implicit_official_masters
 from sky_claw.local.mo2.vfs_attestation import parsear_modlist_bytes
 from sky_claw.local.tools.output_targets import SYNTHESIS_MANAGED_MOD_NAME
 from sky_claw.local.tools.synthesis_activacion import DiffDeActivacion, agrupar_salidas
 from sky_claw.local.tools.synthesis_recibo import verificar_recibos_synthesis
-from sky_claw.local.tools.synthesis_runner import exigir_masters_disponibles, masters_de_salida
+from sky_claw.local.tools.synthesis_runner import es_master_regular, exigir_masters_disponibles, masters_de_salida
 
 
 def _propia(carpeta: pathlib.Path) -> bool:
@@ -107,10 +105,7 @@ def verificar_synthesis_activa(
             masters = masters_de_salida(ruta)
             exigir_masters_disponibles(ruta, masters, disponibles)
             for nombre in masters:
-                master = ganadores[nombre.lower()]
-                info = master.lstat()
-                reject_unclassified_reparse_point(master, info)
-                if not stat.S_ISREG(info.st_mode) or not info.st_size:
+                if not es_master_regular(ganadores[nombre.lower()]):
                     raise ValueError(f"El master de {ruta.name} no es un archivo regular con datos: {nombre}")
         if ruta is not None:
             disponibles.add(clave)

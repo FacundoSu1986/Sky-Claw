@@ -92,6 +92,14 @@ def test_plugins_ausentes_e_inactivos_se_informan_por_separado(tmp_path: pathlib
     assert len(diff.cambios_requeridos) == 2
 
 
+def test_el_primer_uso_informa_el_orden_de_los_grupos_antes_de_lod(tmp_path: pathlib.Path) -> None:
+    perfil = _perfil(tmp_path, modlist=_MODLIST_OK, plugins="*Skyrim.esm\n*DynDOLOD.esp\n")
+    salidas = ["Zonas.esp", "Zonas_2.esp", "Alturas.esp"]
+    datos = calcular_diff_de_activacion(perfil=perfil, salidas=salidas).to_dict()
+    assert datos["plugins_ausentes"] == datos["orden_esperado"] == salidas
+    assert "antes de" in datos["cambios_requeridos"][0]
+
+
 def test_splits_separados_o_desordenados_no_son_contiguos(tmp_path: pathlib.Path) -> None:
     plugins = "*Synthesis_2.esp\n*Synthesis.esp\n*Otro.esp\n*Bash_2.esp\n*Bash.esp\n*Medio.esp\n*Bash_3.esp\n"
     perfil = _perfil(tmp_path, modlist=_MODLIST_OK, plugins=plugins)

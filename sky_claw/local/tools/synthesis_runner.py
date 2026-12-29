@@ -307,6 +307,13 @@ def exigir_masters_disponibles(esp: pathlib.Path, masters: tuple[str, ...], disp
         )
 
 
+def es_master_regular(master: pathlib.Path) -> bool:
+    """El mismo requisito de archivo en Data (real o virtual) y para la copia ganadora de MO2."""
+    info = master.lstat()
+    reject_unclassified_reparse_point(master, info)
+    return stat.S_ISREG(info.st_mode) and info.st_size > 0 and link_kind_or_raise(master) is None
+
+
 # =============================================================================
 # DATA CLASSES
 # =============================================================================
@@ -487,9 +494,7 @@ def _entradas_del_lote(
         # se repite la comprobación semántica y la visibilidad se exige dentro de USVFS.
         if dentro_de_data:
             activos.intersection_update(
-                p.name.lower()
-                for p in data.iterdir()
-                if p.name.lower() in activos and link_kind_or_raise(p) is None and p.is_file()
+                p.name.lower() for p in data.iterdir() if p.name.lower() in activos and es_master_regular(p)
             )
         return {n for n in activos if not any(es_output_de_grupo(n, g) for g in grupos)}
     except (OSError, UnicodeError) as exc:

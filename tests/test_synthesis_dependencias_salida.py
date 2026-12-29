@@ -31,6 +31,7 @@ from tests.test_synthesis_promocion_administrada import _SALIDA_OK, _BrokerConCl
         pytest.param("mimodVIRTUAL.esp", "Synthesis.esp", None, id="activo-y-base-del-mismo-lote"),
         pytest.param("Update.esm", "MiModVirtual.esp", None, id="oficial-implicito"),
         pytest.param("Dawnguard.esm", "MiModVirtual.esp", "Dawnguard.esm", id="oficial-ausente"),
+        pytest.param("Update.esm", "Update.esm", "Update.esm", id="master-vaciado-durante-la-corrida"),
         pytest.param("Synthesis_3.esp", "MiModVirtual.esp", "Synthesis_3.esp", id="split-retirado"),
     ],
 )
@@ -73,6 +74,9 @@ async def test_solo_se_confirma_el_lote_con_masters_resolubles(
 
     async def cli(args: list[str], **_kwargs: object) -> tuple[bytes, bytes, int]:
         nonlocal invocado
+        if master_base == master_split == "Update.esm":
+            data = rutas["data_virtual" if brokered else "data_fisico"]
+            (data / "Update.esm").write_bytes(b"")
         salida = Path(args[args.index("--OutputDirectory") + 1])
         (salida / base.name).write_bytes(nueva_base)
         (salida / split.name).write_bytes(nuevo_split)
