@@ -91,6 +91,7 @@ async def test_el_contexto_ve_el_lock_del_broker_y_las_mutaciones_de_load_order(
         trabajo_en_curso = property(lambda self: self._instance_lock.locked())
 
     contexto = AppContext.__new__(AppContext)
+    contexto.golden_master_coordinator = None
     broker = _Broker()
     contexto.vfs_broker = broker
     contexto.servicio_de_etapa9 = None
@@ -208,6 +209,7 @@ def test_un_gestor_del_agente_con_trabajo_vivo_frena_el_cierre() -> None:
             return self._vivo
 
     contexto = AppContext.__new__(AppContext)
+    contexto.golden_master_coordinator = None
     contexto.vfs_broker = None
     contexto.servicio_de_etapa9 = None
     for atributo in ("lod_jobs", "synthesis_jobs", "bodyslide_jobs", "admisiones_nativas"):
