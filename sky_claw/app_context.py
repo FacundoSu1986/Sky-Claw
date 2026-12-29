@@ -97,6 +97,7 @@ from sky_claw.local.tools.synthesis_cableado import (
     CableadoDeSynthesis,
     raiz_de_cache_de_synthesis,
     resolver_cableado_de_synthesis,
+    resolver_cli_guardado,
 )
 from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
 from sky_claw.local.tools_installer import LOOT_COMMON_PATHS, XEDIT_COMMON_PATHS, ToolsInstaller, scan_common_paths
@@ -1262,7 +1263,7 @@ class AppContext:
         )
 
     @staticmethod
-    def _resolver_cableado_de_synthesis(*, local_cfg, broker, instance_id, hitl):
+    def _resolver_cableado_de_synthesis(*, local_cfg, broker, instance_id, hitl, cli_guardado=None):
         """Resuelve el cableado del backend de Synthesis de ESTE arranque (PR-4a, ADR 0019).
 
         Hermano de :meth:`_resolver_estrategia_de_dyndolod`: el backend lo decide
@@ -1279,6 +1280,7 @@ class AppContext:
             git=getattr(local_cfg, "synthesis_git_path", ""),
             cache_raiz=raiz_de_cache_de_synthesis(),
             hitl=hitl,
+            cli_guardado=cli_guardado,
         )
 
     @staticmethod
@@ -1958,11 +1960,15 @@ class AppContext:
             validator = PathValidator(roots=sandbox_roots)
             from sky_claw.app.core.path_resolver import PathResolutionService
 
+            cli_guardado = await asyncio.to_thread(
+                resolver_cli_guardado, getattr(local_cfg, "synthesis_exe", ""), install_dir, validator
+            )
             path_service = PathResolutionService(
                 path_validator=validator,
                 profile_name=active_profile,
                 mo2_install_dir=mo2_root,
                 skyrim_install_dir=skyrim_path,
+                synthesis_exe=cli_guardado,
             )
             from sky_claw.app.orchestrator.plugin_limit_guard import PluginLimitGuard
 
@@ -2859,6 +2865,7 @@ class AppContext:
                 broker=broker,
                 instance_id=instance_id,
                 hitl=hitl,
+                cli_guardado=cli_guardado,
             )
 
             # T-27 — quién lanza a Pandora. Mismo momento y mismas fuentes. Siempre se ASIGNA, y

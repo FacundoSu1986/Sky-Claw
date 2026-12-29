@@ -398,9 +398,8 @@ class SynthesisPipelineService:
 
         if not game_path or not mo2_path or not synthesis_exe:
             raise SynthesisExecutionError(
-                "Cannot initialize SynthesisRunner: "
-                "SKYRIM_PATH, MO2_PATH, and SYNTHESIS_EXE environment variables "
-                "must be valid paths"
+                "Cannot initialize SynthesisRunner: check the Skyrim and MO2 paths and the CLI "
+                "installed by setup_tools or configured in SYNTHESIS_EXE."
             )
 
         if not synthesis_exe.exists():
