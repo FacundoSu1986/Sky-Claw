@@ -486,7 +486,17 @@ def _seguir(escenario: Escenario, salida: SalidaDelPendiente) -> None:
         raise AssertionError(f"salida inesperada: {salida}")
 
 
-@pytest.mark.parametrize("cuarentena", [False, True], ids=["libre", "cuarentena"])
+# Solo BodySlide escribe su propia cuarentena. La de otro origen se prueba por separado.
+@pytest.mark.parametrize(
+    ("escenario", "cuarentena"),
+    [
+        pytest.param(perfil, cuarentena, id=f"{perfil}-{'cuarentena' if cuarentena else 'libre'}")
+        for perfil in sorted(PERFILES)
+        for cuarentena in (False, True)
+        if not cuarentena or perfil == "bodyslide"
+    ],
+    indirect=["escenario"],
+)
 @pytest.mark.parametrize("confirmada", [False, True], ids=["sin_confirmar", "confirmada"])
 @pytest.mark.parametrize(
     ("previo", "backup", "salida"),
@@ -496,8 +506,6 @@ def test_seguir_lo_que_dice_el_diagnostico_cierra_la_publicacion(
     escenario: Escenario, previo: bool, backup: bool, salida: str, confirmada: bool, cuarentena: bool
 ) -> None:
     """Producto completo. Y si algo se va a mover, el texto ya decía la carpeta exacta donde quedó."""
-    if cuarentena and escenario.perfil is not PERFIL_BODYSLIDE:
-        pytest.skip("ninguna corrida de pasto escribe una cuarentena: ver el test que sigue")
     pub = escenario.abrir()
     if previo:
         documento = dataclasses.replace(pub.documento, habia_previo=True)
