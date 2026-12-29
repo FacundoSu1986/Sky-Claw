@@ -46,8 +46,14 @@ _BACKENDS_VALIDOS: frozenset[str] = frozenset({SYNTHESIS_BACKEND_STANDALONE, SYN
 #: Barrera E3-R3 del backend brokered de Synthesis, hermana de la de ``brokered_dyndolod``.
 #: LEVANTADA con la evidencia de contención del árbol .NET (CLI → shims → ``dotnet``/patchers) sobre el
 #: binario final, medida en rig Windows + MO2/USVFS contra un preregistro sellado, y el visto bueno del
-#: auditor independiente (ADR 0019 §4; paquete ``docs/validation/2026-12-08_synthesis_hold/``). La
-#: barrera tiene DOS lectores: ``resolve_synthesis_backend_runner`` y el ``hold_activo`` de
+#: auditor independiente (ADR 0019 §4; paquete ``docs/validation/2026-12-08_synthesis_hold/``).
+#: Posteriormente #1246 retiró la adopción de descendientes por PID/PPID y el chequeo/terminación de
+#: descendientes en el worker compartido (conservando el fence de supervisión, la auto-verificación
+#: del Job nombrado con salida ``72`` y delegación al bridge en ``vfs_arranque.abortar_por_identidad``,
+#: y la cuarentena). Por decisión del propietario (SEC-01 de contención VFS, 2026-12-25; no es el SEC-01
+#: de ``generate_lods``) el literal permanece en ``True`` y queda pendiente la re-verificación en rig real
+#: Windows + MO2/USVFS sobre el árbol post-#1246. La barrera tiene DOS lectores:
+#: ``resolve_synthesis_backend_runner`` y el ``hold_activo`` de
 #: ``SynthesisPipelineService._ensure_synthesis_runner``. **Para reimponer el HOLD, volvé el literal a
 #: ``False`` en un PR** (rompe a propósito ``tests/test_brokered_synthesis.py``): el guard y sus anclas
 #: siguen vivos.

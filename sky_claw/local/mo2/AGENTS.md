@@ -49,12 +49,14 @@ raíz.
   `open_session`); el bridge crea el Job con ese nombre (rechaza uno preexistente y concede solo consulta en su
   DACL) y lo confirma en el `launch_ack`; el worker lo abre con `JOB_OBJECT_QUERY`, pregunta
   `IsProcessInJob(<este proceso>, <ESE handle>)` —**nunca `NULL`**: contra `NULL` el SO responde `TRUE` para
-  CUALQUIER Job—, exige `KILL_ON_JOB_CLOSE` sin breakaway y que todo descendiente vivo esté dentro, y **cierra su
-  handle** (`KILL_ON_JOB_CLOSE` solo dispara al cerrarse el último). Si falla, `worker_main` **intenta** terminar a sus
-  descendientes y sale con 72 sin abrir un socket; la terminación no está garantizada: si la limpieza también falla
-  (un descendiente que no muere), se registra `CRITICAL` y ese proceso puede quedar vivo. Cualquier falla, incluida la de
-  construir la API de Windows o la de la propia limpieza, es un `JobIdentityError` (no un error crudo); si la
-  verificación y el cierre del handle fallan a la vez, viaja la causa de la verificación y el cierre se registra. El broker solo autoriza con el nombre pedido en el ack **y** en el
+  CUALQUIER Job—, exige `KILL_ON_JOB_CLOSE` sin breakaway y contabilidad consistente del Job (`activos >= 1`,
+  `totales >= activos`), y **cierra su handle** (`KILL_ON_JOB_CLOSE` solo dispara al cerrarse el último). Desde
+  #1246 el worker no enumera, adopta ni termina descendientes por PID/PPID: ante falla, `abortar_por_identidad`
+  (`vfs_arranque.py`) registra `ERROR`/`CRITICAL`, sale con 72 sin abrir un socket y deja la terminación al
+  bridge, que solo alcanza a los procesos de SU Job: uno creado antes de la asignación por handle queda fuera y puede
+  seguir vivo. Cualquier falla, incluida la de construir la API de Windows, es un `JobIdentityError`
+  (no un error crudo); si la verificación y el cierre del handle fallan a la vez, viaja la causa de la verificación
+  y el cierre se registra. El broker solo autoriza con el nombre pedido en el ack **y** en el
   `hello`. El HMAC acredita la autenticidad del canal y la consulta del Job acredita pertenencia.
   Anclas: `tests/test_vfs_job_identity.py` (lógica, API falsa), `tests/test_vfs_job_identity_anclas.py` (enumeran
   quién toca `job_object`, quién suelta un job y quién fabrica una prueba),
@@ -62,7 +64,11 @@ raíz.
   el e2e corre también contra el `.exe` congelado con `SKYCLAW_FROZEN_EXE`). `_CONTENCION_DEL_WORKER_VERIFICADA`
   (PR #854, DynDOLOD) se levantó a `True` el 2026-11-22, y `_CONTENCION_SYNTHESIS_VERIFICADA`
   (`brokered_synthesis.py`, Synthesis) se levantó a `True` el 2026-12-08, ambas con evidencia sobre el binario
-  final y `APTO` del auditor independiente con evidencia propia; volver cualquiera de los dos literales a
+  final y `APTO` del auditor independiente con evidencia propia; ambos levantamientos preceden a #1246,
+  permanecen en `True` por decisión del propietario (SEC-01 de contención VFS, 2026-12-25; no es el SEC-01 de
+  `generate_lods`) y tienen pendiente la re-verificación en rig real Windows + MO2/USVFS sobre el árbol post-#1246.
+  LOOT brokered usa la misma contención sin barrera propia y su rig (2026-12-12) también es anterior a #1246: le falta
+  la misma re-verificación. Volver cualquiera de los dos literales a
   `False` reimpone su HOLD (ver `docs/audits/2026-11-01_e3r3_job_object_supervision_fence.md` y PR #1142).
 - **La cuarentena del broker se libera con UNA sola pieza y con evidencia** (H-4). La cuarentena persiste de tres
   formas (marcador `.<instancia>.quarantine`, lock envenenado `quarantined: true` y lock de un broker que murió sin
