@@ -64,8 +64,10 @@ raíz.
   (PR #854, DynDOLOD) se levantó a `True` el 2026-11-22, y `_CONTENCION_SYNTHESIS_VERIFICADA`
   (`brokered_synthesis.py`, Synthesis) se levantó a `True` el 2026-12-08, ambas con evidencia sobre el binario
   final y `APTO` del auditor independiente con evidencia propia; ambos levantamientos preceden a #1246,
-  permanecen en `True` por decisión del propietario (SEC-01, 2026-12-25) y tienen pendiente la re-verificación
-  en rig real Windows + MO2/USVFS sobre el árbol post-#1246. Volver cualquiera de los dos literales a
+  permanecen en `True` por decisión del propietario (SEC-01 de contención VFS, 2026-12-25; no es el SEC-01 de
+  `generate_lods`) y tienen pendiente la re-verificación en rig real Windows + MO2/USVFS sobre el árbol post-#1246.
+  LOOT brokered usa la misma contención sin barrera propia y su rig (2026-12-12) también es anterior a #1246: le falta
+  la misma re-verificación. Volver cualquiera de los dos literales a
   `False` reimpone su HOLD (ver `docs/audits/2026-11-01_e3r3_job_object_supervision_fence.md` y PR #1142).
 - **La cuarentena del broker se libera con UNA sola pieza y con evidencia** (H-4). La cuarentena persiste de tres
   formas (marcador `.<instancia>.quarantine`, lock envenenado `quarantined: true` y lock de un broker que murió sin
