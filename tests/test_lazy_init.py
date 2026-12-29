@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import os
 import pathlib
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -126,34 +125,49 @@ class TestResolveConfigPath:
 @pytest.mark.parametrize("proveedor", ["anthropic", "deepseek", "openai"])
 @pytest.mark.parametrize("previa", [None, "del-entorno"], ids=["ausente", "existente"])
 async def test_arranque_entrega_la_clave_sin_publicarla_en_el_entorno(
-    proveedor: str, previa: str | None, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    proveedor: str, previa: str | None, tmp_path: pathlib.Path
 ) -> None:
-    """La clave configurada llega a la fábrica y el entorno conserva su valor original."""
+    """El arranque pasa la clave específica a la fábrica sin exponerla en el entorno."""
     from sky_claw import app_context
 
-    class FabricaAlcanzadaError(Exception):
-        """Corta el arranque antes de abrir la base o contactar a servicios externos."""
+    class BaseAlcanzadaError(Exception):
+        """Corta después de crear el proveedor, antes de abrir la base."""
 
-    variable = f"{proveedor.upper()}_API_KEY"
-    if previa is None:
-        monkeypatch.delenv(variable, raising=False)
-    else:
-        monkeypatch.setenv(variable, previa)
-
-    args = MagicMock(provider=proveedor, mo2_root=tmp_path, profile="Default", mode="gui")
+    args = MagicMock(provider=proveedor, mo2_root=tmp_path, profile="Default", mode="gui", operator_chat_id=None)
     ctx = app_context.AppContext(args)
     ctx.config_path = tmp_path / "config.toml"
-    cfg = SimpleNamespace(mo2_root="", skyrim_path=str(tmp_path), llm_api_key="generica")
-    setattr(cfg, f"{proveedor}_api_key", "de-configuracion")
-    with (
-        patch.object(app_context, "Config", return_value=cfg),
-        patch.object(app_context, "create_provider", side_effect=FabricaAlcanzadaError) as crear,
-        pytest.raises(FabricaAlcanzadaError),
-    ):
-        await ctx._start_full_inner()
+    ctx.config_path.write_text("skyrim_path = '.'\n", encoding="utf-8")
+    claves = {"llm_api_key": "generica", f"{proveedor}_api_key": "de-configuracion"}
+    variable = f"{proveedor.upper()}_API_KEY"
 
-    crear.assert_called_once_with(provider_name=proveedor, model="", api_key="de-configuracion")
-    assert os.environ.get(variable) == previa
+    # Restaurar también las variables que no existían, incluso si falla una aserción.
+    with patch.dict(os.environ):
+        if previa is None:
+            os.environ.pop(variable, None)
+        else:
+            os.environ[variable] = previa
+        antes = dict(os.environ)
+
+        def comprobar_entorno() -> None:
+            # Un fallo debe mostrar solo nombres, nunca los valores del entorno.
+            cambios = {k for k in antes.keys() | os.environ.keys() if antes.get(k) != os.environ.get(k)}
+            assert not cambios
+
+        def crear_proveedor(**kwargs: str) -> MagicMock:
+            comprobar_entorno()
+            return MagicMock(model="modelo")
+
+        with (
+            patch("sky_claw.config.keyring.get_password", side_effect=lambda servicio, clave: claves.get(clave)),
+            patch.object(app_context, "create_provider", side_effect=crear_proveedor) as crear,
+            patch.object(ctx.database, "initialize", side_effect=BaseAlcanzadaError) as abrir,
+            pytest.raises(BaseAlcanzadaError),
+        ):
+            await ctx._start_full_inner()
+
+        crear.assert_called_once_with(provider_name=proveedor, model="", api_key="de-configuracion")
+        abrir.assert_awaited_once_with()
+        comprobar_entorno()
 
 
 # ---------------------------------------------------------------------------
