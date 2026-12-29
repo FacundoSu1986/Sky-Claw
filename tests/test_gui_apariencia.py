@@ -15,6 +15,9 @@ from sky_claw.app.gui.state import ReactiveStore
 from sky_claw.app.gui.views.forge_dashboard import PREFERENCIAS_DE_APROBACION
 from sky_claw.config import Config
 
+_CLASES = {"forja": set(), "hielo_fuego": {"sc-hielo"}, "enterprise": {"sc-enterprise"}}
+_CAMBIOS = [(origen, destino) for origen in _CLASES for destino in _CLASES if origen != destino]
+
 
 @pytest.fixture
 def perfil(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -41,11 +44,11 @@ def test_perfil_anterior_o_tema_invalido_conserva_forja(perfil, monkeypatch, val
     assert _arranque(perfil, monkeypatch).get("tema_gui") == "forja"
 
 
-async def test_eleccion_persiste_en_ambos_sentidos_sin_clave_ni_cambio_de_aprobaciones(perfil, monkeypatch):
+async def test_eleccion_persiste_sin_clave_ni_cambio_de_aprobaciones(perfil, monkeypatch):
     perfil.write_text('llm_provider = "deepseek"\nuser_role = "Arquera"\nfirst_run = false\n', encoding="utf-8")
-    assert apariencia.TEMAS == {"forja": "Forja", "hielo_fuego": "Hielo y fuego"}
+    assert apariencia.TEMAS == {"forja": "Forja", "hielo_fuego": "Hielo y fuego", "enterprise": "Enterprise"}
     store = _arranque(perfil, monkeypatch)
-    for tema in ("hielo_fuego", "forja"):
+    for tema in ("hielo_fuego", "enterprise", "forja"):
         assert await apariencia.guardar_tema(perfil, tema, store) is None
         assert store.get("tema_gui") == tema
         datos = tomllib.loads(perfil.read_text(encoding="utf-8"))
@@ -62,7 +65,7 @@ async def test_eleccion_persiste_en_ambos_sentidos_sin_clave_ni_cambio_de_aproba
         assert Config(perfil)._data["tema_gui"] == tema
 
 
-@pytest.mark.parametrize("tema", ["", None, "hielo_fuego otro", ["forja"], True, 1])
+@pytest.mark.parametrize("tema", ["", None, "hielo_fuego otro", "enterprise forja", ["forja"], True, 1])
 async def test_rechaza_tema_invalido_antes_de_escribir(perfil, tema):
     store = ReactiveStore({"tema_gui": "hielo_fuego"})
     assert await apariencia.guardar_tema(perfil, tema, store)
@@ -92,14 +95,16 @@ def test_el_tema_se_propaga_a_las_ventanas_abiertas_y_se_desvincula_al_cerrar():
             if add:
                 destino.add(add)
 
-        cliente = SimpleNamespace(content=SimpleNamespace(classes=aplicar), on_delete=cierres.append)
+        cliente = SimpleNamespace(content=SimpleNamespace(classes=aplicar), layout=[], on_delete=cierres.append)
         gui_helpers.vincular_tema(cliente, store)
     assert clientes == [set(), set()]
     store.set("tema_gui", "hielo_fuego")
     assert clientes == [{"sc-hielo"}, {"sc-hielo"}]
+    store.set("tema_gui", "enterprise")
+    assert clientes == [{"sc-enterprise"}, {"sc-enterprise"}]
     cierres[0]()
     store.set("tema_gui", "forja")
-    assert clientes == [{"sc-hielo"}, set()]
+    assert clientes == [{"sc-enterprise"}, set()]
 
 
 def test_medallas_cubren_todas_las_tarjetas_sin_repetir_motivos():
@@ -144,6 +149,127 @@ def test_los_recursos_del_tema_son_locales_y_autocontenidos():
                     assert valor.startswith("#")
 
 
+def test_enterprise_ilustra_todos_los_indicadores_y_herramientas_sin_recursos_externos():
+    from xml.etree import ElementTree
+
+    from sky_claw.app.gui.views import enterprise, forge_dashboard
+
+    claves = {k["emblema"] for k in forge_dashboard._KPIS} | {r["tool"] for r in forge_dashboard._RITUALS}
+    dibujos = {enterprise.icono(clave) for clave in claves}
+    assert len(dibujos) == len(claves)
+    for dibujo in dibujos | {enterprise.MARCA, enterprise.PAISAJE}:
+        raiz = ElementTree.fromstring(dibujo)
+        assert raiz.tag == "svg" and raiz.attrib["aria-hidden"] == "true"
+        for elemento in raiz.iter():
+            assert elemento.tag in {"svg", "g", "path", "circle"}
+            assert not {"id", "href", "style"} & elemento.attrib.keys()
+
+
+@pytest.mark.parametrize(
+    ("conflictos", "estado", "valor"),
+    [(0, "ESTABLE", 100), (4, "VIGILANTE", 80), (5, "EN DISPUTA", 75), (9, "EN DISPUTA", 60)],
+)
+def test_enterprise_muestra_la_misma_estimacion_y_actividad_que_forja(conflictos, estado, valor):
+    from sky_claw.app.gui.views.forge_dashboard import _integridad_html
+
+    for empresa in (False, True):
+        marcado = _integridad_html(conflictos, "LOOT <prueba>", empresa=empresa)
+        assert estado in marcado and f"{valor}%" in marcado
+        assert "LOOT &lt;prueba&gt;" in marcado and "<prueba>" not in marcado
+        assert ("<meter" in marcado) is empresa
+
+
+async def test_enterprise_sin_datos_no_promete_integridad_ni_ejecucion(monkeypatch):
+    import asyncio
+
+    from nicegui import Client, core, ui
+
+    from sky_claw.app.gui.views import forge_dashboard as vista
+
+    store = ReactiveStore({"tema_gui": "enterprise"})
+    monkeypatch.setattr(vista, "get_store", lambda: store)
+    monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+    avisos = []
+    monkeypatch.setattr(ui, "notify", lambda texto, **_: avisos.append(texto))
+    with Client(ui.page("/sin-datos"), request=None) as cliente:
+        try:
+            vista.render_forge_dashboard({}, [], [], False, {})
+            html = "".join(str(getattr(e, "content", "")) for e in cliente.elements.values())
+            assert "Sin mods activos" in html and "<meter" not in html
+            botones = [e for e in cliente.elements.values() if "sc-ritual-btn" in e.classes]
+            assert len(botones) == len(vista._RITUALS)
+            for boton in botones:
+                assert boton.props["aria-label"].startswith("Ver motivo")
+                (evento,) = boton._event_listeners.values()
+                evento.handler(None)
+                assert "escaneo" in avisos.pop()
+        finally:
+            cliente.delete()
+
+
+async def test_enterprise_conserva_las_acciones_y_los_estados_del_panel(monkeypatch):
+    """Se comparte el despacho. Ni un instalador ni un dato sin verificar cambian de sentido con el tema."""
+    import asyncio
+
+    from nicegui import Client, core, ui
+
+    from sky_claw.app.gui.views import forge_dashboard as vista
+
+    store = ReactiveStore()
+    monkeypatch.setattr(vista, "get_store", lambda: store)
+    monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+    acciones = []
+    callbacks = {
+        "on_ritual_install": lambda herramienta: acciones.append(("instalar", herramienta)),
+        "on_ritual_run": lambda herramienta: acciones.append(("ejecutar", herramienta)),
+        "on_bodyslide_abrir": lambda: acciones.append(("elegir", "bodyslide")),
+        "on_cta_primary": lambda: acciones.append(("ir", "Mods")),
+        "on_mod_click": lambda nombre: acciones.append(("seleccionar", nombre)),
+    }
+    store.set("tema_gui", "enterprise")
+    store.set(
+        vista.STORE_KEY_ENV,
+        SimpleNamespace(
+            has_tool=lambda t: t in {"loot", "bodyslide", "skse"}, skse_present_but_unverified=lambda: True
+        ),
+    )
+    with Client(ui.page("/panel-empresa"), request=None) as cliente:
+        try:
+            vista.render_forge_dashboard(
+                {"active_mods": 18, "conflicts_count": 2}, [{"name": "Uno & Dos"}], [], False, callbacks
+            )
+            elementos = list(cliente.elements.values())
+            html = "".join(str(getattr(e, "content", "")) for e in elementos)
+            assert "Panel de control" in html and "VIGILANTE" in html
+            assert "Presente, sin verificar" in html and "No instalado" in html
+            assert "Gestionar mods" in html
+            tarjetas = [e for e in elementos if "sc-ritual" in e.classes]
+            assert len(tarjetas) == len(vista._RITUALS)
+            detectadas = {"loot": "ejecutar", "bodyslide": "elegir", "skse": "instalar"}
+            for tarjeta, ritual in zip(tarjetas, vista._RITUALS, strict=True):
+                (boton,) = [b for b in tarjeta.descendants() if "sc-ritual-btn" in b.classes]
+                (evento,) = boton._event_listeners.values()
+                clave = ritual["tool"]
+                if clave in detectadas or clave in vista.RITUAL_INSTALLER_MAP:
+                    evento.handler(None)
+                    assert acciones.pop() == (detectadas.get(clave, "instalar"), clave)
+                else:
+                    assert boton.props["aria-label"] == f"Ver motivo · {ritual['tech']}"
+            (fila,) = [e for e in elementos if "sc-row" in e.classes]
+            assert fila.props["role"] == "button" and str(fila.props["tabindex"]) == "0"
+            for evento in fila._event_listeners.values():
+                evento.handler(None)
+            assert acciones == [("seleccionar", "Uno & Dos")] * 3  # clic, Enter y espacio
+            acciones.clear()
+            (cta,) = [e for e in elementos if "sc-cta-forja" in e.classes]
+            (gestionar,) = [e for e in cta.descendants() if "sc-btn" in e.classes]
+            (evento,) = gestionar._event_listeners.values()
+            evento.handler(None)
+            assert acciones == [("ir", "Mods")]
+        finally:
+            cliente.delete()
+
+
 async def test_selector_aplica_solo_el_tema_y_revierte_si_no_se_puede_guardar(perfil, monkeypatch):
     import asyncio
     from unittest.mock import AsyncMock
@@ -178,8 +304,8 @@ async def test_selector_aplica_solo_el_tema_y_revierte_si_no_se_puede_guardar(pe
             cliente.delete()
 
 
-@pytest.mark.parametrize("tema", list(apariencia.TEMAS))
-async def test_la_pagina_real_aplica_el_tema_y_deja_elegir_el_otro(tmp_path, monkeypatch, tema):
+@pytest.mark.parametrize(("tema", "otro"), _CAMBIOS)
+async def test_la_pagina_real_aplica_cada_transicion_sin_perder_ediciones(tmp_path, monkeypatch, tema, otro):
     """Dos ventanas con la página de producción, sin dobles: cortar una conexión del tema tiene que romper acá."""
     import asyncio
 
@@ -194,13 +320,13 @@ async def test_la_pagina_real_aplica_el_tema_y_deja_elegir_el_otro(tmp_path, mon
     monkeypatch.setattr(gui, "_state", None)
     monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
     gui.set_runtime_context(SimpleNamespace(mo2_profile="Default"), ruta)
-    es_hielo = tema == apariencia.HIELO
-    (otro,) = set(apariencia.TEMAS) - {tema}
+    clases_de_temas = set().union(*_CLASES.values())
 
-    def tiene_hielo(elemento):
-        return "sc-hielo" in elemento.classes
+    def clases_activas(elemento):
+        return clases_de_temas.intersection(elemento.classes)
 
     ventanas = []
+    modales = []
     try:
         for seccion in ("Dashboard", "Settings"):
             gui.get_store().set("active_section", seccion)
@@ -208,22 +334,28 @@ async def test_la_pagina_real_aplica_el_tema_y_deja_elegir_el_otro(tmp_path, mon
                 ventanas.append(cliente)
                 gui.main_page()
                 modal = vista._dialogo_fuera_de_paneles("Aviso")
-            assert tiene_hielo(cliente.content) is es_hielo
-            assert tiene_hielo(modal) is es_hielo, "Quasar lleva el modal a <body>: necesita la clase propia"
+                modales.append(modal)
+            assert clases_activas(cliente.content) == _CLASES[tema]
+            assert clases_activas(modal) == _CLASES[tema], "Quasar lleva el modal a <body>: necesita la clase propia"
             assert sum(e.props.get("aria-current") == "page" for e in cliente.elements.values()) == 1
         panel, ajustes = ventanas
         clases = [clase for e in panel.elements.values() for clase in e.classes]
-        assert (clases.index("sc-rituales") < clases.index("sc-cofre")) is es_hielo
+        assert (clases.index("sc-rituales") < clases.index("sc-cofre")) is (tema != "forja")
+        assert ("sc-mesa" in clases) is (tema == "enterprise")
 
         (selector,) = [
             e for e in ajustes.elements.values() if isinstance(e, ui.toggle) and e.options == apariencia.TEMAS
         ]
         assert selector.value == tema
+        campo = next(e for e in ajustes.elements.values() if isinstance(e, ui.input) and "sc-campo" in e.classes)
+        campo.set_value("Edición sin guardar")
         selector.set_value(otro)
         async with asyncio.timeout(10):
-            while tiene_hielo(panel.content) is es_hielo or not selector.enabled:
+            while not selector.enabled or gui.get_store().get("tema_gui") != otro:
                 await asyncio.sleep(0.01)
-        assert tiene_hielo(ajustes.content) is not es_hielo
+        for elemento in (panel.content, ajustes.content, *modales):
+            assert clases_activas(elemento) == _CLASES[otro]
+        assert not campo.is_deleted and campo.value == "Edición sin guardar"
         assert tomllib.loads(ruta.read_text(encoding="utf-8"))["tema_gui"] == otro
     finally:
         for cliente in ventanas:

@@ -11,6 +11,8 @@
 > **Última verificación:** 2026-08-09 sobre `origin/main` `67eaeec5` más este cambio.
 > «El Panel de un vistazo» y «Estados de una tarjeta»: 2026-12-24 sobre `origin/main`
 > `7c97a186` más este cambio.
+> «Apariencia» verificada con un perfil de prueba en Chromium el 2026-12-29
+> sobre `origin/main` `cea556cf` más este cambio.
 
 ## Arranque
 
@@ -39,10 +41,31 @@ los 15 segundos.
 | Mods | Inventario y selección |
 | Conflictos | Conflictos detectados y resoluciones |
 | Descargas | Pedir un mod de Nexus por número o enlace, aprobaciones pendientes e historial |
-| Ajustes | Apariencia (Forja o Hielo y fuego), configuración visible de la aplicación y «Acerca de Sky-Claw»: versión, licencia y componentes de terceros |
+| Ajustes | Apariencia (Forja, Hielo y fuego o Enterprise), configuración visible de la aplicación y «Acerca de Sky-Claw»: versión, licencia y componentes de terceros |
 
 La disponibilidad de un ritual deriva del escaneo real; no se debe interpretar
 una tarjeta visible como prueba de que el ejecutable o el perfil sean válidos.
+
+## Apariencia
+
+En **Ajustes → Apariencia** elegí **Enterprise** para usar el panel claro con
+navegación azul. El cambio se guarda al elegirlo y se aplica en las ventanas abiertas.
+Podés volver a **Forja**, el tema predeterminado, o a **Hielo y fuego** desde el mismo
+selector. Cambiar de tema conserva los campos que estás editando. Para guardar esos
+campos usá **Guardar Ajustes**.
+
+En Enterprise, **Gestionar mods** abre el inventario. **Herramientas** reúne los
+rituales, su estado y la acción disponible. Si aparece **Ver motivo**, el escaneo aún
+no terminó o falta un instalador automático. El orden de carga y el asistente aparecen
+a la derecha o debajo, según el ancho. El cofre y el diagnóstico de cierres siguen en
+el mismo panel, después de las herramientas.
+
+![Panel de Enterprise con indicadores, herramientas, orden de carga y asistente en un perfil de prueba](assets/panel-enterprise.png)
+
+**Integridad** es una estimación basada en la cantidad de conflictos registrados.
+Parte del 100 %, resta cinco puntos por conflicto y tiene un mínimo del 60 %.
+Sin mods activos ni conflictos se muestra **Sin mods activos**. El porcentaje por
+sí solo no confirma que el juego arranque.
 
 ## El Panel de un vistazo
 
@@ -56,7 +79,9 @@ reemplaza:
 | `EN DISPUTA` | 5 conflictos o más | Fuego rojo, más alto |
 | `En la fragua: LOOT` | Mientras corre un ritual o una instalación | Fuego entero, con el nombre de la herramienta |
 
-Si en tu sistema pediste menos movimiento, el fuego queda quieto.
+Si en tu sistema pediste menos movimiento, el fuego queda quieto. En Enterprise
+el estado se lee junto a la barra y la tarea que está corriendo figura como
+`En curso`.
 
 **Antes de arrancar DynDOLOD** aparece debajo de los rituales cuando DynDOLOD está
 instalado. Tocá «Revisar» y te dice qué está listo, qué falta y cómo arreglarlo. Si algo
@@ -199,8 +224,9 @@ cableado real: nunca promete una acción que no tenga a dónde ir.
 `Instalado` es el caso de un componente que carga el juego, no Sky-Claw: no hay nada que
 ejecutar. No debe leerse como un fallo.
 
-Mientras algo corre, su tarjeta se pone al rojo y dice `EJECUTANDO…` o `INSTALANDO…`; las
-demás no se pueden lanzar hasta que termine. Las herramientas sin instalar se ven en gris.
+Mientras algo corre, su tarjeta dice `EJECUTANDO…` o `INSTALANDO…` y las demás
+quedan bloqueadas hasta que termine. En Enterprise el indicador de actividad es
+azul y las herramientas sin instalar llevan la etiqueta `No instalado`.
 
 ## Instalación desde una tarjeta
 

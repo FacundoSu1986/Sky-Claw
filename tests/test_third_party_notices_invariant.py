@@ -1629,6 +1629,8 @@ _SITIOS_SVG_POR_ARCHIVO: dict[str, int] = {
     "sky_claw/app/gui/ornaments.py": 1,
     # Los rombos del divisor en mask y -webkit-mask y las once texturas de :root (propios).
     "sky_claw/app/gui/styles.css": 13,
+    # Marca, pictogramas y panorama propios de Enterprise.
+    "sky_claw/app/gui/views/enterprise.py": 3,
     # Renderer de _NAV, lupa del buscador, engranaje y botón de enviar (Feather / Lucide).
     "sky_claw/app/gui/views/forge_dashboard.py": 4,
 }

@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 from nicegui import Client, ui
+from nicegui.element import Element
 
-from sky_claw.app.gui.controllers.apariencia import CLAVE_TEMA, HIELO
+from sky_claw.app.gui.controllers.apariencia import CLAVE_TEMA, ENTERPRISE, HIELO
 from sky_claw.app.gui.state import ReactiveStore, get_store
 
 CSS_PATH = Path(__file__).parent / "styles.css"
@@ -23,16 +24,29 @@ MAX_CHAT_MESSAGES = 500
 #: constante: el ancla ``tests/test_gui_theme_contracts.py`` prohíbe el literal
 #: suelto en cualquier .py de la GUI, así el mecanismo no se duplica ni envejece.
 _FRAGMENTO = "display:contents"
+_CLASES_TEMA = {HIELO: "sc-hielo", ENTERPRISE: "sc-enterprise"}
+
+
+def aplicar_tema(elemento: Element, store: ReactiveStore) -> None:
+    """Cambia sólo las clases de apariencia. Forja usa los estilos base."""
+    tema = store.get(CLAVE_TEMA)
+    for clave, clase in _CLASES_TEMA.items():
+        if tema == clave:
+            elemento.classes(add=clase)
+        else:
+            elemento.classes(remove=clase)
 
 
 def vincular_tema(client: Client, store: ReactiveStore) -> None:
     """Una suscripción por ventana, fuera del árbol que main_page reconstruye."""
 
     def actualizar() -> None:
-        if store.get(CLAVE_TEMA) == HIELO:
-            client.content.classes(add="sc-hielo")
-        else:
-            client.content.classes(remove="sc-hielo")
+        aplicar_tema(client.content, store)
+        # Quasar lleva los diálogos a <body>. Son hijos directos del layout,
+        # así que no recorremos la lista de mods ni suscribimos cada diálogo.
+        for elemento in client.layout:
+            if isinstance(elemento, ui.dialog):
+                aplicar_tema(elemento, store)
 
     actualizar()
     client.on_delete(store.subscribe(CLAVE_TEMA, actualizar))

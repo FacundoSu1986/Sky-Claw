@@ -13,7 +13,8 @@ logger = logging.getLogger(__name__)
 CLAVE_TEMA = "tema_gui"
 PREDETERMINADO = "forja"
 HIELO = "hielo_fuego"
-TEMAS = {PREDETERMINADO: "Forja", HIELO: "Hielo y fuego"}
+ENTERPRISE = "enterprise"
+TEMAS = {PREDETERMINADO: "Forja", HIELO: "Hielo y fuego", ENTERPRISE: "Enterprise"}
 
 
 def tema_vigente(valor: object) -> str:
