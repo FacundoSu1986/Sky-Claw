@@ -365,7 +365,7 @@ async def test_cerrar_senala_cancelacion_al_inventario_del_paso_aprobado() -> No
             await asyncio.gather(cierre, return_exceptions=True)
 
 
-@pytest.mark.parametrize("accion", ["copia", "sellado", "reanudar", "completar"])
+@pytest.mark.parametrize("accion", ["copia", "sellado", "reanudar", "completar", "abortar"])
 async def test_boton_cerrar_avisa_solo_mientras_el_cofre_trabaja(monkeypatch, accion, tmp_path):
     from sky_claw.app.gui import sky_claw_gui as gui
     from sky_claw.app.gui.controllers.ritual_runner import STORE_KEY_RITUAL_FEEDBACK
@@ -414,6 +414,10 @@ async def test_boton_cerrar_avisa_solo_mientras_el_cofre_trabaja(monkeypatch, ac
         trabajo = coordinador._correr_decision_y_ejecucion(
             sesion_activa=activa, decision=gm.DecisionConsentimiento.APROBAR, identidad=MagicMock()
         )
+    elif accion == "abortar":
+        sesion.abortar_pendiente.side_effect = demorar
+        comando = "/gm_abortar_pendiente 459cc31e-2754-4e02-9a52-4a8fef4b8efa ninguna prueba"
+        trabajo = coordinador.procesar_actualizacion(_update_texto(1, comando))
     else:
         recuperar = coordinador._correr_reanudar if accion == "reanudar" else coordinador._correr_completar_pendiente
         trabajo = recuperar(chat_id=OPERADOR, transition_id="prueba")
@@ -423,11 +427,14 @@ async def test_boton_cerrar_avisa_solo_mientras_el_cofre_trabaja(monkeypatch, ac
         assert gui._cerrar_sky_claw() is False
         aviso = store.get(STORE_KEY_RITUAL_FEEDBACK)
         assert aviso["type"] == "warning"
-        assert ("copia" if accion == "copia" else "sellado") in aviso["text"]
+        esperado = {"copia": "copia", "abortar": "reversión del sellado"}.get(accion, "sellado")
+        assert esperado in aviso["text"]
         apagar.assert_not_called()
-    finally:
         liberar.set()
         await tarea
+        assert coordinador.aviso_cierre_cofre is None
+        assert gui._cerrar_sky_claw() is True
+        apagar.assert_called_once()
+    finally:
+        liberar.set()
         await coordinador.cerrar()
-    assert gui._cerrar_sky_claw() is True
-    apagar.assert_called_once()
