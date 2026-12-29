@@ -23,6 +23,7 @@ Límite declarado: esto NO cablea la capa a la GUI ni al agente LLM (decisión a
 from __future__ import annotations
 
 import ast
+import hashlib
 import io
 import json
 import pathlib
@@ -64,16 +65,16 @@ def _bloque(extremo_alto: int, extremo_bajo: int, indices: Sequence[int] | int =
 
 
 def _dds_16x16(extremo_alto: int, extremo_bajo: int, indices: Sequence[int] | int) -> bytes:
-    payload = _bloque(extremo_alto, extremo_bajo, indices) * 16
+    payload = _bloque(extremo_alto, extremo_bajo, indices) * (16 + 4 + 1 + 1 + 1)
     cabecera = bytearray(128)
     cabecera[0:4] = b"DDS "
     struct.pack_into("<I", cabecera, 4, 124)
-    struct.pack_into("<I", cabecera, 8, 0x1007)
+    struct.pack_into("<I", cabecera, 8, 0xA1007)
     struct.pack_into("<I", cabecera, 12, 16)
     struct.pack_into("<I", cabecera, 16, 16)
-    struct.pack_into("<I", cabecera, 20, len(payload))
+    struct.pack_into("<I", cabecera, 20, 16 * 8)
     struct.pack_into("<I", cabecera, 24, 1)
-    struct.pack_into("<I", cabecera, 28, 1)
+    struct.pack_into("<I", cabecera, 28, 5)
     struct.pack_into("<I", cabecera, 76, 32)
     struct.pack_into("<I", cabecera, 80, 0x4)
     cabecera[84:88] = b"BC4U"
@@ -85,17 +86,29 @@ _RELIEVE = _dds_16x16(255, 0, [0, 1, 2, 3, 4, 5, 6, 7] * 2)
 _PLANO = _dds_16x16(128, 128, 0)
 
 
-def _informe_pass(ruta: str = _RUTA) -> dict[str, object]:
+def _informe_pass(ruta: str = _RUTA, *, datos: bytes = _RELIEVE) -> dict[str, object]:
     """Un informe sin nada en duda: el veredicto del informe solo es ``PASS``."""
 
     return {
         "version_del_lote": "np-a0a.v1",
         "conteos": {"EN_REVISION": 0, "ESCRITA": 1, "NO_ESCRITA": 0, "NO_PROCESADA": 0, "SIN_CONFIRMAR": 0},
-        "archivos": [{"ruta_de_salida": ruta, "estado": "ESCRITA", "efecto": "PUBLICADA", "veredicto": "AUTO_ACCEPT"}],
+        "archivos": [
+            {
+                "ruta_de_salida": ruta,
+                "estado": "ESCRITA",
+                "efecto": "PUBLICADA",
+                "veredicto": "AUTO_ACCEPT",
+                "motivos": [],
+                "sha256_salida": hashlib.sha256(datos).hexdigest(),
+            }
+        ],
         "otras_rutas": [],
         "omitidas_al_enumerar": [],
         "interrupcion": None,
-        "encoder": {"texconv_version": "test", "texconv_sha256": "a" * 64},
+        "encoder": {
+            "texconv_version": "may2026",
+            "texconv_sha256": "dcfdec10244e02cf5037fba089c55fb7e1326b1c8181742d77d15fa5cb5eef06",
+        },
         "corrida": {
             "id": "c" * 32,
             "estado": "TERMINADA",
@@ -159,7 +172,7 @@ def test_un_pass_del_informe_con_artefacto_plano_en_disco_se_degrada_a_review(co
     """EL agujero que cierra el punto de entrada: sin ``combinar`` este lote saldría ``PASS``."""
 
     # Arrange
-    corrida.escribir_informe(_informe_pass())
+    corrida.escribir_informe(_informe_pass(datos=_PLANO))
     corrida.escribir_artefacto(_RUTA, _PLANO)
 
     # Act
@@ -170,6 +183,122 @@ def test_un_pass_del_informe_con_artefacto_plano_en_disco_se_degrada_a_review(co
     assert MotivoDelLote.ARTEFACTO_NO_CONFIABLE in decision.motivos
     assert _RUTA in decision.rutas
     assert codigo_de_salida(decision) != 0
+
+
+@pytest.mark.parametrize("efecto", ["PUBLICADA", "REEMPLAZADA", "OMITIDA", "previa"])
+def test_otro_dds_valido_con_el_mismo_relieve_pero_huella_distinta_es_falla(corrida: _Corrida, efecto: str) -> None:
+    informe = _informe_pass()
+    ruta = _RUTA
+    if efecto == "previa":
+        ruta = "textures/previa_p.dds"
+        informe["otras_rutas"] = [
+            {"ruta": ruta, "efecto": "OMITIDA", "sha256_salida": hashlib.sha256(_RELIEVE).hexdigest()}
+        ]
+        corrida.escribir_artefacto(_RUTA, _RELIEVE)
+    else:
+        archivos = informe["archivos"]
+        assert isinstance(archivos, list)
+        archivos[0]["efecto"] = efecto
+    corrida.escribir_informe(informe)
+    # Un cambio solo en el último mip no altera las medidas del nivel principal.
+    corrida.escribir_artefacto(ruta, _RELIEVE[:-1] + bytes([_RELIEVE[-1] ^ 1]))
+
+    decision = decidir_corrida(corrida.informe, corrida.raiz)
+
+    assert decision.veredicto is VeredictoDelLote.FAIL
+    assert ruta in decision.rutas and "huella_divergente" in decision.detalle
+
+
+@pytest.mark.parametrize(
+    "problema", ["ausente", "modificada", "ruta", "efecto", "sin_huella", "huella", "actual", "tipo"]
+)
+def test_una_salida_anterior_solo_puede_ser_la_conservada_de_esa_misma_entrada(
+    corrida: _Corrida, problema: str
+) -> None:
+    informe = _informe_pass()
+    archivos = informe["archivos"]
+    assert isinstance(archivos, list)
+    previa = {"ruta": _RUTA, "efecto": "OMITIDA", "sha256_salida": hashlib.sha256(_RELIEVE).hexdigest()}
+    archivos[0]["salida_anterior"] = previa
+    if problema != "actual":
+        archivos[0].update(estado="EN_REVISION", efecto=None, veredicto="REVIEW", sha256_salida=None)
+        informe["conteos"] = {"EN_REVISION": 1, "ESCRITA": 0, "NO_ESCRITA": 0, "NO_PROCESADA": 0, "SIN_CONFIRMAR": 0}
+    if problema == "ruta":
+        previa["ruta"] = "textures/otra_p.dds"
+    elif problema == "efecto":
+        previa["efecto"] = "PUBLICADA"
+    elif problema == "sin_huella":
+        previa.pop("sha256_salida")
+    elif problema == "huella":
+        previa["sha256_salida"] = "x" * 64
+    elif problema == "tipo":
+        archivos[0]["salida_anterior"] = True
+    corrida.escribir_informe(informe)
+    if problema != "ausente":
+        corrida.escribir_artefacto(_RUTA, _PLANO if problema == "modificada" else _RELIEVE)
+
+    decision = decidir_corrida(corrida.informe, corrida.raiz)
+    if problema in ("ausente", "modificada"):
+        assert decision.veredicto is VeredictoDelLote.FAIL
+        assert _RUTA in decision.rutas
+    else:
+        assert decision.veredicto is VeredictoDelLote.INCONSISTENTE
+
+
+@pytest.mark.parametrize("caso", ["previa", "actual", "version", "binario"])
+def test_sin_huella_de_salida_o_sin_el_codificador_fijado_no_hay_pass(corrida: _Corrida, caso: str) -> None:
+    informe = _informe_pass()
+    if caso == "actual":
+        archivos = informe["archivos"]
+        assert isinstance(archivos, list)
+        del archivos[0]["sha256_salida"]
+    elif caso == "previa":
+        informe["otras_rutas"] = [{"ruta": "textures/previa_p.dds", "efecto": "OMITIDA"}]
+        corrida.escribir_artefacto("textures/previa_p.dds", _RELIEVE)
+    else:
+        encoder = informe["encoder"]
+        assert isinstance(encoder, dict)
+        if caso == "version":
+            encoder["texconv_version"] = "otra"
+        else:
+            encoder["texconv_sha256"] = "1" * 64
+    corrida.escribir_informe(informe)
+    corrida.escribir_artefacto(_RUTA, _RELIEVE)
+    assert decidir_corrida(corrida.informe, corrida.raiz).veredicto is VeredictoDelLote.REVIEW
+
+
+@pytest.mark.parametrize("huella", ["", "X" * 64, "d" * 63, ["d" * 64], 1, True])
+def test_huella_de_salida_malformada_es_inconsistente(corrida: _Corrida, huella: object) -> None:
+    informe = _informe_pass()
+    archivos = informe["archivos"]
+    assert isinstance(archivos, list)
+    archivos[0]["sha256_salida"] = huella
+    corrida.escribir_informe(informe)
+    corrida.escribir_artefacto(_RUTA, _RELIEVE)
+    assert decidir_corrida(corrida.informe, corrida.raiz).veredicto is VeredictoDelLote.INCONSISTENTE
+
+
+@pytest.mark.parametrize("ruta", ["texturas/a_p.dds", "textures/a_n.dds", "textures/_p.dds", "archivo.json"])
+def test_un_dds_correcto_con_un_nombre_que_el_productor_rechaza_no_es_pass(corrida: _Corrida, ruta: str) -> None:
+    corrida.escribir_informe(_informe_pass(ruta))
+    corrida.escribir_artefacto(ruta, _RELIEVE)
+    assert decidir_corrida(corrida.informe, corrida.raiz).veredicto is VeredictoDelLote.FAIL
+
+
+@pytest.mark.parametrize("caso", ["sin_bandera", "solo_nivel_base", "no_potencia_de_dos"])
+def test_una_huella_valida_no_excusa_una_cadena_de_mips_invalida(corrida: _Corrida, caso: str) -> None:
+    dds = bytearray(_RELIEVE)
+    if caso == "sin_bandera":
+        struct.pack_into("<I", dds, 8, 0x1007)
+    elif caso == "solo_nivel_base":
+        struct.pack_into("<I", dds, 28, 1)
+        dds = dds[: 128 + 16 * 8]
+    else:
+        # 15 y 16 ocupan los mismos bloques en todos los mips (el otro lado sigue en 16).
+        struct.pack_into("<I", dds, 16, 15)
+    corrida.escribir_informe(_informe_pass(datos=bytes(dds)))
+    corrida.escribir_artefacto(_RUTA, bytes(dds))
+    assert decidir_corrida(corrida.informe, corrida.raiz).veredicto is VeredictoDelLote.FAIL
 
 
 def test_un_artefacto_declarado_y_ausente_en_disco_no_es_pass(corrida: _Corrida) -> None:
@@ -188,7 +317,13 @@ def test_un_informe_que_ya_dice_fail_no_se_rescata_porque_el_disco_se_vea_bien(c
     # Arrange
     informe = _informe_pass()
     informe["archivos"] = [
-        {"ruta_de_salida": _RUTA, "estado": "NO_ESCRITA", "efecto": "FALLIDA", "veredicto": "AUTO_ACCEPT"}
+        {
+            "ruta_de_salida": _RUTA,
+            "estado": "NO_ESCRITA",
+            "efecto": "FALLIDA",
+            "veredicto": "AUTO_ACCEPT",
+            "motivos": [],
+        }
     ]
     informe["conteos"] = {"EN_REVISION": 0, "ESCRITA": 0, "NO_ESCRITA": 1, "NO_PROCESADA": 0, "SIN_CONFIRMAR": 0}
     corrida.escribir_informe(informe)
@@ -206,7 +341,7 @@ def test_decidir_corrida_no_escribe_nada(corrida: _Corrida, tmp_path: pathlib.Pa
     """Regla 3 de la capa: solo lectura y un valor de retorno. El árbol queda idéntico, byte a byte."""
 
     # Arrange
-    corrida.escribir_informe(_informe_pass())
+    corrida.escribir_informe(_informe_pass(datos=_PLANO))
     corrida.escribir_artefacto(_RUTA, _PLANO)
     antes = _arbol(tmp_path)
 
@@ -250,6 +385,8 @@ def test_un_informe_ilegible_es_inconsistente_con_forma_invalida(corrida: _Corri
 
 
 _ANOMALIAS_QUE_JSON_TOLERA = [
+    pytest.param(b'%CUERPO_SIN_LLAVE_FINAL%, "metrica": 1e999}', id="exponente_que_desborda"),
+    pytest.param(b'%CUERPO_SIN_LLAVE_FINAL%, "metrica": -1e999}', id="exponente_negativo_que_desborda"),
     pytest.param(
         b'{"interrupcion": "corte de disco", %CUERPO_SIN_LLAVE%',
         id="clave_repetida_la_ultima_ganaria",
@@ -295,6 +432,53 @@ def test_el_mismo_lote_sin_la_anomalia_es_pass(corrida: _Corrida) -> None:
     decision = decidir_corrida(corrida.informe, corrida.raiz)
 
     assert decision.veredicto is VeredictoDelLote.PASS
+
+
+def test_un_informe_mayor_que_el_tope_no_se_abre(corrida: _Corrida, monkeypatch: pytest.MonkeyPatch) -> None:
+    corrida.escribir_informe(_informe_pass())
+    monkeypatch.setattr(modulo_corrida, "_MAXIMO_DE_BYTES_DEL_INFORME", 20, raising=False)
+    abrir = pathlib.Path.open
+
+    def espiar(ruta: pathlib.Path, *args: object, **kwargs: object) -> object:
+        assert ruta != corrida.informe, "el tope se debe aplicar antes de reservar memoria para leer"
+        return abrir(ruta, *args, **kwargs)
+
+    monkeypatch.setattr(pathlib.Path, "open", espiar)
+    decision = decidir_corrida(corrida.informe, corrida.raiz)
+    assert decision.veredicto is VeredictoDelLote.INCONSISTENTE
+    assert "20" in decision.detalle
+
+
+def test_el_generador_y_el_consumidor_tienen_el_mismo_tope_de_informe() -> None:
+    from sky_claw.local.native_parallax import cli
+
+    assert modulo_corrida._MAXIMO_DE_BYTES_DEL_INFORME == cli._MAXIMO_DE_BYTES_DEL_INFORME == 128 * 1024 * 1024
+
+
+def test_el_entero_gigante_en_la_amplitud_no_da_traceback(corrida: _Corrida) -> None:
+    informe = _informe_pass()
+    archivos = informe["archivos"]
+    assert isinstance(archivos, list)
+    archivos[0]["amplitud"] = {"desviacion": 10**400}
+    corrida.escribir_informe(informe)
+    corrida.escribir_artefacto(_RUTA, _RELIEVE)
+    assert decidir_corrida(corrida.informe, corrida.raiz).veredicto is VeredictoDelLote.INCONSISTENTE
+
+
+@pytest.mark.parametrize("intento", ["primero", "reintento", "flush"])
+def test_una_consola_cerrada_conserva_el_codigo_de_uso(intento: str) -> None:
+    class Cerrada(io.StringIO):
+        def write(self, s: str) -> int:
+            if intento == "reintento" and not s.isascii():
+                raise UnicodeEncodeError("ascii", s, 0, 1, "sin soporte")
+            if intento == "flush":
+                return len(s)
+            raise ValueError("consola cerrada")
+
+        def flush(self) -> None:
+            raise ValueError("consola cerrada")
+
+    assert modulo_corrida.main(["--inválido"], error=Cerrada()) == 64
 
 
 def test_un_directorio_en_lugar_del_informe_es_inconsistente(corrida: _Corrida) -> None:
@@ -352,7 +536,7 @@ def test_main_dice_de_que_corrida_es_el_informe(corrida: _Corrida) -> None:
     """Con la fecha a la vista, un informe de ayer no se confunde con el de recién. También cuando ``combinar`` rearma la decisión."""
 
     for artefacto in (_RELIEVE, _PLANO):
-        corrida.escribir_informe(_informe_pass())
+        corrida.escribir_informe(_informe_pass(datos=artefacto))
         corrida.escribir_artefacto(_RUTA, artefacto)
 
         _, salida, _ = _correr([str(corrida.informe), str(corrida.raiz)])
@@ -383,7 +567,7 @@ def test_main_de_una_corrida_sin_terminar_sale_con_falla_aunque_no_haya_salida(c
 
 def test_main_de_un_lote_en_revision_imprime_motivos_y_rutas(corrida: _Corrida) -> None:
     # Arrange
-    corrida.escribir_informe(_informe_pass())
+    corrida.escribir_informe(_informe_pass(datos=_PLANO))
     corrida.escribir_artefacto(_RUTA, _PLANO)
 
     # Act
@@ -491,7 +675,7 @@ def test_python_dash_m_corre_la_secuencia_y_sale_con_el_codigo_del_veredicto(
     """El segundo entregable de #802: ``python -m sky_claw.local.parallax_unattended <informe> <raiz>``."""
 
     # Arrange
-    corrida.escribir_informe(_informe_pass())
+    corrida.escribir_informe(_informe_pass(datos=_PLANO))
     corrida.escribir_artefacto(_RUTA, _PLANO)
 
     # Act
@@ -568,12 +752,9 @@ def _modulos_que_importan_la_capa() -> Iterator[tuple[str, set[str]]]:
             yield str(ruta.relative_to(_RAIZ_DEL_REPO)).replace("\\", "/"), nombres
 
 
-def test_hoy_ningun_modulo_fuera_de_la_capa_la_consume_y_el_censo_esta_congelado() -> None:
-    """Agregar una superficie (GUI, agente LLM) rompe esto a propósito: hay que enumerarla Y cablearla igual que a la otra."""
-
-    consumidores = {ruta for ruta, _ in _modulos_que_importan_la_capa()}
-
-    assert consumidores == set()
+def test_solo_el_ejecutable_delega_en_la_entrada_completa_del_verificador() -> None:
+    """Una superficie nueva (GUI, agente) rompe esto hasta que se la enumere y se cubra a su hermana."""
+    assert list(_modulos_que_importan_la_capa()) == [("sky_claw/__main__.py", {"main"})]
 
 
 def test_nadie_fuera_de_la_capa_recompone_la_secuencia_a_mano() -> None:

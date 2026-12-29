@@ -53,6 +53,7 @@ from sky_claw.local.native_parallax.integrate import (
     PONDERACION_DEL_PRODUCTO,
     Bordes,
     EntradaInvalidaError,
+    FiltroDeIntegracion,
     ModoNormalizacion,
     integrar,
     normalizar_altura,
@@ -323,6 +324,24 @@ def test_el_control_negativo_se_marca_en_la_medicion_pero_no_cambia_las_metricas
 @pytest.fixture(scope="module")
 def corpus() -> CorpusMedido:
     return medir_corpus_sintetico(N, N, bordes=Bordes.PERIODICOS)
+
+
+def test_el_filtro_del_corpus_cubre_cada_par_sin_disfrazar_su_huella_sintetica() -> None:
+    modo = FiltroDeIntegracion.COHERENCIA
+    filtrado = medir_corpus_sintetico(N, N, bordes=Bordes.PERIODICOS, filtro=modo)
+    assert filtrado.huella == huella_especificacion(ESPECIFICACION_V1)
+    assert json.loads(filtrado.descripcion) == {**_descripcion_de_referencia(), "filtro": modo.value}
+    assert {m.filtro for m in filtrado.mediciones} == {modo}
+    esperados = {(caso, nombre) for caso in (*IDS_PERIODICOS, *IDS_CONTROLES) for nombre in NOMBRES_DE_LOS_ESCENARIOS}
+    assert {(m.caso, m.escenario) for m in filtrado.mediciones} == esperados
+    assert len(filtrado.mediciones) == len(esperados)
+    for m in filtrado.mediciones:
+        if m.escenario == "limpio":
+            assert m.error_de_altura is not None and m.error_de_altura < 0.01
+            if m.es_control_negativo:
+                assert m.metricas.razon_de_costura > 10.0
+            else:
+                assert m.metricas.razon_de_costura < 2.0
 
 
 def test_el_corpus_mide_cada_caso_por_cada_escenario_exactamente_una_vez(corpus: CorpusMedido) -> None:

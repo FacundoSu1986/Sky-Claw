@@ -66,8 +66,19 @@ _EXTENSIONES = frozenset(
         ".woff2",
     }
 )
+# Ambos perfiles incluyen el tema «Hielo y fuego» (THIRD_PARTY_NOTICES.md).
+# Sus fuentes son obligatorias. Admitir la extensión en general también dejaría
+# pasar SVG ajenos entre los scripts o los avisos.
+_SVG_DEL_TEMA = frozenset(
+    {
+        "sky_claw/app/gui/assets/dragon_hielo.svg",
+        "sky_claw/app/gui/assets/esquina.svg",
+        "sky_claw/app/gui/assets/medallas.svg",
+    }
+)
 _OBLIGATORIOS = frozenset(
     {
+        *_SVG_DEL_TEMA,
         "LICENSE",
         "sky_claw/__main__.py",
         "scripts/sqlite_fijado.py",
@@ -89,7 +100,7 @@ def verificar_archivo_fuentes(archivo: zipfile.ZipFile, commit: str) -> None:
     if archivo.comment != commit.encode("ascii") or not nombres.issuperset(_OBLIGATORIOS):
         raise ValueError("Identidad o recetas de construcción ausentes en las fuentes")
     for nombre in nombres:
-        if nombre in _ARCHIVOS:
+        if nombre in _ARCHIVOS or nombre in _SVG_DEL_TEMA:
             continue
         ruta = PurePosixPath(nombre)
         if not nombre.startswith(_DIRECTORIOS) or ruta.suffix.lower() not in _EXTENSIONES:

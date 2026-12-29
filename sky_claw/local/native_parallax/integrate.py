@@ -69,6 +69,7 @@ from dataclasses import dataclass
 from types import ModuleType
 from typing import TYPE_CHECKING, cast
 
+from sky_claw.local.native_parallax._coherencia import filtrar_por_coherencia
 from sky_claw.local.native_parallax._extra import importar_numpy
 from sky_claw.local.native_parallax.espectral import ejes_de_frecuencia
 
@@ -77,6 +78,8 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
 __all__ = [
+    "ALGORITMO_COHERENCIA_NEUMANN",
+    "ALGORITMO_COHERENCIA_PERIODICO",
     "ALGORITMO_NEUMANN",
     "ALGORITMO_PERIODICO",
     "ALGORITMO_PONDERADO_NEUMANN",
@@ -90,6 +93,7 @@ __all__ = [
     "Bordes",
     "Centrado",
     "EntradaInvalidaError",
+    "FiltroDeIntegracion",
     "GradientesDeNormal",
     "IntegracionError",
     "ModoNormalizacion",
@@ -104,6 +108,8 @@ ALGORITMO_PERIODICO = "normal_fft_periodic_v1"
 ALGORITMO_NEUMANN = "normal_fft_neumann_v1"
 ALGORITMO_PONDERADO_PERIODICO = "normal_wls_nz_periodic_v1"
 ALGORITMO_PONDERADO_NEUMANN = "normal_wls_nz_neumann_v1"
+ALGORITMO_COHERENCIA_PERIODICO = "normal_wls_nz_coherence_periodic_v1"
+ALGORITMO_COHERENCIA_NEUMANN = "normal_wls_nz_coherence_neumann_v1"
 
 # Guardas NUMÉRICAS del gradiente conjugado (no son umbrales de calidad). Medido sobre wrcitywall01 (2048², BC7 real):
 # con 1e-8 la altura normalizada difiere en 9e-9 de la de 1e-12 (24 contra 36 iteraciones), muy por debajo del paso
@@ -150,6 +156,13 @@ class Ponderacion(enum.Enum):
 # La que usan TODOS los llamadores de producto (lote y medición; ancla por AST en
 # ``tests/test_native_parallax_normales_fuera_de_dominio.py``): cambiarla es cambiarla para los dos a la vez.
 PONDERACION_DEL_PRODUCTO = Ponderacion.NZ
+
+
+class FiltroDeIntegracion(enum.Enum):
+    """Corrección posterior a la integración, antes de medir o normalizar la altura."""
+
+    NINGUNO = "ninguno"
+    COHERENCIA = "coherencia"
 
 
 class ModoNormalizacion(enum.Enum):
@@ -362,6 +375,7 @@ def _poisson_ponderado(
     sx2: float,
     sy2: float,
     bordes: Bordes,
+    filtro: FiltroDeIntegracion,
 ) -> tuple[NDArray[np.float64], int]:
     """``h`` de media cero que minimiza ``Σ peso · (sx² (Dx h − p̃)² + sy² (Dy h − q̃)²)``, por gradiente conjugado.
 
@@ -381,6 +395,26 @@ def _poisson_ponderado(
     wy, wx_completo = ejes_de_frecuencia(_np, forma[0], forma[1], n_filas, n_cols)
     # Las FFT reales usan la mitad no negativa del eje de columnas: son las primeras frecuencias del eje completo.
     wx = wx_completo[:, : forma[1] // 2 + 1]
+    altura, iteraciones = _resolver_ponderado(_np, p, q, peso_de_los_datos, peso, sx2, sy2, wx, wy)
+    # Ya se liberaron los vectores del gradiente conjugado. El filtro usa la misma grilla
+    # (incluida la extensión de Neumann) y el mismo relleno que el sistema que acaba de converger.
+    if filtro is FiltroDeIntegracion.COHERENCIA and iteraciones:
+        altura = filtrar_por_coherencia(_np, altura, p=p, q=q, datos=peso_de_los_datos, peso=peso, wx=wx, wy=wy)
+    return altura, iteraciones
+
+
+def _resolver_ponderado(
+    _np: ModuleType,
+    p: NDArray[np.float64],
+    q: NDArray[np.float64],
+    peso_de_los_datos: NDArray[np.float64],
+    peso: NDArray[np.float64],
+    sx2: float,
+    sy2: float,
+    wx: NDArray[np.float64],
+    wy: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], int]:
+    forma = p.shape
     peso_medio = float(peso.mean())
     denominador = sx2 * peso_medio * wx * wx + sy2 * peso_medio * wy * wy
     nulo = denominador == 0.0
@@ -451,6 +485,7 @@ def integrar(
     escala_y: float = 1.0,
     nz_piso: float = NZ_PISO_NUMERICO,
     ponderacion: Ponderacion = Ponderacion.UNIFORME,
+    filtro: FiltroDeIntegracion = FiltroDeIntegracion.NINGUNO,
 ) -> AlturaIntegrada:
     """Altura de media cero (unidades de textura) cuyo gradiente reproduce ``normal``.
 
@@ -471,6 +506,9 @@ def integrar(
     ver el docstring del módulo). La ponderada es iterativa: a 2048² con ``PERIODICOS``, 24 iteraciones y ~9 s sobre una textura real;
     con ``NEUMANN`` resuelve sobre la extensión por espejo (4× los píxeles) y cuesta en proporción. Si no converge
     lanza ``SinConvergenciaError``: nunca devuelve una altura a medias.
+
+    ``filtro``: con ``NZ``, el modo experimental ``COHERENCIA`` atenúa las bandas con residuo alto
+    tras converger. La altura filtrada ya no es el mínimo de los cuadrados ponderados.
     """
     _np = importar_numpy()
     campo = _exigir_normal(_np, normal)
@@ -482,6 +520,10 @@ def integrar(
     piso = _exigir_piso(nz_piso)
     if not isinstance(ponderacion, Ponderacion):
         raise EntradaInvalidaError(f"ponderacion debe ser un miembro de Ponderacion, no {ponderacion!r}")
+    if not isinstance(filtro, FiltroDeIntegracion):
+        raise EntradaInvalidaError(f"filtro debe ser un miembro de FiltroDeIntegracion, no {filtro!r}")
+    if filtro is not FiltroDeIntegracion.NINGUNO and ponderacion is not Ponderacion.NZ:
+        raise EntradaInvalidaError("el filtro de coherencia requiere ponderación NZ")
 
     p, q, bajo_piso, nz_minimo = _invertir_normal(_np, campo, sx, sy, piso)
 
@@ -498,9 +540,11 @@ def integrar(
         # (relleno suave) en vez de pesar su inversa. Sin ningún píxel definido no hay altura que reconstruir.
         relleno = float(peso_de_los_datos[definido].mean()) if bool(definido.any()) else 0.0
         peso = cast("NDArray[np.float64]", _np.where(definido, nz, relleno))
-        altura, iteraciones = _poisson_ponderado(_np, p, q, peso_de_los_datos, peso, sx * sx, sy * sy, bordes)
+        altura, iteraciones = _poisson_ponderado(_np, p, q, peso_de_los_datos, peso, sx * sx, sy * sy, bordes, filtro)
         residuo = 0.0
         periodico, neumann = ALGORITMO_PONDERADO_PERIODICO, ALGORITMO_PONDERADO_NEUMANN
+        if filtro is FiltroDeIntegracion.COHERENCIA:
+            periodico, neumann = ALGORITMO_COHERENCIA_PERIODICO, ALGORITMO_COHERENCIA_NEUMANN
     if bordes is Bordes.PERIODICOS:
         algoritmo = periodico
     else:

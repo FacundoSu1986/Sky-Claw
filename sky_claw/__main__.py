@@ -21,8 +21,9 @@ import pathlib
 import re
 import signal
 import sqlite3
+import stat
 import sys
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, NoReturn, TextIO
 
 # Apply Python 3.14+ polyfills before importing sky_claw submodules that could
 # transitively pull NiceGUI / vbuild. Must run before the package imports below.
@@ -460,6 +461,7 @@ from sky_claw.app_context import AppContext  # noqa: E402
 from sky_claw.config import Config, SystemPaths  # noqa: E402
 from sky_claw.local.tools.bodyslide_operador import ACCIONES_DEL_OPERADOR  # noqa: E402
 from sky_claw.logging_config import (  # noqa: E402
+    default_log_dir,
     install_loop_exception_handler,
     install_missing_std_stream_adapters,
     setup_logging,
@@ -518,7 +520,8 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Sky-Claw — Autonomous Skyrim mod management agent",
         epilog=(
             f"{AVISO_LEGAL_INGLES} Source code: {URL_CODIGO} . To save the full license and third-party notices to a "
-            f"new folder, run this program with: {_FLAG_EXPORTAR_LICENCIAS} <NEW_DIRECTORY>"
+            f"new folder, run this program with: {_FLAG_EXPORTAR_LICENCIAS} <NEW_DIRECTORY>. "
+            "For native parallax use --parallax generar --help or --parallax verificar <REPORT> <OUTPUT_MOD>."
         ),
     )
     parser.add_argument(
@@ -544,6 +547,13 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=["anthropic", "deepseek", "openai", "ollama"],
         default=config.llm_provider or "deepseek",
         help="LLM provider (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--wb315-lectura",
+        type=pathlib.Path,
+        nargs=2,
+        metavar=("AUXILIAR", "SALIDA"),
+        help="GUI experimental aislada. Carpetas del auxiliar WB315 y de salida privada sin activar.",
     )
     parser.add_argument(
         "--stage6-audit-case",
@@ -721,6 +731,8 @@ _MODOS_CON_COMANDO = frozenset({"oneshot", "security", "stage6"})
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    if args.wb315_lectura is not None and args.mode != "gui":
+        parser.error("--wb315-lectura requiere --mode gui")
     if args.mode not in _MODOS_CON_COMANDO and args.command is not None:
         # Solo se sugiere ``--mode <valor>`` si el valor ES un modo; un comando corriente va con ``--mode oneshot``.
         sugerencia = (
@@ -1183,6 +1195,64 @@ def _comprobar_parallax_nativo() -> int:
     return 0
 
 
+def _abrir_registro_parallax(ruta: pathlib.Path) -> TextIO:
+    """Solo trunca el descriptor ya identificado como el archivo propio del registro."""
+    # Comprobar el nombre antes de abrir no cubre un cambio de archivo ni los enlaces duros.
+    opciones = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with contextlib.ExitStack() as cierre:
+        descriptor = os.open(ruta, opciones, 0o600)
+        texto = cierre.enter_context(
+            os.fdopen(descriptor, "w", encoding="utf-8-sig", errors="backslashreplace", buffering=1)
+        )
+        estado = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(estado.st_mode)
+            or estado.st_nlink != 1
+            or _contiene_reparse_en_cadena(ruta)
+            or not os.path.samestat(estado, ruta.lstat())
+        ):
+            raise OSError("El registro de parallax no es un archivo regular propio")
+        os.ftruncate(descriptor, 0)
+        cierre.pop_all()  # Los flujos estándar lo necesitan abierto también al volcar una excepción.
+        return texto
+
+
+def _preparar_texto_de_parallax() -> None:
+    """Sin consola, deja en un archivo lo que imprimen los comandos: avisos, veredicto y errores.
+
+    El .exe es ``console=False``. Si nadie redirigió la salida, el operador solo vería un código. El archivo guarda la
+    última corrida, con BOM para que el Bloc de notas y PowerShell 5.1 lean los acentos. Si no se puede crear, la
+    corrida sigue y conserva su código de salida.
+    """
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    try:
+        ruta = default_log_dir() / "parallax.txt"
+        if _contiene_reparse_en_cadena(ruta):
+            raise OSError("Hay un enlace en la ruta del registro de parallax")
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        texto = _abrir_registro_parallax(ruta)
+    except OSError:
+        _ensure_std_streams()
+        return
+    if sys.stdout is None:
+        sys.stdout = texto
+    if sys.stderr is None:
+        sys.stderr = texto
+
+
+def _ejecutar_parallax(argv: list[str]) -> int:
+    """Entrega el control a las mismas dos entradas de consola, incluso en el ejecutable sin ventana."""
+    _preparar_texto_de_parallax()
+    if argv[:1] == ["verificar"]:
+        from sky_claw.local.parallax_unattended.corrida import main as verificar
+
+        return verificar(argv[1:])
+    from sky_claw.local.native_parallax.cli import main as parallax
+
+    return parallax(argv)
+
+
 def main(argv: list[str] | None = None) -> None:
     """Unified entry point controller."""
     effective_argv = list(sys.argv[1:] if argv is None else argv)
@@ -1198,6 +1268,8 @@ def main(argv: list[str] | None = None) -> None:
         validate_stage6_entry(effective_argv)
         if effective_argv == ["--smoke-native-parallax"]:
             _despachar_sin_dialogo(_comprobar_parallax_nativo)
+        if effective_argv[:1] == ["--parallax"]:
+            _despachar_sin_dialogo(lambda: _ejecutar_parallax(effective_argv[1:]))
         if effective_argv and effective_argv[0] == _FLAG_EXPORTAR_LICENCIAS:
             codigo_export = _despachar_export_licencias(effective_argv[1:])
             raise SystemExit(codigo_export)

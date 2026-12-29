@@ -85,7 +85,8 @@ def _informe(rutas: Sequence[str], *, estado: str = "ESCRITA", efecto: str | Non
         "version_del_lote": "np-a0a.v1",
         "conteos": {estado: len(rutas)},
         "archivos": [
-            {"ruta_de_salida": ruta, "estado": estado, "efecto": efecto, "veredicto": "AUTO_ACCEPT"} for ruta in rutas
+            {"ruta_de_salida": ruta, "estado": estado, "efecto": efecto, "veredicto": "AUTO_ACCEPT", "motivos": []}
+            for ruta in rutas
         ],
     }
 
@@ -585,6 +586,32 @@ def test_una_ruta_declarada_retirada_que_sigue_en_disco_es_hallazgo_duro(tmp_pat
     ]
     assert auditoria.verificados == ("textures/nueva_p.dds",)
     assert CodigoDeHallazgo.RETIRADA_PRESENTE in HALLAZGOS_DE_FALLA
+
+
+def test_un_error_al_comprobar_la_retirada_no_equivale_a_ausencia(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _escribir(tmp_path, "textures/nueva_p.dds", _dds(16, 16, 1, _payload(16, 255, 0, [0, 1, 2, 3, 4, 5, 6, 7] * 2)))
+    resolver = modulo_auditor._resolver
+    lstat = pathlib.Path.lstat
+    denegada: pathlib.Path | None = None
+
+    def resolver_y_perder_acceso(raiz: pathlib.Path, relativa: str) -> pathlib.Path:
+        nonlocal denegada
+        ruta = resolver(raiz, relativa)
+        if relativa == "textures/vieja_p.dds":
+            denegada = ruta
+        return ruta
+
+    def inspeccionar(ruta: pathlib.Path):
+        if ruta == denegada:
+            raise PermissionError("no se puede comprobar la ausencia")
+        return lstat(ruta)
+
+    monkeypatch.setattr(modulo_auditor, "_resolver", resolver_y_perder_acceso)
+    monkeypatch.setattr(pathlib.Path, "lstat", inspeccionar)
+    auditoria = auditar(_informe_con_retirada("textures/vieja_p.dds"), tmp_path)
+    assert codigos(auditoria.hallazgos) == (CodigoDeHallazgo.NO_LEGIBLE,)
 
 
 def test_una_ruta_declarada_retirada_y_ausente_no_es_hallazgo(tmp_path: pathlib.Path) -> None:

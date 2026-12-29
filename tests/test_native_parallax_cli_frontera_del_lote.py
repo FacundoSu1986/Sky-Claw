@@ -80,7 +80,9 @@ def test_un_informe_que_no_se_puede_reemplazar_no_toca_el_anterior_ni_deja_tempo
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     destino = tmp_path / "informe.json"
-    destino.write_text('{"anterior": true}\n', encoding="utf-8")
+    corrida = cli._nueva_corrida([], None)
+    cli._marcar_en_curso(_informe_de_muestra().parametros, corrida, str(destino))
+    marca = destino.read_bytes()
 
     def falla(*_args: Any, **_kwargs: Any) -> None:
         raise PermissionError("el destino está abierto (simulado)")
@@ -88,22 +90,23 @@ def test_un_informe_que_no_se_puede_reemplazar_no_toca_el_anterior_ni_deja_tempo
     monkeypatch.setattr(cli.os, "replace", falla)
     salida = io.StringIO()
 
-    escrito = cli._escribir_informe(_informe_de_muestra(), cli._nueva_corrida([], None), str(destino), salida)
+    escrito = cli._escribir_informe(_informe_de_muestra(), corrida, str(destino), salida)
 
     assert escrito is False
-    assert json.loads(destino.read_text(encoding="utf-8")) == {"anterior": True}  # ni truncado ni a medias
+    assert destino.read_bytes() == marca  # ni truncado ni a medias
     assert sorted(p.name for p in tmp_path.iterdir()) == ["informe.json"]
     assert salida.getvalue().startswith(f"No se pudo escribir el informe en {destino}:")
 
 
 def test_un_informe_escrito_reemplaza_al_anterior_y_no_deja_temporales(tmp_path: pathlib.Path) -> None:
     destino = tmp_path / "informe.json"
-    destino.write_text('{"anterior": true}\n', encoding="utf-8")
+    corrida = cli._nueva_corrida([], None)
+    cli._marcar_en_curso(_informe_de_muestra().parametros, corrida, str(destino))
 
-    escrito = cli._escribir_informe(_informe_de_muestra(), cli._nueva_corrida([], None), str(destino), io.StringIO())
+    escrito = cli._escribir_informe(_informe_de_muestra(), corrida, str(destino), io.StringIO())
 
     assert escrito is True
-    assert "version_del_lote" in json.loads(destino.read_text(encoding="utf-8"))
+    assert json.loads(destino.read_text(encoding="utf-8"))["corrida"]["estado"] == "TERMINADA"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["informe.json"]
 
 
