@@ -126,6 +126,11 @@ del archivo, su tamaño y el origen. Esa aprobación **no** se autoaprueba con �
 es egress de red y la decide una persona. Consultar el [flujo seguro](safe_workflows.md)
 antes de aprobar sobre un perfil real.
 
+Si se lo pedís al agente, hay una aprobación más al final: **activar** los mods en tu perfil de
+MO2. Tampoco se autoaprueba con «Modo local». Si la rechazás o no contestás en 60 segundos, los
+mods quedan instalados pero apagados, y el agente te lo dice. Para prenderlos, volvé a pedírselo
+(no descarga de nuevo) o marcalos en MO2. Si ya estaban activos, no pregunta.
+
 Una denegación a mitad de la secuencia aborta los componentes restantes y **conserva** lo
 que ya se instaló. No hay rollback de los componentes anteriores.
 

@@ -227,10 +227,10 @@ PEDIDOS_DEL_AGENTE: dict[str, dict[str, Any]] = {
     "setup_tools": {"tools": ["ngio"]},
 }
 
-#: Las que cambian mods sin preguntar. ``restore_mod`` solo deshace un ``uninstall_mod`` aprobado; ``setup_tools``
-#: pregunta al descargar, pero reactiva sin preguntar sus componentes (NGIO, Community Shaders) si ya estaban.
-#: Ninguna deja elegir un mod cualquiera. Una tercera rompe el test: que pregunte, no que se sume acá.
-CAMBIAN_MODS_SIN_PREGUNTAR = frozenset({"restore_mod", "setup_tools"})
+#: Las que cambian mods sin preguntar. ``restore_mod`` solo deshace un ``uninstall_mod`` aprobado.
+#: Ninguna deja elegir un mod cualquiera. Una segunda rompe el test: que pregunte, no que se sume acá.
+#: (SEC-08: ``setup_tools`` pasó a pedir aprobación humana antes de activar en ``modlist.txt``.)
+CAMBIAN_MODS_SIN_PREGUNTAR = frozenset({"restore_mod"})
 
 CAMINOS: dict[str, Callable[[_Escenario], Awaitable[_Salida]]] = {
     **{tool: _por_el_agente(tool, argumentos) for tool, argumentos in PEDIDOS_DEL_AGENTE.items()},
