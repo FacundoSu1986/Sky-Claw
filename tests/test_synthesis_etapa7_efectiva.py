@@ -77,6 +77,21 @@ def test_desactivar_el_mod_de_salida_sin_tocar_plugins_bloquea_la_etapa_7(perfil
     assert "7" in servicio.verificar_etapas_previas().dependencias_bloqueantes()
 
 
+@pytest.mark.parametrize("caso", ["plugin_ambiguo", "mod_ambiguo", "split_separado"])
+def test_el_previo_y_el_diff_deben_coincidir_sobre_la_misma_captura(perfil_activo, caso):
+    servicio, rutas = perfil_activo
+    if caso == "plugin_ambiguo":
+        rutas["plugins"].write_bytes(rutas["plugins"].read_bytes() + b"sYNTHESIS.esp\n")
+    elif caso == "mod_ambiguo":
+        rutas["modlist"].write_bytes(rutas["modlist"].read_bytes() + b"-Sky-Claw Synthesis Output\n")
+    else:
+        _agregar_split(rutas)
+        orden = rutas["plugins"].read_bytes().replace(b"Desactivado.esp\n", b"")
+        rutas["plugins"].write_bytes(orden.replace(b"*Synthesis_2.esp", b"Desactivado.esp\n*Synthesis_2.esp"))
+        _registrar(rutas)
+    assert "7" in servicio.verificar_etapas_previas().dependencias_bloqueantes()
+
+
 def test_el_split_retirado_no_invalida_wrye_bash_y_bloquea_solo_si_sigue_activo(perfil_activo):
     servicio, rutas = perfil_activo
     _agregar_split(rutas)

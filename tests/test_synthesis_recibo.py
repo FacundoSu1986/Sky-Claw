@@ -108,6 +108,28 @@ async def test_si_falla_el_recibo_se_restaura_toda_la_raiz(tmp_path: Path, monke
     journal.commit_transaction.assert_not_awaited()
 
 
+async def test_el_perfil_debe_seguir_intacto_al_terminar_de_publicar_los_recibos(tmp_path, monkeypatch):
+    from sky_claw.local.tools import synthesis_recibo
+
+    rutas = _escenario_mo2(tmp_path)
+    previos = _sembrar_raiz_previa(rutas)
+    guardar = synthesis_recibo._guardar
+
+    async def cli(*_args, **_kw):
+        (rutas["output"] / "Synthesis.esp").write_bytes(_ESP_VALIDO)
+        return _SALIDA_OK, b"", 0
+
+    def cambio_tardio(destino, datos):
+        guardar(destino, datos)
+        rutas["plugins"].with_name("modlist.txt").write_bytes(b"+Cambio concurrente\n")
+
+    monkeypatch.setattr(synthesis_recibo, "_guardar", cambio_tardio)
+    out, journal, _ = await _correr(tmp_path, rutas, _BrokerConCli(rutas, cli))
+    assert out["success"] is False
+    assert {p.name: p.read_bytes() for p in rutas["output"].iterdir()} == previos
+    journal.commit_transaction.assert_not_awaited()
+
+
 @pytest.mark.parametrize("nombre", ["modlist.txt", "loadorder.txt"])
 async def test_cambio_de_perfil_durante_la_corrida_no_recibe_un_sello_nuevo(tmp_path, nombre):
     rutas = _escenario_mo2(tmp_path)

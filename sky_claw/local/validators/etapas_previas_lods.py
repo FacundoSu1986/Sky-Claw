@@ -58,7 +58,7 @@ from sky_claw.local.tools.stage_readiness import (
     OUTPUTS_PLUGINS_POSTERIORES,
     StageReadinessState,
 )
-from sky_claw.local.tools.synthesis_activacion import DiffDeActivacionError, agrupar_salidas
+from sky_claw.local.tools.synthesis_activacion import DiffDeActivacionError, agrupar_salidas, calcular_diff_de_captura
 from sky_claw.local.tools.synthesis_runner import SynthesisValidationError
 from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
 from sky_claw.local.validators.synthesis_perfil import verificar_synthesis_activa
@@ -663,9 +663,12 @@ def verificar_etapas_previas_de_lods(
             motivos7 = _motivos_de_etapa7(lista_habilitados, plugins_de_synthesis)
             if captura is not None and perfil is not None and not motivos7:
                 try:
+                    salidas7 = plugins_de_synthesis or (PLUGIN_DE_SYNTHESIS,)
+                    # Hay perfiles históricos sin mod administrado. El ganador y el
+                    # recibo determinan si es obligatorio, el orden rige en todos.
                     verificar_synthesis_activa(
-                        activos=lista_habilitados,
-                        salidas=plugins_de_synthesis or (PLUGIN_DE_SYNTHESIS,),
+                        activacion=calcular_diff_de_captura(captura=captura, salidas=salidas7, administrada=False),
+                        salidas=salidas7,
                         perfil=perfil,
                         captura=captura,
                         mods_dir=mods_dir,

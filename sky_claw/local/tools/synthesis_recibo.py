@@ -100,6 +100,10 @@ def guardar_recibos_synthesis(
             "salidas": {nombre.lower(): _sha256(archivos[nombre.lower()]) for _, nombre in miembros},
         }
         _guardar(_ruta(salidas[0].parent, grupo), json.dumps(datos, sort_keys=True).encode("utf-8"))
+    # Hashear un lote grande puede llevar segundos. Seguir dentro del rollback si
+    # MO2 escribió el perfil mientras se leían los ESP o se publicaban los recibos.
+    if capturar_perfil(perfil) != captura:
+        raise ValueError("El perfil de MO2 cambió al publicar los recibos de Synthesis")
 
 
 def verificar_recibos_synthesis(

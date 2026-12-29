@@ -136,7 +136,11 @@ def calcular_diff_de_captura(
     modlist, plugins = captura["modlist.txt"], captura["plugins.txt"]
     if modlist is None or plugins is None:
         raise DiffDeActivacionError("Falta modlist.txt o plugins.txt en el perfil")
-    estado = _estado_del_mod(modlist) if administrada else "no_aplica"
+    # Una contradicción entre entradas del mod invalida la captura incluso si
+    # esta corrida promovió un clon a overwrite o el destino aún no se conoce.
+    estado = _estado_del_mod(modlist)
+    if not administrada:
+        estado = "no_aplica"
     try:
         plugins.decode("utf-8-sig")
     except UnicodeError as exc:

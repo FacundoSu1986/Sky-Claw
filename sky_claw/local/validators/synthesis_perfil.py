@@ -12,7 +12,7 @@ from sky_claw.local.mo2.ganadores import GanadoresError, _clave_de_mod, _coincid
 from sky_claw.local.mo2.plugin_sources import implicit_official_masters
 from sky_claw.local.mo2.vfs_attestation import parsear_modlist_bytes
 from sky_claw.local.tools.output_targets import SYNTHESIS_MANAGED_MOD_NAME
-from sky_claw.local.tools.synthesis_activacion import PLUGINS_DE_LOD, agrupar_salidas, splits_ajenos_al_lote
+from sky_claw.local.tools.synthesis_activacion import DiffDeActivacion, agrupar_salidas
 from sky_claw.local.tools.synthesis_recibo import verificar_recibos_synthesis
 from sky_claw.local.tools.synthesis_runner import exigir_masters_disponibles, masters_de_salida
 
@@ -65,7 +65,7 @@ def _ganadores(
 
 def verificar_synthesis_activa(
     *,
-    activos: Sequence[str],
+    activacion: DiffDeActivacion,
     salidas: Sequence[str],
     perfil: pathlib.Path,
     captura: dict[str, bytes | None],
@@ -75,22 +75,19 @@ def verificar_synthesis_activa(
     exigir_recibo: bool = False,
 ) -> None:
     """Verifica en la misma captura orden, archivos ganadores y masters, sin releer el perfil."""
+    if activacion.cambios_requeridos:
+        raise ValueError(" ".join(activacion.cambios_requeridos))
     modlist = captura["modlist.txt"]
     if modlist is None:
         raise ValueError("No hay modlist.txt para resolver los archivos de Synthesis")
     mods = parsear_modlist_bytes(modlist)
     esperados = {nombre.lower(): nombre for nombre in salidas}
-    obsoletos = splits_ajenos_al_lote(activos, salidas)
-    if obsoletos:
-        raise ValueError("Splits activos ajenos al lote actual: " + ", ".join(obsoletos))
     for grupo, miembros in agrupar_salidas(salidas).items():
         if [i for i, _ in miembros] != list(range(1, len(miembros) + 1)):
             raise ValueError(f"Faltan archivos en la secuencia de {grupo}.esp")
     data = game / "Data" if game is not None else None
     disponibles = {nombre.lower() for nombre in implicit_official_masters(data)} if data and _propia(data) else set()
-    orden = [nombre.lower() for nombre in activos]
-    if len(orden) != len(set(orden)):
-        raise ValueError("El orden de carga contiene plugins activos duplicados")
+    orden = [nombre.lower() for nombre in activacion.activos]
     ganadores, raiz_administrada = _ganadores(
         mods=mods,
         mods_dir=mods_dir,
@@ -100,14 +97,11 @@ def verificar_synthesis_activa(
     )
     disponibles.intersection_update(ganadores)
     exigir_administrado = bool(_coincidencias_de_mod(mods, SYNTHESIS_MANAGED_MOD_NAME))
-    hay_lod = False
     for clave in orden:
         ruta = ganadores.get(clave)
         if clave in esperados:
             if ruta is None:
                 raise FileNotFoundError(f"No hay copia visible de {esperados[clave]} en el perfil de MO2")
-            if hay_lod:
-                raise ValueError(f"{ruta.name} debe cargar antes de los plugins de LOD")
             if exigir_administrado and ruta.parent != raiz_administrada:
                 raise ValueError(f"{ruta} tapa o sustituye la salida de {SYNTHESIS_MANAGED_MOD_NAME}")
             masters = masters_de_salida(ruta)
@@ -120,7 +114,6 @@ def verificar_synthesis_activa(
                     raise ValueError(f"El master de {ruta.name} no es un archivo regular con datos: {nombre}")
         if ruta is not None:
             disponibles.add(clave)
-        hay_lod |= clave in PLUGINS_DE_LOD
     if not esperados.keys() <= disponibles:
         raise FileNotFoundError("Hay salidas de Synthesis sin activar en MO2")
     settings = os.environ.get("SYNTHESIS_PIPELINE_SETTINGS")

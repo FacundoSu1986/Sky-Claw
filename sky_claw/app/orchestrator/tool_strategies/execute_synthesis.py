@@ -298,8 +298,10 @@ class ExecuteSynthesisPipelineStrategy:
 
     def _inspeccionar_activacion(self, result: dict[str, Any]) -> dict[str, Any]:
         from sky_claw.app.security.path_validator import assert_safe_component
+        from sky_claw.local.tools.output_targets import carpetas_de_salida_de_synthesis
         from sky_claw.local.tools.stage_readiness import capturar_perfil
         from sky_claw.local.tools.synthesis_activacion import calcular_diff_de_captura
+        from sky_claw.local.validators.etapas_previas_lods import descubrir_plugins_de_synthesis
         from sky_claw.local.validators.synthesis_perfil import verificar_synthesis_activa
 
         if self._raices_mo2_provider is None:
@@ -316,16 +318,32 @@ class ExecuteSynthesisPipelineStrategy:
         archivos = result.get("output_esps") or ([result["output_esp"]] if result.get("output_esp") else [])
         if not archivos:
             raise ValueError("El resultado de Synthesis no identifica los archivos publicados")
-        salidas = [pathlib.PurePath(ruta).name for ruta in archivos]
+        # Un trabajo puede abarcar sólo parte del pipeline. El perfil completo
+        # exige las mismas salidas, en el mismo orden, que el guard de DynDOLOD.
+        mods_dir = getattr(raices, "mods_dir", None)
+        salidas = descubrir_plugins_de_synthesis(
+            profile_identifier=perfil,
+            carpetas_de_salida=carpetas_de_salida_de_synthesis(data_root=raices.data_root, mods_dir=mods_dir),
+            usar_cwd=False,
+        )
+        esperados = {nombre.lower() for nombre in salidas}
+        sin_verificar = [
+            pathlib.PurePath(r).name for r in archivos if pathlib.PurePath(r).name.lower() not in esperados
+        ]
+        if sin_verificar:
+            raise ValueError(
+                "No se pudieron verificar las salidas en el perfil configurado. Revisá SYNTHESIS_PIPELINE_SETTINGS "
+                "y los ESP publicados: " + ", ".join(sin_verificar)
+            )
         diff = calcular_diff_de_captura(captura=captura, salidas=salidas, administrada=self.corre_sin_clon)
         if diff.cambios_requeridos:
             return {"disponible": True, "perfil_listo": False, **diff.to_dict()}
         verificar_synthesis_activa(
-            activos=diff.activos,
+            activacion=diff,
             salidas=salidas,
             perfil=directorio,
             captura=captura,
-            mods_dir=getattr(raices, "mods_dir", None),
+            mods_dir=mods_dir,
             overwrite=raices.data_root / "overwrite",
             game=self._game_path_provider() if self._game_path_provider is not None else None,
             exigir_recibo=True,

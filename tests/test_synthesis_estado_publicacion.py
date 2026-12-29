@@ -21,7 +21,9 @@ from tests.test_synthesis_promocion_administrada import _ESP_VALIDO
 
 
 @pytest.mark.parametrize("backend", ["brokered", "standalone"])
-@pytest.mark.parametrize("caso", ["listo", "inactivo", "incomprobable", "alterado", "sin_esp", "sin_recibo"])
+@pytest.mark.parametrize(
+    "caso", ["listo", "inactivo", "incomprobable", "alterado", "sin_esp", "sin_recibo", "grupo_faltante"]
+)
 async def test_estado_posterior_a_publicar_en_ambas_superficies(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str, caso: str
 ):
@@ -33,6 +35,14 @@ async def test_estado_posterior_a_publicar_en_ambas_superficies(
     raiz.mkdir(exist_ok=True)
     esp = raiz / "Synthesis.esp"
     esp.write_bytes(_ESP_VALIDO)
+    if caso == "grupo_faltante":
+        settings = json.loads(rutas["settings"].read_bytes())
+        grupos = settings["Profiles"][0]["Groups"]
+        segundo = json.loads(json.dumps(grupos[0]))
+        segundo["Name"] = "OtroGrupo"
+        segundo["Patchers"][0].update(ID="parche-dos", Nickname="Dos")
+        grupos.append(segundo)
+        rutas["settings"].write_text(json.dumps(settings), encoding="utf-8")
     if backend == "brokered":
         (perfil / "modlist.txt").write_bytes(b"+Sky-Claw Synthesis Output\n+CanaryMod\n")
     orden = rutas["plugins"].read_bytes()
@@ -86,7 +96,10 @@ async def test_estado_posterior_a_publicar_en_ambas_superficies(
     assert resultado["pendiente"] is True and resultado["reason"] == "Stage7ActivacionPendiente"
     assert "✅" not in aviso and "⚠" in aviso and "gener" in aviso.lower()
     assert clase == "warning" and "gener" in mensaje.lower()
-    assert "Synthesis.esp" in mensaje or "modlist" in mensaje
+    if caso == "grupo_faltante":
+        assert "OtroGrupo.esp" in mensaje
+    else:
+        assert "Synthesis.esp" in mensaje or "modlist" in mensaje
     assert json.loads(_estado_serializado(gestor.actual, limite=250))["trabajo"]["resultado"]["perfil_listo"] is False
     if caso == "inactivo":
         assert resultado["activacion"]["plugins_inactivos"] == ["Synthesis.esp"]
