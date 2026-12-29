@@ -70,6 +70,7 @@ def _load_css() -> None:
     # sin una sola llamada de red al arrancar. (MedievalSharp se retiró: estaba
     # empaquetada y nunca aplicada — A3 del roadmap GUI.)
     ui.add_head_html('<link rel="stylesheet" href="/assets/fonts/fonts.css">')
+    ui.add_head_html('<script src="/assets/voz.js"></script>')
 
     # Con Windows en otro idioma, el navegador abre su cartel de traducir encima de la app. Aceptarlo la
     # congela: el traductor reemplaza los nodos de texto y Vue sigue escribiendo en los que ya no están.
