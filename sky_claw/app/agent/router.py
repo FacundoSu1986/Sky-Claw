@@ -37,7 +37,7 @@ from sky_claw.app.agent.plazo_de_aprobacion import (
 )
 from sky_claw.app.agent.providers import LLMProvider, create_provider
 from sky_claw.app.agent.reasoning_filter import ocultar_razonamiento, quitar_bloques_de_razonamiento
-from sky_claw.app.agent.recorte_de_resultado import recortar_objeto
+from sky_claw.app.agent.recorte_de_resultado import CLAVES_DEL_VEREDICTO, recortar_objeto
 from sky_claw.app.agent.semantic_router import SemanticRouter
 from sky_claw.app.agent.token_budget import TokenBudgetManager
 from sky_claw.app.agent.token_circuit_breaker import TokenCircuitBreaker
@@ -76,13 +76,23 @@ logger = logging.getLogger(__name__)
 #: standalone (mismo valor que los demás consumidores sin lifecycle).
 _TIMEOUT_BOOTSTRAP_S: float = 30.0
 
-_BLOCKED_TOOL_RESULT = json.dumps(
-    {
-        "success": False,
-        "message": "Resultado bloqueado: contenido externo no confiable detectado.",
-    },
-    ensure_ascii=False,
-)
+_MENSAJE_RESULTADO_BLOQUEADO = "Resultado bloqueado: contenido externo no confiable detectado."
+_BLOCKED_TOOL_RESULT = json.dumps({"success": False, "message": _MENSAJE_RESULTADO_BLOQUEADO}, ensure_ascii=False)
+
+#: Va en el lugar de cada texto de un resultado que parece una instrucción. El resto se entrega: bloquear todo por el
+#: nombre de un plugin («Forget Everything.esp») informaba como fallida una corrida que ya se había aplicado.
+TEXTO_BLOQUEADO = "[texto bloqueado por seguridad: contenido externo no confiable]"
+
+
+def _bloquear_conservando_el_veredicto(objeto: Any) -> str:
+    """Bloqueo del resultado completo, sin convertir un éxito en fallo: quedan los datos del veredicto, sin sus textos."""
+    veredicto: dict[str, Any] = {"success": False, "message": _MENSAJE_RESULTADO_BLOQUEADO}
+    if isinstance(objeto, dict):
+        for clave in CLAVES_DEL_VEREDICTO:
+            if clave in objeto and clave != "message":
+                valor = objeto[clave]
+                veredicto[clave] = TEXTO_BLOQUEADO if valor and isinstance(valor, (str, list, dict)) else valor
+    return json.dumps(veredicto, ensure_ascii=False)
 
 
 def _preparar_contexto_rag(raw_context: str) -> str:
@@ -99,7 +109,8 @@ def _preparar_contexto_rag(raw_context: str) -> str:
         if motivo_saneado is not None:
             logger.warning("Contexto RAG omitido tras saneo por posible prompt injection: %s", motivo_saneado)
             return ""
-    return sanitized
+    # NFKC sobre el bloque armado convertiría «Mod ①» en «Mod 1», que puede ser otra carpeta.
+    return sanear_preservando_identidad(raw_context)
 
 
 def _inyectar_contexto_rag_en_mensajes(
@@ -124,42 +135,43 @@ def _sanear_e_inspeccionar_valor_json(
     inspector: TextInspector,
     prefijo: str,
 ) -> tuple[Any, bool]:
-    """Recorre valores JSON decodificados: detecta inyecciones y sanea strings antes de reserializar."""
+    """Recorre valores JSON decodificados: detecta inyecciones y sanea strings antes de reserializar.
+
+    Devuelve ``(valor, hubo_bloqueo)``. Cada string con una inyección queda reemplazado por ``TEXTO_BLOQUEADO``; el
+    llamador decide si con eso entrega el resto o lo descarta.
+    """
     if isinstance(valor, str):
         if detectar_inyeccion_de_prompt(valor, inspector=inspector, filename=f"{prefijo}_raw") is not None:
-            return "", True
+            return TEXTO_BLOQUEADO, True
         saneado_estricto = sanitize_for_prompt(valor)
         if (
             saneado_estricto != valor
             and detectar_inyeccion_de_prompt(saneado_estricto, inspector=inspector, filename=f"{prefijo}_sanitized")
             is not None
         ):
-            return "", True
+            return TEXTO_BLOQUEADO, True
         return sanear_sin_alias(valor), False
+    hubo_bloqueo = False
     if isinstance(valor, list):
         salida_lista: list[Any] = []
         for item in valor:
             limpio_item, bloqueado = _sanear_e_inspeccionar_valor_json(item, inspector=inspector, prefijo=prefijo)
-            if bloqueado:
-                return None, True
+            hubo_bloqueo |= bloqueado
             salida_lista.append(limpio_item)
-        return salida_lista, False
+        return salida_lista, hubo_bloqueo
     if isinstance(valor, dict):
         salida_dict: dict[Any, Any] = {}
         for clave, val in valor.items():
-            if isinstance(clave, str):
-                clave_limpia, bloqueado_clave = _sanear_e_inspeccionar_valor_json(
-                    clave, inspector=inspector, prefijo=prefijo
-                )
-                if bloqueado_clave:
-                    return None, True
-            else:
-                clave_limpia = clave
+            clave_limpia, bloqueado_clave = _sanear_e_inspeccionar_valor_json(
+                clave, inspector=inspector, prefijo=prefijo
+            )
             val_limpio, bloqueado_val = _sanear_e_inspeccionar_valor_json(val, inspector=inspector, prefijo=prefijo)
-            if bloqueado_val:
-                return None, True
+            hubo_bloqueo |= bloqueado_clave or bloqueado_val
+            # Dos claves distintas pueden quedar iguales al bloquearlas o alterarlas: sin el número, una pisa a la otra.
+            while clave_limpia in salida_dict:
+                clave_limpia = f"{clave_limpia} ({len(salida_dict) + 1})"
             salida_dict[clave_limpia] = val_limpio
-        return salida_dict, False
+        return salida_dict, hubo_bloqueo
     return valor, False
 
 
@@ -167,7 +179,8 @@ def _prepare_tool_result_for_model(result: str) -> str:
     """Inspecciona y sanea output no confiable antes de reinyectarlo al LLM.
 
     Para JSON válido recorre strings decodificados (SEC-03), evitando que escapes
-    JSON oculten delimitadores como ``\\n\\nHuman:``.
+    JSON oculten delimitadores como ``\\n\\nHuman:``. Ahí se bloquea cada texto, no el resultado: el veredicto y los
+    demás datos llegan. Un resultado que no es JSON no tiene veredicto que cuidar y se bloquea entero.
     """
     try:
         parsed = json.loads(result)
@@ -191,15 +204,14 @@ def _prepare_tool_result_for_model(result: str) -> str:
             parsed, inspector=_TOOL_RESULT_INSPECTOR, prefijo="tool_result"
         )
         if bloqueado:
-            logger.warning("Resultado de tool bloqueado por posible prompt injection")
-            return _BLOCKED_TOOL_RESULT
+            logger.warning("Resultado de tool con textos bloqueados por posible prompt injection")
         reencoded = json.dumps(sanitized_obj, ensure_ascii=False)
         if (
             detectar_inyeccion_de_prompt(reencoded, inspector=_TOOL_RESULT_INSPECTOR, filename="tool_result_reencoded")
             is not None
         ):
             logger.warning("Resultado de tool bloqueado tras reserialización")
-            return _BLOCKED_TOOL_RESULT
+            return _bloquear_conservando_el_veredicto(sanitized_obj)
         return reencoded
     return result
 
@@ -233,7 +245,10 @@ def _preparar_y_acotar_resultado_de_tool(result: str) -> str:
         is not None
     ):
         logger.warning("Resultado de tool bloqueado tras recorte")
-        return _BLOCKED_TOOL_RESULT
+        try:
+            return _bloquear_conservando_el_veredicto(json.loads(preparado))
+        except (json.JSONDecodeError, TypeError):
+            return _BLOCKED_TOOL_RESULT
     return acotado
 
 
@@ -1367,12 +1382,11 @@ class LLMRouter:
                                 if isinstance(contenido_bloque, str):
                                     contenido_seguro: Any = _prepare_tool_result_for_model(contenido_bloque)
                                 else:
-                                    limpio_b, bloqueado_b = _sanear_e_inspeccionar_valor_json(
+                                    contenido_seguro, _ = _sanear_e_inspeccionar_valor_json(
                                         contenido_bloque,
                                         inspector=_HISTORY_INSPECTOR,
                                         prefijo="history_tool_result",
                                     )
-                                    contenido_seguro = _BLOCKED_TOOL_RESULT if bloqueado_b else limpio_b
                                 nuevo_bloque = dict(bloque)
                                 nuevo_bloque["content"] = contenido_seguro
                                 bloques_seguros.append(nuevo_bloque)
