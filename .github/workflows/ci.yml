@@ -185,7 +185,7 @@ jobs:
           SKYCLAW_CERTIFY_NICEGUI_MATCH: "1"
         run: |
           New-Item -ItemType Directory -Force shard-out | Out-Null
-          python -m pytest -p scripts.ci_particion --cov=sky_claw --cov=scripts --cov-report= tests/
+          python -m pytest -p scripts.ci_particion -rs --junitxml=shard-out/pytest.xml --cov=sky_claw --cov=scripts --cov-report= tests/
       # `if: always()`: aun si un shard falla, sus tiempos y su cobertura sirven para diagnosticar.
       # retention-days: 1: son intermedios que el job `test` consume dentro de la MISMA corrida; no hay motivo
       # para ocupar la cuota de almacenamiento (el job Build ya sube un .exe de ~88 MB por corrida verde).
@@ -303,6 +303,21 @@ jobs:
             tests/test_dyndolod_uia_preflight.py::test_el_modulo_no_importa_nada_de_windows \
             tests/test_frozen_runtime_p4_root_lock.py \
             tests/test_etapa6_testigo_durable.py
+      # Estos casos deben ejecutarse en Ubuntu. Un skip silencioso perdería la única señal de CI.
+      - name: Run additional POSIX tests
+        id: run_posix_complementarios
+        run: |
+          python -m pytest -q -rs --junitxml=posix-complementarios.xml @tests/posix_complementarios.txt
+          python - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          esperados = len(Path("tests/posix_complementarios.txt").read_text(encoding="utf-8").splitlines())
+          raiz = ElementTree.parse("posix-complementarios.xml").getroot()
+          casos = raiz.findall(".//testcase")
+          if len(casos) != esperados or raiz.find('.//skipped') is not None:
+              raise SystemExit(f"Se esperaban {esperados} pruebas POSIX ejecutadas sin omisiones")
+          PY
 
   # ── Gate 4: Security ────────────────────────────────────────────
   security:
