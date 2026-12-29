@@ -63,6 +63,7 @@ from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from sky_claw.app.db.locks import LockError
 from sky_claw.app.security.links import rmtree_link_aware
+from sky_claw.local.native_parallax import integrate
 from sky_claw.local.native_parallax.decode import CanalesDXT5, ConvencionNormal, NormalDecodeError, NormalDecoder
 from sky_claw.local.native_parallax.export import ExportError
 from sky_claw.local.native_parallax.gates import Decision, GateError, MetricasDeCalidad, Veredicto, decidir, decidir_con
@@ -334,6 +335,8 @@ class ParametrosDelLote:
             "percentil_bajo": None if self.percentil_bajo is None else float(self.percentil_bajo),
             "percentil_alto": None if self.percentil_alto is None else float(self.percentil_alto),
         }
+        if self.bordes is Bordes.NEUMANN:
+            procedencia["neutro"] = "mayoria-por-eje-v1"
         if self.filtro is not FiltroDeIntegracion.NINGUNO:
             procedencia["filtro"] = self.filtro.value
         if self.centrado is not Centrado.NINGUNO:
@@ -532,7 +535,11 @@ def _huella_acotada(ruta: pathlib.Path) -> str:
 
 def _medir(ruta: pathlib.Path, parametros: ParametrosDelLote, decisor: Decisor) -> _Medida:
     antes = _huella_acotada(ruta)
-    decodificador = NormalDecoder(source_convention=parametros.convencion, dxt5=parametros.dxt5)
+    decodificador = NormalDecoder(
+        source_convention=parametros.convencion,
+        dxt5=parametros.dxt5,
+        centrar_neutro=parametros.bordes is Bordes.NEUMANN,
+    )
     decodificada = decodificador.decode(ruta)
     if _huella_acotada(ruta) != antes:
         raise OrigenInvalidoError("el origen cambió mientras se procesaba: no se sabe qué bytes se decodificaron")
@@ -606,7 +613,7 @@ def _entorno() -> tuple[tuple[str, str], ...]:
     try:
         pares = {
             # Mismo sistema y tolerancia, otro orden de redondeo. No reutilizar bytes del cálculo espacial.
-            "integrador": "pcg-rfft2-v1",
+            "integrador": integrate.VERSION_DEL_INTEGRADOR,
             "numpy": importlib.metadata.version("numpy"),
             "pillow": importlib.metadata.version("pillow"),
             "plataforma": sys.platform,

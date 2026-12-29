@@ -45,6 +45,35 @@ Son medidas contra alturas conocidas, no pruebas dentro del juego. Detalle en el
 - Con bordes periódicos una pendiente constante tampoco produce relieve. Si la inclinación es
   intencional y la textura no se repite, probá `--bordes neumann` sobre una copia.
 
+## Cuándo usar bordes de Neumann
+
+Dejá los bordes periódicos si la textura se repite. Para una pared que termina en los bordes,
+compará una copia generada con `--bordes neumann`. Mirá si conserva tanto la pendiente de la pared
+como las juntas. No hay garantía de que cierre la costura al repetirla.
+
+En una superficie frontal, incluso un canal de valor 128 en vez de 127,5 puede introducir una
+pendiente. En 1024×1024, el error de ambos ejes suma cerca de 8 píxeles entre esquinas.
+Con Neumann, por cada eje, Sky-Claw corrige el código central que ocupa **más de la mitad**
+de los píxeles. Solo lo hace en direcciones hacia adelante y si la dirección varía. Conserva
+los empates y las direcciones constantes. En RGB565 conserva además una inclinación si hay
+detalle a ambos lados del código expandido y su media está más cerca de ese código que de cero.
+Una pendiente débil todavía puede confundirse con el redondeo. El parámetro de procedencia
+`neutro=mayoria-por-eje-v1` hace que el lote regenere los mapas de Neumann al autorizar la
+escritura. La caché de bordes periódicos conserva su identidad.
+
+En un ensayo propio de CPU con 24 DDS sintéticos, mejoró la correlación con el relieve conocido
+en 18 casos y quedó igual en 4. En los otros 2, la compresión BC1 y BC3 RGB dejó una pendiente
+constante débil con los mismos códigos que una pared lisa. No es posible recuperarla de esos bytes.
+
+- Se midieron cuatro superficies de 256×256 con DDS RGBA8, BC7, BC5, BC3 RGB, BC3 alfa/verde y BC1.
+  Se usó DirectXTex de mayo de 2026, un solo nivel, sin GPU. Se comparó la altura ponderada con
+  bordes de Neumann antes y después de corregir el neutro. La medida es la correlación de Pearson.
+- Los ladrillos tienen juntas de coseno de profundidad 3/1024 y cinco repeticiones por eje, como
+  en `test_neumann_quita_la_rampa_de_las_mesetas_sin_aplanar_los_ladrillos`. En BC7 la correlación
+  pasó de 0,546 a 0,983. Al añadir una pendiente horizontal de 0,03 a los ladrillos, BC1 y BC3 RGB
+  pasaron de 0,912 a 0,9996. Las otras superficies fueron un plano de pendientes (0,03, −0,02)
+  y una onda de cuatro ciclos de amplitud 0,002. Es una prueba numérica, sin evaluación en Skyrim.
+
 ## Probar la corrección de inclinaciones
 
 En `generar`, `--filtro coherencia` reduce el relieve de las escalas donde las pendientes de la normal
