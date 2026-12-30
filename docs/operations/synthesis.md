@@ -8,10 +8,13 @@ válidos y la corrida no requiere una aprobación.
 ## Preparar el perfil
 
 1. Estabilizá el orden con LOOT y completá la etapa 6 de Wrye Bash para el perfil activo.
-2. Configurá el SDK de .NET y Git con `synthesis_dotnet_path` y `synthesis_git_path`. Usá un
-   `install_dir` fuera de MO2. Pedile al agente `setup_tools` con `{"tools":["synthesis"]}` y
-   consultá `synthesis_status` hasta que termine. La instalación, el preset y la generación comparten
-   una sola ranura de trabajo.
+2. Guardá las rutas absolutas del SDK de .NET y Git en `synthesis_dotnet_path` y
+   `synthesis_git_path`. En `brokered`, hacelo **antes de iniciar Sky-Claw**. El preparador de
+   la fase 1 se construye al arrancar. Si agregás o corregís alguna de esas rutas durante la
+   sesión, reiniciá Sky-Claw antes de generar el parche, incluso si `setup_tools` tuvo éxito.
+   Usá un `install_dir` fuera de MO2. Pedile al agente `setup_tools` con `{"tools":["synthesis"]}`
+   y consultá `synthesis_status` hasta que termine. La instalación, el preset y la generación
+   comparten una sola ranura de trabajo.
 3. Si se guardó `synthesis_exe`, el arranque comprueba que sea el ejecutable de consola
    `Synthesis.Bethesda.CLI.exe` dentro de `<install_dir>/SynthesisCLI`, sin enlaces y bajo las
    raíces autorizadas. Un `SYNTHESIS_EXE` explícito tiene prioridad. Corregilo o retiralo si
@@ -19,8 +22,9 @@ válidos y la corrida no requiere una aprobación.
 4. Declarar `SYNTHESIS_PIPELINE_SETTINGS` con la ruta absoluta de `PipelineSettings.json` permite
    verificar el orden de todos los grupos y los cambios en el archivo al comprobar la etapa 7.
    Configurá `SYNTHESIS_PROFILE_IDENTIFIER` si el identificador de Synthesis difiere del perfil de
-   MO2. Para patchers de Git, usá `fijar_preset_synthesis` para fijar las revisiones. Puede hacer
-   falta autorización para descargar dependencias.
+   MO2. En `brokered`, usá `fijar_preset_synthesis` para fijar las revisiones de los patchers de
+   Git. En `standalone`, Synthesis resuelve las etiquetas y ramas por su cuenta e ignora el
+   preset guardado. Puede hacer falta autorización para descargar dependencias.
 5. Elegí `synthesis_backend` antes de arrancar Sky-Claw. En `standalone`, la opción predeterminada,
    los plugins deben estar en el directorio físico `Data`. La aplicación pide aprobación para
    aplicar los cambios del entorno aislado. Con `brokered` el proceso corre a través de MO2 y

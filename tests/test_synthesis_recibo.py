@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import struct
 from pathlib import Path
 
 import pytest
@@ -132,26 +133,41 @@ async def test_regenerar_un_grupo_conserva_el_perfil_y_el_recibo_del_otro(
         ("Alpha", "Beta"),
     )
     originales = {p.name: p.read_bytes() for p in raiz.iterdir()}
+    perfil_original = capturar_perfil(plugins.parent)
+    (recibo_alpha,) = [
+        nombre
+        for nombre, datos in originales.items()
+        if nombre.endswith(".json.mohidden") and "alpha.esp" in json.loads(datos)["salidas"]
+    ]
+    # Cambiar el próximo ID de objeto del subregistro HEDR, manteniendo los mismos masters.
+    nuevo = bytearray(_ESP_VALIDO)
+    struct.pack_into("<I", nuevo, nuevo.index(b"HEDR") + 6 + 8, 0x801)
+    assert nuevo != originales["Alpha.esp"]
     resolver = _resolver(rutas["mo2"])
     resolver.get_skyrim_path.return_value = rutas["game"]
     lods = _servicio(resolver)
     assert lods.verificar_etapas_previas().estados["7"] is StageReadinessState.COMMITTED_FRESH
 
     async def cli(*_args, **_kw):
-        salidas[0].write_bytes(_ESP_VALIDO)
+        salidas[0].write_bytes(nuevo)
         return _SALIDA_OK, b"", 0
 
     resultado, _, _ = await _correr(tmp_path, rutas, _BrokerConCli(rutas, cli))
     assert resultado["success"] is True, resultado
     prueba = lods.verificar_etapas_previas()
     assert prueba.estados["7"] is StageReadinessState.COMMITTED_FRESH, prueba.faltantes
-    assert {p.name: p.read_bytes() for p in raiz.iterdir()} == originales
+    assert capturar_perfil(plugins.parent) == perfil_original
+    actuales = {p.name: p.read_bytes() for p in raiz.iterdir()}
+    assert actuales.keys() == originales.keys()
+    assert {p for p in originales if actuales[p] != originales[p]} == {"Alpha.esp", recibo_alpha}
+    assert actuales["Alpha.esp"] == nuevo
+    assert json.loads(actuales[recibo_alpha])["salidas"] == {"alpha.esp": hashlib.sha256(nuevo).hexdigest()}
     # Un archivo ajeno con prefijo parecido debe seguir contando como entrada.
     plugins.write_bytes(plugins.read_bytes() + b"*BetaCompat.esp\n")
     assert lods.verificar_etapas_previas().estados["7"] is StageReadinessState.STALE
 
 
-async def test_si_falla_el_recibo_se_restaura_toda_la_raiz(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+async def test_si_falla_el_recibo_se_restaura_toda_la_raiz(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog):
     rutas = _escenario_mo2(tmp_path)
     previos = _sembrar_raiz_previa(rutas)
 
@@ -167,6 +183,8 @@ async def test_si_falla_el_recibo_se_restaura_toda_la_raiz(tmp_path: Path, monke
     assert out["success"] is False
     assert {p.name: p.read_bytes() for p in rutas["output"].iterdir()} == previos
     journal.commit_transaction.assert_not_awaited()
+    (registro,) = [r for r in caplog.records if "sin espacio para el recibo" in r.message and r.exc_info]
+    assert registro.pipeline_stage == 7 and registro.tx_id == 21
 
 
 async def test_el_perfil_debe_seguir_intacto_al_terminar_de_publicar_los_recibos(tmp_path, monkeypatch):

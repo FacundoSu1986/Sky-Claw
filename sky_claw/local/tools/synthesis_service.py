@@ -1804,7 +1804,12 @@ class SynthesisPipelineService:
                     tx_id,
                     extra={"pipeline_stage": self.PIPELINE_STAGE, "tx_id": tx_id},
                 )
-            logger.error("Unexpected exception in synthesis pipeline: %s", exc, exc_info=True)
+            logger.error(
+                "Unexpected exception in synthesis pipeline: %s",
+                exc,
+                exc_info=True,
+                extra={"pipeline_stage": self.PIPELINE_STAGE, "tx_id": tx_id},
+            )
             partial_outputs = ()
             if self._output_path is not None:
                 try:

@@ -640,6 +640,24 @@ def _carpeta_de_ejecutable_declarado(var: str) -> pathlib.Path | None:
         return None
 
 
+async def _leer_cli_guardado_de_synthesis(
+    valor: object, install_dir: pathlib.Path | None, validator: PathValidator
+) -> pathlib.Path | None:
+    """Un disco bloqueado no debe retener el arranque ni el cierre por un CLI opcional."""
+    if not isinstance(valor, str) or not valor.strip() or install_dir is None:
+        return None
+    lectura = functools.partial(resolver_cli_guardado, valor, install_dir, validator)
+    try:
+        return await asyncio.wait_for(run_off_loop(lectura), timeout=SEARCH_TIMEOUT_SECONDS)
+    except TimeoutError:
+        logger.warning(
+            "La comprobación del CLI de Synthesis superó %ss. Se continúa sin la ruta guardada.",
+            SEARCH_TIMEOUT_SECONDS,
+            extra={"pipeline_stage": 7, "tx_id": None},
+        )
+        return None
+
+
 def _construir_raices_sandbox(
     mo2_root: pathlib.Path,
     install_dir: pathlib.Path | None,
@@ -1966,8 +1984,8 @@ class AppContext:
             validator = PathValidator(roots=sandbox_roots)
             from sky_claw.app.core.path_resolver import PathResolutionService
 
-            cli_guardado = await asyncio.to_thread(
-                resolver_cli_guardado, getattr(local_cfg, "synthesis_exe", ""), install_dir, validator
+            cli_guardado = await _leer_cli_guardado_de_synthesis(
+                getattr(local_cfg, "synthesis_exe", ""), install_dir, validator
             )
             path_service = PathResolutionService(
                 path_validator=validator,

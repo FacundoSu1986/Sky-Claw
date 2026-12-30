@@ -88,7 +88,9 @@ async def gestor(avisos: AsyncMock) -> Any:
 @pytest.fixture(autouse=True)
 def _sin_synthesis_exe(monkeypatch: pytest.MonkeyPatch) -> None:
     """Cada test arranca sin ``SYNTHESIS_EXE``; monkeypatch restaura el valor original al terminar."""
-    monkeypatch.delenv("SYNTHESIS_EXE", raising=False)
+    # El instalador modifica os.environ incluso si la variable faltaba al entrar.
+    monkeypatch.setenv("SYNTHESIS_EXE", "")
+    monkeypatch.delenv("SYNTHESIS_EXE")
 
 
 @pytest.fixture(autouse=True)

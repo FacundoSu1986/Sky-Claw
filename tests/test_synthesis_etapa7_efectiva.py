@@ -169,9 +169,22 @@ def test_un_esp_marcado_activo_debe_ser_utilizable_en_el_perfil(perfil_activo, n
         # La copia válida sigue en su mod, pero overwrite la tapa en la vista de MO2.
         (rutas["mo2"] / "overwrite" / nombre).write_bytes(b"TES4")
 
+    if problema.startswith("master_"):
+        # El recibo coincide con la salida rota. Solo la comprobación de dependencias debe rechazarla.
+        _registrar(rutas)
     evidencia = servicio.verificar_etapas_previas()
     assert "7" in evidencia.dependencias_bloqueantes(), evidencia
     assert any("7" in motivo.dependencias for motivo in evidencia.motivos)
+    if problema.startswith("master_"):
+        master = {
+            "master_ausente": "DependenciaQueNoExiste.esp",
+            "master_inactivo": "Desactivado.esp",
+            "master_sin_archivo": "OtroModVirtual.esp",
+        }[problema]
+        assert any(
+            "7" in m.dependencias and f"{nombre}: masters ausentes" in m.texto and master in m.texto
+            for m in evidencia.motivos
+        ), evidencia.faltantes
 
 
 @pytest.mark.parametrize("caso", ["sombra_valida", "master_posterior", "despues_de_lod", "salto_de_split"])

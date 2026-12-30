@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ast
+import asyncio
 import os
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -32,7 +34,9 @@ def _cli(raiz: Path) -> Path:
 @pytest.mark.parametrize("backend", ["standalone", "brokered"])
 async def test_guardar_recargar_y_resolver_en_contexto_y_supervisor(tmp_path, monkeypatch, backend):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("SYNTHESIS_EXE", raising=False)
+    # El instalador escribe directamente en os.environ. Registrar también la ausencia inicial.
+    monkeypatch.setenv("SYNTHESIS_EXE", "")
+    monkeypatch.delenv("SYNTHESIS_EXE")
     mo2 = tmp_path / "MO2"
     (mo2 / "profiles" / "Default").mkdir(parents=True)
     (mo2 / "mods").mkdir()
@@ -157,7 +161,43 @@ def test_el_cli_guardado_puede_perder_permisos_despues_del_arranque(tmp_path, mo
 def test_el_arranque_entrega_la_misma_ruta_al_resolutor_y_al_cableado():
     ruta = Path(__file__).resolve().parents[1] / "sky_claw" / "app_context.py"
     llamadas = [n for n in ast.walk(ast.parse(ruta.read_text(encoding="utf-8"))) if isinstance(n, ast.Call)]
+    (lectura,) = [n for n in llamadas if ast.unparse(n.func) == "_leer_cli_guardado_de_synthesis"]
+    assert len(lectura.args) == 3
     (resolutor,) = [n for n in llamadas if ast.unparse(n.func) == "PathResolutionService"]
     (cableado,) = [n for n in llamadas if ast.unparse(n.func) == "self._resolver_cableado_de_synthesis"]
     assert {k.arg: ast.unparse(k.value) for k in resolutor.keywords}["synthesis_exe"] == "cli_guardado"
     assert {k.arg: ast.unparse(k.value) for k in cableado.keywords}["cli_guardado"] == "cli_guardado"
+
+
+async def test_el_arranque_acota_el_acceso_al_cli_en_una_unidad_bloqueada(tmp_path, monkeypatch, caplog):
+    from sky_claw import app_context
+
+    liberar = threading.Event()
+    hilos = []
+
+    def bloqueado(*_args):
+        hilos.append(threading.current_thread())
+        liberar.wait(timeout=5)
+        return tmp_path / "no_usar.exe"
+
+    monkeypatch.setattr(app_context, "resolver_cli_guardado", bloqueado)
+    monkeypatch.setattr(app_context, "SEARCH_TIMEOUT_SECONDS", 0.1)
+    try:
+        lectura = app_context._leer_cli_guardado_de_synthesis("guardado.exe", tmp_path, MagicMock())
+        assert await asyncio.wait_for(lectura, timeout=2) is None
+        assert len(hilos) == 1 and hilos[0].daemon
+        assert any(
+            "CLI" in r.message and "Synthesis" in r.message and r.pipeline_stage == 7 and r.tx_id is None
+            for r in caplog.records
+        )
+    finally:
+        liberar.set()
+        for hilo in hilos:
+            hilo.join(timeout=1)
+
+
+async def test_la_lectura_acotada_recupera_el_cli_autorizado(tmp_path):
+    from sky_claw import app_context
+
+    cli = _cli(tmp_path)
+    assert await app_context._leer_cli_guardado_de_synthesis(str(cli), tmp_path, PathValidator(roots=[tmp_path])) == cli
