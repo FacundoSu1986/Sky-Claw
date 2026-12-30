@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from sky_claw.local.mo2 import wb315_lectura, wb315_primarios
+from sky_claw.local.mo2.ganadores import _clave_de_mod, _coincidencias_de_mod
 from sky_claw.local.mo2.vfs_attestation import parsear_modlist_bytes
 from sky_claw.local.mo2.wb315_externo import DiagnosticoIncompletoError
 from sky_claw.local.mo2.wrye_bash_contract import _path
@@ -66,9 +67,9 @@ def filas(foto: Foto, archivo: str) -> list[str]:
 
 
 def _mod(fila: str) -> str:
-    """La misma lectura que la huella del perfil. Un segundo signo forma parte del nombre."""
+    """Separa el signo igual que la huella del perfil. Un segundo signo forma parte del nombre."""
     fila = fila.strip()
-    return (fila[1:] if fila[0] in "+-*" else fila).strip().casefold()
+    return _clave_de_mod((fila[1:] if fila[0] in "+-*" else fila).strip())
 
 
 def _plugin(fila: str) -> str:
@@ -77,13 +78,13 @@ def _plugin(fila: str) -> str:
 
 def restar(foto: Foto, *, mods: Iterable[str] = (), plugins: Iterable[str] = ()) -> Foto:
     """Los demás bytes no se tocan. La comparación siguiente tiene que ver cualquier otra diferencia."""
-    fuera_mods, fuera = {m.casefold() for m in mods}, {p.casefold() for p in plugins}
+    fuera_mods, fuera = {_clave_de_mod(m) for m in mods}, {p.lower() for p in plugins}
 
     def queda(archivo: str, linea: bytes) -> bool:
         fila = linea.decode()
         if not fila.strip():
             return True
-        return _mod(fila) not in fuera_mods if archivo == "modlist.txt" else _plugin(fila).casefold() not in fuera
+        return _mod(fila) not in fuera_mods if archivo == "modlist.txt" else _plugin(fila).lower() not in fuera
 
     return {
         archivo: None
@@ -98,8 +99,8 @@ def comparar_mods(post: Foto, actual: Foto) -> tuple[tuple[str, ...], tuple[str,
 
     Una que ya estaba encendida al construir fue una fuente y sigue bajo la igualdad estricta.
     """
-    fuentes = {n.casefold() for n in parsear_modlist_bytes(post["modlist.txt"] or b"")}
-    libres = {n.casefold(): n for n in PLUGINS_POR_SALIDA if n.casefold() not in fuentes}
+    fuentes = parsear_modlist_bytes(post["modlist.txt"] or b"")
+    libres = {_clave_de_mod(n): n for n in PLUGINS_POR_SALIDA if not _coincidencias_de_mod(fuentes, n)}
     antes, ahora = filas(post, "modlist.txt"), filas(actual, "modlist.txt")
     if len({_mod(f) for f in ahora}) != len(ahora):
         raise SalidaPosteriorError("Hay un mod repetido en la lista de MO2.")
@@ -108,14 +109,14 @@ def comparar_mods(post: Foto, actual: Foto) -> tuple[tuple[str, ...], tuple[str,
             "La lista de mods cambió desde que se activó el parche. Sólo se reconocen las salidas de las etapas siguientes."
         )
     encendidos = parsear_modlist_bytes(actual["modlist.txt"] or b"")
-    return tuple(libres.values()), tuple(n for n in encendidos if n.casefold() in libres)
+    return tuple(libres.values()), tuple(encendidos[i] for n in libres for i in _coincidencias_de_mod(encendidos, n))
 
 
 def _declarado(mod: str, nombre: str, grupos: tuple[str, ...]) -> bool:
-    admitidos = next(v for k, v in PLUGINS_POR_SALIDA.items() if k.casefold() == mod.casefold())
+    admitidos = next(v for k, v in PLUGINS_POR_SALIDA.items() if _clave_de_mod(k) == _clave_de_mod(mod))
     if admitidos is None:
         return any(es_output_de_grupo(nombre, g) for g in ("Synthesis", *grupos))
-    return nombre.casefold() in {a.casefold() for a in admitidos}
+    return nombre.lower() in {a.lower() for a in admitidos}
 
 
 def separar(

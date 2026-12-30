@@ -634,6 +634,8 @@ CLASIFICACION_DE_CONSUMIDORES = {
     "sky_claw/local/mo2/mod_effectivity.py": "resuelve_indice",
     "sky_claw/local/mo2/vfs_attestation.py": "lee_y_resuelve_indice",
     "sky_claw/local/mo2/wb315_candidate_lab.py": "resuelve_indice",
+    # WB315: «¿esta carpeta de las etapas 7 a 9 fue una fuente?, ¿está encendida ahora?» con la primitiva canónica.
+    "sky_claw/local/mo2/wb315_posteriores.py": "resuelve_indice",
     "sky_claw/local/mo2/wb315_vista.py": "valida_capas",
     "sky_claw/local/native_parallax/diagnostico_perfil.py": "delega_a_indexar_ganadores",
     # #997: enumera capas (Data, overwrite, mods habilitados) para buscar un archivo; no resuelve identidad de mods.
@@ -792,6 +794,8 @@ def test_los_resolutores_de_identidad_estan_enumerados() -> None:
         # #1265: ¿está habilitado el mod Scratch que BodySlide usa como carpeta de escritura?
         "sky_claw/local/mo2/brokered_bodyslide.py",
         "sky_claw/local/mo2/wb315_candidate_lab.py",
+        # Carpetas de salida de las etapas 7 a 9 frente a la captura del recibo y a la vigente.
+        "sky_claw/local/mo2/wb315_posteriores.py",
         "sky_claw/local/tools/synthesis_activacion.py",
         # PR-L grass cache: política del embudo y verificación de la activación.
         "sky_claw/local/mo2/grass_consumo.py",
@@ -1028,9 +1032,12 @@ def test_censo_del_parser_canonico_de_capturas() -> None:
         # WB315 comprueba los 65 proveedores y sus filas físicas sobre la misma captura.
         # El fixture mínimo conserva su única lectura por ruta y la resolución de identidad.
         "sky_claw/local/mo2/wb315_candidate_lab.py": 1,
-        # Dos capturas distintas. Perfil activo para el ganador, proyección original para las fuentes.
-        "sky_claw/local/mo2/wb315_salida.py": 2,
+        # El perfil vigente, para el ganador del parche y los recursos que leería Wrye Bash.
+        "sky_claw/local/mo2/wb315_salida.py": 1,
+        # Dos capturas distintas. La del recibo dice qué fue una fuente y la vigente, qué salida está encendida.
+        "sky_claw/local/mo2/wb315_posteriores.py": 2,
     }
+    assert CLASIFICACION_DE_CONSUMIDORES["sky_claw/local/mo2/wb315_posteriores.py"] == "resuelve_indice"
     assert CLASIFICACION_DE_CONSUMIDORES["sky_claw/local/mo2/wb315_salida.py"] == "delega_a_bashed_patch_en_overlay"
     assert CLASIFICACION_DE_CONSUMIDORES["sky_claw/local/mo2/wb315_candidate_lab.py"] == "resuelve_indice"
     assert (

@@ -11,6 +11,7 @@ import pytest
 
 from sky_claw.local.mo2 import wb315_salida as salida
 from sky_claw.local.mo2.wb315_externo import DiagnosticoIncompletoError
+from sky_claw.local.mo2.wb315_posteriores import PLUGINS_POR_SALIDA
 from sky_claw.local.tools import stage_readiness as dag
 from sky_claw.local.tools.dyndolod_guia import PLUGINS_DE_SALIDA_DE_DYNDOLOD
 from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME as BP
@@ -97,6 +98,7 @@ def d(tmp_path, monkeypatch):
 
 def test_los_casos_recorren_todo_el_contrato_de_salidas_posteriores():
     assert {mod for etapa in ETAPAS.values() for mod in etapa} == set(dag.OUTPUTS_MODS_POSTERIORES)
+    assert set(PLUGINS_POR_SALIDA) == set(dag.OUTPUTS_MODS_POSTERIORES)
     assert tuple(DYNDOLOD) == PLUGINS_DE_SALIDA_DE_DYNDOLOD
 
 
@@ -151,6 +153,22 @@ def test_una_carpeta_ya_listada_y_apagada_puede_recibir_la_salida(tmp_path, monk
     (d.mo / "mods" / LODS).rmdir()
     _instalar(d, LODS, DYNDOLOD, signo=signo)
     assert _en_disco(d) == {FRESCO}
+
+
+def test_dos_mods_que_windows_distingue_no_se_confunden(tmp_path, monkeypatch):
+    """La identidad de un mod es la de NTFS. ``casefold`` uniría «ß» con «ss» y son carpetas distintas."""
+    mo, _, nombre = _perfil(tmp_path, monkeypatch)
+    lista = mo / "profiles" / nombre / "modlist.txt"
+    for mod in ("Straße", "Strasse"):
+        (mo / "mods" / mod).mkdir()
+        lista.write_bytes(f"+{mod}\r\n".encode() + lista.read_bytes())
+    d = _caso(tmp_path, monkeypatch, preparada=nombre)
+    assert d.a.confirmar_wb315(d.clave, d.r, d.despues) and _en_disco(d) == {FRESCO}
+
+    _instalar(d, "Grass Cache Helper NG")
+    assert _en_disco(d) == {FRESCO}
+    _instalar(d, "Graß Cache Helper NG")
+    assert _en_disco(d) == {STALE}
 
 
 @pytest.mark.parametrize("cambio", ["apagar", "mover", "quitar"])
