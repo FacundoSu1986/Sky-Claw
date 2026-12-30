@@ -3047,6 +3047,7 @@ class AppContext:
                 vault=credential_vault,
                 # Falta la API key → router sin proveedor (el chat lo avisa), nunca Ollama.
                 arrancar_sin_proveedor=True,
+                nombre_proveedor=provider_name,
                 # Inyección y PII sobre el mensaje del usuario en vivo; sin el
                 # detector de rutas, que bloquearía respuestas con rutas de MO2.
                 guardrail=construir_guardrail_del_agente(),
