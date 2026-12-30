@@ -77,7 +77,7 @@ En la misma consola abrí el Panel y dejá el comando en marcha.
 
 En aperturas posteriores de una copia preparada, repetí sólo los comandos `panel` y `mo2` con los mismos argumentos. Cada uno comprueba la identidad de la sesión. Conservá los registros de toda operación pendiente y resolvela antes de volver a ejecutar herramientas.
 
-Estos comandos no reponen los Ajustes que se hayan cambiado en el Panel de la copia. En ese caso rechazan la apertura. Abrila una vez con el asistente de ese mismo `SkyClawApp.exe`.
+Los Ajustes que cambies en el Panel de la copia valen hasta cerrarlo. Si desde ahí instalás una herramienta, cambia la configuración que acredita el comprobante y estos comandos rechazan la apertura. En ese caso, abrí la copia una vez con el asistente de ese mismo `SkyClawApp.exe`.
 
 ## Completar una activación interrumpida
 

@@ -187,7 +187,7 @@ Esta opción no lanza el juego, no instala ni activa el ESP y no completa las et
 
 `SkyClawApp.exe --mode wb315-copia [panel|reconciliar]` lo lanza el [asistente](../user/wb315.md) de Sky-Claw para abrir una copia ya preparada. Lo atiende el mismo ejecutable que la preparó, guardado en la carpeta de trabajo, así que actualizar Sky-Claw no invalida las copias. No está pensado para escribirlo a mano: exige el entorno y la carpeta privados de esa copia, y sin ellos termina sin abrir nada.
 
-- `panel` repone la configuración privada si se cambió en los Ajustes, comprueba la copia entera, contesta y sigue en el mismo proceso como `--mode gui --wb315-lectura …`. Espera a que termine el proceso de `--wait-pid` antes de usar sus puertos.
+- `panel` repone la configuración privada si cambió, comprueba la copia entera, contesta y sigue en el mismo proceso como `--mode gui --wb315-lectura …`. Espera a que termine el proceso de `--wait-pid` antes de usar sus puertos.
 - `reconciliar` también la repone, completa el registro de una activación que MO2 ya había confirmado y termina. No activa, restaura ni construye.
 
 La respuesta queda en el archivo de `--wb315-resultado`, que sólo puede estar en `WB315/control/temp` de la copia: `version`, `success`, `message` (vacío en éxito) y `reconciliable`. Ese archivo, los argumentos y el entorno son un contrato entre versiones, congelado en `tests/test_wb315_copia_mode.py`: cambiarlo deja sin abrir las copias preparadas antes.

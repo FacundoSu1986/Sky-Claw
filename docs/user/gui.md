@@ -65,8 +65,8 @@ paso actual se lee arriba de los rituales.
 
 **Preparar parche automático** aparece arriba de los rituales en el programa de Windows. Abre
 un asistente experimental que crea el Bashed Patch en una copia aparte de MO2, Skyrim y LOOT.
-Mientras trabaja, el botón dice **Ver el avance** y los demás rituales esperan. Los pasos están
-en [su guía](wb315.md).
+Mientras prepara o abre la copia, el botón dice **Ver el avance** y los demás rituales esperan.
+Los pasos están en [su guía](wb315.md).
 
 ## Voz en el Asistente Arcano
 
