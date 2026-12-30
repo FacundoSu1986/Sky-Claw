@@ -218,7 +218,7 @@ def sandboxed_io(
                 raise PathViolationError(
                     f"Sandboxed function '{fn.__name__}' called without required path argument '{arg_name}'"
                 )
-            validator.validate(raw_path)  # type: ignore[arg-type]
+            validator.validate(raw_path)
             return fn(*args, **kwargs)
 
         return wrapper

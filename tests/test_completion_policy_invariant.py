@@ -140,7 +140,6 @@ MODULOS_EXENTOS_DE_MYPY: tuple[str, ...] = (
     "sky_claw.app.gui.sky_claw_gui",
     "sky_claw.app_context",
     "sky_claw.local.tools.dyndolod_runner",
-    "sky_claw.local.tools_installer",
 )
 
 #: Nombre (o parte del nombre) del job agregador de pytest que §5 cita como falso rojo conocido.
@@ -337,14 +336,15 @@ def _valores_escalares(nodo: object) -> Iterator[str]:
         yield str(nodo)
 
 
-def _overrides_de_mypy() -> list[tuple[tuple[str, ...], object]]:
-    """(módulos, ignore_errors) de cada `[[tool.mypy.overrides]]` de `pyproject.toml`."""
+def _codigos_que_calla_mypy(modulo: str) -> list[str]:
+    """Códigos de `disable_error_code` que `pyproject.toml` calla en `modulo`, nombrado por igualdad."""
     datos = tomllib.loads(_leer(PYPROJECT))
-    resultado: list[tuple[tuple[str, ...], object]] = []
-    for override in datos["tool"]["mypy"]["overrides"]:
-        modulos = override.get("module", [])
-        resultado.append(((modulos,) if isinstance(modulos, str) else tuple(modulos), override.get("ignore_errors")))
-    return resultado
+    return [
+        codigo
+        for override in datos["tool"]["mypy"]["overrides"]
+        if modulo in override.get("module", [])
+        for codigo in override.get("disable_error_code", [])
+    ]
 
 
 def _estados_de(linea: str) -> tuple[str, ...]:
@@ -487,15 +487,10 @@ def test_los_hechos_de_ci_que_el_documento_da_por_ciertos_siguen_existiendo() ->
     citados = tuple(re.findall(r"`(sky_claw\.[^`]+)`", fila_p1))
     assert citados == MODULOS_EXENTOS_DE_MYPY, f"§3 cita como exentos de mypy: {citados}"
 
-    # No alcanza con que el nombre esté escrito: el override que lo lista tiene que seguir
-    # ignorando errores (`ignore_errors = true`), que es lo que hace que la zona esté exenta.
-    overrides = _overrides_de_mypy()
-    for modulo in MODULOS_EXENTOS_DE_MYPY:
-        veredictos = [ignora for modulos, ignora in overrides if modulo in modulos]
-        assert veredictos, f"pyproject.toml ya no lista {modulo} en ningún override de mypy (§3)"
-        assert all(ignora is True for ignora in veredictos), (
-            f"{modulo} dejó de estar exento de mypy: sus overrides dan ignore_errors={veredictos} (§3)"
-        )
+    # No alcanza con que el nombre esté escrito: el módulo tiene que seguir callando algún código
+    # (`disable_error_code`), que es lo que hace que la zona esté exenta.
+    sin_deuda = [modulo for modulo in MODULOS_EXENTOS_DE_MYPY if not _codigos_que_calla_mypy(modulo)]
+    assert not sin_deuda, f"§3 cita como exentos de mypy módulos que ya no callan ningún código: {sin_deuda}"
 
 
 def test_los_enlaces_y_las_rutas_citadas_existen() -> None:
