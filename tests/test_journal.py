@@ -1697,6 +1697,10 @@ class TestStagingJournalConsultaElJournalReal:
                 assert esperado, nombre
                 assert await getattr(staging, nombre)(*args, **kwargs) == esperado, nombre
             assert staging.swept_pending_transaction_ids_this_open == real.swept_pending_transaction_ids_this_open
+            # El journal lo comparten varias instalaciones: el límite del llamador no se pierde al reenviar.
+            propia = await staging.get_last_operation(guardada.agent_id, bajo_raiz=pathlib.Path("/mods"))
+            ajena = await staging.get_last_operation(guardada.agent_id, bajo_raiz=pathlib.Path("/otra/mods"))
+            assert (propia.id, ajena) == (entry_id, None)
         finally:
             await real.close()
             await lifecycle.shutdown_all()

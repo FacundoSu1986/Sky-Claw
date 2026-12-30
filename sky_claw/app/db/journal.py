@@ -4091,8 +4091,18 @@ class StagingJournal(OperationJournal):
     async def get_operations_by_transaction(self, *args: Any, **kwargs: Any) -> list[JournalEntry]:
         return await self._real_journal.get_operations_by_transaction(*args, **kwargs)
 
-    async def get_last_operation(self, *args: Any, **kwargs: Any) -> JournalEntry | None:
-        return await self._real_journal.get_last_operation(*args, **kwargs)
+    async def get_last_operation(
+        self,
+        agent_id: str,
+        statuses: list[OperationStatus] | None = None,
+        *,
+        bajo_raiz: pathlib.Path | None = None,
+        excluir_kind: str | None = None,
+    ) -> JournalEntry | None:
+        # Firma explícita: el límite de instalación que pide el llamador no puede perderse acá.
+        return await self._real_journal.get_last_operation(
+            agent_id, statuses, bajo_raiz=bajo_raiz, excluir_kind=excluir_kind
+        )
 
     async def get_operation_by_id(self, *args: Any, **kwargs: Any) -> JournalEntry | None:
         return await self._real_journal.get_operation_by_id(*args, **kwargs)
