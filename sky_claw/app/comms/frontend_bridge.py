@@ -44,7 +44,7 @@ from sky_claw.app.comms._transport import (
 )
 from sky_claw.app.comms.telegram_polling import normalizar_operador_telegram_estricto
 from sky_claw.app.security.keyring_reader import leer_secreto_de_keyring
-from sky_claw.config import Config, clave_generica_es_de
+from sky_claw.config import Config, clave_generica_es_de, hay_clave_en_perfil_aislado
 
 if TYPE_CHECKING:
     from sky_claw.app_context import AppContext
@@ -560,6 +560,7 @@ class FrontendBridge:
                     clave_generica_es_de(llm_provider, getattr(self.config, "llm_provider", None))
                     and leer_secreto_de_keyring("llm_api_key", logger=logger)
                 )
+                and not hay_clave_en_perfil_aislado(llm_provider, self.config)
             ):
                 await self._send_config_result(
                     msg_id,

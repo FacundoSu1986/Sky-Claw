@@ -11,9 +11,11 @@ cambia*. El ancla del final enumera por AST quién nombra ``llm_api_key``.
 from __future__ import annotations
 
 import ast
+import asyncio
 import importlib.util
 import pathlib
 import sys
+from collections.abc import Callable
 from types import ModuleType, SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -219,12 +221,78 @@ async def test_el_puente_acepta_los_cambios_legitimos(
     config.save.assert_called_once()
 
 
+# --- Perfil aislado: las claves están en el config.toml y el keyring falla siempre ------------
+
+
+def _guardar_por_ajustes(config: Config, contenido: dict[str, str]) -> bool:
+    from sky_claw.app.gui.sky_claw_gui import save_settings
+
+    return save_settings(config._config_path, contenido) is None
+
+
+def _guardar_por_el_puente(config: Config, contenido: dict[str, str]) -> bool:
+    from sky_claw.app.comms.frontend_bridge import FrontendBridge
+
+    contexto = MagicMock(reload_llm_provider=AsyncMock(return_value=False))
+    puente = FrontendBridge(router=MagicMock(), session=MagicMock(), config=config, app_context=contexto)
+    resultado = AsyncMock()
+    puente._send_config_result = resultado  # type: ignore[method-assign]
+    asyncio.run(puente._handle_update_config({"id": "m", "content": contenido}))
+    return bool(resultado.await_args.args[1])
+
+
+@pytest.mark.parametrize("guardar", [_guardar_por_ajustes, _guardar_por_el_puente])
+@pytest.mark.parametrize(
+    ("aislado", "claves_toml", "nuevo", "se_guarda"),
+    [
+        ("1", {"deepseek_api_key": "propia"}, "deepseek", True),
+        ("1", {"openai_api_key": "propia"}, "openai", True),
+        ("1", {"llm_api_key": "generica"}, "deepseek", True),
+        ("1", {"llm_api_key": "ajena"}, "openai", False),
+        ("1", {}, "deepseek", False),
+        # Sin aislar manda el llavero: la recarga lee de ahí y con la propia ilegible tomaría la genérica ajena.
+        ("0", {"openai_api_key": "propia"}, "openai", False),
+    ],
+    ids=["mismo-con-propia", "cambio-con-propia", "mismo-con-generica", "generica-ajena", "sin-clave", "sin-aislar"],
+)
+def test_el_perfil_aislado_guarda_con_la_clave_del_toml(
+    guardar: Callable[[Config, dict[str, str]], bool],
+    aislado: str,
+    claves_toml: dict[str, str],
+    nuevo: str,
+    se_guarda: bool,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def sin_llavero(*_args: object) -> None:
+        raise keyring.errors.NoKeyringError("sin backend")
+
+    monkeypatch.setenv("SKYCLAW_ISOLATED", aislado)
+    monkeypatch.setattr(keyring, "set_keyring", lambda _backend: None)  # el aislamiento lo cambia para todo el proceso
+    monkeypatch.setattr(keyring, "get_password", sin_llavero)
+    monkeypatch.setattr(keyring, "set_password", sin_llavero)
+    ruta = tmp_path / "config.toml"
+    lineas = {"llm_provider": "deepseek", "telegram_chat_id": "1", **claves_toml}
+    ruta.write_text("".join(f'{clave} = "{valor}"\n' for clave, valor in lineas.items()), encoding="utf-8")
+    antes = ruta.read_bytes()
+
+    assert guardar(Config(ruta), {"llm_provider": nuevo, "telegram_chat_id": "123"}) is se_guarda
+
+    if se_guarda:
+        guardado = Config(ruta)
+        assert (guardado.llm_provider, guardado.telegram_chat_id) == (nuevo, "123")
+        assert {clave: getattr(guardado, clave) for clave in claves_toml} == claves_toml
+    else:
+        assert ruta.read_bytes() == antes
+
+
 # --- Ancla -----------------------------------------------------------------------------
 
 #: Quién nombra la clave genérica y por qué no puede mandarla a otro proveedor. Uno nuevo rompe el ancla: antes de
 #: sumarlo, comprobar que respeta ``clave_generica_es_de``.
 QUIENES_NOMBRAN_LA_GENERICA = {
     ("local_scripts/scripts/first_run.py", "_pedir_clave_llm"): "aplica la regla",
+    ("sky_claw/config.py", "hay_clave_en_perfil_aislado"): "aplica la regla",
     ("sky_claw/app_context.py", "resolver_api_key_de_arranque"): "aplica la regla",
     ("sky_claw/app/comms/frontend_bridge.py", "_handle_update_config"): "aplica la regla antes de guardar",
     ("sky_claw/app/gui/sky_claw_gui.py", "save_settings"): "aplica la regla antes de guardar",
