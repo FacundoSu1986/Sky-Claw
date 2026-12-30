@@ -698,13 +698,13 @@ def _escribir_metadata_cruda(journal, entry_id, valor):
         con.close()
 
 
-async def _entrada(journal, metadata=None):
+async def _entrada(journal, metadata=None, *, destino="/mods/objetivo.esp"):
     """Una operación STARTED lista para fallar."""
     tx_id = await journal.begin_transaction(description="tx de evidencia", mod_id=None)
     return await journal.begin_operation(
         agent_id="agente_evidencia",
         operation_type=OperationType.FILE_MODIFY,
-        target_path="/mods/objetivo.esp",
+        target_path=str(destino),
         transaction_id=tx_id,
         metadata=metadata,
     )
@@ -1673,7 +1673,7 @@ class TestStagingJournalConsultaElJournalReal:
         real = OperationJournal(tmp_path / "lecturas.db", lifecycle=lifecycle)
         await real.open()
         try:
-            entry_id = await _entrada(real)
+            entry_id = await _entrada(real, destino=tmp_path / "mia" / "mods" / "objetivo.esp")
             await real.complete_operation(entry_id)
             (tx,) = await real.list_recent_transactions()
             await real.commit_transaction(tx.transaction_id)
@@ -1698,9 +1698,10 @@ class TestStagingJournalConsultaElJournalReal:
                 assert await getattr(staging, nombre)(*args, **kwargs) == esperado, nombre
             assert staging.swept_pending_transaction_ids_this_open == real.swept_pending_transaction_ids_this_open
             # El journal lo comparten varias instalaciones: el límite del llamador no se pierde al reenviar.
-            propia = await staging.get_last_operation(guardada.agent_id, bajo_raiz=pathlib.Path("/mods"))
-            ajena = await staging.get_last_operation(guardada.agent_id, bajo_raiz=pathlib.Path("/otra/mods"))
-            assert (propia.id, ajena) == (entry_id, None)
+            propia = await staging.get_last_operation(guardada.agent_id, bajo_raiz=tmp_path / "mia")
+            ajena = await staging.get_last_operation(guardada.agent_id, bajo_raiz=tmp_path / "otra")
+            assert propia is not None and propia.id == entry_id
+            assert ajena is None
         finally:
             await real.close()
             await lifecycle.shutdown_all()
