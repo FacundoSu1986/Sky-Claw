@@ -268,6 +268,26 @@ async def test_el_exportador_recibe_la_altura_normalizada_a_0_1(escenario: Escen
     assert altura.shape == (64, 64) and float(altura.min()) == 0.0 and float(altura.max()) == 1.0
 
 
+@pytest.mark.parametrize("filtro", list(FiltroDeIntegracion))
+async def test_una_salida_anterior_al_cambio_numerico_se_regenera_una_sola_vez(
+    escenario: Escenario, monkeypatch: pytest.MonkeyPatch, filtro: FiltroDeIntegracion
+) -> None:
+    normal = escenario.normal("muro01")
+    parametros = ParametrosDelLote(filtro=filtro, escribir_revision=True)
+    entorno = lote._entorno()
+    with monkeypatch.context() as anterior:
+        anterior.setattr(lote, "_entorno", lambda: tuple(par for par in entorno if par[0] != "integrador"))
+        await escenario.lote([normal], parametros=parametros)
+    clave_anterior = escenario.manifiesto().entradas[0].clave_de_cache
+    regenerada = await escenario.lote([normal], parametros=parametros)
+    assert regenerada.archivos[0].efecto is EfectoDeSalida.REEMPLAZADA
+    actual = escenario.manifiesto().entradas[0]
+    assert actual.clave_de_cache != clave_anterior
+    assert dict(actual.procedencia.entorno)["integrador"] == "pcg-rfft2-v1"
+    repetida = await escenario.lote([normal], parametros=parametros)
+    assert repetida.archivos[0].efecto is EfectoDeSalida.OMITIDA
+
+
 async def test_los_parametros_que_cambian_los_bytes_cambian_la_clave_y_los_que_no_la_dejan(
     escenario: Escenario,
 ) -> None:
@@ -600,6 +620,32 @@ async def test_un_archivo_ilegible_no_frena_a_los_demas(escenario: Escenario) ->
     }
     assert "no se pudo leer" in informe.archivos[0].detalle
     assert not informe.completo
+
+
+@pytest.mark.parametrize("convencion", list(ConvencionNormal))
+@pytest.mark.parametrize("filtro", list(FiltroDeIntegracion))
+async def test_neutra_uniforme_con_alfa_variable_no_tapa_una_salida_anterior(
+    escenario: Escenario, convencion: ConvencionNormal, filtro: FiltroDeIntegracion
+) -> None:
+    previa = escenario.normal("muro01")
+    await escenario.lote([previa])
+    destino = escenario.disco(previa.ruta_de_salida)
+    original = destino.read_bytes()
+    pixeles = np.full((64, 64, 4), (128, 127, 255, 0), dtype=np.uint8)
+    pixeles[1::2, :, 3] = 255  # En RGBA el alfa de otra señal no es dirección.
+    imagen.fromarray(pixeles).save(previa.ruta_absoluta)
+    inclinada = escenario.normal("muro02")
+    pixeles[:, :, 0] = 173
+    imagen.fromarray(pixeles).save(inclinada.ruta_absoluta)
+    parametros = ParametrosDelLote(convencion=convencion, filtro=filtro, bordes=Bordes.NEUMANN, escribir_revision=True)
+    informe = await escenario.lote([previa, inclinada], parametros=parametros)
+    assert _estados(informe) == {
+        previa.ruta_de_salida: EstadoDeArchivo.NO_PROCESADA,
+        inclinada.ruta_de_salida: EstadoDeArchivo.ESCRITA,
+    }
+    assert not informe.completo and "rango" in informe.archivos[0].detalle
+    assert destino.read_bytes() == original
+    assert len(escenario.exportador.alturas) == 2
 
 
 async def test_una_textura_plana_no_tiene_relieve_que_exportar(escenario: Escenario) -> None:
@@ -1384,6 +1430,8 @@ def test_los_valores_del_lote_son_inmutables_y_con_slots() -> None:
     [
         ({"escala_x": 0.0}, "escala_x"),
         ({"escala_y": 0.0}, "escala_y"),
+        ({"escala_x": 1e155}, "escala_x"),
+        ({"escala_y": -1e-170}, "escala_y"),
         ({"percentil_bajo": 5.0}, "MIN_MAX no usa percentiles"),  # uno solo de los dos, con MIN_MAX
         ({"percentil_alto": 95.0}, "MIN_MAX no usa percentiles"),
         ({"normalizacion": ModoNormalizacion.PERCENTILES, "percentil_bajo": 5.0}, "percentil"),
@@ -1662,7 +1710,8 @@ def test_sin_la_version_de_una_dependencia_el_entorno_no_se_inventa(monkeypatch:
 def test_el_entorno_tiene_las_versiones_instaladas_ordenadas_por_nombre() -> None:
     entorno = dict(lote._entorno())
 
-    assert list(entorno) == ["numpy", "pillow", "plataforma", "python"]
+    assert list(entorno) == ["integrador", "numpy", "pillow", "plataforma", "python"]
+    assert entorno["integrador"] == "pcg-rfft2-v1"
     assert entorno["numpy"] == importlib.metadata.version("numpy")
     assert entorno["pillow"] == importlib.metadata.version("pillow")
     assert entorno["plataforma"] == sys.platform and entorno["python"] == platform.python_version()

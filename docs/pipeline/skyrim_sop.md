@@ -21,7 +21,7 @@ El proceso de modding no es una colección de scripts aislados; es un **Grafo Di
 | **3** | **BodySlide + Outfit Studio** | Construcción de bases morfológicas y conformado de armaduras al preset corporal. | Meshes 3D (`.nif`), armaduras adaptadas. |
 | **4** | **Pandora Behaviour Engine** | Compilación de comportamientos de IA, animaciones y esqueletos al formato del motor gráfico. | Grafos de comportamiento inyectados. |
 | **5** | **LOOT** | **Estabilización del Load Order.** Verificación de dependencias maestras y reporte de conflictos. | `loadorder.txt` y `plugins.txt` actualizados. |
-| **6** | **Wrye Bash** | Consolidación de Listas de Niveles (Leveled Lists) en un parche unificado. | `Bashed Patch, 0.esp`. |
+| **6** | **Wrye Bash** | Consolidación de Listas de Niveles (Leveled Lists) en un parche unificado. | `Bashed Patch, 0.esp`. La [copia portable](../user/wb315.md) requiere verificar y autorizar la activación por separado antes de comprobar la entrada de la etapa 7. |
 | **7** | **Synthesis** | Generación de parches dinámicos y mutadores algorithmicos (clima, IA, luces). | `Synthesis.esp`. |
 | **8** | **No Grass In Objects** | Precacheo de métricas espaciales para prevenir que el pasto atraviese caminos y ruinas. | Caché de pasto (`\Grass\`). |
 | **9** | **TexGen ➔ DynDOLOD 3** | Generación paramétrica de LODs (Level of Detail) dinámicos para el horizonte geográfico. | Paquetes de LOD, plugins `.esp`/`.esm` espaciales. |

@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from sky_claw.local.native_parallax.integrate import PONDERACION_DEL_PRODUCTO, Bordes, integrar
+from tests._entrenamiento_manual import solo_entrenamiento_manual
 
 torch = pytest.importorskip("torch", reason="torch no es dependencia del proyecto")
 from sky_claw.local.native_parallax.research import np_d2_red as red  # noqa: E402 - exige torch
@@ -95,6 +96,7 @@ def test_fundir_conserva_una_altura_que_la_red_no_cambia() -> None:
     assert np.sqrt(np.mean((normalizar(fundida) - normalizar(altura)) ** 2)) < 1e-6
 
 
+@solo_entrenamiento_manual
 def test_entrenar_es_reproducible_y_no_toca_los_datos() -> None:
     datos = _lote(6)
     assert datos.altura is not None
@@ -106,6 +108,7 @@ def test_entrenar_es_reproducible_y_no_toca_los_datos() -> None:
     assert torch.equal(datos.altura, copia)
 
 
+@solo_entrenamiento_manual
 def test_entrenar_con_menos_materiales_que_un_lote_no_entrega_pesos_sin_entrenar() -> None:
     with pytest.raises(ValueError, match="al menos 4"):
         red.entrenar(_lote(3), red.Receta(epocas=1, ancho=8, tamano_de_lote=4), avisar=lambda _: None)

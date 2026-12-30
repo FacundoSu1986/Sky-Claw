@@ -282,9 +282,9 @@ tocar el área.
   siendo un éxito y lleva `aviso_historial`. Ancla: `tests/test_commit_de_historial.py`.
 - **Capa del agente LLM.** Lock-only, **sin middleware HITL general** (#217). `run_loot_sort`,
   `run_pandora`, `run_bodyslide`, `toggle_mod`, `uninstall_mod`, `generate_lods` en modo asistido (en desatendido
-  pregunta el pipeline) y el build headless de `generate_bashed_patch`
+  pregunta el pipeline), la activación en `modlist.txt` de `setup_tools` (`ngio`/`community_shaders`, SEC-08) y el build headless de `generate_bashed_patch`
   (no su vía asistida) piden aprobación propia vía `crear_aprobador`; «Modo local» las libera, menos
-  a `toggle_mod` y `uninstall_mod`, solo en el turno del chat de la GUI que lo trae, y el único que lo arma es
+  a `toggle_mod`, `uninstall_mod` y `setup_tools`, solo en el turno del chat de la GUI que lo trae, y el único que lo arma es
   `/ws/ui`. Desinstalar nunca borra: aparta el mod en la papelera y `restore_mod` lo devuelve.
   Anclas: `tests/test_aprobacion_corridas_agente.py`, `tests/test_etapa9_pide_aprobacion.py`, `tests/test_toggle_mod_aprobacion.py`,
   `tests/test_modo_local_del_pedido.py` y `tests/test_desinstalar_mod_papelera.py`.

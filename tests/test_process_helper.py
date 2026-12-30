@@ -738,6 +738,7 @@ def test_atar_y_reanudar_es_todo_o_nada(
     monkeypatch.setattr(_process.sys, "platform", "win32")
     win32 = MagicMock()
     win32.CreateJobObjectW.return_value = 99
+    win32.GetProcessId.return_value = 4242
     win32.AssignProcessToJobObject.return_value = asigna
     win32.NtResumeProcess.return_value = estado_al_reanudar
     monkeypatch.setattr(ctypes, "WinDLL", lambda *_a, **_k: win32, raising=False)
@@ -749,6 +750,51 @@ def test_atar_y_reanudar_es_todo_o_nada(
     assert win32.NtResumeProcess.called is bool(asigna)
     cerrados = [llamada.args[0] for llamada in win32.CloseHandle.call_args_list]
     assert (99 in cerrados) is not queda_en_un_job
+
+
+def test_si_windows_abre_otro_proceso_no_se_lo_ata_al_job(monkeypatch) -> None:
+    """``OpenProcess`` ignora los dos bits bajos: pedir 4242 abre el 4240, y cerrar el Job lo mataría."""
+    import ctypes
+
+    import sky_claw.local.tools._process as _process
+
+    monkeypatch.setattr(_process.sys, "platform", "win32")
+    win32 = MagicMock()
+    win32.CreateJobObjectW.return_value = 99
+    win32.OpenProcess.return_value = 77
+    win32.GetProcessId.return_value = 4240
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *_a, **_k: win32, raising=False)
+
+    assert _process.assign_kill_on_close_job(4242, reanudar=True) is None
+    win32.AssignProcessToJobObject.assert_not_called()
+    win32.NtResumeProcess.assert_not_called()
+    assert sorted(llamada.args[0] for llamada in win32.CloseHandle.call_args_list) == [77, 99]
+
+
+def test_el_job_real_no_mata_al_vecino_de_un_pid_inexistente(kernel32_real) -> None:
+    """Regresión: un test con un PID inventado cortó pytest a mitad de un shard, y el paso salió con código 0."""
+    if sys.platform != "win32":
+        pytest.skip("Job Objects solo existen en Windows")
+    import subprocess
+
+    import sky_claw.local.tools._process as _process
+
+    vecino = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+    try:
+        job = _process.assign_kill_on_close_job(vecino.pid + 2)
+        _process.close_job(job)
+        assert job is None
+        with pytest.raises(subprocess.TimeoutExpired):
+            vecino.wait(timeout=1.0)
+
+        # Control: con su PID exacto el Job sí lo ata y lo mata. Contra un kernel32 simulado, esto falla.
+        job = _process.assign_kill_on_close_job(vecino.pid)
+        assert job is not None
+        _process.close_job(job)
+        vecino.wait(timeout=10.0)
+    finally:
+        vecino.kill()
+        vecino.communicate()
 
 
 async def test_run_capture_require_job_ata_a_un_hijo_que_dura_menos_que_la_demora(monkeypatch, kernel32_real):

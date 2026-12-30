@@ -1,5 +1,5 @@
 """Aprobación humana de lo que el agente LLM corre sobre el juego: LOOT, Pandora, BodySlide, el build headless y
-activar, desactivar o desinstalar un mod.
+activar (también lo que instala ``setup_tools``), desactivar o desinstalar un mod.
 
 **La propiedad.** Cuando el agente LLM (chat de la GUI, Telegram, ``/api/chat``, CLI) corre una de las herramientas de
 :data:`HERRAMIENTAS_CON_APROBACION_DE_CORRIDA`, la corrida solo arranca si el operador la aprueba. Sin
@@ -12,8 +12,8 @@ de protección) y ANTES de tomar el lock o mutar nada: no se le pide al operador
 va a rechazar igual (mismo criterio que la instalación de mods, review Codex #1150 P19).
 
 **El plazo del router.** El round de tools corta cada llamada CANCELÁNDOLA. LOOT, Pandora,
-``toggle_mod``, ``uninstall_mod`` y el build headless corren dentro del round, así que su pedido usa :data:`PLAZO_APROBACION_EN_ROUND_S` (60 s) para TODA la fase,
-envío del aviso incluido: una aprobación que no llega termina en un rechazo legible ("no se aprobó a
+``toggle_mod``, ``uninstall_mod``, la activación de ``setup_tools`` y el build headless corren dentro del round, así
+que su pedido usa :data:`PLAZO_APROBACION_EN_ROUND_S` (60 s) para TODA la fase, envío del aviso incluido: una aprobación que no llega termina en un rechazo legible ("no se aprobó a
 tiempo"), nunca en una cancelación muda. El
 router les suma ese mismo plazo al round (``presupuesto_del_round``: 120 s + 60 s), así que aprobar
 tarde no le recorta tiempo a la corrida (``sky_claw/app/agent/plazo_de_aprobacion.py``). BodySlide ya
@@ -43,7 +43,8 @@ aprobó el 2026-12-25 (SEC-01) fue justamente la paridad con la GUI, que ya preg
 
 **Las que preguntan siempre** (:data:`HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE`). «Modo local» elige no confirmar
 corridas que se rehacen solas; sacar, activar o desactivar un mod cambia lo que el operador armó a mano, y el modelo pudo leer el
-pedido en una página o en un archivo. Igual que instalar un mod, pregunta también con «Modo local».
+pedido en una página o en un archivo. Igual que instalar un mod, pregunta también con «Modo local» (incluye la
+activación en ``modlist.txt`` de ``setup_tools`` para ``ngio`` y ``community_shaders``, SEC-08).
 
 Los Rituales de la GUI no pasan por acá: ya tienen el ``HitlGateMiddleware``. Este módulo es de la capa del
 agente y no se le pide dos veces lo mismo al operador.
@@ -79,11 +80,14 @@ HERRAMIENTAS_CON_APROBACION_DE_CORRIDA: frozenset[str] = frozenset(
         # Pregunta sólo en modo ``asistido`` (SEC-01): en ``desatendido`` la configuración exacta la pide
         # el propio pipeline con la categoría ``dyndolod_desatendido``, y no se le pregunta dos veces.
         "generate_lods",
+        # SEC-08: activar mods en ``modlist.txt`` (ngio / community_shaders) pide aprobación aunque ya
+        # estuvieran instalados en disco y sin descargas nuevas.
+        "setup_tools",
     }
 )
 
 #: Las de arriba que NO toman el atajo de «Modo local». Congelado en el mismo test.
-HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE: frozenset[str] = frozenset({"toggle_mod", "uninstall_mod"})
+HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE: frozenset[str] = frozenset({"toggle_mod", "uninstall_mod", "setup_tools"})
 
 #: Lo que la tool espera antes de correr: ``None`` si el operador aprobó, o el JSON de rechazo que la
 #: tool devuelve tal cual (contrato ``success``/``message``, con ``status="denied"``).
@@ -101,6 +105,7 @@ def crear_aprobador(
     motivo: str,
     detalle: str,
     plazo: float | None,
+    que_no_paso: str | None = None,
 ) -> Aprobador:
     """Arma el aprobador de una corrida: pide la decisión del operador y traduce el resultado.
 
@@ -109,12 +114,17 @@ def crear_aprobador(
     plazo vencido o un fallo del canal devuelven el JSON de rechazo. La única excepción es un pedido
     del chat de la GUI con «Modo local» prendido (:func:`pedido_local_con_modo_local`), que corre sin
     preguntar salvo para :data:`HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE`.
+
+    ``que_no_paso`` es con qué empieza el mensaje del rechazo. Lo pasa la tool que ya hizo una parte
+    antes de preguntar (``setup_tools`` instala y después pide activar): decir que «no se ejecutó»
+    negaría lo que sí quedó hecho.
     """
+    encabezado = que_no_paso or f"{herramienta} no se ejecutó"
 
     async def _aprobar() -> str | None:
         if hitl is None:
             return _rechazo(
-                f"{herramienta} no se ejecutó: requiere la aprobación del operador y no hay canal de aprobación configurado."
+                f"{encabezado}: requiere la aprobación del operador y no hay canal de aprobación configurado."
             )
         if herramienta not in HERRAMIENTAS_QUE_PREGUNTAN_SIEMPRE and pedido_local_con_modo_local():
             logger.info(
@@ -144,14 +154,12 @@ def crear_aprobador(
             decision = Decision.TIMEOUT
         except Exception as exc:  # frontera deliberada: JSON para el LLM, nunca propagar crudo
             logger.exception("Aprobación de %s: el pedido al operador falló", herramienta)
-            return _rechazo(f"{herramienta} no se ejecutó: no se pudo pedir la aprobación del operador ({exc}).")
+            return _rechazo(f"{encabezado}: no se pudo pedir la aprobación del operador ({exc}).")
         if decision is Decision.APPROVED:
             return None
         if decision is Decision.TIMEOUT:
-            return _rechazo(
-                f"{herramienta} no se ejecutó: el operador no respondió a tiempo. Si lo quiere, que lo pida de nuevo."
-            )
-        return _rechazo(f"{herramienta} no se ejecutó: el operador no lo aprobó.")
+            return _rechazo(f"{encabezado}: el operador no respondió a tiempo. Si lo quiere, que lo pida de nuevo.")
+        return _rechazo(f"{encabezado}: el operador no lo aprobó.")
 
     return _aprobar
 
