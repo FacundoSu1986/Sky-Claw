@@ -20,9 +20,9 @@ Contenedores y formatos (todo lo demás se RECHAZA con ``FormatoNoSoportadoError
   ``sqrt(1 − x² − y²)``. Los píxeles con ``x² + y² > 1`` quedan con Z = 0, se renormalizan y se
   cuentan en ``clamped_pixels``.
 - **Lista cerrada de DDS de bloques**: ``DXT1`` (``BC1`` con cabecera DX10, el mismo formato con otro nombre: Pillow lo rotula ``BC1``), ``BC5``
-  y ``BC7``, que son los que tienen prueba. Se rechazan
-  BC5 con signo, BC6H (HDR), y DXT3/DXT5: DXT5nm guarda X en el alfa, así que leerlo como RGB daría
-  normales incorrectas sin ningún error.
+  y ``BC7``. Se rechazan BC5 con signo, BC6H (HDR) y DXT3.
+- **DXT5 / BC3**: solo con la distribución de canales declarada. RGB usa el camino de tres componentes.
+  En DXT5nm (AG), X viene del alfa, Y del verde y se reconstruye Z como en BC5. El contenedor no los distingue.
 
 Entrada no confiable: los archivos vienen de mods. Las advertencias de descompresión-bomba de Pillow
 (entre ``MAX_IMAGE_PIXELS`` y el doble, que solo advierte) se elevan a error ANTES de reservar los arrays,
@@ -67,12 +67,14 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ArchivoNormalInvalidoError",
+    "CanalesDXT5",
     "ConvencionNormal",
     "DecodedNormal",
     "DependenciaNoDisponibleError",
     "FormatoNoSoportadoError",
     "NormalDecodeError",
     "NormalDecoder",
+    "exigir_dependencias",
 ]
 
 _MENSAJE_EXTRA = (
@@ -110,6 +112,14 @@ class ConvencionNormal(enum.Enum):
     OPENGL = "opengl"
 
 
+class CanalesDXT5(enum.Enum):
+    """Solo la fuente puede confirmar si el alfa representa X u otro dato del material."""
+
+    RECHAZAR = "rechazar"
+    RGB = "rgb"
+    AG = "ag"
+
+
 @dataclass(frozen=True, slots=True)
 class DecodedNormal:
     """Resultado inmutable de ``NormalDecoder.decode`` (los arrays son de solo lectura).
@@ -120,8 +130,9 @@ class DecodedNormal:
     canales): ver el docstring del módulo.
     ``source_format``: formato del contenedor según Pillow (``PNG``, ``DDS``...).
     ``dds_pixel_format``: formato de píxel del DDS (``BC5``, ``BC7``, ``DXT1``...), ``None`` si no es DDS.
-    ``z_reconstructed``: ``True`` si Z se reconstruyó (BC5).
-    ``clamped_pixels``: píxeles BC5 con ``x² + y² > 1`` cuyo Z se fijó en 0; 0 fuera de BC5.
+    ``z_reconstructed``: ``True`` si Z se reconstruyó (BC5 o DXT5nm).
+    ``clamped_pixels``: píxeles con ``x² + y² > 1`` cuyo Z reconstruido se fijó en 0.
+    ``neutra_uniforme``: toda la dirección codifica la normal frontal, salvo el redondeo del formato.
     """
 
     normal: NDArray[np.float64]
@@ -130,9 +141,11 @@ class DecodedNormal:
     dds_pixel_format: str | None
     z_reconstructed: bool
     clamped_pixels: int
+    neutra_uniforme: bool = False
 
 
-def _exigir_dependencias() -> None:
+def exigir_dependencias() -> None:
+    """Comprueba los extras antes de que la CLI reserve un informe o permita retirar una salida."""
     try:
         import numpy  # noqa: F401
         from PIL import Image  # noqa: F401
@@ -152,6 +165,7 @@ _CODEC_DDS_BLOQUES = "bcn"
 # Formatos de bloques con prueba en tests/test_native_parallax_decode.py (bloques sintéticos armados a mano). ``BC1`` es ``DXT1`` con
 # cabecera DX10 (DXGI 70/71): mismo códec de bloques, y el test lo compara contra el FourCC clásico píxel a píxel.
 _FORMATOS_DDS_DE_BLOQUES_VERIFICADOS = frozenset({"DXT1", "BC1", "BC5", "BC7"})
+_FORMATOS_DXT5 = frozenset({"DXT5", "BC3"})
 
 
 # Layouts de 8 bits por canal que Pillow entrega como RGB/RGBA (verificado ejecutando, Pillow 12.3.0 y 13.0.0): el
@@ -227,7 +241,12 @@ def _dds_verificado(codecs: frozenset[str], formato_dds: str | None) -> bool:
 
 
 def _exigir_formato_verificado(
-    nombre: str, formato: str, modo: str, tiles: tuple[tuple[str, object], ...], formato_dds: str | None
+    nombre: str,
+    formato: str,
+    modo: str,
+    tiles: tuple[tuple[str, object], ...],
+    formato_dds: str | None,
+    dxt5: CanalesDXT5,
 ) -> None:
     """Rechaza lo no verificado ANTES de decodificar los píxeles (``load()`` es lo caro y lo riesgoso)."""
     if formato not in _CONTENEDORES_ADMITIDOS:
@@ -239,10 +258,43 @@ def _exigir_formato_verificado(
             f"{nombre}: {formato} con canales que no son de 8 bits ({list(tiles)!r}); se espera RGB o RGBA de 8 bits"
         )
     codecs = frozenset(codec for codec, _ in tiles)
+    if formato == "DDS" and formato_dds in _FORMATOS_DXT5 and codecs == {_CODEC_DDS_BLOQUES} and modo == "RGBA":
+        if dxt5 is CanalesDXT5.RGB or dxt5 is CanalesDXT5.AG:
+            return
+        raise FormatoNoSoportadoError(
+            f"{nombre}: {formato_dds} no verificado. Solo si conocés los canales de todas las normales DXT5 del lote, "
+            "usá --dxt5 rgb (XYZ en RGB) o --dxt5 ag (DXT5nm, XY en alfa y verde)"
+        )
     if formato == "DDS" and not _dds_verificado(codecs, formato_dds):
         raise FormatoNoSoportadoError(
             f"{nombre}: DDS con códec {sorted(codecs)} y formato de píxel {formato_dds!r} no verificado"
         )
+
+
+def _es_neutra_uniforme(
+    pixeles: NDArray[np.uint8], formato_dds: str | None, alfa_verde: bool, reconstruye_z: bool
+) -> bool:
+    """Reconoce el cero cuantizado antes de normalizar, sin redondear el campo de vectores."""
+    # Experimento propio (2026-12-29): bloques sólidos y normales planas de 32×32 comprimidas con
+    # DirectXTex may2026. Reproducción por formato en test_native_parallax_normales_fuera_de_dominio.py.
+    # En UNORM de 8 bits el cero cae entre 127 y 128. Los extremos RGB565 de BC1 y BC3
+    # expanden los dos códigos centrales de 5 y 6 bits a 123/132 y 125/130 respectivamente.
+    rgb565 = formato_dds in {"DXT1", "BC1"} or formato_dds in _FORMATOS_DXT5
+    centro_x = (123, 127, 128, 132) if rgb565 and not alfa_verde else (127, 128)
+    centro_y = (125, 127, 128, 130) if rgb565 else (127, 128)
+    # El bit compartido de BC7 puede dejar el extremo superior de B en 254.
+    frente = (254, 255) if formato_dds == "BC7" else (255,)
+
+    def constante(canal: int, codigos: tuple[int, ...]) -> bool:
+        valores = pixeles[..., canal]
+        primero = int(valores[0, 0])
+        return primero in codigos and bool((valores == primero).all())
+
+    return (
+        constante(3 if alfa_verde else 0, centro_x)
+        and constante(1, centro_y)
+        and (reconstruye_z or constante(2, frente))
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,9 +302,10 @@ class NormalDecoder:
     """Decodifica mapas de normales PNG/DDS a vectores unitarios DirectX (ver el docstring del módulo)."""
 
     source_convention: ConvencionNormal = ConvencionNormal.DIRECTX
+    dxt5: CanalesDXT5 = CanalesDXT5.RECHAZAR
 
     def decode(self, path: Path | str) -> DecodedNormal:
-        _exigir_dependencias()
+        exigir_dependencias()
         import numpy as np
         from PIL import Image
 
@@ -266,7 +319,7 @@ class NormalDecoder:
                     modo = imagen.mode
                     tiles = _tiles(imagen)
                     formato_dds = _formato_de_pixel_dds(imagen) if formato == "DDS" else None
-                    _exigir_formato_verificado(ruta.name, formato, modo, tiles, formato_dds)
+                    _exigir_formato_verificado(ruta.name, formato, modo, tiles, formato_dds, self.dxt5)
                     imagen.load()
                     pixeles = np.asarray(imagen)
         # Un DDS con FourCC o formato DXGI que Pillow no implementa lanza NotImplementedError al abrir.
@@ -288,10 +341,13 @@ class NormalDecoder:
             raise ArchivoNormalInvalidoError(f"{ruta.name}: no se pudo leer como imagen ({exc})") from exc
 
         vector = pixeles[..., :3].astype(np.float64) / 255.0 * 2.0 - 1.0
-        reconstruye_z = formato_dds == "BC5"
+        alfa_verde = formato_dds in _FORMATOS_DXT5 and self.dxt5 is CanalesDXT5.AG
+        if alfa_verde:
+            vector[..., 0] = pixeles[..., 3].astype(np.float64) / 255.0 * 2.0 - 1.0
+        reconstruye_z = formato_dds == "BC5" or alfa_verde
         fijados = 0
         if reconstruye_z:
-            # BC5 solo trae X e Y; Pillow deja B = 0. Fuera del disco unidad Z no existe: se fija en 0.
+            # BC5 y DXT5nm solo traen X e Y. Fuera del disco unidad Z no existe: se fija en 0.
             suma = vector[..., 0] ** 2 + vector[..., 1] ** 2
             fijados = int(np.count_nonzero(suma > 1.0))
             vector[..., 2] = np.sqrt(np.maximum(1.0 - suma, 0.0))
@@ -310,4 +366,5 @@ class NormalDecoder:
             dds_pixel_format=formato_dds,
             z_reconstructed=reconstruye_z,
             clamped_pixels=fijados,
+            neutra_uniforme=_es_neutra_uniforme(pixeles, formato_dds, alfa_verde, reconstruye_z),
         )

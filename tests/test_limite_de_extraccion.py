@@ -64,8 +64,11 @@ LECTORES_DE_XML = {
     ("sky_claw/local/fomod/installer.py", "_read_fomod_xml_7z"),
     ("sky_claw/local/fomod/installer.py", "_read_fomod_xml_rar"),
 }
-#: Script de investigación, no corre en la app: saca dos texturas con nombre fijo del zip que él mismo baja.
-FUERA_DE_LA_APP = {("sky_claw/local/native_parallax/research/fetch_exp_m3_primary_corpus.py", "ambientcg_entry")}
+#: Scripts de investigación, no corren en la app: leen en memoria texturas con nombre fijo del zip que ellos mismos bajan.
+FUERA_DE_LA_APP = {
+    ("sky_claw/local/native_parallax/research/fetch_exp_m3_primary_corpus.py", "ambientcg_entry"),
+    ("sky_claw/local/native_parallax/research/np_d2_corpus.py", "_paquete_de_ambientcg"),
+}
 
 
 def _abre_un_comprimido(nodo: ast.AST) -> bool:
@@ -234,10 +237,13 @@ def _llenar_el_disco_a_mitad(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(py7zr.SevenZipFile, "extractall", extraer_todo)
 
 
+# El 7z del sistema informa el fallo por código de salida y tiene sus propios casos.
+_ESCRITURA_EN_PYTHON = [nombre for nombre, (extraer, _, _) in CASOS.items() if extraer is not _extract_7z_via_system]
+
+
+@pytest.mark.parametrize("caso", _ESCRITURA_EN_PYTHON, indirect=True)
 def test_si_el_disco_se_llena_a_mitad_borra_solo_lo_que_escribio(caso: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """Otro programa puede ocupar el disco después de medirlo."""
-    if caso.extraer is _extract_7z_via_system:
-        pytest.skip("El 7z del sistema informa el fallo por su código de salida: tiene sus propios tests abajo")
     # Uno que el archivo no trae y otro que sí trae, pero al que la extracción no llegó.
     antes = {"propio.txt": b"del usuario", "mod/sub/b.esp": b"anterior"}
     for nombre, datos in antes.items():
@@ -254,10 +260,9 @@ def test_si_el_disco_se_llena_a_mitad_borra_solo_lo_que_escribio(caso: Any, monk
     del_sistema.assert_not_called()
 
 
+@pytest.mark.parametrize("caso", _ESCRITURA_EN_PYTHON, indirect=True)
 def test_si_falla_a_mitad_tampoco_quedan_carpetas_nuevas(caso: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """Las herramientas se extraen directo en su carpeta: nadie más limpia lo que quede."""
-    if caso.extraer is _extract_7z_via_system:
-        pytest.skip("El 7z del sistema informa el fallo por su código de salida: tiene sus propios tests abajo")
     (caso.destino / "del_usuario").mkdir()
     _llenar_el_disco_a_mitad(monkeypatch)
 

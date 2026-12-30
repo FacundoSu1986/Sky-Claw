@@ -548,6 +548,7 @@ async def _setup_tools_ngio(
             mo2=mo2,
             profile=PERFIL,
             lock_manager=GestorQueConcede(),
+            hitl=MagicMock(request_approval=AsyncMock(return_value=Decision.APPROVED)),
         )
     entrada: dict[str, Any] = json.loads(crudo)["ngio"]
     return entrada

@@ -56,11 +56,9 @@ punta a punta en el rig, con un solo mod de prueba y la evidencia fuera del repo
 
 ### Wrye Bash con MO2 original
 
-Para crear el Bashed Patch hoy, usá el recorrido asistido con Wrye Bash. La
-[receta independiente de WB315](auxiliares/wb315/README.md) permite reconstruir
-el auxiliar experimental de listas niveladas en Windows. Compilarlo no habilita
-la ejecución desatendida en la versión pública. El paquete de la aplicación
-no incluye el auxiliar, MO2 ni archivos del juego.
+El modo asistido sigue disponible. Para probar la construcción desatendida de listas niveladas en una **copia independiente**, seguí la [guía de MO2, LOOT y WB315](docs/user/wb315.md). La [edición de lectura](auxiliares/wb315_lectura/README.md) se compila localmente. El Panel pide tu aprobación, construye el parche y permite verificarlo sin activarlo. El paquete de la aplicación no incluye el auxiliar, MO2 ni archivos del juego.
+
+**Pruebas en Windows.** En [cuatro construcciones desde el Panel](docs/validation/2026-12-27_wb315_mo2_loot.md), LOOT ordenó dos perfiles de **92 y 89 mods habilitados** (86 y 83 plugins activos). Las muestras incluían mods sintéticos. WB315 generó parches de 392 y 389 registros. Se verificaron sin activarlos ni iniciar el juego.
 
 El inventario completo de pendientes, verificado contra el código, está en
 [`docs/pending_ooda_status.md`](docs/pending_ooda_status.md).
@@ -86,6 +84,10 @@ git clone https://github.com/FacundoSu1986/Sky-Claw.git && cd Sky-Claw && build.
 3. Abre la GUI. También existen `--mode cli` y `--mode telegram`.
 
 Guía paso a paso y problemas comunes: [`QUICKSTART.md`](QUICKSTART.md).
+
+En **Panel → Asistente Arcano** podés [dictar con Whisper local y escuchar las respuestas en español](docs/user/gui.md#voz-en-el-asistente-arcano).
+Tocá **Dictar** para obtener el instalador opcional de Windows x64. **Leer respuestas** usa una voz
+instalada en la PC y también funciona si preferís escribir.
 
 ---
 

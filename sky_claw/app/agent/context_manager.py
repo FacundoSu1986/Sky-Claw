@@ -10,6 +10,7 @@ import aiosqlite
 from sky_claw.app.security.prompt_armor import (
     PromptArmor,
 )
+from sky_claw.app.security.sanitize import sanear_sin_alias, sanitize_for_prompt
 
 # Standard 2026 Context Management
 logger = logging.getLogger("SkyClaw.ContextManager")
@@ -71,7 +72,11 @@ class ContextManager:
                 else:
                     status = "✅ Installed/Active" if mod["enabled_in_vfs"] else "⏳ Inactive"
                 nexus_id = "no Nexus ID" if mod["nexus_id"] is None else mod["nexus_id"]
-                mod_lines.append(f"- [{nexus_id}] {mod['name']} v{mod['version']} | {status}")
+                # Se sanea cada dato, no el bloque armado: así un nombre alterado lleva su marca y el largo tope no
+                # corta la envoltura.
+                nombre = sanear_sin_alias(str(mod["name"]), max_length=256)
+                version = sanitize_for_prompt(str(mod["version"]), max_length=64)
+                mod_lines.append(f"- [{nexus_id}] {nombre} v{version} | {status}")
             mod_text = "\n".join(mod_lines)
             context_block += (
                 self._armor.encapsulate_external_data(

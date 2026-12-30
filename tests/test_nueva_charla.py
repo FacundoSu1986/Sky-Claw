@@ -241,6 +241,8 @@ async def test_un_mensaje_que_se_estaba_preparando_tampoco_entra(
     router = await abrir(proveedor)
     router._guardrail = MagicMock(limitar_salida=lambda texto: texto)
     router._guardrail.before_model_callback = AsyncMock(side_effect=lambda texto: texto)
+    # SEC-02: router.chat invoca validate_messages_integrity antes del provider.
+    router._guardrail.validate_messages_integrity = AsyncMock()
     router._guardrail.after_model_callback = AsyncMock(side_effect=lambda respuesta: respuesta)
     monkeypatch.setattr(router._semantic_router, "route", lambda _: {"intent": "CONSULTA_MODDING"})
     await router._save_message("a", "user", "lo anterior")
@@ -260,9 +262,14 @@ async def test_un_mensaje_que_se_estaba_preparando_tampoco_entra(
     monkeypatch.setattr(duenio, espera, _con_charla_nueva_antes)
 
     # Le contesta al usuario por lo que preguntó, sin ver ni tocar la charla nueva.
+    # SEC-02: en CONSULTA_MODDING el contexto RAG viaja adjunto al mensaje user (nunca en system_prompt).
     assert await router.chat("qué mod es SkyUI", MagicMock(), chat_id="a") == "respuesta 1"
     assert await _filas(abrir.base) == [("a", "user", "ya es la nueva")]
-    assert [m["content"] for m in proveedor.recibidos[0]] == ["qué mod es SkyUI"]
+    enviados = [m["content"] for m in proveedor.recibidos[0]]
+    assert len(enviados) == 1
+    assert enviados[0].endswith("qué mod es SkyUI")
+    assert "lo anterior" not in enviados[0]
+    assert "ya es la nueva" not in enviados[0]
 
 
 @pytest.mark.parametrize("primero", ["el mensaje", "el comando"])
