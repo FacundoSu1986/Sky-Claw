@@ -23,7 +23,7 @@
 
 Para generar un parche de listas niveladas sin activarlo, consultá [WB315 con MO2 original y LOOT](wb315.md).
 
-Para inspeccionar registros o crear parches con SSEEdit, consultá [xEdit Bridge 1.6](xedit_bridge.md).
+Para inspeccionar registros o crear parches con SSEEdit, consultá [xEdit Bridge 2.0](xedit_bridge.md).
 
 El modo [Telegram](telegram.md) es opcional. La documentación de usuario no
 reemplaza el [SOP técnico del pipeline](../pipeline/skyrim_sop.md), que define

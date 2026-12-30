@@ -40,6 +40,7 @@ MAPA_SOP_ACCEPTANCE: dict[str, str | None] = {
     "xedit_admit_snapshot": PENDIENTE,
     "xedit_refresh": PENDIENTE,
     "xedit_patch_create": PENDIENTE,
+    "xedit_patch_commit": PENDIENTE,
     # PR 4b2a (D-L): BodySlide desde la GUI. Sin acceptance hasta que exista la vista (4b2b) y la barrera
     # de contención se levante.
     "run_bodyslide": PENDIENTE,
