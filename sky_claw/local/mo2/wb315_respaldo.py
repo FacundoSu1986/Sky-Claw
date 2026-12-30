@@ -16,10 +16,12 @@ from sky_claw.app.db.snapshot_manager import FileSnapshotManager, SnapshotInfo
 from sky_claw.local.mo2 import wb315_candidate_lab as lab
 from sky_claw.local.mo2 import wb315_salida as salida
 from sky_claw.local.mo2 import wb315_transaction as tx
+from sky_claw.local.mo2.wb315_recursos import bsas_en_ini
 from sky_claw.local.mo2.wrye_bash_contract import _path
 from sky_claw.local.tools.etapa6_testigos import ReservaWB315
 
 _LISTAS = ("modlist.txt", "plugins.txt", "loadorder.txt")
+_BSA = "archives.txt"
 _BLOQUE = 1024**2
 
 
@@ -34,7 +36,7 @@ def _digest(archivo: Path) -> str | None:
 def _originales(perfil: Path) -> dict[Path, str | None]:
     mo = perfil.parent.parent
     local = mo.parent / "WB315/organizador/local/Skyrim Special Edition"
-    archivos = [perfil / n for n in (*_LISTAS, "archives.txt", "lockedorder.txt", "settings.ini", "initweaks.ini")]
+    archivos = [perfil / n for n in (*_LISTAS, _BSA, "lockedorder.txt", "settings.ini", "initweaks.ini")]
     archivos.extend([mo / "ModOrganizer.ini", local / "plugins.txt", local / "loadorder.txt"])
     # Incluye ausencias, los INI locales y los archivos auxiliares que guarde MO2.
     # No se toca el contenido de partidas de otros perfiles.
@@ -46,6 +48,30 @@ def autoridad(perfil: Path) -> str:
     return lab._pin_canonico({str(k): v for k, v in _originales(perfil).items()})
 
 
+def _es_la_lista_de_mo2(archivo: Path, sha256: str | None, publicada: salida.VistaPublicada) -> bool:
+    """MO2 2.5.2 la vacía al lanzar un programa y la rehace al releer, así que puede completarla recién al activar.
+
+    Anota los BSA a la vista cuyo nombre empieza con el de un plugin activo. También los que declara el
+    ``Skyrim.ini`` del perfil, salvo que la persona haya desactivado esa opción. El juego y Wrye Bash no
+    la leen, pero cualquier otro contenido lo escribió otro programa.
+    """
+    if sha256 is None:
+        return False
+    with _path(archivo).open("rb") as f:
+        datos = f.read(_BLOQUE)
+    if hashlib.sha256(datos).hexdigest() != sha256:
+        return False
+    try:
+        *nombres, resto = datos.decode("utf-8").lower().split("\r\n")
+    except UnicodeDecodeError:
+        return False
+    activos = tuple(n[: -len(".esp")] for n, i in publicada.respuesta["orden"].items() if i >= 0)
+    propios = {n for n in publicada.bsa if n.startswith(activos)}
+    declarados = bsas_en_ini(archivo.with_name("Skyrim.ini")) & publicada.bsa
+    anotados = set(nombres)
+    return not resto and len(anotados) == len(nombres) and propios <= anotados <= propios | declarados
+
+
 @dataclass(frozen=True, slots=True)
 class Respaldo:
     perfil: Path
@@ -55,17 +81,21 @@ class Respaldo:
     huella: str
     destinos: tuple[str, ...]
 
-    def comprobar(self, *, activado: bool = False) -> None:
+    def comprobar(self, *, publicada: salida.VistaPublicada | None = None) -> None:
+        """``publicada`` es la vista que MO2 ya confirmó. Sin ella no pudo cambiar ningún archivo."""
         if _digest(self.registro) != self.huella or any(
             _digest(Path(s.snapshot_path)) != s.checksum for s in self.archivos
         ):
             raise ValueError("El respaldo de activación quedó incompleto.")
         actual = _originales(self.perfil)
         esperados = self.originales.copy()
-        if activado:
+        if publicada is not None:
             for nombre in _LISTAS:
                 esperados.pop(self.perfil / nombre, None)
                 actual.pop(self.perfil / nombre, None)
+            bsa = self.perfil / _BSA
+            if actual[bsa] != esperados[bsa] and _es_la_lista_de_mo2(bsa, actual[bsa], publicada):
+                esperados[bsa] = actual[bsa]
         if actual != esperados:
             raise ValueError("Cambios ajenos a la activación en la instancia.")
 

@@ -228,6 +228,8 @@ class VistaPublicada:
     rutas: tuple[str, ...]
     respuesta: dict[str, Any]
     salidas: posteriores.Posteriores
+    #: Nombres en minúsculas de los BSA que hay en la raíz de Data y de los mods activos.
+    bsa: frozenset[str]
 
 
 def inspeccionar(
@@ -271,9 +273,10 @@ def inspeccionar(
     _, grupos = configuracion_grupos(mo, perfil.name)
     # Una sola selección, con las salidas posteriores incluidas. Si alguna tapara una
     # fuente o sumara un recurso que WB leería, la huella no volvería a coincidir.
-    recursos = seleccionar_recursos_wb315(
+    seleccion = seleccionar_recursos_wb315(
         juego / "Data", [(n, mods_dir / n) for n in activos if n != MOD], bsas_ini_paths=externo._inis(perfil)
-    ).ganadores
+    )
+    recursos = seleccion.ganadores
     entradas, propias = posteriores.separar(recursos, mods_dir, activas, grupos)
     if huella_entradas(entradas, perfil, juego) != reserva.entradas:
         raise externo.DiagnosticoIncompletoError(
@@ -301,6 +304,7 @@ def inspeccionar(
             "archivos": {k: str(e.archivo) for k, e in vista.items()},
         },
         posteriores.Posteriores(libres, vigente.plugins, activas, vigente.pendientes),
+        seleccion.bsa_a_la_vista,
     )
 
 

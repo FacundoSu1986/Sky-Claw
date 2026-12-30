@@ -314,7 +314,9 @@ async def acreditar_pase(
     return cinco.estado.value
 
 
-async def _comprobar_posterior(custodia: _Custodia, reserva: store.ReservaWB315, datos: _Datos) -> salida.Foto:
+async def _comprobar_posterior(
+    custodia: _Custodia, reserva: store.ReservaWB315, datos: _Datos
+) -> tuple[salida.Foto, salida.VistaPublicada]:
     t = custodia.calculo.trabajo
     r = t.revision
     foto = await tx.fenced_io(dag.capturar_perfil, datos.perfil)
@@ -331,7 +333,7 @@ async def _comprobar_posterior(custodia: _Custodia, reserva: store.ReservaWB315,
         raise ValueError("MO2 no confirmó el orden, la publicación y el proveedor esperados.")
     await dag.exigir_mismo_sort_wb315(r.grupo.journal, datos.perfil, reserva.tx_loot, reserva.contexto_loot)
     await custodia.comprobar()
-    return foto
+    return foto, vista
 
 
 @dataclass(slots=True)
@@ -414,8 +416,8 @@ class _Operacion:
             self.permiso.exigir()
             self.enviada = True
             await _comprobar_despacho(c, datos, prever=False)
-            foto = await _comprobar_posterior(c, reserva, datos)
-            await tx.fenced_io(respaldo.comprobar, activado=True)
+            foto, vista = await _comprobar_posterior(c, reserva, datos)
+            await tx.fenced_io(respaldo.comprobar, publicada=vista)
             vuelo = build_flight_report(
                 manifest=manifiesto, transaction_status="committed", post_run_validation=validacion(reserva, foto)
             )
@@ -423,13 +425,14 @@ class _Operacion:
             await journal.persist_flight_report(vuelo, agent_id=AGENTE, transaction_id=ident)
             # El journal cedió el loop. El control que sólo cubre las tres listas no ve
             # un cambio en los demás archivos respaldados, ni antes ni después del commit.
-            await tx.fenced_io(respaldo.comprobar, activado=True)
+            await tx.fenced_io(respaldo.comprobar, publicada=vista)
             await c.comprobar()
             await journal.commit_transaction(ident)
             await exigir_commit(journal, reserva, foto)
-            if await _comprobar_posterior(c, reserva, datos) != foto:
+            final, vista = await _comprobar_posterior(c, reserva, datos)
+            if final != foto:
                 raise ValueError("Cambiaron las listas durante el commit.")
-            await tx.fenced_io(respaldo.comprobar, activado=True)
+            await tx.fenced_io(respaldo.comprobar, publicada=vista)
             await c.comprobar()
             # Desde aquí el cambio de MO2 está concluido y respaldado por el
             # journal. Una interrupción del CAS sólo admite reconciliar ese commit.
