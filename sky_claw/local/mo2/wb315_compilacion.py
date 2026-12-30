@@ -37,6 +37,8 @@ _SONDA = (
 
 @dataclass(frozen=True, slots=True)
 class Requisito:
+    """``detalle`` dice qué hacer cuando falta."""
+
     nombre: str
     cumple: bool
     detalle: str
@@ -94,7 +96,7 @@ def python_para_compilar() -> tuple[Path | None, Requisito]:
     for python in auto_detect.pythons_registrados(VERSION_PYTHON.rpartition(".")[0]):
         objecion = _objecion(_sondear(python))
         if not objecion:
-            return python, Requisito(nombre, True, "Listo.")
+            return python, Requisito(nombre, True, "")
         motivo = objecion
     return None, Requisito(
         nombre,
@@ -109,7 +111,7 @@ def visual_c() -> Requisito:
     nombre = "Bibliotecas de Visual C++ de 64 bits"
     raiz = os.environ.get("SYSTEMROOT")
     if raiz and all((Path(raiz) / "System32" / n).is_file() for n in ("vcruntime140.dll", "vcruntime140_1.dll")):
-        return Requisito(nombre, True, "Listo.")
+        return Requisito(nombre, True, "")
     return Requisito(
         nombre,
         False,
@@ -126,7 +128,7 @@ def espacio(raiz: Path) -> Requisito:
         return Requisito(nombre, False, "No se pudo medir. Revisá que la unidad esté conectada.")
     if libres < _ESPACIO:
         return Requisito(nombre, False, "Hace falta al menos 1 GB libre. Liberá espacio o elegí otra carpeta.")
-    return Requisito(nombre, True, "Listo.")
+    return Requisito(nombre, True, "")
 
 
 def _admitir(carpeta: Path) -> Path:

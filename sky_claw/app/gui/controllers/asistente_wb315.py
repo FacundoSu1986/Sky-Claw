@@ -9,11 +9,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import sys
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
+from sky_claw.aislamiento import perfil_aislado
 from sky_claw.app.gui.controllers.ritual_runner import (
     STORE_KEY_RITUAL_FEEDBACK,
     soltar_single_flight_de_rituales,
@@ -21,6 +23,7 @@ from sky_claw.app.gui.controllers.ritual_runner import (
 )
 from sky_claw.local.mo2 import wb315_apertura as apertura
 from sky_claw.local.mo2 import wb315_asistente as dominio
+from sky_claw.local.mo2.wb315_carpetas import Carpeta, listar
 from sky_claw.local.mo2.wb315_taller import Avance, CanceladoError, PasoError
 from sky_claw.local.mo2.wb315_transaction import fenced_io, fenced_task
 
@@ -36,7 +39,8 @@ T = TypeVar("T")
 Paso = Literal["", "revisar", "preparar", "abrir", "completar"]
 Tipo = Literal["info", "ok", "error"]
 
-_CLAVE = "asistente_wb315"
+#: Con qué nombre ocupa el turno que comparte con los rituales.
+CLAVE = "asistente_wb315"
 _AL_EMPEZAR = {
     "": "",
     "revisar": "Revisando la copia y el equipo. Puede tardar unos minutos",
@@ -126,6 +130,13 @@ class Asistente:
         )
 
     # ── Lo que pide la persona ────────────────────────────────────────────────
+
+    async def carpetas(self, ruta: str) -> tuple[Carpeta | None, str]:
+        """Lo que hay en una carpeta o el motivo por el que no se puede abrir."""
+        try:
+            return await asyncio.to_thread(listar, ruta), ""
+        except Exception as exc:
+            return None, dominio.explicar(exc)
 
     def editar(self, copia: str, trabajo: str) -> None:
         """Lo revisado vale sólo para las carpetas con las que se revisó."""
@@ -226,7 +237,7 @@ class Asistente:
         """Devuelve ``False`` si no empezó o si la detuvieron. Una falla se explica y también cuenta como terminada."""
         if self._operacion:
             return False
-        if turno and not tomar_single_flight_de_rituales(self._store, _CLAVE):
+        if turno and not tomar_single_flight_de_rituales(self._store, CLAVE):
             self._decir("Hay otra operación en curso en Sky-Claw. Esperá a que termine y volvé a intentar.", "error")
             return False
         tomado = turno
@@ -238,6 +249,8 @@ class Asistente:
                 soltar_single_flight_de_rituales(self._store)
 
         self._operacion, self._avance, self._reconciliable = operacion, Avance(), False
+        if turno:
+            self._decir("")
         tipo: Tipo = "ok"
         try:
             mensaje = await paso(soltar)
@@ -274,9 +287,14 @@ class Asistente:
             raise
 
 
+def disponible() -> bool:
+    """La copia se liga al ejecutable de Windows. Desde su propio Panel no se prepara otra."""
+    return sys.platform == "win32" and bool(getattr(sys, "frozen", False)) and not perfil_aislado()
+
+
 def obtener(store: ReactiveStore, crear: Callable[[], Asistente]) -> Asistente:
-    actual = store.get(_CLAVE)
+    actual = store.get(CLAVE)
     if not isinstance(actual, Asistente):
         actual = crear()
-        store.set(_CLAVE, actual)
+        store.set(CLAVE, actual)
     return actual

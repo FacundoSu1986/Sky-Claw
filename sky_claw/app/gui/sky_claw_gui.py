@@ -1055,7 +1055,7 @@ def main_page() -> None:
     # asistida), y esta función sólo lo transporta. La validación durable del
     # handoff queda en el servicio de cada etapa.
     from sky_claw.app.gui.controllers import activacion_wb315_panel as activacion
-    from sky_claw.app.gui.controllers import mo2_wb315
+    from sky_claw.app.gui.controllers import asistente_wb315, mo2_wb315
     from sky_claw.app.gui.views import activacion_wb315_dialogos as dialogos
 
     servicio_wb = getattr(runtime.app_context, "activacion_wb315", None)
@@ -1232,6 +1232,20 @@ def main_page() -> None:
             get_store(),
             cerrar=_cerrar_sky_claw,
             puede_cerrar=_operacion_externa_en_curso,
+        )
+
+    if asistente_wb315.disponible():
+        callbacks["on_asistente_wb315"] = lambda: asistente_wb315.obtener(
+            get_store(),
+            lambda: asistente_wb315.Asistente(
+                get_store(),
+                instaladas=lambda: (
+                    getattr(runtime.app_context, "mo2_install_dir", None),
+                    getattr(runtime.app_context, "skyrim_install_dir", None),
+                ),
+                ocupado=_operacion_externa_en_curso,
+                cerrar=_cerrar_sky_claw,
+            ),
         )
 
     callbacks["on_cerrar"] = _cerrar_sky_claw

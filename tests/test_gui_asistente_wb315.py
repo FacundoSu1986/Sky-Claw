@@ -155,7 +155,7 @@ async def test_preparar_exige_la_autorizacion_y_la_revision_que_la_persona_vio(c
     d = caso
     visto = await d.lista()
     await d.a.preparar(visto, autorizado=False)
-    assert "autoriz" in d.aviso()
+    assert "autoriz" in d.aviso() and d.a.estado().tipo == "error"
     d.revisado = _revisado("incompleta")
     await d.a.revisar(_COPIA, _TRABAJO)
     await d.a.preparar(visto, autorizado=True)

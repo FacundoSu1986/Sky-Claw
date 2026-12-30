@@ -73,6 +73,7 @@ from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 
 from .sections import create_preflight_panel
 from .sections.acerca_de import crear_tarjeta_acerca_de
+from .sections.asistente_wb315 import entrada_asistente_wb315
 from .sections.cofre import crear_tarjeta_cofre
 from .sections.copia_wb import boton_copia_wb
 from .sections.crash_juego import crear_informe_de_crash
@@ -2246,6 +2247,10 @@ def _rituales(callbacks: dict[str, Callable]) -> None:
                     boton.props("disabled")
                 else:
                     boton.on("click", al_tocar)
+    asistente = _cb(callbacks, "on_asistente_wb315")
+    if asistente is not None:
+        trabajando = en_curso is not None and en_curso.get("tool_key") == "asistente_wb315"
+        entrada_asistente_wb315(asistente, _dialogo_fuera_de_paneles, trabajando=trabajando)
     _etapa9_estado_panel()
     modo = modo_de_interaccion_del_cliente()
     guia: dict[str, Any] | None = None
