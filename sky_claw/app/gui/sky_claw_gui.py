@@ -1054,17 +1054,44 @@ def main_page() -> None:
     # para el handoff de DynDOLOD, ``fase="verificar"`` + testigo para la etapa 6
     # asistida), y esta función sólo lo transporta. La validación durable del
     # handoff queda en el servicio de cada etapa.
-    callbacks["on_ritual_resume"] = lambda tool_key, payload: create_tracked_task(
-        run_ritual_resume(
-            tool_key,
-            payload=payload,
-            supervisor=runtime.supervisor,
-            store=get_store(),
-            auto_approve=modo_local_enabled(),
-            tab_id=current_tab_id(),
-        ),
-        name="gui-ritual-resume",
-    )
+    from sky_claw.app.gui.controllers import activacion_wb315_panel as activacion
+    from sky_claw.app.gui.views import activacion_wb315_dialogos as dialogos
+
+    servicio_wb = getattr(runtime.app_context, "activacion_wb315", None)
+
+    def reanudar(tool_key: str, payload: dict[str, Any]) -> Any:
+        tab_id = current_tab_id()
+        store = get_store()
+
+        def verificar() -> Any:
+            return run_ritual_resume(
+                tool_key,
+                payload=payload,
+                supervisor=runtime.supervisor,
+                store=store,
+                auto_approve=modo_local_enabled(),
+                tab_id=tab_id,
+            )
+
+        if tool_key == "wrye_bash" and servicio_wb is not None and "run_id_esperado" in payload:
+            ventana = activacion.Ventana.capturar(ui.context.client)
+            return create_tracked_task(
+                activacion.verificar_y_ofrecer(ventana, store, servicio_wb, payload, verificar, dialogos.confirmar),
+                name="gui-wb315-verificar",
+            )
+        return create_tracked_task(verificar(), name="gui-ritual-resume")
+
+    callbacks["on_ritual_resume"] = reanudar
+    if servicio_wb is not None:
+        callbacks["on_comprobar_wb315"] = lambda: create_tracked_task(
+            activacion.comprobar(
+                activacion.Ventana.capturar(ui.context.client),
+                servicio_wb,
+                runtime.supervisor,
+                dialogos.mostrar_control,
+            ),
+            name="gui-wb315-comprobar",
+        )
 
     # Follow-up C: the "Instalar" button (Ritual in "No instalado" state) downloads
     # the tool via ToolsInstaller. Download approval is parked in the GUI modal

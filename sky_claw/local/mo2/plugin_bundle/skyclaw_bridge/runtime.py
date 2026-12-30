@@ -508,6 +508,22 @@ class BridgeLaunchController:
         self._launching = 0
         self._terminalidad_incierta = False
         self._orden_loot: tuple[str, str] | None = None
+        self._origen_wb315: tuple[str, str] | None = None
+
+    def admitir_wb315(self, job_id: str, perfil: str, consumir: bool) -> bool:
+        """La entrega de LOOT y la primera activación tienen consumos independientes."""
+        with self._lock:
+            if (
+                self._origen_wb315 != (job_id, perfil)
+                or self._stopping
+                or self._terminalidad_incierta
+                or self._jobs
+                or self._launching
+            ):
+                return False
+            if consumir:
+                self._origen_wb315 = None
+            return True
 
     def consumir_orden_loot(self, job_id: str, perfil: str) -> bool:
         """Sólo el último ordenamiento cerrado permite una entrega en el hilo de MO2."""
@@ -523,6 +539,7 @@ class BridgeLaunchController:
             if self._launching:
                 raise BridgeCommandError("la instancia MO2 ya tiene un lanzamiento en curso")
             self._orden_loot = None
+            self._origen_wb315 = None
             self._launching += 1
 
         def before_start() -> None:
@@ -740,6 +757,7 @@ class BridgeLaunchController:
                         and running.request.asentar_loot
                     ):
                         self._orden_loot = running.request.job_id, running.request.profile
+                        self._origen_wb315 = self._orden_loot
         if self._log_info is not None:
             # El evento que sigue (``worker_exit`` o el error de terminación) es lo que el broker espera para decidir:
             # el log no puede impedir ninguno de los dos.

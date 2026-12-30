@@ -2228,6 +2228,15 @@ def _rituales(callbacks: dict[str, Callable]) -> None:
     # re-renderizar la página (que resetearía el input del chat).
     en_curso = ritual_en_curso(get_store())
     accion = resolve_ritual_resume_action(get_store(), current_tab_id())
+    comprobar = callbacks.get("on_comprobar_wb315")
+    if callable(comprobar) and get_store().get(STORE_KEY_LECTOR_WB315) is True:
+        boton = ui.element("button").classes("sc-btn sc-btn--ghost").style("padding:9px 14px; font-size:12px;")
+        with boton:
+            ui.label("Comprobar parche y entrada a Synthesis")
+        if en_curso is not None:
+            boton.props("disabled")
+        else:
+            boton.on("click", comprobar)
     _etapa9_estado_panel()
     modo = modo_de_interaccion_del_cliente()
     guia: dict[str, Any] | None = None

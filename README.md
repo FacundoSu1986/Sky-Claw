@@ -60,6 +60,10 @@ El modo asistido sigue disponible. Para probar la construcción desatendida de l
 
 **Pruebas en Windows.** En [cuatro construcciones desde el Panel](docs/validation/2026-12-27_wb315_mo2_loot.md), LOOT ordenó dos perfiles de **92 y 89 mods habilitados** (86 y 83 plugins activos). Las muestras incluían mods sintéticos. WB315 generó parches de 392 y 389 registros. Se verificaron sin activarlos ni iniciar el juego.
 
+**Nexus Mods.** En [dos tandas con Sky-Claw](docs/validation/2026-12-29_nexus_loot_wb315.md) Nexus confirmó **10 descargas de 10 mods distintos**. Ocho paquetes pasaron además el filtro de datos simples del laboratorio y dos incluían FOMOD. Se dejaron comprimidos. En una prueba anterior se habían instalado tres con confirmación.
+
+**Activación de WB315.** En otra copia, después de una aprobación independiente, MO2 usó el parche verificado. El [control de entrada de Synthesis](docs/validation/2026-12-29_nexus_loot_wb315.md#activación-y-lectura-posterior) aceptó la etapa 6 tras reabrir las aplicaciones. No se ejecutó el motor de Synthesis.
+
 El inventario completo de pendientes, verificado contra el código, está en
 [`docs/pending_ooda_status.md`](docs/pending_ooda_status.md).
 

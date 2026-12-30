@@ -174,6 +174,7 @@ _LOCK_STAGING_DIR = _BaseDeCoordinacionDurable()
 _SNAPSHOT_STAGING_DIR = pathlib.Path(".skyclaw_backups") / "snapshots"
 
 if TYPE_CHECKING:
+    from sky_claw.local.mo2.wb315_activacion import ActivacionWB315
     from sky_claw.local.tools.bodyslide_operador import EstadoParaLaVentana
     from sky_claw.local.tools.loot_service import LootSortingService
 
@@ -727,6 +728,7 @@ class AppContext:
         self.dyndolod_spawn_strategy: BrokeredDynDOLODSpawnStrategy | VfsRequiredDynDOLODSpawnStrategy | None = None
         self.wrye_bash_service: WryeBashPipelineService | None = None
         self.auxiliar_lectura_wb315: pathlib.Path | None = None
+        self.activacion_wb315: ActivacionWB315 | None = None
         #: PR-4a (ADR 0019): cableado del backend de Synthesis de esta sesión (backend, broker,
         #: `instance_id`, Fase 1). Retiene el broker, así que vive y muere con él.
         self.synthesis_cableado: CableadoDeSynthesis | None = None
@@ -1166,6 +1168,7 @@ class AppContext:
         self.dyndolod_spawn_strategy = None
         self.wrye_bash_service = None
         self.auxiliar_lectura_wb315 = None
+        self.activacion_wb315 = None
         self.synthesis_cableado = None
         self.pandora_lanzador = None
         self.bodyslide_cableado = None
@@ -2476,8 +2479,11 @@ class AppContext:
                 )
             if lectura_wb315 is not None and headless_backend is None:
                 raise ValueError("La sesión de lectura de WB315 requiere el puente de la instancia seleccionada.")
-            # Al Panel sólo le hace falta la ruta ya validada. El permiso y el resultado quedan en el backend.
             self.auxiliar_lectura_wb315 = lectura_wb315.auxiliar if lectura_wb315 is not None else None
+            if lectura_wb315 is not None and headless_backend is not None:
+                from sky_claw.local.mo2.wb315_activacion import ActivacionWB315
+
+                self.activacion_wb315 = ActivacionWB315(headless_backend)
             self.wrye_bash_service = WryeBashPipelineService(
                 path_resolver=path_service,
                 plugin_limit_guard=PluginLimitGuard(path_resolver=path_service).run,
