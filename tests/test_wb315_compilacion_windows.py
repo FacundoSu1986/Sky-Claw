@@ -55,37 +55,7 @@ def taller() -> Iterator[Taller]:
         sys.stderr.write(f"[wb315 nativo] {registro.name}\n{final}\n")
 
 
-def _python_org(taller: Taller) -> Path:
-    """Diagnóstico temporal. Instala el Python de python.org por usuario, como lo haría una persona."""
-    import hashlib
-    import subprocess
-    import urllib.request
-    import winreg
-
-    url = "https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe"
-    with urllib.request.urlopen(url, timeout=120) as r:
-        datos = r.read()
-    assert hashlib.sha256(datos).hexdigest() == "5ee42c4eee1e6b4464bb23722f90b45303f79442df63083f05322f1785f5fdde"
-    instalador = taller.raiz / "python-3.11.9-amd64.exe"
-    instalador.write_bytes(datos)
-    r = subprocess.run([str(instalador), "/quiet", "InstallAllUsers=0", "Include_launcher=0", "Shortcuts=0"])
-    sys.stderr.write(f"[wb315 nota] el instalador sale con {r.returncode}\n")
-    for orden in (["tzutil", "/s", "Argentina Standard Time"], ["pwsh", "-NoProfile", "-c", "Set-Culture es-AR"]):
-        r = subprocess.run(orden, capture_output=True)
-        sys.stderr.write(f"[wb315 nota] {orden[0]} sale con {r.returncode} {r.stderr[-200:]!r}\n")
-    for raiz in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-        try:
-            with winreg.OpenKey(raiz, r"SOFTWARE\Python\PythonCore\3.11\InstallPath") as k:
-                sys.stderr.write(
-                    f"[wb315 nota] registro {raiz == winreg.HKEY_CURRENT_USER} {winreg.QueryValue(k, None)}\n"
-                )
-        except OSError as e:
-            sys.stderr.write(f"[wb315 nota] registro {e}\n")
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"SOFTWARE\Python\PythonCore\3.11\InstallPath") as k:
-        return Path(winreg.QueryValue(k, None)) / "python.exe"
-
-
-def _describir(taller: Taller, python: Path, fuente, nombre: str) -> None:
+def _describir(taller: Taller, python: Path, fuente, etiqueta: str, *edicion: str) -> None:
     """Diagnóstico temporal. Escribe las huellas de cada pieza del resultado, sin publicar ningún binario."""
     import asyncio
     import base64
@@ -101,14 +71,11 @@ def _describir(taller: Taller, python: Path, fuente, nombre: str) -> None:
     def sha(b: bytes) -> str:
         return hashlib.sha256(b).hexdigest()
 
-    destino = taller.raiz / nombre
-    sonda = "import sys; print(sys.version, sys.base_prefix, sys.path)"
-    r = subprocess.run([str(python), "-I", "-B", "-c", sonda], capture_output=True)
-    sys.stderr.write(f"[wb315 nota] {nombre} {r.stdout!r}\n")
+    destino = taller.raiz / etiqueta
     compilador = receta.obtener(taller, lambda url: asyncio.run(fuente(url)), Avance())
-    opciones = ("--lectura", "--descargar", "--pypi", "--destino", str(destino))
+    opciones = (*edicion, "--descargar", "--pypi", "--destino", str(destino))
     r = subprocess.run([str(python), "-I", "-B", "-X", "utf8", str(compilador), *opciones], capture_output=True)
-    sys.stderr.write(f"[wb315 nota] {nombre} sale con {r.returncode} {r.stderr[-300:]!r}\n")
+    sys.stderr.write(f"[wb315 nota] {etiqueta} sale con {r.returncode} {r.stderr[-300:]!r}\n")
     informe = json.loads((destino / "build/verification.json").read_bytes())
     datos = (destino / "build/dist/SkyClawWB315LL/SkyClawWB315LL.exe").read_bytes()
     nt = struct.unpack_from("<I", datos, 0x3C)[0]
@@ -146,7 +113,7 @@ def _describir(taller: Taller, python: Path, fuente, nombre: str) -> None:
     }
     texto = base64.b64encode(zlib.compress(json.dumps(doc).encode(), 9)).decode()
     for i in range(0, len(texto), 180):
-        sys.stderr.write(f"[wb315 {nombre}] {texto[i : i + 180]}\n")
+        sys.stderr.write(f"[wb315 {etiqueta}] {texto[i : i + 180]}\n")
 
 
 @pytest.mark.skipif("WB315_TEST_TRABAJO" not in os.environ, reason="Compila de verdad y necesita Windows e Internet")
@@ -158,8 +125,8 @@ def test_se_compila_se_cancela_y_se_reutiliza_con_los_programas_de_esta_pc(talle
     def compilar(avance: Avance) -> Path:
         return asistente._compilado(taller, equipo, asistente._con_avance(avance), avance)
 
-    _describir(taller, equipo.python, asistente._con_avance(Avance()), "diag")
-    _describir(taller, _python_org(taller), asistente._con_avance(Avance()), "oficial")
+    for etiqueta, *edicion in (("lectura", "--lectura"), ("primera",)):
+        _describir(taller, equipo.python, asistente._con_avance(Avance()), etiqueta, *edicion)
 
     # Diez vueltas son unos cinco segundos. A esa altura ya corren los programas que lanza la receta.
     cancelado = _Anotado(corte=10)
