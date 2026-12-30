@@ -94,11 +94,12 @@ def recordar(copia: Path, trabajo: Path) -> None:
 
 
 def sugerir_trabajo(copia: str) -> str:
-    """En la unidad de la copia y con un nombre corto, porque la compilación crea rutas largas."""
-    try:
-        return str(Path(ruta_escrita(copia).anchor) / "SkyClaw-WB315")
-    except PasoError:
-        return ""
+    """En la unidad de la copia y con un nombre corto, porque la compilación crea rutas largas.
+
+    Se llama mientras la persona escribe. Por eso mira sólo el texto y no el disco.
+    """
+    ruta = Path(copia.strip().strip('"').strip())
+    return str(Path(ruta.anchor) / "SkyClaw-WB315") if ruta.is_absolute() and "\\\\" not in ruta.anchor else ""
 
 
 # ── Revisar ───────────────────────────────────────────────────────────────────
