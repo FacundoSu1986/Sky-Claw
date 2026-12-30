@@ -9,6 +9,7 @@ import asyncio
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+from typing import get_args
 
 import pytest
 
@@ -284,6 +285,22 @@ async def test_detener_termina_el_paso_y_pide_revisar_de_nuevo(caso):
     assert "Se detuvo" in e.aviso and d.libre() and len(d.revisiones) == revisiones
     d.a.detener()
     assert not d.a.estado().deteniendo, "Sin nada en curso no hay qué detener"
+
+
+def test_cada_paso_declara_si_se_puede_detener(caso):
+    """Completar una activación no se corta a la mitad. Un paso nuevo tiene que decidirlo acá."""
+
+    def se_detiene(paso):
+        caso.a._operacion = paso
+        return caso.a.estado().se_detiene
+
+    assert {paso: se_detiene(paso) for paso in get_args(ctl.Paso)} == {
+        "": False,
+        "revisar": False,
+        "preparar": True,
+        "abrir": True,
+        "completar": False,
+    }
 
 
 async def test_si_se_cierra_sky_claw_el_trabajo_se_detiene_antes_de_salir(caso):

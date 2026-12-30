@@ -47,6 +47,8 @@ _AL_EMPEZAR = {
     "abrir": "Abriendo la copia",
     "completar": "Completando la activación",
 }
+#: Revisar no cambia nada y completar una activación no admite un corte.
+_SE_DETIENEN = ("preparar", "abrir")
 _FEEDBACK = {"info": "info", "ok": "positive", "error": "negative"}
 
 
@@ -120,7 +122,7 @@ class Asistente:
             texto=(avance.texto if en_curso else "") or _AL_EMPEZAR[self._operacion],
             hecho=avance.hecho if en_curso else 0,
             total=avance.total if en_curso else 0,
-            se_detiene=self._operacion not in ("", "revisar"),
+            se_detiene=self._operacion in _SE_DETIENEN,
             deteniendo=en_curso and avance.cancelado,
             revisado=self._revisado,
             siguiente=self._siguiente(),
@@ -275,7 +277,10 @@ class Asistente:
         return True
 
     async def _en_hilo(self, funcion: Callable[..., T], *args: Any) -> T:
-        """Si se cierra Sky-Claw, detiene el trabajo y espera a que termine. Nada queda escribiendo por su cuenta."""
+        """Si se cierra Sky-Claw, detiene el trabajo y espera a que termine.
+
+        Sólo sigue por su cuenta el Sky-Claw de la copia que completa una activación, porque no admite un corte.
+        """
         tarea = asyncio.ensure_future(asyncio.to_thread(funcion, *args))
         try:
             return await asyncio.shield(tarea)
@@ -287,7 +292,7 @@ class Asistente:
 
 
 def habitual(app_context: Any) -> dominio.Instaladas:
-    """Puede faltar algo mientras Sky-Claw termina de arrancar."""
+    """Las carpetas que Sky-Claw ya usa, para proponerlas. Puede faltar alguna."""
     mo2 = getattr(app_context, "mo2", None)
     return dominio.Instaladas(
         mo2=getattr(app_context, "mo2_install_dir", None),

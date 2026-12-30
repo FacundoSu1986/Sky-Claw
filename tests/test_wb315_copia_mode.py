@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from sky_claw import __main__ as app
+from sky_claw.app.db.load_order_coordination import LoadOrderCoordination, estado_reserva
 from sky_claw.app.modes import wb315_copia_mode as modo
 from sky_claw.local.local_config import persistir_campo
 from sky_claw.local.mo2 import wb315_apertura as apertura
@@ -146,24 +147,24 @@ def test_si_la_copia_ya_no_sirve_el_asistente_muestra_el_motivo(copia):
     assert e.procesos[0].poll() == 1 and not (e.control / "ventana.json").exists()
 
 
-def test_los_ajustes_de_la_copia_valen_hasta_cerrar_su_panel(copia, monkeypatch):
-    """Cambiar el tema reescribe un archivo que acredita el comprobante. Eso no puede dejar la copia sin abrir."""
-    ajustes, comprobante = copia.control / "home/.sky_claw/config.toml", copia.raiz / "WB315/sesion.json"
-    original, acreditado = ajustes.read_bytes(), comprobante.read_bytes()
+def test_al_abrir_se_repone_la_configuracion_que_acredita_el_comprobante(copia, monkeypatch):
+    """Instalar una herramienta desde el Panel de la copia la cambia. Eso no puede dejar la copia sin abrir."""
+    config, comprobante = copia.control / "home/.sky_claw/config.toml", copia.raiz / "WB315/sesion.json"
+    original, acreditado = config.read_bytes(), comprobante.read_bytes()
     pedido = _pedido(copia.raiz)
     archivo = _entrar(monkeypatch, pedido)
-    persistir_campo(ajustes, "tema_gui", "hielo_fuego")
-    cambiado = ajustes.read_bytes()
-    assert cambiado != original
+    persistir_campo(config, "pandora_exe", str(copia.raiz / "Pandora.exe"))
+    cambiada = config.read_bytes()
+    assert cambiada != original
     assert _correr(pedido)[:2] == ["--mode", "gui"] and json.loads(archivo.read_bytes())["success"] is True
-    assert ajustes.read_bytes() == original and comprobante.read_bytes() == acreditado
-    assert ajustes.with_name("config.anterior.toml").read_bytes() == cambiado, "Lo cambiado no se pierde"
+    assert config.read_bytes() == original and comprobante.read_bytes() == acreditado
+    assert config.with_name("config.anterior.toml").read_bytes() == cambiada, "Lo cambiado no se pierde"
 
 
-def test_reponer_los_ajustes_no_tapa_otro_cambio(copia, monkeypatch):
+def test_reponer_la_configuracion_no_tapa_otro_cambio(copia, monkeypatch):
     pedido = _pedido(copia.raiz)
     archivo = _entrar(monkeypatch, pedido)
-    persistir_campo(copia.control / "home/.sky_claw/config.toml", "tema_gui", "hielo_fuego")
+    persistir_campo(copia.control / "home/.sky_claw/config.toml", "pandora_exe", str(copia.raiz / "Pandora.exe"))
     (copia.raiz / "MO2/plugins/skyclaw_bridge/bridge_config.json").write_text("{}")
     with pytest.raises(SystemExit):
         _correr(pedido)
@@ -280,6 +281,28 @@ async def test_una_activacion_pendiente_se_completa_y_recien_entonces_abre(calcu
     assert d.a.leer_recibo(d.clave).wb315 == pendiente
     comando, respuesta = await pedir("panel")
     assert comando[:2] == ["--mode", "gui"] and respuesta["success"] is True
+
+
+async def test_una_reserva_en_uso_se_explica_y_no_se_retira(calculada, monkeypatch):
+    """Es de otro intento que sigue trabajando o de un corte de luz. Desde acá no hay forma de distinguirlos."""
+    d = calculada
+    ficha = await _prever(d)
+    with monkeypatch.context() as m:
+        m.setattr(store.AlmacenJSON, "confirmar_wb315", lambda *a: False)
+        await d.activacion.responder(ficha, d.persona, True)
+    pendiente = d.a.pendiente_wb315(d.clave)
+    estado = d.raiz / "WB315/control/home/.sky_claw/state"
+    async with LoadOrderCoordination(estado) as coordinacion:
+        await coordinacion._reservar("wb315-lectura", "de-otro-intento")
+    pedido = _pedido(d.raiz, "reconciliar")
+    archivo = _entrar(monkeypatch, pedido)
+    with pytest.raises(SystemExit):
+        await asyncio.to_thread(_correr, pedido)
+    respuesta = json.loads(archivo.read_bytes())
+    assert respuesta["success"] is False
+    assert "Esperá unos minutos" in respuesta["message"] and "usá otra" in respuesta["message"]
+    assert (await estado_reserva(state_root=estado)).token == "de-otro-intento"
+    assert d.a.pendiente_wb315(d.clave) == pendiente
 
 
 async def test_una_activacion_alterada_no_se_ofrece_completar(calculada, monkeypatch):

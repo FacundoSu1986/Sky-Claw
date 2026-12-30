@@ -38,7 +38,10 @@ async def reconciliar(s: inicio.Solicitud) -> str:
     clave = salida.clave_de(perfil, d.skyrim_path)
     previo = await estado_reserva(state_root=estado)
     if previo.token is not None or previo.lease_vigente:
-        raise ValueError("Hay una reserva anterior. No se puede acreditar el cierre.")
+        raise ValueError(
+            "Hay otra operación de esta copia en curso o quedó cortada. Esperá unos minutos y volvé a intentar. Si sigue "
+            "igual, conservá esta copia para revisión y usá otra."
+        )
     g = create_rollback_components(coordinacion, snapshot_dir=snapshots)
     async with g.journal as journal:
         try:

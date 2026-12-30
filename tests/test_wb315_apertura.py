@@ -6,6 +6,7 @@ relevo de los puertos sólo se acreditan en Windows.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
@@ -20,7 +21,6 @@ from sky_claw.local.mo2 import wb315_apertura as apertura
 from sky_claw.local.mo2 import wb315_asistente as asistente
 from sky_claw.local.mo2 import wb315_inicio as inicio
 from sky_claw.local.mo2.wb315_taller import Avance, CanceladoError, PasoError
-from tests.test_wb315_asistente import _al_ver
 from tests.test_wb315_asistente import entorno as entorno
 from tests.test_wb315_inicio import ingreso as ingreso
 
@@ -128,40 +128,87 @@ def test_una_activacion_pendiente_se_ofrece_completar(lista):
     assert e.procesos[-1].poll() == 0
 
 
-def test_cancelar_o_esperar_demasiado_termina_el_programa(lista, monkeypatch):
+#: Lo que se le pide al Sky-Claw de la copia y si se puede cortar a la mitad.
+_PEDIDOS = {"panel": (apertura.abrir_panel, True), "reconciliar": (apertura.completar, False)}
+
+
+@pytest.mark.parametrize("corte", ["cancelar", "plazo"])
+@pytest.mark.parametrize("accion", sorted(_PEDIDOS))
+def test_el_que_completa_una_activacion_nunca_se_corta(lista, monkeypatch, accion, corte):
+    """Mientras completa, tiene reservado el orden de carga. Si lo cortan, esa reserva queda y la copia no abre más."""
     e = lista
     e.modo("cuelga")
+    pedir, se_corta = _PEDIDOS[accion]
     avance = Avance()
 
     def cancelar_al_arrancar():
         while not (e.control / "recibido.json").exists():
             time.sleep(0.01)
-        _al_ver(avance, "Abriendo el Panel", avance.cancelar)
+        avance.cancelar()
 
-    threading.Thread(target=cancelar_al_arrancar, daemon=True).start()
-    with pytest.raises(CanceladoError):
-        e.abrir(avance)
-    monkeypatch.setattr(apertura, "_PLAZO", 0.2)
-    with pytest.raises(PasoError, match="tardó"):
-        e.abrir()
-    assert all(p.poll() is not None for p in e.procesos) and len(e.procesos) == 2 and _sin_restos(e)
+    if corte == "cancelar":
+        threading.Thread(target=cancelar_al_arrancar, daemon=True).start()
+    else:
+        monkeypatch.setattr(apertura, "_PLAZO", 0.2)
+    with pytest.raises(CanceladoError if corte == "cancelar" else PasoError) as falla:
+        pedir(str(e.raiz), str(e.trabajo), avance)
+    if corte == "plazo":
+        assert "Esperá unos minutos" in str(falla.value), "Reiniciar la PC también lo cortaría"
+    [proceso] = e.procesos
+    assert (proceso.poll() is not None) is se_corta and _sin_restos(e)
+
+
+def test_quien_corta_un_programa_de_la_copia_esta_contado():
+    """Otro corte tiene que decidir acá si puede alcanzar al que completa una activación."""
+    paquete = Path(apertura.__file__).parents[2]
+    pedidos, cortes = set(), set()
+    for ruta in paquete.rglob("*.py"):
+        texto = ruta.read_text(encoding="utf8")
+        if "wb315_apertura" not in texto and ruta.name != "wb315_apertura.py":
+            continue
+        for funcion in (f for f in ast.walk(ast.parse(texto)) if isinstance(f, ast.FunctionDef | ast.AsyncFunctionDef)):
+            for n in ast.walk(funcion):
+                if isinstance(n, ast.Call) and ast.unparse(n.func) == "_pedir":
+                    pedidos.add(ast.literal_eval(n.args[0]))
+                if isinstance(n, ast.Name | ast.Attribute) and ast.unparse(n) in ("terminar", "apertura.terminar"):
+                    cortes.add((ruta.relative_to(paquete).as_posix(), funcion.name))
+    assert pedidos == set(_PEDIDOS)
+    controlador = "app/gui/controllers/asistente_wb315.py"
+    # Los dos alcanzan sólo al que abre el Panel. ``paso`` es la operación que arma ``abrir``.
+    assert cortes == {("local/mo2/wb315_apertura.py", "_pedir"), (controlador, "abrir"), (controlador, "paso")}
+
+
+def _nombrar_programa(e, carpeta):
+    """El comprobante pasa a nombrar otro programa, con su huella verdadera."""
+    carpeta.mkdir(parents=True, exist_ok=True)
+    ajeno = carpeta / "SkyClawApp.exe"
+    ajeno.write_bytes(b"ajeno")
+    ruta = e.raiz / "WB315/sesion.json"
+    datos = json.loads(ruta.read_bytes())
+    archivos = {k: v for k, v in datos["archivos"].items() if not k.endswith("SkyClawApp.exe")}
+    archivos[str(ajeno)] = hashlib.sha256(b"ajeno").hexdigest()
+    ruta.write_text(json.dumps({**datos, "archivos": archivos}), encoding="utf8")
 
 
 def test_un_comprobante_no_puede_elegir_que_programa_se_ejecuta(lista, tmp_path):
     """La copia puede venir de otra persona. Sólo corre este Sky-Claw o uno guardado por el asistente."""
     e = lista
-    ruta = e.raiz / "WB315/sesion.json"
-    original = json.loads(ruta.read_bytes())
-    propio = next(k for k in original["archivos"] if k.endswith("SkyClawApp.exe"))
     for carpeta in (tmp_path, tmp_path / "programa-ajeno", e.trabajo / "otra", e.trabajo / "programa-1/adentro"):
-        carpeta.mkdir(parents=True, exist_ok=True)
-        ajeno = carpeta / "SkyClawApp.exe"
-        ajeno.write_bytes(b"ajeno")
-        archivos = {k: v for k, v in original["archivos"].items() if k != propio}
-        archivos[str(ajeno)] = hashlib.sha256(b"ajeno").hexdigest()
-        ruta.write_text(json.dumps({**original, "archivos": archivos}), encoding="utf8")
+        _nombrar_programa(e, carpeta)
         with pytest.raises(PasoError, match="otro Sky-Claw"):
             e.abrir()
+    assert not e.procesos
+
+
+@pytest.mark.parametrize("accion", sorted(_PEDIDOS))
+def test_una_copia_tampoco_puede_traer_el_programa_que_la_abre(lista, accion):
+    """Pasaría si alguien elige como carpeta de trabajo una de la propia copia. Preparar ya lo impedía."""
+    e = lista
+    e.modo("falla")
+    for trabajo in (e.raiz, e.raiz / "adentro", e.raiz.parent):
+        _nombrar_programa(e, trabajo / "programa-1")
+        with pytest.raises(PasoError, match="fuera de la copia"):
+            _PEDIDOS[accion][0](str(e.raiz), str(trabajo), Avance())
     assert not e.procesos
 
 

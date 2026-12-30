@@ -22,7 +22,7 @@ from sky_claw.local.mo2 import wb315_inicio as inicio
 from sky_claw.local.mo2 import wb315_sesion as sesion
 from sky_claw.local.mo2.wb315_asistente import PREFIJO_PROGRAMA, PROGRAMA, recordar
 from sky_claw.local.mo2.wb315_candidate_lab import digest
-from sky_claw.local.mo2.wb315_taller import Avance, PasoError, ruta_escrita
+from sky_claw.local.mo2.wb315_taller import Avance, PasoError, Taller, ruta_escrita
 from sky_claw.local.mo2.wrye_bash_contract import _path
 from sky_claw.local.tools._process import _kill_tree_windows
 
@@ -104,7 +104,7 @@ def _esperar(proceso: subprocess.Popen[bytes], archivo: Path, avance: Avance, te
         if termino:
             raise NoAbreError("El Sky-Claw de la copia se cerró sin responder. Volvé a intentar.")
         if time.monotonic() > limite:
-            raise PasoError("La copia tardó demasiado en responder. Reiniciá la PC si sigue ocurriendo.")
+            raise PasoError("La copia tardó demasiado en responder. Esperá unos minutos y volvé a intentar.")
         avance(texto)
         avance.esperar(_PULSO)
 
@@ -121,10 +121,10 @@ def _pedir(
     accion: str, copia: str, trabajo: str, avance: Avance, texto: str, wait_pid: int | None = None
 ) -> subprocess.Popen[bytes]:
     avance(texto)
-    carpeta = ruta_escrita(trabajo)
     p = inicio.preparada(str(ruta_escrita(copia)))
     if p is None:
         raise PasoError("Todavía no está preparada. Revisá la copia y elegí «Preparar la copia».")
+    carpeta = Taller.ubicar(trabajo, fuera_de=p.raiz).raiz
     exigir_programa(p, carpeta)
     control = p.raiz / "WB315/control"
     archivo = _path(control / "temp" / f"asistente-{uuid.uuid4().hex}.json")
@@ -136,7 +136,9 @@ def _pedir(
                 proceso.wait(timeout=_CIERRE)
             raise NoAbreError(respuesta.message, reconciliable=respuesta.reconciliable)
     except BaseException:
-        terminar(proceso)
+        # El que completa una activación tiene reservado el orden de carga. Cortarlo dejaría la copia sin poder abrir.
+        if accion == "panel":
+            terminar(proceso)
         raise
     finally:
         with contextlib.suppress(OSError):
@@ -153,11 +155,13 @@ def abrir_panel(copia: str, trabajo: str, avance: Avance) -> subprocess.Popen[by
 
 
 def completar(copia: str, trabajo: str, avance: Avance) -> None:
-    """Completa el registro de una activación que MO2 ya había confirmado. No activa ni restaura nada."""
+    """Completa el registro de una activación que MO2 ya había confirmado. No activa ni restaura nada.
+
+    Una vez pedido, termina solo. Cancelar, cerrar Sky-Claw o agotar la espera dejan de mirarlo, sin cortarlo.
+    """
     proceso = _pedir("reconciliar", copia, trabajo, avance, "Completando la activación pendiente de la copia")
     with contextlib.suppress(subprocess.TimeoutExpired):
         proceso.wait(timeout=_CIERRE)
-    terminar(proceso)
 
 
 def abrir_mo2(copia: Path, perfil: str, auxiliar: Path) -> None:
