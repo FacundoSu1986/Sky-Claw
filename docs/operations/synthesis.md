@@ -19,8 +19,8 @@ válidos y la corrida no requiere una aprobación.
    `Synthesis.Bethesda.CLI.exe` dentro de `<install_dir>/SynthesisCLI`, sin enlaces y bajo las
    raíces autorizadas. Un `SYNTHESIS_EXE` explícito tiene prioridad. Corregilo o retiralo si
    quedó apuntando a una instalación anterior.
-4. Declarar `SYNTHESIS_PIPELINE_SETTINGS` con la ruta absoluta de `PipelineSettings.json` permite
-   verificar el orden de todos los grupos y los cambios en el archivo al comprobar la etapa 7.
+4. Para que DynDOLOD pueda verificar la etapa 7 también después de reiniciar Sky-Claw, configurá
+   `SYNTHESIS_PIPELINE_SETTINGS` con la ruta absoluta del `PipelineSettings.json` que vas a usar.
    Configurá `SYNTHESIS_PROFILE_IDENTIFIER` si el identificador de Synthesis difiere del perfil de
    MO2. En `brokered`, usá `fijar_preset_synthesis` para fijar las revisiones de los patchers de
    Git. En `standalone`, Synthesis resuelve las etiquetas y ramas por su cuenta e ignora el
@@ -65,10 +65,14 @@ que informa ese control.
 ## Recibos y actualización
 
 Cada grupo publicado lleva un archivo `.skyclaw-synthesis-….json.mohidden` junto a los ESP. Conservá
-esos archivos al respaldar la salida y su perfil. Una salida administrada antigua sin recibo necesita una
-regeneración. Las salidas históricas externas sin recibo admiten una comprobación del orden, de la
-cabecera TES4 y de la presencia de los masters. En ese caso no se puede acreditar qué corrida generó
-sus bytes.
+esos archivos al respaldar la salida y su perfil. El servicio recuerda en la sesión los ajustes de
+la última publicación. Los recibos nuevos guardan huellas de la ruta y del contenido. Si falta la
+ruta tras reiniciar, declará el archivo original con `SYNTHESIS_PIPELINE_SETTINGS` y repetí el
+control. Si moviste o modificaste ese archivo, volvé a generar el parche con los ajustes correctos.
+
+Si tenés una salida administrada antigua sin recibo, volvé a generarla. Para las salidas históricas
+externas sin recibo se puede comprobar el orden, la cabecera TES4 y la presencia de los masters.
+En ese caso no se puede acreditar qué corrida generó los archivos.
 
 ## Comprobación pendiente en Windows
 

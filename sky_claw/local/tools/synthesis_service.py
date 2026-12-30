@@ -59,6 +59,7 @@ from sky_claw.local.tools.output_targets import (
 )
 from sky_claw.local.tools.patcher_pipeline import PatcherPipeline, PatcherPipelineError
 from sky_claw.local.tools.stage_guard_messages import ACCION_POR_ETAPA, registrar_denegacion
+from sky_claw.local.tools.synthesis_configuracion import PerfilDeSynthesis as PerfilDeSynthesis
 from sky_claw.local.tools.synthesis_recibo import guardar_recibos_synthesis
 from sky_claw.local.tools.synthesis_runner import (
     SynthesisConfig,
@@ -188,15 +189,6 @@ def _sembrar_raiz_administrada(raiz: pathlib.Path, backup: pathlib.Path | None, 
             shutil.copy2(entrada, raiz / entrada.name)
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
-class PerfilDeSynthesis:
-    """El perfil de MO2, el perfil de Synthesis y el ``PipelineSettings.json`` de una corrida."""
-
-    mo2_profile: str
-    synthesis_profile: str
-    settings_path: pathlib.Path
-
-
 def resolver_perfil_de_synthesis(
     path_resolver: Any,
     *,
@@ -229,7 +221,9 @@ def resolver_perfil_de_synthesis(
 
     configured_settings = synthesis_settings_path or os.environ.get("SYNTHESIS_PIPELINE_SETTINGS")
     settings_path = (
-        pathlib.Path(configured_settings) if configured_settings else pathlib.Path.cwd() / "PipelineSettings.json"
+        pathlib.Path(configured_settings).absolute()
+        if configured_settings
+        else pathlib.Path.cwd() / "PipelineSettings.json"
     )
     return PerfilDeSynthesis(
         mo2_profile=mo2_profile, synthesis_profile=configured_profile.strip(), settings_path=settings_path
@@ -371,6 +365,20 @@ class SynthesisPipelineService:
         mo2_path = self._path_resolver.get_mo2_instance_data_root()
         synthesis_exe = self._path_resolver.get_synthesis_exe()
         return game_path, mo2_path, synthesis_exe
+
+    @property
+    def perfil_ejecutado(self) -> PerfilDeSynthesis | None:
+        """La selección efectiva del runner de esta corrida, sin volver a consultar el entorno."""
+        config = getattr(self._synthesis_runner, "_config", None)
+        if not isinstance(config, SynthesisConfig) or config.pipeline_settings_path is None:
+            return None
+        return PerfilDeSynthesis(
+            mo2_profile=config.mo2_profile or config.profile,
+            synthesis_profile=config.profile.strip(),
+            settings_path=config.pipeline_settings_path,
+            ruta_del_constructor=self._synthesis_settings_path is not None,
+            identificador_del_constructor=self._synthesis_profile_identifier is not None,
+        )
 
     def _perfil_configurado(self) -> PerfilDeSynthesis:
         return resolver_perfil_de_synthesis(
@@ -1661,6 +1669,7 @@ class SynthesisPipelineService:
                                 runner._config.profile,
                                 settings_fingerprint,
                                 settings_profile.profile_group_names,
+                                runner._config.pipeline_settings_path,
                             )
                 except BaseException as exc:
                     # SnapshotTransactionLock cubre archivos que existían antes;

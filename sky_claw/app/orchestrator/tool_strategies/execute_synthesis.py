@@ -30,6 +30,7 @@ import pathlib
 from typing import TYPE_CHECKING, Any
 
 from sky_claw.local.tools.cierre_historial import commitear_o_avisar
+from sky_claw.local.tools.synthesis_configuracion import PerfilDeSynthesis, perfil_para_verificar
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -75,6 +76,7 @@ class ExecuteSynthesisPipelineStrategy:
         raices_mo2_provider: Callable[[], RaicesDeInstanciaMO2] | None = None,
         profile_getter: Callable[[], str] | None = None,
         game_path_provider: Callable[[], pathlib.Path | None] | None = None,
+        registrar_publicacion: Callable[[PerfilDeSynthesis], None] | None = None,
     ) -> None:
         from sky_claw.local.mo2.brokered_synthesis import dominio_de_visibilidad_del_backend
 
@@ -85,6 +87,7 @@ class ExecuteSynthesisPipelineStrategy:
         self._raices_mo2_provider = raices_mo2_provider
         self._profile_getter = profile_getter
         self._game_path_provider = game_path_provider
+        self._registrar_publicacion = registrar_publicacion
         #: PR-2b3: ``True`` ⇔ el servicio promueve la raíz administrada (misma función que el servicio).
         self.corre_sin_clon = dominio_de_visibilidad_del_backend(synthesis_backend) == "virtual_usvfs"
         # Referencias fuertes a las resoluciones de journal post-cancelación
@@ -189,8 +192,10 @@ class ExecuteSynthesisPipelineStrategy:
         staging_journal = StagingJournal(real_journal)
 
         captured: dict[str, SandboxClone] = {}
+        service: SynthesisPipelineService | None = None
 
         async def ritual(clone: SandboxClone) -> dict[str, Any]:
+            nonlocal service
             # Servicio fresco por run, con la salida redirigida a la copia del
             # overwrite (T-27b: el servicio deshabilita su propio snapshot en
             # modo sandbox — el clon ES el rollback).
@@ -261,7 +266,7 @@ class ExecuteSynthesisPipelineStrategy:
             await self._emit_flight_report(real_journal, tx_id=tx_id, clone=captured.get("clone") if promoted else None)
 
         if promoted and isinstance(result, dict) and result.get("success") is True:
-            return await self._resultado_publicado(result, tx_id=tx_id)
+            return await self._resultado_publicado(result, service, tx_id=tx_id)
         return result
 
     async def _ejecutar_sin_clon(self, filtered: dict[str, Any]) -> dict[str, Any]:
@@ -276,17 +281,23 @@ class ExecuteSynthesisPipelineStrategy:
         result = await service.execute_pipeline(**filtered)
         await self._emit_flight_report(real_journal, tx_id=journal.ultima_tx, clone=None)
         if isinstance(result, dict) and result.get("success") is True:
-            return await self._resultado_publicado(result, tx_id=journal.ultima_tx)
+            return await self._resultado_publicado(result, service, tx_id=journal.ultima_tx)
         return result
 
-    async def _resultado_publicado(self, result: dict[str, Any], *, tx_id: int | None) -> dict[str, Any]:
+    async def _resultado_publicado(
+        self, result: dict[str, Any], service: SynthesisPipelineService | None, *, tx_id: int | None
+    ) -> dict[str, Any]:
         """Luego de confirmar la TX, una activación pendiente jamás implica que se deshizo la salida."""
         from sky_claw.app.security.path_validator import PathViolationError
         from sky_claw.local.tools.synthesis_activacion import resultado_de_publicacion
         from sky_claw.local.tools.synthesis_runner import SynthesisValidationError
 
         try:
-            activacion = await asyncio.to_thread(self._inspeccionar_activacion, result)
+            seleccion = getattr(service, "perfil_ejecutado", None)
+            configuracion = seleccion if isinstance(seleccion, PerfilDeSynthesis) else None
+            if configuracion is not None and self._registrar_publicacion is not None:
+                self._registrar_publicacion(configuracion)
+            activacion = await asyncio.to_thread(self._inspeccionar_activacion, result, configuracion)
         except (OSError, ValueError, TypeError, RuntimeError, PathViolationError, SynthesisValidationError) as exc:
             logger.warning(
                 "Diff de activación de Synthesis no disponible: %s",
@@ -296,7 +307,9 @@ class ExecuteSynthesisPipelineStrategy:
             activacion = {"disponible": False, "perfil_listo": False, "motivo": str(exc), "aplicado": False}
         return resultado_de_publicacion(result, activacion)
 
-    def _inspeccionar_activacion(self, result: dict[str, Any]) -> dict[str, Any]:
+    def _inspeccionar_activacion(
+        self, result: dict[str, Any], configuracion: PerfilDeSynthesis | None
+    ) -> dict[str, Any]:
         from sky_claw.app.security.path_validator import assert_safe_component
         from sky_claw.local.tools.output_targets import carpetas_de_salida_de_synthesis
         from sky_claw.local.tools.stage_readiness import capturar_perfil
@@ -309,6 +322,9 @@ class ExecuteSynthesisPipelineStrategy:
         if self._profile_getter is None:
             raise ValueError("la strategy no tiene cableado el proveedor del perfil")
         perfil = assert_safe_component(self._profile_getter(), field="profile")
+        if configuracion is not None and configuracion.mo2_profile != perfil:
+            raise ValueError("El perfil activo cambió desde que se generó el parche de Synthesis")
+        configuracion = configuracion or perfil_para_verificar(perfil)
         raices = self._raices_mo2_provider()
         directorio = raices.data_root / "profiles" / perfil
         try:
@@ -322,6 +338,7 @@ class ExecuteSynthesisPipelineStrategy:
         # exige las mismas salidas, en el mismo orden, que el guard de DynDOLOD.
         mods_dir = getattr(raices, "mods_dir", None)
         salidas = descubrir_plugins_de_synthesis(
+            configuracion=configuracion,
             profile_identifier=perfil,
             carpetas_de_salida=carpetas_de_salida_de_synthesis(data_root=raices.data_root, mods_dir=mods_dir),
             usar_cwd=False,
@@ -340,6 +357,7 @@ class ExecuteSynthesisPipelineStrategy:
             return {"disponible": True, "perfil_listo": False, **diff.to_dict()}
         verificar_synthesis_activa(
             activacion=diff,
+            configuracion=configuracion,
             salidas=salidas,
             perfil=directorio,
             captura=captura,

@@ -11,6 +11,7 @@ from sky_claw.local.mo2.plugin_sources import implicit_official_masters
 from sky_claw.local.mo2.vfs_attestation import parsear_modlist_bytes
 from sky_claw.local.tools.output_targets import SYNTHESIS_MANAGED_MOD_NAME
 from sky_claw.local.tools.synthesis_activacion import DiffDeActivacion, agrupar_salidas
+from sky_claw.local.tools.synthesis_configuracion import PerfilDeSynthesis
 from sky_claw.local.tools.synthesis_recibo import verificar_recibos_synthesis
 from sky_claw.local.tools.synthesis_runner import es_master_regular, exigir_masters_disponibles, masters_de_salida
 
@@ -70,6 +71,7 @@ def verificar_synthesis_activa(
     mods_dir: pathlib.Path | None,
     overwrite: pathlib.Path | None,
     game: pathlib.Path | None,
+    configuracion: PerfilDeSynthesis | None,
     exigir_recibo: bool = False,
 ) -> None:
     """Verifica en la misma captura orden, archivos ganadores y masters, sin releer el perfil."""
@@ -111,14 +113,13 @@ def verificar_synthesis_activa(
             disponibles.add(clave)
     if not esperados.keys() <= disponibles:
         raise FileNotFoundError("Hay salidas de Synthesis sin activar en MO2")
-    settings = os.environ.get("SYNTHESIS_PIPELINE_SETTINGS")
     verificar_recibos_synthesis(
         ganadores=ganadores,
         salidas=salidas,
         captura=captura,
         perfil=perfil,
-        perfil_synthesis=os.environ.get("SYNTHESIS_PROFILE_IDENTIFIER") or perfil.name,
-        settings=pathlib.Path(settings) if settings else None,
+        perfil_synthesis=configuracion.synthesis_profile if configuracion else perfil.name,
+        settings=configuracion.settings_path if configuracion else None,
         raiz_administrada=raiz_administrada if raiz_administrada and _propia(raiz_administrada) else None,
         obligatorio=exigir_administrado or exigir_recibo,
     )

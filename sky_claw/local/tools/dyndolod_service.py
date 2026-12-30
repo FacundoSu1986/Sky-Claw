@@ -15,7 +15,6 @@ import dataclasses
 import functools
 import inspect
 import logging
-import os
 import pathlib
 import tempfile
 import time
@@ -100,6 +99,7 @@ from sky_claw.local.tools.dyndolod_workspace import (
     WorkspaceResuelto,
 )
 from sky_claw.local.tools.output_targets import carpetas_de_salida_de_synthesis, derivar_layout_de_dyndolod
+from sky_claw.local.tools.synthesis_configuracion import PerfilDeSynthesis, perfil_para_verificar
 from sky_claw.local.tools.texgen_handoff import HandoffPendingAction
 from sky_claw.logging_config import correlacion_de_transaccion
 
@@ -525,6 +525,7 @@ class DynDOLODPipelineService:
         # significa "no resoluble" y falla cerrado antes de mutar (nunca se crea
         # un handoff resumible sin dueño).
         self._mo2_profile = mo2_profile
+        self._publicacion_synthesis: PerfilDeSynthesis | None = None
 
         # P2.2 (ADR 0011): ÚNICA fuente de verdad del root productivo y del
         # derecho a mutarlo. El `external_work_root` de `DynDOLODConfig` se deriva
@@ -696,6 +697,10 @@ class DynDOLODPipelineService:
         """
         return await preflight_del_backend(self._spawn_strategy)
 
+    def registrar_publicacion_synthesis(self, perfil: PerfilDeSynthesis) -> None:
+        """Recordar el origen de los ajustes, nunca el veredicto de la etapa 7."""
+        self._publicacion_synthesis = perfil
+
     def verificar_etapas_previas(self, *, run_texgen: bool = True) -> EvidenciaDeEtapasPrevias:
         """SOP §5.2: artefactos de las etapas 6, 7 y 8 en el perfil activo (#661).
 
@@ -746,12 +751,12 @@ class DynDOLODPipelineService:
         except (RuntimeError, OSError, ValueError):
             profile_name = None
 
-        synthesis_profile_id = os.environ.get("SYNTHESIS_PROFILE_IDENTIFIER") or (
-            profile_name if isinstance(profile_name, str) and profile_name.strip() else None
-        )
+        nombre = profile_name.strip() if isinstance(profile_name, str) and profile_name.strip() else None
+        configuracion = perfil_para_verificar(nombre, self._publicacion_synthesis) if nombre else None
 
         plugins_synthesis = descubrir_plugins_de_synthesis(
-            profile_identifier=synthesis_profile_id,
+            configuracion=configuracion,
+            profile_identifier=nombre,
             carpetas_de_salida=carpetas_salida,
             usar_cwd=False,  # P0-C: el descubrimiento no depende de Path.cwd().
         )
@@ -762,6 +767,7 @@ class DynDOLODPipelineService:
             mods_dir=mods_dir if isinstance(mods_dir, pathlib.Path) else None,
             overwrite_dir=data_root / "overwrite" if isinstance(data_root, pathlib.Path) else None,
             plugins_de_synthesis=plugins_synthesis,
+            configuracion_synthesis=configuracion,
             perfil=perfil,
             game=game_path,
             mo2=mo2,

@@ -369,7 +369,9 @@ def test_todo_constructor_de_produccion_recibe_el_backend_completo() -> None:
 #: Sitios de producción que construyen la strategy. Igualdad literal: una superficie nueva (p. ej. el
 #: agente LLM en PR-4) rompe el ancla hasta que pasa el MISMO backend y las dependencias del diff.
 _CONSTRUCTORES_DE_LA_STRATEGY = {"sky_claw/app/orchestrator/tool_dispatcher.py": 1}
-_KWARGS_DE_LA_STRATEGY = frozenset({"synthesis_backend", "raices_mo2_provider", "profile_getter"})
+_KWARGS_DE_LA_STRATEGY = frozenset(
+    {"synthesis_backend", "raices_mo2_provider", "profile_getter", "game_path_provider", "registrar_publicacion"}
+)
 
 
 def test_todo_constructor_de_la_strategy_recibe_backend_y_dependencias_del_diff() -> None:

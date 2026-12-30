@@ -271,6 +271,7 @@ def build_orchestration_dispatcher(
         ExecuteSynthesisPipelineStrategy(
             flow_provider=dependencies.synthesis_flow_provider,
             service_factory=dependencies.synthesis_service_factory,
+            registrar_publicacion=dependencies.dyndolod_service.registrar_publicacion_synthesis,
             real_journal_provider=dependencies.real_journal_provider,
             synthesis_backend=dependencies.synthesis_backend,
             raices_mo2_provider=dependencies.raices_mo2_provider,

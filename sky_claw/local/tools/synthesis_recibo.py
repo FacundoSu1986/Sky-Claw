@@ -60,6 +60,11 @@ def _perfil(perfil: pathlib.Path) -> str:
     return hashlib.sha256(str(perfil.resolve()).lower().encode("utf-8")).hexdigest()
 
 
+def _identidad_de_settings(ruta: pathlib.Path) -> str:
+    """Sólo una huella. Nunca se abre una ruta indicada por un recibo."""
+    return hashlib.sha256(os.path.normcase(os.path.abspath(ruta)).encode("utf-8")).hexdigest()
+
+
 def _guardar(destino: pathlib.Path, datos: bytes) -> None:
     """Reemplazo atómico dentro del clon o de la raíz cubierta por DirectoryRollback."""
     if link_kind_or_raise(destino) is not None:
@@ -84,6 +89,7 @@ def guardar_recibos_synthesis(
     perfil_synthesis: str,
     settings_sha256: str,
     grupos_del_perfil: tuple[str, ...],
+    settings_path: pathlib.Path | None = None,
 ) -> None:
     """El servicio llama dentro del lock, con el lote validado y antes de confirmar la publicación."""
     if capturar_perfil(perfil) != captura:
@@ -97,11 +103,13 @@ def guardar_recibos_synthesis(
         datos = {
             "esquema": _ESQUEMA,
             "perfil": _perfil(perfil),
-            "perfil_synthesis": perfil_synthesis,
+            "perfil_synthesis": perfil_synthesis.strip(),
             "entradas": entradas,
             "settings": settings_sha256,
             "salidas": {nombre.lower(): _sha256(archivos[nombre.lower()]) for _, nombre in miembros},
         }
+        if settings_path is not None:
+            datos["ruta_settings_sha256"] = _identidad_de_settings(settings_path)
         _guardar(_ruta(salidas[0].parent, grupo), json.dumps(datos, sort_keys=True).encode("utf-8"))
     # Hashear un lote grande puede llevar segundos. Seguir dentro del rollback si
     # MO2 escribió el perfil mientras se leían los ESP o se publicaban los recibos.
@@ -156,10 +164,16 @@ def verificar_recibos_synthesis(
             raise ValueError(f"{grupo}.esp fue generado para otro perfil. Volvé a ejecutar Synthesis.")
         if datos.get("entradas") != entradas:
             raise ValueError(f"Cambiaron las entradas de {grupo}.esp. Volvé a ejecutar Synthesis.")
-        if settings is not None:
-            sha_settings = sha_settings or _sha256(settings)
-            if datos.get("settings") != sha_settings:
-                raise ValueError(f"Cambió PipelineSettings.json desde que se generó {grupo}.esp")
+        if settings is None:
+            raise ValueError(
+                f"No se puede comprobar PipelineSettings.json de {grupo}.esp. "
+                "Configurá SYNTHESIS_PIPELINE_SETTINGS con la ruta usada al generar el parche."
+            )
+        if "ruta_settings_sha256" in datos and datos["ruta_settings_sha256"] != _identidad_de_settings(settings):
+            raise ValueError(f"Se usó otro PipelineSettings.json para generar {grupo}.esp")
+        sha_settings = sha_settings or _sha256(settings)
+        if datos.get("settings") != sha_settings:
+            raise ValueError(f"Cambió PipelineSettings.json desde que se generó {grupo}.esp")
         if any(ruta.parent != raiz for ruta in archivos) or datos.get("salidas") != {
             ruta.name.lower(): _sha256(ruta) for ruta in archivos
         }:

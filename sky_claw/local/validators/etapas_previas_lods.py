@@ -59,6 +59,7 @@ from sky_claw.local.tools.stage_readiness import (
     StageReadinessState,
 )
 from sky_claw.local.tools.synthesis_activacion import DiffDeActivacionError, agrupar_salidas, calcular_diff_de_captura
+from sky_claw.local.tools.synthesis_configuracion import PerfilDeSynthesis
 from sky_claw.local.tools.synthesis_runner import SynthesisValidationError
 from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
 from sky_claw.local.validators.synthesis_perfil import verificar_synthesis_activa
@@ -326,6 +327,7 @@ def _plugins_habilitados(plugins_txt: pathlib.Path) -> set[str] | None:
 
 def descubrir_grupos_de_synthesis(
     *,
+    configuracion: PerfilDeSynthesis | None = None,
     settings_path: pathlib.Path | None = None,
     profile_identifier: str | None = None,
     usar_cwd: bool = True,
@@ -338,7 +340,7 @@ def descubrir_grupos_de_synthesis(
     ``SynthesisPipelineService._ensure_synthesis_runner``: ``SYNTHESIS_PIPELINE_SETTINGS`` y
     ``SYNTHESIS_PROFILE_IDENTIFIER`` mandan sobre el perfil de MO2.
     """
-    ruta_settings = settings_path
+    ruta_settings = configuracion.settings_path if configuracion else settings_path
     if ruta_settings is None:
         env_settings = os.environ.get("SYNTHESIS_PIPELINE_SETTINGS")
         if env_settings:
@@ -354,13 +356,13 @@ def descubrir_grupos_de_synthesis(
     if ruta_settings is None or not ruta_settings.is_file():
         return None
 
-    # Precedencia idéntica a SynthesisPipelineService._ensure_synthesis_runner:
-    # SYNTHESIS_PROFILE_IDENTIFIER tiene prioridad sobre el perfil MO2.
-    synthesis_profile_id = os.environ.get("SYNTHESIS_PROFILE_IDENTIFIER") or (
-        profile_identifier.strip() if isinstance(profile_identifier, str) and profile_identifier.strip() else None
-    )
-
-    resolved_profile_id = synthesis_profile_id
+    # Si ya se resolvió el par, usarlo también al descubrir los grupos de una corrida parcial.
+    resolved_profile_id: str | None
+    if configuracion is not None:
+        resolved_profile_id = configuracion.synthesis_profile
+    else:
+        identificador = os.environ.get("SYNTHESIS_PROFILE_IDENTIFIER", profile_identifier)
+        resolved_profile_id = identificador.strip() if isinstance(identificador, str) else None
     if resolved_profile_id is None:
         try:
             raw = json.loads(ruta_settings.read_text(encoding="utf-8-sig"))
@@ -391,6 +393,7 @@ def descubrir_grupos_de_synthesis(
 
 def descubrir_plugins_de_synthesis(
     *,
+    configuracion: PerfilDeSynthesis | None = None,
     settings_path: pathlib.Path | None = None,
     profile_identifier: str | None = None,
     carpetas_de_salida: Sequence[pathlib.Path] = (),
@@ -407,7 +410,10 @@ def descubrir_plugins_de_synthesis(
     para que el guard falle cerrado y no valide con un ESP ajeno.
     """
     grupos = descubrir_grupos_de_synthesis(
-        settings_path=settings_path, profile_identifier=profile_identifier, usar_cwd=usar_cwd
+        configuracion=configuracion,
+        settings_path=settings_path,
+        profile_identifier=profile_identifier,
+        usar_cwd=usar_cwd,
     )
     group_names = [pathlib.Path(PLUGIN_DE_SYNTHESIS).stem] if grupos is None else list(grupos)
     if not group_names:
@@ -557,6 +563,7 @@ def verificar_etapas_previas_de_lods(
     mods_dir: pathlib.Path | None,
     overwrite_dir: pathlib.Path | None,
     plugins_de_synthesis: Sequence[str] | None = None,
+    configuracion_synthesis: PerfilDeSynthesis | None = None,
     perfil: pathlib.Path | None = None,
     game: pathlib.Path | None = None,
     mo2: pathlib.Path | None = None,
@@ -668,6 +675,7 @@ def verificar_etapas_previas_de_lods(
                     # recibo determinan si es obligatorio, el orden rige en todos.
                     verificar_synthesis_activa(
                         activacion=calcular_diff_de_captura(captura=captura, salidas=salidas7, administrada=False),
+                        configuracion=configuracion_synthesis,
                         salidas=salidas7,
                         perfil=perfil,
                         captura=captura,
