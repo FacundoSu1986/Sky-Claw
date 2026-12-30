@@ -430,3 +430,21 @@ release boundary. Any proposed distribution requires a package-specific
 inventory, the applicable license texts, and a review of the corresponding
 source for the exact GPL binaries. This laboratory inventory is a draft for
 that review.
+
+---
+
+## 10. Optional local speech tools
+
+Sky-Claw ships two first-party scripts for the Asistente Arcano.
+`sky_claw/app/gui/assets/voz.js` records microphone input and selects a local
+Spanish voice through the browser's speech synthesis API.
+`sky_claw/app/gui/assets/PrepararVoz.ps1` lets the user install the following
+components separately. Sky-Claw distributions contain neither the recognition
+engine nor the model weights or speech synthesis voices.
+
+- [whisper.cpp b5907](https://github.com/ggml-org/whisper.cpp/releases/tag/b5907)
+  for Windows x64, copyright (c) 2023–2026 The ggml authors,
+  [MIT License](https://github.com/ggml-org/whisper.cpp/blob/b5907/LICENSE).
+- [Whisper Base multilingual weights](https://huggingface.co/ggerganov/whisper.cpp/blob/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin)
+  in GGML format, copyright (c) 2022 OpenAI,
+  [MIT License](https://github.com/openai/whisper/blob/main/LICENSE).
