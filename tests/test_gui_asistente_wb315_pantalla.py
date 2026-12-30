@@ -166,7 +166,7 @@ async def test_preparar_necesita_la_casilla_y_muestra_el_avance(caso, abrir):
         await p.hasta(lambda: p.principal is not None)
         assert p.principal.text == "Abrir el Panel de la copia" and p.principal.enabled
         assert "La copia quedó lista" in p.texto()
-        assert "se cierra" in p.texto(), "Avisa que esta ventana da lugar a la otra"
+        assert "se cierra" in p.texto() and "en tu navegador" in p.texto(), "Avisa dónde aparece el otro Panel"
         assert not p.visibles(ui.linear_progress) and p.campo("Carpeta de la copia").enabled
 
 
@@ -289,7 +289,7 @@ async def test_despues_de_entregar_la_posta_no_ofrece_nada_mas(caso, abrir):
     d.abrir.seguir.set()
     async with abrir() as p:
         await p.tocar("Abrir el Panel de la copia")
-        await p.hasta(lambda: "se abre en otra ventana" in p.texto())
+        await p.hasta(lambda: "se abre en tu navegador" in p.texto())
         assert p.principal is None and not p.campo("Carpeta de la copia").enabled
 
 

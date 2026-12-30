@@ -71,7 +71,7 @@ async def abrir_mo2(app_context: Any, store: ReactiveStore) -> None:
         return
     try:
         if await _puente_conectado(app_context.vfs_broker):
-            avisar("El MO2 de esta copia ya está abierto.", "info")
+            avisar("El MO2 de esta copia ya está abierto. Si no lo ves, buscalo en la barra de tareas.", "info")
             return
         avisar("Comprobando la copia para abrir su MO2. Puede tardar unos minutos.", "info")
         await fenced_io(apertura.abrir_mo2, copia, app_context.mo2_profile, app_context.auxiliar_lectura_wb315)
@@ -80,8 +80,8 @@ async def abrir_mo2(app_context: Any, store: ReactiveStore) -> None:
         avisar(f"No se abrió MO2. {explicar(exc)}", "negative")
     else:
         avisar(
-            "El MO2 de esta copia se está abriendo. Esperá a que cargue tu perfil antes de ordenar con LOOT. Si aparece "
-            "el de siempre, cerralo y volvé a intentar.",
+            "El MO2 de esta copia se está abriendo. Si no lo ves, buscalo en la barra de tareas. Esperá a que cargue tu "
+            "perfil antes de ordenar con LOOT. Si aparece el de siempre, cerralo y volvé a intentar.",
             "positive",
         )
     finally:

@@ -63,7 +63,7 @@ if ($LASTEXITCODE -ne 0) { throw "Conservá los registros de preparación y revi
 
 Si ya tenés las listas de Sky-Claw, podés reemplazar `--descargar-listas` por `--listas "D:\WB\Listas"`. Esa carpeta debe contener `games\Skyrim Special Edition\masterlist.yaml` y `prelude\prelude.yaml` con sus respectivos archivos `.skyclaw-source`. No inventes ni edites esos registros. La fecha se conserva y una copia antigua puede quedar desactualizada.
 
-En la misma consola abrí el Panel y dejá el comando en marcha.
+En la misma consola abrí el Panel y dejá el comando en marcha. Aparece en tu navegador de siempre.
 
 ```powershell
 & $py -B -X utf8 -m scripts.wb315_panel panel @opciones

@@ -67,6 +67,7 @@ async def test_abre_el_de_la_copia_y_dice_que_esperar(panel):
     await panel.abrir()
     assert panel.pedidos == [(panel.copia, "Mi perfil", panel.contexto.auxiliar_lectura_wb315)]
     assert panel.aviso()["type"] == "positive" and "LOOT" in panel.aviso()["text"]
+    assert "barra de tareas" in panel.aviso()["text"], "Windows lo abre detrás de la ventana donde está el Panel"
     assert ritual_en_curso(panel.store) is None
 
 
@@ -74,6 +75,7 @@ async def test_si_ya_esta_abierto_no_lo_abre_de_nuevo(panel):
     panel.contexto.vfs_broker.conectado = True
     await panel.abrir()
     assert not panel.pedidos and "ya está abierto" in panel.aviso()["text"]
+    assert "barra de tareas" in panel.aviso()["text"]
     assert ritual_en_curso(panel.store) is None
 
 

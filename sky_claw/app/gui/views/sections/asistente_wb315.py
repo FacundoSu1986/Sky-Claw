@@ -41,9 +41,9 @@ _NOTAS = {
         "las listas de LOOT e instala el puente en la copia. No activa ningún parche. Puede tardar varios minutos."
     ),
     "abrir": (
-        "Cerrá antes tu MO2 de siempre. Esta ventana de Sky-Claw se cierra y aparece la de la copia. Ahí abrís su MO2, "
-        "ordenás con LOOT, creás el parche y decidís si activarlo. Para volver a tu instalación, cerrala y abrí "
-        "Sky-Claw como siempre."
+        "Cerrá antes tu MO2 de siempre. Esta ventana de Sky-Claw se cierra y el Panel de la copia se abre en tu "
+        "navegador. Ahí abrís su MO2, ordenás con LOOT, creás el parche y decidís si activarlo. Para volver a tu "
+        "instalación, cerrá ese Panel y abrí Sky-Claw como siempre."
     ),
     "completar": "MO2 ya confirmó la activación. Falta terminar de anotarla para poder abrir la copia.",
 }

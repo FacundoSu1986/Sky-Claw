@@ -197,7 +197,7 @@ class Asistente:
             if not cerrado:
                 raise PasoError("Este Sky-Claw no se pudo cerrar porque empezó otra operación. Volvé a intentar.")
             self._cerrando = True
-            return "El Panel de la copia se abre en otra ventana. Esta ya se puede cerrar."
+            return "El Panel de la copia se abre en tu navegador. Esta ventana ya se puede cerrar."
 
         await self._correr("abrir", paso)
 
