@@ -118,6 +118,55 @@ async def test_solo_el_cliente_verificador_recibe_una_pregunta_independiente(cas
         servicio.responder.assert_not_awaited()
 
 
+@pytest.mark.parametrize("caso", ["propio", "sin dueño", "sin socket", "dos conexiones"])
+async def test_el_clic_siempre_relee_y_avisa_aunque_no_pueda_ofrecer_la_activacion(caso):
+    """El Panel muestra el botón también para un resultado del agente, que no tiene pestaña."""
+    from sky_claw.app.gui.controllers import activacion_wb315_panel as panel
+
+    store = ReactiveStore()
+    cliente = _cliente()
+    if caso == "sin socket":
+        cliente._socket_to_document_id = {}
+    elif caso == "dos conexiones":
+        cliente._socket_to_document_id["segundo"] = "documento"
+    ventana = panel.Ventana.capturar(cliente)
+    _guardar(store, _pendiente(), None if caso == "sin dueño" else "pestaña")
+    payload = ritual.resolve_ritual_resume_action(store, "pestaña")["payload"]
+    servicio = SimpleNamespace(prever=AsyncMock(return_value="ficha"), responder=AsyncMock())
+    servicio.responder.return_value = {"success": False, "message": "Activación cancelada."}
+    pregunta = AsyncMock(return_value=False)
+    vistos = []
+
+    async def enviar(nombre, args):
+        vistos.append((nombre, args, calculo.cliente_verificador.get()))
+        return _pendiente()
+
+    async def verificar():
+        return await ritual.run_ritual_resume(
+            "wrye_bash",
+            payload=payload,
+            supervisor=SimpleNamespace(dispatch_tool=enviar),
+            store=store,
+            tab_id="pestaña",
+        )
+
+    await panel.verificar_y_ofrecer(ventana, store, servicio, payload, verificar, pregunta)
+
+    assert vistos == [("generate_bashed_patch", {"fase": "verificar"}, ventana)]
+    assert store.get(ritual.STORE_KEY_RITUAL_FEEDBACK)["text"]
+    # La lectura ya es de esta pestaña. Sólo una ventana con una única conexión puede activar.
+    propia = ritual.resolve_ritual_resume_action(store, "pestaña", exigir_propietario=True)
+    assert propia["payload"] == payload
+    if caso in {"propio", "sin dueño"}:
+        servicio.prever.assert_awaited_once_with("calculada", ventana)
+        pregunta.assert_awaited_once_with("ficha", ventana)
+        servicio.responder.assert_awaited_once_with("ficha", ventana, False)
+    else:
+        servicio.prever.assert_not_awaited()
+        pregunta.assert_not_awaited()
+        servicio.responder.assert_not_awaited()
+
+
 async def test_autorizacion_del_panel_y_relectura_viva_sin_otra_publicacion(calculada):
     from sky_claw.app.gui.controllers import activacion_wb315_panel as panel
 

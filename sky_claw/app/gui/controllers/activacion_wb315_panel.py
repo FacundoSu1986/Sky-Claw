@@ -71,9 +71,12 @@ async def verificar_y_ofrecer(
     verificar: Callable[[], Awaitable[dict[str, Any] | None]],
     preguntar: Callable[[VistaPrevia, Ventana], Awaitable[object]],
 ) -> dict[str, Any] | None:
-    """No esperar con locks ni heredar el modo local de la verificación."""
-    if not _propia(ventana, store, payload):
-        return None
+    """No esperar con locks ni heredar el modo local de la verificación.
+
+    La relectura no modifica nada y se despacha siempre, también si el resultado lo
+    publicó el agente sin pestaña. Al terminar pertenece a la que la pidió. Recién
+    entonces se exige esa pertenencia y una única conexión para ofrecer la activación.
+    """
     token = cliente_verificador.set(ventana)
     try:
         resultado = await verificar()
