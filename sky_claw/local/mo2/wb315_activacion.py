@@ -31,6 +31,9 @@ from sky_claw.local.mo2 import wb315_transaction as tx
 from sky_claw.local.mo2.candado_de_mods import candado_de_mods, exigir_candado_propio
 from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import activar_wb315 as api
 from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import vista_activa
+from sky_claw.local.mo2.vfs_broker import VfsBrokerError
+from sky_claw.local.mo2.wb315_externo import DiagnosticoIncompletoError
+from sky_claw.local.mo2.wb315_posteriores import SalidaPosteriorError
 from sky_claw.local.mo2.wrye_bash_contract import _path, same_json
 from sky_claw.local.tools import etapa6_testigos as store
 from sky_claw.local.tools import stage_readiness as dag
@@ -44,6 +47,10 @@ logger = logging.getLogger(__name__)
 # El barrido genérico del journal no puede inventar el rollback de un envío a MO2.
 AGENTE = "wb315-native-activation"
 _PLAZO = 180.0
+_SIN_RELEER = (
+    "MO2 no confirmó el mismo orden y los mismos archivos que hay en el disco. "
+    "Comprobá que siga abierto, pulsá F5, esperá a que termine y volvé a comprobar."
+)
 
 
 def _causa(error: BaseException) -> str:
@@ -477,6 +484,17 @@ class _Operacion:
             raise
 
 
+async def _confirmar_en_mo2(broker: Any, mo: Path, juego: Path, vista: salida.VistaPublicada) -> int:
+    """El puente contesta igual si MO2 no releyó el disco que si no puede responder. El remedio es el mismo."""
+    try:
+        turno, huella = await broker.consultar_vista_wb315(mo, vista.respuesta["perfil"], list(vista.rutas))
+    except VfsBrokerError as exc:
+        raise SalidaPosteriorError(_SIN_RELEER) from exc
+    if huella != vista_activa.huella(mo, juego, vista.respuesta):
+        raise SalidaPosteriorError(_SIN_RELEER)
+    return int(turno)
+
+
 def _rechazo(mensaje: str, *, pendiente: bool = False) -> dict[str, Any]:
     return {
         "success": False,
@@ -544,11 +562,11 @@ class ActivacionWB315:
                 await lease.assert_owned()
                 solicitud = inicio.Solicitud(str(mo.parent), nombre, str(_ejecutable()), str(lectura.auxiliar))
                 await tx.fenced_io(inicio.abrir, solicitud, "panel", manual=True)
-                vista = await tx.fenced_io(salida.inspeccionar, mo, juego, perfil, r, recibo.captura)
-                turno, huella = await b.broker.consultar_vista_wb315(mo, nombre, list(vista.rutas))
-                if huella != vista_activa.huella(mo, juego, vista.respuesta):
-                    raise ValueError("La vista viva de MO2 no coincide con el recibo.")
-                cinco = await acreditar_pase(b.journal, mo, juego, perfil, recibo, recibo.captura, ())
+                actual = await tx.fenced_io(dag.capturar_perfil, perfil)
+                vista = await tx.fenced_io(salida.inspeccionar, mo, juego, perfil, r, recibo.captura, actual=actual)
+                turno = await _confirmar_en_mo2(b.broker, mo, juego, vista)
+                _, grupos = await tx.fenced_io(salida.configuracion_grupos, mo, nombre)
+                cinco = await acreditar_pase(b.journal, mo, juego, perfil, recibo, actual, grupos)
                 await lease.assert_owned()
                 b.broker.assert_instance_owned()
                 b.broker.exigir_vista_vigente_wb315(turno)
@@ -565,6 +583,8 @@ class ActivacionWB315:
                     "tx_activacion": r.tx_activacion,
                     "generacion": r.generacion,
                     "ganador": str(salida.destino(mo)),
+                    "salidas": list(vista.salidas.activas),
+                    "pendientes": list(vista.salidas.pendientes),
                 }
         except Exception as exc:
             logger.warning(
@@ -572,7 +592,11 @@ class ActivacionWB315:
                 type(exc).__name__,
                 extra={"pipeline_stage": 6, "tx_id": None},
             )
-            return _rechazo("No se pudo comprobar el parche en MO2. Revisá la sesión, el orden y el recibo.")
+            return _rechazo(
+                str(exc)
+                if isinstance(exc, DiagnosticoIncompletoError)
+                else "No se pudo comprobar el parche en MO2. Revisá la sesión, el orden y el recibo."
+            )
         finally:
             self._en_curso = False
 

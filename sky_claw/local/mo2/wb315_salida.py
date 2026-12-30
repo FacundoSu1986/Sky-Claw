@@ -7,17 +7,21 @@ listas ni el informe de LOOT. La posición del ESP se valida antes de filtrarlo.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from sky_claw.local.mo2 import wb315_candidate_lab as lab
 from sky_claw.local.mo2 import wb315_externo as externo
+from sky_claw.local.mo2 import wb315_posteriores as posteriores
 from sky_claw.local.mo2 import wb315_primarios as primarios
 from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.activar_wb315 import MOD as MOD
 from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.activar_wb315 import carpeta_salida
 from sky_claw.local.mo2.vfs_attestation import parsear_modlist_bytes
 from sky_claw.local.mo2.wb315_perfil import Orden, carpeta
+from sky_claw.local.mo2.wb315_posteriores import Foto as Foto
+from sky_claw.local.mo2.wb315_posteriores import filas
 from sky_claw.local.mo2.wb315_recursos import seleccionar_recursos_wb315
 from sky_claw.local.mo2.wb315_vista import Entrada
 from sky_claw.local.mo2.wrye_bash_contract import _path
@@ -27,8 +31,6 @@ from sky_claw.local.tools.output_targets import bashed_patch_en_overlay
 from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME as ESP
 from sky_claw.local.validators.plugin_header import PluginHeaderError, read_plugin_header
 from sky_claw.local.validators.plugin_limits import FULL_PLUGIN_LIMIT, LIGHT_PLUGIN_LIMIT
-
-Foto = dict[str, bytes | None]
 
 
 def destino(mo: Path) -> Path:
@@ -73,7 +75,9 @@ def exigir_destino(mo: Path, juego: Path, *, publicado: str | None = None) -> Pa
     # La capa dominante no figura en modlist.txt. La copia se admitió vacía
     # y ni siquiera un archivo de bytes idénticos conserva su proveedor.
     if any(_path(mo / "overwrite").iterdir()):
-        raise ValueError("La copia de WB315 requiere Overwrite vacío.")
+        raise externo.DiagnosticoIncompletoError(
+            "La copia de WB315 requiere Overwrite vacío. Si una etapa dejó archivos ahí, pasalos a su mod de salida."
+        )
     for hijo in mods.iterdir():
         if _path(hijo).is_dir() and hijo != p.parent:
             _exigir_unico(hijo, ESP, presente=False)
@@ -123,29 +127,28 @@ def comprobar_plugins(
         {p.casefold() for p in orden.orden} & {p.casefold() for p in dag.OUTPUTS_PLUGINS_POSTERIORES}
     ):
         raise ValueError("Usá un perfil sin salidas de etapas posteriores para la primera activación.")
+    _exigir_dependencias((*orden.activos, ESP), {k: e.archivo for k, e in entradas.items()} | {ESP.lower(): privado})
+
+
+def _exigir_dependencias(activos: tuple[str, ...], archivos: Mapping[str, Path]) -> None:
+    """También mide el orden que ya incluye las salidas posteriores. El tope de plugins es el mismo."""
     previos: set[str] = set()
     ligeros = 0
-    for nombre in (*orden.activos, ESP):
-        ruta = privado if nombre == ESP else entradas[nombre.lower()].archivo
+    for nombre in activos:
         try:
-            cabecera = read_plugin_header(_path(ruta))
+            cabecera = read_plugin_header(_path(archivos[nombre.lower()]))
         except PluginHeaderError as exc:
-            raise ValueError("No se pudo comprobar un encabezado de plugin.") from exc
+            raise externo.DiagnosticoIncompletoError(f"No se pudo leer el encabezado de «{nombre}».") from exc
         maestros = [n.casefold() for n in cabecera.masters]
         if not set(maestros) <= previos or len(set(maestros)) != len(maestros) or nombre.casefold() in previos:
-            raise ValueError("Falta un maestro activo anterior o el orden es ambiguo.")
+            raise externo.DiagnosticoIncompletoError(
+                f"«{nombre}» está repetido o le falta un maestro activo que cargue antes."
+            )
         previos.add(nombre.casefold())
         if cabecera.is_light or nombre.lower().endswith(".esl"):
             ligeros += 1
     if ligeros > LIGHT_PLUGIN_LIMIT or len(previos) - ligeros > FULL_PLUGIN_LIMIT:
-        raise ValueError("La activación excedería la capacidad de plugins del perfil.")
-
-
-def _filas(foto: Foto, archivo: str) -> list[str]:
-    datos = foto[archivo]
-    if not isinstance(datos, bytes) or len(datos) > 1024**2:
-        raise ValueError("Captura incompleta del perfil de WB315.")
-    return datos.decode("utf-8-sig").splitlines()
+        raise externo.DiagnosticoIncompletoError("El perfil superaría la capacidad de plugins del juego.")
 
 
 def _nombre(fila: str) -> str:
@@ -157,7 +160,7 @@ def contiene_mod(foto: Foto) -> bool:
     return bool(
         datos
         and MOD.lower().encode() in datos.lower()
-        and any(_nombre(fila) == MOD.lower() for fila in _filas(foto, "modlist.txt"))
+        and any(_nombre(fila) == MOD.lower() for fila in filas(foto, "modlist.txt"))
     )
 
 
@@ -165,8 +168,7 @@ def proyectar(foto: Foto) -> Foto:
     """Quita exactamente las tres filas acreditadas de la captura post, nunca del disco."""
     base: Foto = {}
     for archivo, objetivo in (("modlist.txt", "+" + MOD), ("plugins.txt", "*" + ESP), ("loadorder.txt", ESP)):
-        filas = _filas(foto, archivo)
-        entradas = [fila for fila in filas if fila.strip() and not fila.lstrip().startswith("#")]
+        entradas = filas(foto, archivo)
         if (
             not entradas
             or entradas[0 if archivo == "modlist.txt" else -1] != objetivo
@@ -181,30 +183,6 @@ def proyectar(foto: Foto) -> Foto:
             if f.rstrip(b"\r\n") != objetivo.encode()
         )
     return base
-
-
-def _comparar_posteriores(post: Foto, actual: Foto, plugins: tuple[str, ...], mods: tuple[str, ...]) -> None:
-    """Nada previo puede desaparecer por un cambio posterior de grupo o de exclusiones."""
-    for archivo in post:
-        modlist = archivo == "modlist.txt"
-        previstas = [f for f in _filas(post, archivo) if f.strip() and not f.lstrip().startswith("#")]
-        observadas = [f for f in _filas(actual, archivo) if f.strip() and not f.lstrip().startswith("#")]
-        if len({_nombre(f) for f in observadas}) != len(observadas):
-            raise ValueError("Una salida posterior aparece varias veces en el perfil.")
-        anteriores = {_nombre(f) for f in previstas}
-        salidas = {n.lower() for n in (mods if modlist else plugins)}
-        # El guard ya resolvió grupos, splits y archivos efectivos. Un nombre
-        # previo no puede volverse una salida posterior por una nueva exclusión.
-        if not modlist and salidas & anteriores:
-            raise ValueError("Una salida posterior coincide con un plugin previo o con el Bashed Patch.")
-        nuevos = salidas - anteriores
-        if not modlist:
-            if observadas[: len(previstas)] != previstas or any(
-                _nombre(f) not in nuevos for f in observadas[len(previstas) :]
-            ):
-                raise ValueError("El parche debe quedar después de sus fuentes y antes de las salidas dependientes.")
-        elif [f for f in observadas if _nombre(f) not in nuevos] != previstas:
-            raise ValueError("Cambió la prioridad del mod administrado de WB315.")
 
 
 def revalidar_origen(mo: Path, juego: Path, perfil: Path, reserva: testigos.ReservaWB315) -> None:
@@ -244,9 +222,12 @@ def exigir_privado(mo: Path, perfil: str, reserva: testigos.ReservaWB315) -> Pat
 
 @dataclass(frozen=True, slots=True)
 class VistaPublicada:
+    """Lo que MO2 debería mostrar ahora, con el parche y las salidas acreditadas."""
+
     mods_dir: Path
     rutas: tuple[str, ...]
     respuesta: dict[str, Any]
+    salidas: posteriores.Posteriores
 
 
 def inspeccionar(
@@ -258,9 +239,12 @@ def inspeccionar(
     *,
     actual: Foto | None = None,
     plugins: tuple[str, ...] = (),
-    mods: tuple[str, ...] = (),
 ) -> VistaPublicada:
-    """Acredita la proyección sin permitir que se convierta en receta para otro cálculo."""
+    """Acredita la proyección sin permitir que se convierta en receta para otro cálculo.
+
+    ``post`` es la foto del recibo y ``actual``, la del perfil vivo. Sin ``actual`` no se admite ninguna salida
+    posterior. ``plugins`` son los nombres que declara quien consulta y sólo sirven para rechazar una colisión.
+    """
     if carpeta(mo, perfil.name) != perfil:
         raise ValueError("Perfil de salida equivocado.")
     for nombre in post:
@@ -269,7 +253,10 @@ def inspeccionar(
     base = proyectar(post)
     if dag.huella_de_captura(base, outputs_plugins=()) != reserva.contexto_loot:
         raise ValueError("La salida no permite recuperar las entradas del orden aprobado.")
-    _comparar_posteriores(post, actual, plugins, mods)
+    previos = {_nombre(f) for a in ("plugins.txt", "loadorder.txt") for f in filas(post, a)}
+    if previos & {p.lower() for p in plugins}:
+        raise ValueError("Una salida posterior coincide con un plugin previo o con el Bashed Patch.")
+    libres, activas = posteriores.comparar_mods(post, actual)
     mods_dir = externo.validar_instancia(mo, juego, perfil.name)
     esp = exigir_destino(mo, juego, publicado=reserva.sha256_salida)
     privado = exigir_privado(mo, perfil.name, reserva)
@@ -281,43 +268,44 @@ def inspeccionar(
         base["loadorder.txt"] or b"", base["plugins.txt"] or b"", primarios.capturar(perfil, juego).contenido
     )
     orden = anterior.orden()
-    fuentes = parsear_modlist_bytes(base["modlist.txt"] or b"")
-    entradas = seleccionar_recursos_wb315(
-        juego / "Data", [(n, mods_dir / n) for n in fuentes], bsas_ini_paths=externo._inis(perfil)
+    _, grupos = configuracion_grupos(mo, perfil.name)
+    # Una sola selección, con las salidas posteriores incluidas. Si alguna tapara una
+    # fuente o sumara un recurso que WB leería, la huella no volvería a coincidir.
+    recursos = seleccionar_recursos_wb315(
+        juego / "Data", [(n, mods_dir / n) for n in activos if n != MOD], bsas_ini_paths=externo._inis(perfil)
     ).ganadores
+    entradas, propias = posteriores.separar(recursos, mods_dir, activas, grupos)
     if huella_entradas(entradas, perfil, juego) != reserva.entradas:
-        raise ValueError("Cambiaron recursos o proveedores de la construcción.")
-    # Los outputs posteriores no son fuentes de WB. Tampoco pueden cambiar
-    # el proveedor de ninguna de las entradas originales.
-    if actual["modlist.txt"] != post["modlist.txt"]:
-        actuales = seleccionar_recursos_wb315(
-            juego / "Data", [(n, mods_dir / n) for n in activos], bsas_ini_paths=externo._inis(perfil)
-        ).ganadores
-        if any(actuales.get(k) != v for k, v in entradas.items()):
-            raise ValueError("Un mod posterior cambió el proveedor de las entradas de WB315.")
+        raise externo.DiagnosticoIncompletoError(
+            "Cambió un archivo, su prioridad o la configuración de los mods que usó el parche."
+        )
     externo.ini_del_perfil(mo, perfil.name, entradas)
     externo.tablas_verificables(orden.orden, entradas)
-    _, grupos = configuracion_grupos(mo, perfil.name)
     comprobar_plugins(orden, entradas, privado, grupos=grupos)
-    entradas[ESP.lower()] = Entrada(esp, ESP, reserva.sha256_salida)
+    vigente = posteriores.ordenar(post, actual, anterior.contenido, entradas, propias, grupos)
+    # MO2 todavía no puede confirmar un archivo que no figura en sus listas.
+    vista = {k: e for k, e in recursos.items() if e.ruta not in vigente.pendientes}
+    vista[ESP.lower()] = Entrada(esp, ESP, reserva.sha256_salida)
+    _exigir_dependencias(vigente.activos, {k: e.archivo for k, e in vista.items()})
     if dag.capturar_perfil(perfil) != actual:
         raise ValueError("El perfil cambió al acreditar la salida.")
     return VistaPublicada(
         mods_dir,
-        tuple(e.ruta for _, e in sorted(entradas.items())),
+        tuple(e.ruta for _, e in sorted(vista.items())),
         {
             "perfil": perfil.name,
             "orden": {
-                **{n.lower(): i for i, n in enumerate((*orden.activos, ESP))},
-                **{n.lower(): -1 for n in orden.inactivos},
+                **{n.lower(): i for i, n in enumerate(vigente.activos)},
+                **{n.lower(): -1 for n in vigente.inactivos},
             },
-            "archivos": {k: str(e.archivo) for k, e in entradas.items()},
+            "archivos": {k: str(e.archivo) for k, e in vista.items()},
         },
+        posteriores.Posteriores(libres, vigente.plugins, activas, vigente.pendientes),
     )
 
 
 def comprobar_salida_de_loot(
-    perfil: Path, actual: Foto, tx_loot: int | None, huella_base: str, plugins: tuple[str, ...], mods: tuple[str, ...]
+    perfil: Path, actual: Foto, tx_loot: int | None, huella_base: str, plugins: tuple[str, ...]
 ) -> Foto:
     from sky_claw.local.tools.etapa6_testigos import almacen_por_defecto
 
@@ -339,16 +327,10 @@ def comprobar_salida_de_loot(
         or huella_base != r.wb315.contexto_loot
     ):
         raise ValueError("La salida de WB315 requiere el mismo sort y un recibo confirmado.")
-    inspeccionar(mo, juego, perfil, r.wb315, r.captura, actual=actual, plugins=plugins, mods=mods)
+    salidas = inspeccionar(mo, juego, perfil, r.wb315, r.captura, actual=actual, plugins=plugins).salidas
     if a.leer_recibo(clave) != r:
         raise ValueError("Cambió el recibo de activación.")
-    # Restar sólo la fila demostrada. Conservar todas las demás diferencias
-    # para la comparación simétrica con la evidencia histórica de LOOT.
-    return {
-        **actual,
-        "modlist.txt": b"".join(
-            f
-            for f in (actual["modlist.txt"] or b"").removeprefix(b"\xef\xbb\xbf").splitlines(keepends=True)
-            if f.rstrip(b"\r\n") != ("+" + MOD).encode()
-        ),
-    }
+    # Restar sólo las filas demostradas. Conservar todas las demás diferencias
+    # para la comparación simétrica con la evidencia histórica de LOOT, que ya
+    # aparta los mods del contrato y no conoce los grupos de esta copia.
+    return posteriores.restar(actual, mods=(MOD,), plugins=salidas.plugins)
