@@ -184,8 +184,12 @@ async def test_los_cambios_explicitos_del_entorno_se_verifican_en_la_sesion(tmp_
     sesion = _lods(rutas)
     resultado = await _publicar(tmp_path, rutas, lods=sesion)
     assert resultado["perfil_listo"] is True, resultado
-    monkeypatch.setenv("SYNTHESIS_PROFILE_IDENTIFIER", "Otro perfil")
-    assert "7" in sesion.verificar_etapas_previas().dependencias_bloqueantes()
+    # La generación rechaza un identificador explícitamente vacío. El control debe hacer lo mismo.
+    for identificador in ("Otro perfil", "", "   "):
+        monkeypatch.setenv("SYNTHESIS_PROFILE_IDENTIFIER", identificador)
+        assert "7" in sesion.verificar_etapas_previas().dependencias_bloqueantes()
+    monkeypatch.delenv("SYNTHESIS_PROFILE_IDENTIFIER")
+    assert sesion.verificar_etapas_previas().estados["7"] is StageReadinessState.COMMITTED_FRESH
     monkeypatch.setenv("SYNTHESIS_PROFILE_IDENTIFIER", "  Default  ")
     assert sesion.verificar_etapas_previas().estados["7"] is StageReadinessState.COMMITTED_FRESH
     monkeypatch.setenv("SYNTHESIS_PIPELINE_SETTINGS", str(tmp_path / "ausente.json"))

@@ -231,6 +231,14 @@ def _resultado_acotado(
     return acotado
 
 
+def _texto_minimo(valor: object, limite: int) -> str:
+    """Contar también los escapes de JSON para que quede lugar para avanzar en la lista."""
+    texto = str(valor or "")[:limite]
+    while len(json.dumps(texto, ensure_ascii=False)) > limite + 2:  # Las dos comillas.
+        texto = texto[: len(texto) // 2]
+    return texto
+
+
 def _resumen_minimo(trabajo: TrabajoDeSynthesis) -> dict[str, Any]:
     """Conservar el veredicto y los avisos aunque se omitan los detalles de la corrida."""
     crudo = trabajo.resultado or {}
@@ -243,14 +251,14 @@ def _resumen_minimo(trabajo: TrabajoDeSynthesis) -> dict[str, Any]:
     if trabajo.resultado is not None:
         minimo["resultado"] = {
             "success": crudo.get("success"),
-            "reason": str(crudo.get("reason") or "")[:120],
-            "message": str(crudo.get("message") or "")[:300],
+            "reason": _texto_minimo(crudo.get("reason"), 120),
+            "message": _texto_minimo(crudo.get("message"), 300),
         }
         for campo in ("build_success", "perfil_listo", "pendiente"):
             if isinstance(crudo.get(campo), bool):
                 minimo["resultado"][campo] = crudo[campo]
         if (aviso := aviso_de_historial(crudo)) is not None:
-            minimo["resultado"]["aviso_historial"] = aviso[:_MAXIMO_DETALLE]
+            minimo["resultado"]["aviso_historial"] = _texto_minimo(aviso, _MAXIMO_DETALLE)
     return minimo
 
 
@@ -309,8 +317,8 @@ def _estado_serializado(
                 "trabajo_id": trabajo.id,
                 "estado": trabajo.estado,
                 "resultado": {
-                    "success": resumen["resultado"]["success"],
-                    "perfil_listo": resumen["resultado"]["perfil_listo"],
+                    "success": resumen["resultado"].get("success"),
+                    "perfil_listo": resumen["resultado"].get("perfil_listo"),
                     "activacion": {"cambios_requeridos_total": len(cambios), "siguiente_cambio": desde_cambio},
                 },
             }

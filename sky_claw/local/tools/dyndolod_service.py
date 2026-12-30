@@ -490,6 +490,7 @@ class DynDOLODPipelineService:
     _readiness: CapacidadDeReadinessUIA | ReadinessMode | None = None
     _desatendido: CapacidadDesatendidaUIA | None = None
     _spawn_strategy: DynDOLODSpawnStrategy | None = None
+    _publicacion_synthesis: PerfilDeSynthesis | None = None
     _data_visibility_domain: DataVisibilityDomain = "physical"
     #: #997: fase vigente del asistido y corte avisado por el runner, de UNA corrida (mismo ciclo que el progreso).
     _fase_actual: FaseEnCurso | None = None
@@ -525,7 +526,6 @@ class DynDOLODPipelineService:
         # significa "no resoluble" y falla cerrado antes de mutar (nunca se crea
         # un handoff resumible sin dueño).
         self._mo2_profile = mo2_profile
-        self._publicacion_synthesis: PerfilDeSynthesis | None = None
 
         # P2.2 (ADR 0011): ÚNICA fuente de verdad del root productivo y del
         # derecho a mutarlo. El `external_work_root` de `DynDOLODConfig` se deriva

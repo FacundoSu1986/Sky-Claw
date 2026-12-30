@@ -118,6 +118,41 @@ async def test_el_veredicto_minimo_indica_cuantos_cambios_quedan_y_desde_donde_r
     assert activacion["siguiente_cambio"] == len(visibles)
 
 
+@pytest.mark.parametrize("limite", [250, PRESUPUESTO_RESULTADO_LLM])
+async def test_estado_pendiente_sin_veredicto_de_perfil_no_pierde_el_cursor(limite: int) -> None:
+    # El dispatcher también puede devolver un pendiente sin el campo opcional perfil_listo.
+    entrada = AsyncMock(
+        return_value={
+            "success": False,
+            "pendiente": True,
+            "activacion": {"cambios_requeridos": ["Activar " + "x" * 5000]},
+            # Los caracteres de control ocupan seis posiciones cada uno en el JSON.
+            "aviso_historial": "Aviso " + "\x00" * 600 if limite == PRESUPUESTO_RESULTADO_LLM else "",
+        }
+    )
+    gestor = GestorDeTrabajosDeSynthesis(proveedor_de_entrada=lambda: entrada)
+    gestor.iniciar(parametros={})
+    assert gestor.actual is not None and gestor.actual.tarea is not None
+    await gestor.actual.tarea
+    crudo = (
+        await synthesis_status(gestor)
+        if limite == PRESUPUESTO_RESULTADO_LLM
+        else _estado_serializado(gestor.actual, limite)
+    )
+    assert len(crudo) <= limite
+    trabajo = json.loads(crudo)["trabajo"]
+    assert trabajo["estado"] == "pendiente_activacion"
+    resultado = trabajo["resultado"]
+    assert resultado["success"] is False
+    assert resultado.get("perfil_listo") is not True
+    pagina = resultado["activacion"]
+    assert pagina["cambios_requeridos_total"] == 1
+    assert pagina["siguiente_cambio"] == 0
+    if limite == PRESUPUESTO_RESULTADO_LLM:
+        assert resultado["aviso_historial"].startswith("Aviso")
+        assert pagina["siguiente_caracter"] == len(pagina["fragmento_cambio"]) > 0
+
+
 async def test_un_orden_mayor_que_el_presupuesto_se_puede_leer_completo(tmp_path: Path) -> None:
     orden = "Ordenar los grupos según PipelineSettings.json " + ", ".join(
         f'Grupo "{i}" con acentos y barra \\' for i in range(250)
