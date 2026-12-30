@@ -132,7 +132,7 @@ class _Plan:
 
     @property
     def config(self) -> Path:
-        return self.datos.controller / "home/.sky_claw/config.toml"
+        return _config(self.datos)
 
     @property
     def plugin(self) -> Path:
@@ -419,6 +419,10 @@ def apartar(copia: str) -> Path | None:
     return destino
 
 
+def _config(d: sesion.DatosCopiaLanzable) -> Path:
+    return d.controller / "home/.sky_claw/config.toml"
+
+
 def _configuracion(d: sesion.DatosCopiaLanzable) -> bytes:
     datos = {
         "mo2_root": str(d.mo2_root),
@@ -435,6 +439,20 @@ def _configuracion(d: sesion.DatosCopiaLanzable) -> bytes:
         return "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in valores.items())
 
     return (bloque(datos) + "\n[stage6]\n" + bloque(etapa)).encode()
+
+
+def reponer_configuracion(s: Solicitud) -> None:
+    """Lo que se cambia en los Ajustes de la copia vale hasta cerrar su Panel.
+
+    Vuelve el archivo que acredita el comprobante y el cambiado queda al lado. Falta comprobar la sesión entera.
+    """
+    d = _datos(_path(s.copia), s.perfil, Path())
+    config, original = _path(_config(d)), _configuracion(d)
+    if config.exists():
+        if config.read_bytes() == original:
+            return
+        config.replace(config.with_name("config.anterior.toml"))
+    _nuevo(config, original)
 
 
 def _archivos(base: Path) -> tuple[Path, ...]:

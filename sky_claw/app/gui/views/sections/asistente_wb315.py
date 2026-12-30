@@ -18,10 +18,9 @@ from sky_claw.avisos_legales import URL_CODIGO
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
-    from pathlib import Path
 
     from sky_claw.app.gui.controllers.asistente_wb315 import Asistente, Estado
-    from sky_claw.local.mo2.wb315_asistente import Revisado
+    from sky_claw.local.mo2.wb315_asistente import Instaladas, Revisado
     from sky_claw.local.mo2.wb315_carpetas import Carpeta
 
 _TITULO = "Parche automático · Wrye Bash"
@@ -71,21 +70,25 @@ def _columna(separacion: int) -> ui.element:
     return ui.element("div").style(f"display:flex; flex-direction:column; gap:{separacion}px;")
 
 
-def _pasos(instaladas: tuple[Path | None, ...]) -> list[str]:
-    mo2, skyrim = instaladas
+def _pasos(instaladas: Instaladas) -> list[str]:
+    _, skyrim, datos, mods = instaladas
+    donde = ""
+    if datos is not None and mods is not None:
+        aparte = f" Están en {mods} y en {datos / 'profiles'}."
+        donde = f" Están en {datos}." if mods == datos / "mods" else aparte
     return [
         "Creá una carpeta nueva en una unidad con lugar, por ejemplo D:\\WB\\Copia. Va a ocupar lo mismo que tu Skyrim "
         "y tus mods.",
         "Adentro creá tres carpetas que se llamen exactamente «MO2», «Skyrim SE» y «LOOT».",
         "En «Skyrim SE» copiá tu Skyrim completo." + (f" Está en {skyrim}." if skyrim is not None else ""),
         "En «MO2» instalá Mod Organizer 2.5.2 como instancia portable para esa copia de Skyrim. Después copiá tus "
-        "carpetas «mods» y «profiles»." + (f" Están en {mo2}." if mo2 is not None else ""),
+        f"carpetas «mods» y «profiles».{donde}",
         "En «LOOT» poné LOOT 0.29.2 independiente. El que trae MO2 no sirve.",
         "Abrí el MO2 de la copia, elegí tu perfil y cerralo.",
     ]
 
 
-def _ayuda(instaladas: tuple[Path | None, ...]) -> None:
+def _ayuda(instaladas: Instaladas) -> None:
     with ui.element("details"):
         with ui.element("summary").style("cursor:pointer; color:#ecd9a8;"):
             ui.label("Cómo armar la copia").style("display:inline; font-size:15px; text-decoration:underline;")

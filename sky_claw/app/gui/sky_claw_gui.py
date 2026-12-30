@@ -1239,10 +1239,7 @@ def main_page() -> None:
             get_store(),
             lambda: asistente_wb315.Asistente(
                 get_store(),
-                instaladas=lambda: (
-                    getattr(runtime.app_context, "mo2_install_dir", None),
-                    getattr(runtime.app_context, "skyrim_install_dir", None),
-                ),
+                instaladas=lambda: asistente_wb315.habitual(runtime.app_context),
                 ocupado=_operacion_externa_en_curso,
                 cerrar=_cerrar_sky_claw,
             ),

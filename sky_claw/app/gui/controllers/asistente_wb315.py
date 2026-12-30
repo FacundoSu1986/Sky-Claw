@@ -10,9 +10,8 @@ import asyncio
 import contextlib
 import logging
 import sys
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypeVar
 
 from sky_claw.aislamiento import perfil_aislado
@@ -81,7 +80,7 @@ class Asistente:
         self,
         store: ReactiveStore,
         *,
-        instaladas: Callable[[], Iterable[Path | None]],
+        instaladas: Callable[[], dominio.Instaladas],
         ocupado: Callable[[], str | None],
         cerrar: Callable[[], bool],
     ) -> None:
@@ -101,8 +100,8 @@ class Asistente:
     # ── Lo que lee la pantalla ────────────────────────────────────────────────
 
     @property
-    def instaladas(self) -> tuple[Path | None, ...]:
-        return tuple(self._instaladas())
+    def instaladas(self) -> dominio.Instaladas:
+        return self._instaladas()
 
     def _siguiente(self) -> Paso:
         if self._operacion or self._cerrando:
@@ -285,6 +284,17 @@ class Asistente:
             with contextlib.suppress(Exception):
                 await fenced_task(tarea)
             raise
+
+
+def habitual(app_context: Any) -> dominio.Instaladas:
+    """Puede faltar algo mientras Sky-Claw termina de arrancar."""
+    mo2 = getattr(app_context, "mo2", None)
+    return dominio.Instaladas(
+        mo2=getattr(app_context, "mo2_install_dir", None),
+        skyrim=getattr(app_context, "skyrim_install_dir", None),
+        datos=getattr(mo2, "data_root", None),
+        mods=getattr(mo2, "mods_dir", None),
+    )
 
 
 def disponible() -> bool:

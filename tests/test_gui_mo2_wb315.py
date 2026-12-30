@@ -160,6 +160,14 @@ async def test_el_panel_habitual_no_muestra_acciones_de_la_copia(monkeypatch, le
         assert list(_botones(cliente)) == (_TEXTOS[:claves] if lector else [])
 
 
+@pytest.mark.parametrize("de_una_copia", [True, False])
+async def test_ajustes_dice_cuanto_duran_los_cambios_en_el_panel_de_una_copia(monkeypatch, de_una_copia):
+    acciones = {"on_abrir_mo2_wb315": lambda: None} if de_una_copia else {}
+    with _dibujar(monkeypatch, lambda: fd._settings_screen({}, acciones)) as cliente:
+        textos = [str(getattr(e, "text", "")) for e in cliente.elements.values()]
+    assert any("hasta que cierres" in t for t in textos) is de_una_copia
+
+
 def test_cada_accion_de_la_copia_esta_cableada():
     arbol = ast.parse(Path(sky_claw_gui.__file__).read_text(encoding="utf8"))
     cableadas = {

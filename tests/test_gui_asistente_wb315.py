@@ -23,7 +23,7 @@ from sky_claw.app.gui.controllers.ritual_runner import (
 from sky_claw.app.gui.state import ReactiveStore
 from sky_claw.local.mo2 import wb315_inicio as inicio
 from sky_claw.local.mo2.wb315_apertura import NoAbreError
-from sky_claw.local.mo2.wb315_asistente import Preparacion, Revisado
+from sky_claw.local.mo2.wb315_asistente import Instaladas, Preparacion, Revisado
 from sky_claw.local.mo2.wb315_compilacion import Requisito
 from sky_claw.local.mo2.wb315_taller import PasoError
 from tests.test_wb315_asistente import entorno as entorno
@@ -79,7 +79,7 @@ def caso(monkeypatch):
     )
 
     def revisar(copia, trabajo, instaladas):
-        d.revisiones.append((copia, trabajo, tuple(instaladas)))
+        d.revisiones.append((copia, trabajo, instaladas))
         return d.revisado
 
     monkeypatch.setattr(ctl.dominio, "recordado", lambda: ("", ""))
@@ -96,7 +96,9 @@ def caso(monkeypatch):
             return False
         return pedir_cierre(store=d.store, apagar=lambda: None)
 
-    d.a = ctl.Asistente(d.store, instaladas=lambda: (Path("/mo2"), None), ocupado=lambda: d.externa, cerrar=cerrar)
+    d.a = ctl.Asistente(
+        d.store, instaladas=lambda: Instaladas(mo2=Path("/mo2")), ocupado=lambda: d.externa, cerrar=cerrar
+    )
     d.aviso = lambda: d.a.estado().aviso
     d.libre = lambda: ritual_en_curso(d.store) is None
 
@@ -130,7 +132,7 @@ async def test_la_revision_decide_el_paso_que_sigue(caso):
         d.revisado = revisado
         await d.a.revisar(_COPIA, _TRABAJO)
         assert (d.a.estado().siguiente, d.a.estado().revisado) == (siguiente, revisado)
-    assert d.revisiones[-1] == (_COPIA, _TRABAJO, (Path("/mo2"), None)) and d.libre()
+    assert d.revisiones[-1] == (_COPIA, _TRABAJO, Instaladas(mo2=Path("/mo2"))) and d.libre()
 
 
 async def test_cambiar_una_carpeta_descarta_la_revision(caso):
@@ -236,7 +238,7 @@ async def test_no_empieza_mientras_corre_un_ritual_y_no_le_quita_el_turno(caso):
 
 
 def test_hay_un_solo_asistente_por_proceso(caso):
-    crear = lambda: ctl.Asistente(caso.store, instaladas=tuple, ocupado=lambda: None, cerrar=lambda: True)  # noqa: E731
+    crear = lambda: ctl.Asistente(caso.store, instaladas=Instaladas, ocupado=lambda: None, cerrar=lambda: True)  # noqa: E731
     assert ctl.obtener(caso.store, crear) is ctl.obtener(caso.store, crear)
 
 
@@ -385,7 +387,7 @@ async def test_desde_elegir_la_copia_hasta_entregar_la_posta(entorno, monkeypatc
     store = ReactiveStore()
     lanzados = []
     monkeypatch.setattr(ctl.apertura, "abrir_panel", lambda *a: lanzados.append(a[:2]) or object())
-    a = ctl.Asistente(store, instaladas=lambda: (None,), ocupado=lambda: None, cerrar=lambda: True)
+    a = ctl.Asistente(store, instaladas=Instaladas, ocupado=lambda: None, cerrar=lambda: True)
     assert (a.copia, a.trabajo) == ("", "")
     e.equipo.python = None
     await a.revisar(f'"{e.raiz}"', str(e.trabajo))
@@ -399,7 +401,7 @@ async def test_desde_elegir_la_copia_hasta_entregar_la_posta(entorno, monkeypatc
     await a.preparar(a.estado().revisado, autorizado=True)
     assert a.estado().siguiente == "abrir" and "apartado" in a.estado().aviso
     # Otra sesión de Sky-Claw recuerda las carpetas y va directo a abrir.
-    otra = ctl.Asistente(ReactiveStore(), instaladas=lambda: (None,), ocupado=lambda: None, cerrar=lambda: True)
+    otra = ctl.Asistente(ReactiveStore(), instaladas=Instaladas, ocupado=lambda: None, cerrar=lambda: True)
     assert (otra.copia, otra.trabajo) == (str(e.raiz), str(e.trabajo))
     await otra.revisar(otra.copia, otra.trabajo)
     await otra.abrir(otra.estado().revisado)

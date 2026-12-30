@@ -226,6 +226,15 @@ def test_abre_el_organizador_de_la_copia_con_sus_propias_carpetas(desde_su_panel
     assert opciones["registro"].parent == privado / "control/logs" and opciones["registro"].parent.is_dir()
 
 
+def test_cambiar_un_ajuste_en_el_panel_no_impide_abrir_el_organizador(desde_su_panel):
+    e, abrir, lanzados = desde_su_panel
+    ajustes = e.raiz / "WB315/control/home/.sky_claw/config.toml"
+    original = ajustes.read_bytes()
+    ajustes.write_bytes(b'tema_gui = "hielo_fuego"\n' + original)
+    abrir()
+    assert len(lanzados) == 1 and ajustes.read_bytes() == original
+
+
 def test_el_organizador_no_abre_si_la_copia_cambio(desde_su_panel):
     e, abrir, lanzados = desde_su_panel
     (e.raiz / "MO2/plugins/skyclaw_bridge/bridge_config.json").write_text("{}")

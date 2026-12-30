@@ -18,6 +18,7 @@ import pytest
 
 from sky_claw import __main__ as app
 from sky_claw.app.modes import wb315_copia_mode as modo
+from sky_claw.local.local_config import persistir_campo
 from sky_claw.local.mo2 import wb315_apertura as apertura
 from sky_claw.local.mo2 import wb315_copia, wb315_externo
 from sky_claw.local.mo2 import wb315_inicio as inicio
@@ -145,6 +146,31 @@ def test_si_la_copia_ya_no_sirve_el_asistente_muestra_el_motivo(copia):
     assert e.procesos[0].poll() == 1 and not (e.control / "ventana.json").exists()
 
 
+def test_los_ajustes_de_la_copia_valen_hasta_cerrar_su_panel(copia, monkeypatch):
+    """Cambiar el tema reescribe un archivo que acredita el comprobante. Eso no puede dejar la copia sin abrir."""
+    ajustes, comprobante = copia.control / "home/.sky_claw/config.toml", copia.raiz / "WB315/sesion.json"
+    original, acreditado = ajustes.read_bytes(), comprobante.read_bytes()
+    pedido = _pedido(copia.raiz)
+    archivo = _entrar(monkeypatch, pedido)
+    persistir_campo(ajustes, "tema_gui", "hielo_fuego")
+    cambiado = ajustes.read_bytes()
+    assert cambiado != original
+    assert _correr(pedido)[:2] == ["--mode", "gui"] and json.loads(archivo.read_bytes())["success"] is True
+    assert ajustes.read_bytes() == original and comprobante.read_bytes() == acreditado
+    assert ajustes.with_name("config.anterior.toml").read_bytes() == cambiado, "Lo cambiado no se pierde"
+
+
+def test_reponer_los_ajustes_no_tapa_otro_cambio(copia, monkeypatch):
+    pedido = _pedido(copia.raiz)
+    archivo = _entrar(monkeypatch, pedido)
+    persistir_campo(copia.control / "home/.sky_claw/config.toml", "tema_gui", "hielo_fuego")
+    (copia.raiz / "MO2/plugins/skyclaw_bridge/bridge_config.json").write_text("{}")
+    with pytest.raises(SystemExit):
+        _correr(pedido)
+    respuesta = json.loads(archivo.read_bytes())
+    assert respuesta["success"] is False and "puente" in respuesta["message"]
+
+
 @pytest.mark.parametrize("caso", ["HOME", "SKYCLAW_ISOLATED", "PYTHON_KEYRING_BACKEND", "carpeta"])
 def test_sin_su_entorno_privado_no_abre_nada(copia, monkeypatch, caso):
     pedido = _pedido(copia.raiz)
@@ -248,6 +274,7 @@ async def test_una_activacion_pendiente_se_completa_y_recien_entonces_abre(calcu
     codigo, respuesta = await pedir("panel")
     assert codigo == 1 and (respuesta["success"], respuesta["reconciliable"]) == (False, True)
     assert d.a.pendiente_wb315(d.clave) == pendiente, "Abrir no completa nada por su cuenta"
+    persistir_campo(d.raiz / "WB315/control/home/.sky_claw/config.toml", "tema_gui", "hielo_fuego")
     comando, respuesta = await pedir("reconciliar")
     assert comando is None and respuesta["success"] is True
     assert d.a.leer_recibo(d.clave).wb315 == pendiente

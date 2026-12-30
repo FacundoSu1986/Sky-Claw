@@ -16,7 +16,7 @@ import sys
 from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from sky_claw.config import SystemPaths
 from sky_claw.local.frozen_runtime.errors import FrozenRuntimeError
@@ -39,6 +39,15 @@ PREFIJO_PROGRAMA = "programa-"
 _MEMORIA = "wb315_asistente.json"
 _PULSO = 0.5
 _PLAZO_PUENTE = 600.0
+
+
+class Instaladas(NamedTuple):
+    """Lo que Sky-Claw administra siempre. ``datos`` tiene los perfiles y no siempre está donde se instaló MO2."""
+
+    mo2: Path | None = None
+    skyrim: Path | None = None
+    datos: Path | None = None
+    mods: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)

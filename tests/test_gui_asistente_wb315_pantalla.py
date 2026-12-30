@@ -22,7 +22,7 @@ from sky_claw.app.gui.state.reactive_store import get_store
 from sky_claw.app.gui.views import forge_dashboard as fd
 from sky_claw.app.gui.views.sections import asistente_wb315 as vista
 from sky_claw.local.mo2 import wb315_inicio as inicio
-from sky_claw.local.mo2.wb315_asistente import Preparacion, Revisado
+from sky_claw.local.mo2.wb315_asistente import Instaladas, Preparacion, Revisado
 from sky_claw.local.mo2.wb315_compilacion import Requisito
 from sky_claw.local.mo2.wb315_taller import PasoError
 from tests.test_gui_asistente_wb315 import _COPIA, _RAIZ, _TRABAJO, _hasta, _revisado
@@ -318,9 +318,24 @@ async def test_cuenta_que_quedo_apartado(caso, abrir):
 
 
 def test_la_ayuda_dice_donde_esta_lo_que_hay_que_copiar():
-    pasos = vista._pasos((Path("/juegos/MO2"), Path("/juegos/Skyrim")))
-    assert any("/juegos/Skyrim" in p for p in pasos) and any("/juegos/MO2" in p for p in pasos)
-    assert not any("None" in p for p in vista._pasos((None, None)))
+    """Los mods salen de la instancia, que no siempre está donde se instaló MO2."""
+    portable = Instaladas(Path("/juegos/MO2"), Path("/juegos/Skyrim"), Path("/juegos/MO2"), Path("/juegos/MO2/mods"))
+    pasos = vista._pasos(portable)
+    assert any(p.endswith(f"Está en {portable.skyrim}.") for p in pasos)
+    assert any(p.endswith(f"Están en {portable.datos}.") for p in pasos)
+    aparte = portable._replace(datos=Path("/local/Skyrim"), mods=Path("/disco/mods"))
+    [paso] = [p for p in vista._pasos(aparte) if "profiles" in p]
+    assert str(aparte.mods) in paso and str(aparte.datos / "profiles") in paso and "/juegos/MO2" not in paso
+    assert not any("None" in p or "Está" in p for p in vista._pasos(Instaladas()))
+
+
+def test_la_instalacion_habitual_sale_de_lo_que_resolvio_el_arranque():
+    mo2 = SimpleNamespace(data_root=Path("/local/Skyrim"), mods_dir=Path("/disco/mods"))
+    contexto = SimpleNamespace(mo2_install_dir=Path("/juegos/MO2"), skyrim_install_dir=Path("/juegos/Skyrim"), mo2=mo2)
+    assert ctl.habitual(contexto) == Instaladas(
+        mo2=Path("/juegos/MO2"), skyrim=Path("/juegos/Skyrim"), datos=mo2.data_root, mods=mo2.mods_dir
+    )
+    assert ctl.habitual(SimpleNamespace(mo2=None)) == ctl.habitual(None) == Instaladas()
 
 
 # ── En el Panel ───────────────────────────────────────────────────────────────
@@ -369,7 +384,12 @@ def test_cableado_en_el_panel():
         and "asistente_wb315.disponible()" in ast.unparse(n.test)
     ]
     cuerpo = ast.unparse(condicional)
-    for esperado in ("cerrar=_cerrar_sky_claw", "ocupado=_operacion_externa_en_curso", "asistente_wb315.obtener("):
+    for esperado in (
+        "cerrar=_cerrar_sky_claw",
+        "ocupado=_operacion_externa_en_curso",
+        "asistente_wb315.obtener(",
+        "asistente_wb315.habitual(runtime.app_context)",
+    ):
         assert esperado in cuerpo
 
 

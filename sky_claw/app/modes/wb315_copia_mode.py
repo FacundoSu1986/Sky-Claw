@@ -48,6 +48,7 @@ def run_copia(args: Namespace) -> list[str] | None:
     sesion_gui = None
     try:
         inicio.exigir_proceso_privado(copia, args.profile)
+        inicio.reponer_configuracion(solicitud)
         if args.command == "reconciliar":
             asyncio.run(reconciliar(solicitud))
         else:

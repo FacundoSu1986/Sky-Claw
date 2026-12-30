@@ -124,7 +124,7 @@ def _pedir(
     carpeta = ruta_escrita(trabajo)
     p = inicio.preparada(str(ruta_escrita(copia)))
     if p is None:
-        raise PasoError("Todavía no está preparada. Revisá la copia y elegí «Preparar».")
+        raise PasoError("Todavía no está preparada. Revisá la copia y elegí «Preparar la copia».")
     exigir_programa(p, carpeta)
     control = p.raiz / "WB315/control"
     archivo = _path(control / "temp" / f"asistente-{uuid.uuid4().hex}.json")
@@ -162,5 +162,6 @@ def completar(copia: str, trabajo: str, avance: Avance) -> None:
 
 def abrir_mo2(copia: Path, perfil: str, auxiliar: Path) -> None:
     """La pide el Panel de la copia, que corre con el programa que la preparó. Repite la comprobación completa."""
-    pedido = inicio.abrir(inicio.Solicitud(str(copia), perfil, sys.executable, str(auxiliar)), "mo2")
-    _lanzar(copia / "WB315/control", "mo2", pedido)
+    solicitud = inicio.Solicitud(str(copia), perfil, sys.executable, str(auxiliar))
+    inicio.reponer_configuracion(solicitud)
+    _lanzar(copia / "WB315/control", "mo2", inicio.abrir(solicitud, "mo2"))
