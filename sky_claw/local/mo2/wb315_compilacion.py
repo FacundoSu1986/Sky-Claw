@@ -101,7 +101,7 @@ def python_para_compilar() -> tuple[Path | None, Requisito]:
     return None, Requisito(
         nombre,
         False,
-        f"{motivo} Instalá esa versión de python.org y volvé a comprobar.",
+        f"{motivo} Instalá la {VERSION_PYTHON} de python.org y volvé a comprobar.",
         f"https://www.python.org/ftp/python/{VERSION_PYTHON}/python-{VERSION_PYTHON}-amd64.exe",
     )
 

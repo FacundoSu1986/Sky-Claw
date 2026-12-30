@@ -281,6 +281,8 @@ def test_solo_sirve_exactamente_la_version_de_python_que_reproduce_la_compilacio
     monkeypatch.setattr(compilacion, "_sondear", lambda p: respuesta if p == malo else _BUENO)
     python, requisito = compilacion.python_para_compilar()
     assert python is None and not requisito.cumple and detalle in requisito.detalle
+    # «Esa versión» se leía como la que ya está instalada y no sirve.
+    assert "Instalá la 3.11.9 de python.org" in requisito.detalle
     assert requisito.enlace.startswith("https://www.python.org/")
     # Un Python que no sirve no tapa al que sí.
     monkeypatch.setattr(compilacion.auto_detect, "pythons_registrados", lambda _v: [malo, bueno])
