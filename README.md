@@ -85,6 +85,10 @@ git clone https://github.com/FacundoSu1986/Sky-Claw.git && cd Sky-Claw && build.
 
 Guía paso a paso y problemas comunes: [`QUICKSTART.md`](QUICKSTART.md).
 
+En **Panel → Asistente Arcano** podés [dictar con Whisper local y escuchar las respuestas en español](docs/user/gui.md#voz-en-el-asistente-arcano).
+Tocá **Dictar** para obtener el instalador opcional de Windows x64. **Leer respuestas** usa una voz
+instalada en la PC y también funciona si preferís escribir.
+
 ---
 
 ## Cómo está armado
