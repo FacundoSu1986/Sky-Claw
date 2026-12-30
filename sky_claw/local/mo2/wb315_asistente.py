@@ -52,8 +52,15 @@ class Equipo:
 
 @dataclass(frozen=True, slots=True)
 class Revisado:
-    copia: inicio.Revision
+    """``copia`` falta mientras haya un ``problema`` que corregir en ella."""
+
+    copia: inicio.Revision | None
+    problema: str = ""
     requisitos: tuple[Requisito, ...] = ()
+
+    @property
+    def lista(self) -> bool:
+        return self.copia is not None and all(r.cumple for r in self.requisitos)
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,13 +123,26 @@ def comprobar_equipo(taller: Taller) -> Equipo:
 
 
 def revisar(copia: str, trabajo: str, instaladas: Iterable[Path | None]) -> Revisado:
-    """No escribe nada. A una copia ya preparada sólo le falta que la abran."""
-    raiz = ruta_escrita(copia)
-    exigir_independiente(raiz, instaladas)
-    revision = inicio.revisar(str(raiz))
-    if revision.situacion == "preparada":
+    """No escribe nada. Junta lo que falta en la copia y en el equipo para corregirlo de una sola vez."""
+    try:
+        raiz = ruta_escrita(copia)
+    except PasoError as exc:
+        return Revisado(None, str(exc))
+    revision, problema = None, ""
+    try:
+        exigir_independiente(raiz, instaladas)
+        revision = inicio.revisar(str(raiz))
+    except Exception as exc:
+        logger.warning("La copia de WB315 no se admitió (%s)", type(exc).__name__, exc_info=True)
+        problema = explicar(exc)
+    if revision is not None and revision.situacion == "preparada":
         return Revisado(revision)
-    return Revisado(revision, comprobar_equipo(Taller.ubicar(trabajo, fuera_de=raiz)).requisitos)
+    try:
+        requisitos = comprobar_equipo(Taller.ubicar(trabajo, fuera_de=raiz)).requisitos
+    except Exception as exc:
+        logger.warning("No se pudo revisar el equipo para WB315 (%s)", type(exc).__name__, exc_info=True)
+        requisitos = (Requisito("Carpeta de trabajo", False, explicar(exc)),)
+    return Revisado(revision, problema, requisitos)
 
 
 # ── Preparar ──────────────────────────────────────────────────────────────────

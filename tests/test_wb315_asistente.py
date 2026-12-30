@@ -190,8 +190,10 @@ def test_lo_que_se_prepara_es_lo_que_se_reviso(entorno):
 def test_la_carpeta_de_trabajo_no_puede_estar_en_la_copia(entorno):
     e = entorno
     adentro = str(e.raiz / "trabajo")
-    with pytest.raises(PasoError, match="fuera de la copia"):
-        asistente.revisar(str(e.raiz), adentro, [])
+    revisado = asistente.revisar(str(e.raiz), adentro, [])
+    [requisito] = revisado.requisitos
+    assert requisito.nombre == "Carpeta de trabajo" and "fuera de la copia" in requisito.detalle
+    assert revisado.copia is not None and not revisado.lista
     with pytest.raises(PasoError, match="fuera de la copia"):
         asistente.preparar(inicio.revisar(str(e.raiz)), adentro, Avance())
     assert not Path(adentro).exists()
@@ -339,7 +341,37 @@ def test_sugiere_una_carpeta_corta_en_la_unidad_de_la_copia(tmp_path):
 
 def _requisitos(e):
     revisado = asistente.revisar(f' "{e.raiz}" ', str(e.trabajo), [])
+    assert revisado.lista is all(r.cumple for r in revisado.requisitos) and not revisado.problema
     return revisado.copia, {r.nombre: r.cumple for r in revisado.requisitos}
+
+
+def test_junta_en_una_sola_revision_lo_que_falta_en_la_copia_y_en_el_equipo(entorno):
+    """Compilar pide instalar programas. Conviene saberlo antes de corregir la copia, no después."""
+    e = entorno
+    e.equipo.python, e.equipo.vc = None, False
+    (e.raiz / "MO2/overwrite/suelto.txt").write_bytes(b"")
+    antes = _inventario(e.raiz), _inventario(e.trabajo)
+    revisado = asistente.revisar(str(e.raiz), str(e.trabajo), [])
+    assert revisado.copia is None and "overwrite" in revisado.problema and not revisado.lista
+    assert [r.cumple for r in revisado.requisitos] == [False, False, True]
+    assert (_inventario(e.raiz), _inventario(e.trabajo)) == antes
+
+
+@pytest.mark.parametrize("copia", ["", "copia", "\\\\servidor\\copia"])
+def test_sin_una_carpeta_valida_no_revisa_nada_mas(entorno, monkeypatch, copia):
+    monkeypatch.setattr(asistente, "comprobar_equipo", lambda _taller: pytest.fail("no hace falta"))
+    revisado = asistente.revisar(copia, str(entorno.trabajo), [])
+    assert "ruta completa" in revisado.problema and not revisado.requisitos and not revisado.lista
+
+
+def test_un_error_imprevisto_de_la_copia_tambien_se_informa(entorno, monkeypatch):
+    def romper(_copia):
+        raise RuntimeError("detalle interno")
+
+    monkeypatch.setattr(inicio, "revisar", romper)
+    revisado = asistente.revisar(str(entorno.raiz), str(entorno.trabajo), [])
+    assert "Falló un paso" in revisado.problema and "detalle interno" not in revisado.problema
+    assert len(revisado.requisitos) == 3
 
 
 def test_la_revision_reune_la_copia_y_el_equipo_sin_escribir(entorno):
@@ -377,8 +409,8 @@ def test_no_acepta_como_copia_la_instalacion_que_ya_usa_sky_claw(entorno, tmp_pa
     raiz = entorno.raiz
     asistente.exigir_independiente(raiz, [None, tmp_path / "MO2 de siempre", Path("")])
     for instalada in (raiz / "MO2", raiz / "LOOT/LOOT.exe", raiz, raiz.parent):
-        with pytest.raises(PasoError, match="que ya usás"):
-            asistente.revisar(str(raiz), str(entorno.trabajo), [None, instalada])
+        revisado = asistente.revisar(str(raiz), str(entorno.trabajo), [None, instalada])
+        assert "que ya usás" in revisado.problema and revisado.copia is None
 
 
 # ── Límites ───────────────────────────────────────────────────────────────────
