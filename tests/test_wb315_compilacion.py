@@ -48,6 +48,9 @@ fase("fuentes")
 if modo == "sin_red":
     sys.stderr.write("No se completó la entrega. No uses resultados parciales. sin conexión\\n")
     sys.exit(1)
+if modo == "ajeno":
+    sys.stderr.write("No se completó la entrega. No uses resultados parciales. El ejecutable difiere\\n")
+    sys.exit(3)
 destino.mkdir()
 (destino / "ruedas").mkdir()
 for n in range(5):
@@ -64,7 +67,7 @@ if modo == "adulterado":
 (destino / "build/verification.json").write_bytes(b"{}")
 fase("verificacion")
 if modo == "falla_al_final":
-    sys.exit(3)
+    sys.exit(2)
 """
 
 
@@ -188,6 +191,16 @@ def test_una_compilacion_fallida_explica_donde_mirar_y_no_deja_restos(ensayo, mo
     (registro,) = _registros(ensayo.taller)
     assert str(registro) in str(error.value) and "volvé a intentar" in str(error.value)
     assert ("sin conexión" in str(error.value)) is (modo == "sin_red")
+    assert _intentos(ensayo.taller) == []
+
+
+def test_si_salio_otro_auxiliar_no_culpa_a_internet_y_dice_que_reinstalar(ensayo):
+    with pytest.raises(PasoError) as error:
+        ensayo.compilar("ajeno")
+    (registro,) = _registros(ensayo.taller)
+    texto = str(error.value)
+    assert "no es igual" in texto and "python.org" in texto and str(registro) in texto
+    assert "Internet" not in texto and "antivirus" not in texto
     assert _intentos(ensayo.taller) == []
 
 

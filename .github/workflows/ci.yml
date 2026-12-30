@@ -441,7 +441,7 @@ jobs:
   # (2026-12): el build base tarda ~2.5 min y el native-parallax ~3 min. Ancla: tests/test_build_controlado.py.
   build:
     name: "📦 Build (${{ matrix.profile }})"
-    runs-on: windows-2022
+    runs-on: windows-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false

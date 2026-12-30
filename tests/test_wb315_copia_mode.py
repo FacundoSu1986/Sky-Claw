@@ -47,7 +47,8 @@ from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import vista_stock
 sys.executable = datos["programa"]
 vista_stock.ORIGINALES.update(datos["originales"])
 wb315_copia.RECURSOS["sha256"] = datos["bsa"]
-wb315_externo._CANTIDAD, wb315_externo._IMAGEN, wb315_externo._ARBOL = datos["auxiliar"]
+wb315_externo._CANTIDAD = datos["cantidad"]
+wb315_externo._ADMITIDOS = tuple(tuple(par) for par in datos["admitidos"])
 wb315_inicio.read_loot_binary_version = lambda _ruta: "0.29.2"
 
 
@@ -83,7 +84,8 @@ def copia(entorno, tmp_path, monkeypatch):
             "programa": comando[0],
             "originales": vista_stock.ORIGINALES,
             "bsa": wb315_copia.RECURSOS["sha256"],
-            "auxiliar": [wb315_externo._CANTIDAD, wb315_externo._IMAGEN, wb315_externo._ARBOL],
+            "cantidad": wb315_externo._CANTIDAD,
+            "admitidos": wb315_externo._ADMITIDOS,
         }
         e.procesos.append(lanzar([_PYTHON, str(hijo), json.dumps(datos), *comando[1:]], **opciones))
         return e.procesos[-1]

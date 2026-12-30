@@ -6,13 +6,17 @@ WB315_TEST_TRABAJO. No usa MO2 ni construye ningún parche.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
 
+import pefile
 import pytest
+from auxiliares.wb315 import compilar as receta
 
 from sky_claw.local.mo2 import wb315_asistente as asistente
 from sky_claw.local.mo2.wb315_taller import Avance, CanceladoError, Taller
@@ -55,65 +59,19 @@ def taller() -> Iterator[Taller]:
         sys.stderr.write(f"[wb315 nativo] {registro.name}\n{final}\n")
 
 
-def _describir(taller: Taller, python: Path, fuente, etiqueta: str, *edicion: str) -> None:
-    """Diagnóstico temporal. Escribe las huellas de cada pieza del resultado, sin publicar ningún binario."""
-    import asyncio
-    import base64
-    import hashlib
-    import json
-    import marshal
-    import struct
-    import subprocess
-    import zlib
-
-    from sky_claw.local.mo2 import wb315_receta as receta
-
-    def sha(b: bytes) -> str:
-        return hashlib.sha256(b).hexdigest()
-
-    destino = taller.raiz / etiqueta
-    compilador = receta.obtener(taller, lambda url: asyncio.run(fuente(url)), Avance())
-    opciones = (*edicion, "--descargar", "--pypi", "--destino", str(destino))
-    r = subprocess.run([str(python), "-I", "-B", "-X", "utf8", str(compilador), *opciones], capture_output=True)
-    sys.stderr.write(f"[wb315 nota] {etiqueta} sale con {r.returncode} {r.stderr[-300:]!r}\n")
-    informe = json.loads((destino / "build/verification.json").read_bytes())
-    datos = (destino / "build/dist/SkyClawWB315LL/SkyClawWB315LL.exe").read_bytes()
-    nt = struct.unpack_from("<I", datos, 0x3C)[0]
-    n, opt = struct.unpack_from("<H", datos, nt + 6)[0], struct.unpack_from("<H", datos, nt + 20)[0]
-    secciones = []
-    for i in range(n):
-        s = struct.unpack_from("<8sIIIIIIHHI", datos, nt + 24 + opt + 40 * i)
-        secciones.append([s[0].rstrip(b"\0").decode(), *s[1:], sha(datos[s[4] : s[4] + s[3]])])
-    rsrc = next(s for s in secciones if s[0] == ".rsrc")
-    crudo = datos[rsrc[4] : rsrc[4] + rsrc[3]]
-    fin = datos.rfind(b"MEI\014\013\012\013\016")
-    largo, toc, ltoc = struct.unpack_from("!III", datos, fin + 8)
-    ini, piezas, modulos = fin + 88 - largo, [], {}
-    q = ini + toc
-    while q < ini + toc + ltoc:
-        le, do, lc, lu, comp, tipo = struct.unpack_from("!IIIIBc", datos, q)
-        b = datos[ini + do : ini + do + lc]
-        nombre = datos[q + 18 : q + le].rstrip(b"\0").decode()
-        piezas.append([nombre, tipo.decode(), comp, lc, lu, sha(b), sha(zlib.decompress(b)) if comp else ""])
-        if tipo == b"z":
-            for mod, (clase, o, tam) in marshal.loads(b[struct.unpack("!i", b[8:12])[0] :]):
-                modulos[mod] = [clase, tam, sha(zlib.decompress(b[o : o + tam]))[:16]]
-        q += le
-    doc = {
-        "windows": str(sys.getwindowsversion()),
-        "archivos": {k: v for k, v in informe["files"].items() if not k.startswith("sources/")},
-        "fuentes": sha(json.dumps({k: v for k, v in informe["files"].items() if k.startswith("sources/")}).encode()),
-        "arbol": informe["inventory_sha256"],
-        "cabecera": datos[:1024].hex(),
-        "tam": len(datos),
-        "secciones": secciones,
-        "rsrc": [crudo[:1024].hex(), crudo[-1024:].hex()],
-        "pkg": [ini, largo, sha(datos[ini:]), piezas],
-        "modulos": modulos,
-    }
-    texto = base64.b64encode(zlib.compress(json.dumps(doc).encode(), 9)).decode()
-    for i in range(0, len(texto), 180):
-        sys.stderr.write(f"[wb315 {etiqueta}] {texto[i : i + 180]}\n")
+def _dejar_como_otra_pc(auxiliar: Path) -> Path:
+    """Los mismos recursos con otra página de códigos, que Windows toma de cada PC. Devuelve la carpeta «build»."""
+    exe, build = auxiliar / "SkyClawWB315LL.exe", auxiliar.parents[1]
+    pe = pefile.PE(data=exe.read_bytes())
+    for tipo in pe.DIRECTORY_ENTRY_RESOURCE.entries:
+        for numero in tipo.directory.entries:
+            for idioma in numero.directory.entries:
+                idioma.data.struct.CodePage = 932
+    exe.write_bytes(pe.write())
+    informe = json.loads((build / "verification.json").read_bytes())
+    informe["files"][exe.name] = hashlib.sha256(exe.read_bytes()).hexdigest()
+    (build / "verification.json").write_text(json.dumps(informe), encoding="utf-8")
+    return build
 
 
 @pytest.mark.skipif("WB315_TEST_TRABAJO" not in os.environ, reason="Compila de verdad y necesita Windows e Internet")
@@ -124,9 +82,6 @@ def test_se_compila_se_cancela_y_se_reutiliza_con_los_programas_de_esta_pc(talle
 
     def compilar(avance: Avance) -> Path:
         return asistente._compilado(taller, equipo, asistente._con_avance(avance), avance)
-
-    for etiqueta, *edicion in (("lectura", "--lectura"), ("primera",)):
-        _describir(taller, equipo.python, asistente._con_avance(Avance()), etiqueta, *edicion)
 
     # Diez vueltas son unos cinco segundos. A esa altura ya corren los programas que lanza la receta.
     cancelado = _Anotado(corte=10)
@@ -140,4 +95,11 @@ def test_se_compila_se_cancela_y_se_reutiliza_con_los_programas_de_esta_pc(talle
     auxiliar = compilar(completo)
     completo.informar("Completo")
     assert _FUENTES in cancelado.etapas and _FUENTES not in completo.etapas
+    assert asistente.comprobar_equipo(taller).auxiliar == auxiliar
+
+    # En otra PC el ejecutable puede salir con otros datos de Windows. La receta lo deja igual y Windows lo ejecuta.
+    build = _dejar_como_otra_pc(auxiliar)
+    assert asistente.comprobar_equipo(taller).auxiliar is None
+    receta.igualar(build, receta._entorno(build.parent), lectura=True)
+    assert "compiled_exe_sha256" in json.loads((build / "verification.json").read_bytes())
     assert asistente.comprobar_equipo(taller).auxiliar == auxiliar

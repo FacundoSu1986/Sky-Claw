@@ -24,6 +24,8 @@ from sky_claw.sin_consola import creationflags_sin_consola
 VERSION_PYTHON = "3.11.9"
 _PRODUCTO = Path("build/dist/SkyClawWB315LL")
 _RUEDAS = 21
+#: Con este código la receta avisa que compiló, pero salió un auxiliar distinto de los publicados.
+_OTRO_RESULTADO = 3
 _ESPACIO = 2**30
 _PULSO = 0.5
 #: Cada paso de la receta ya tiene su propio límite. Este sólo evita una espera sin fin.
@@ -176,6 +178,12 @@ def compilar(taller: Taller, python: Path, compilador: Path, avance: Avance) -> 
             plazo=_PLAZO,
             latido=latido,
         )
+        if codigo == _OTRO_RESULTADO:
+            raise PasoError(
+                "El auxiliar se compiló, pero no es igual a los que admite Sky-Claw. Lo más probable es que el Python "
+                f"{VERSION_PYTHON} de esta PC no sea el de python.org. Desinstalalo, instalá el de python.org y volvé a "
+                f"intentar. El detalle quedó en {registro}"
+            )
         if codigo != 0:
             raise PasoError(
                 f"No se pudo compilar el auxiliar.{_motivo(registro)} Revisá la conexión a Internet y el antivirus, "

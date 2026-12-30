@@ -82,12 +82,8 @@ def test_la_receta_corresponde_a_la_edicion_que_admite_sky_claw():
 
     from sky_claw.local.mo2 import wb315_externo as externo
 
-    assert (edicion.VERSION, edicion.EXE_SHA, edicion.ARBOL_SHA, edicion.CANTIDAD) == (
-        externo.VERSION,
-        externo._IMAGEN,
-        externo._ARBOL,
-        externo._CANTIDAD,
-    )
+    admitidos = ((edicion.EXE_SHA, edicion.ARBOL_SHA), (edicion.EXE_UNICO_SHA, edicion.ARBOL_UNICO_SHA))
+    assert (edicion.VERSION, edicion.CANTIDAD, admitidos) == (externo.VERSION, externo._CANTIDAD, externo._ADMITIDOS)
 
 
 def test_baja_cada_fuente_una_vez_de_ese_commit_y_devuelve_el_compilador(taller, red):

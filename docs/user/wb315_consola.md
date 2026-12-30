@@ -37,7 +37,7 @@ py -3.11 -B -X utf8 .\scripts\build_controlado.py --profile base --prepare-venv 
 if ($LASTEXITCODE -ne 0) { throw "Falló la preparación del entorno del Panel." }
 ```
 
-La [receta de lectura 315.0.63.1](../../auxiliares/wb315_lectura/README.md) comprueba la fuente oficial y las dependencias. Conservá la carpeta completa del auxiliar, incluidas `_internal` y `sources`. El asistente verifica sus 327 archivos. La [edición base](../../auxiliares/wb315/README.md) sin `--lectura` sirve para un contrato anterior.
+La [receta de lectura 315.0.63.1](../../auxiliares/wb315_lectura/README.md) comprueba la fuente oficial y las dependencias. Conservá la carpeta completa del auxiliar, incluidas `_internal` y `sources`. El asistente verifica sus 327 archivos. Si la receta termina con el código 3, compiló un resultado distinto de los que admite Sky-Claw. Lo más probable es que ese Python 3.11.9 no sea el de python.org. La [edición base](../../auxiliares/wb315/README.md) sin `--lectura` sirve para un contrato anterior.
 
 ## Preparar y abrir por consola
 
