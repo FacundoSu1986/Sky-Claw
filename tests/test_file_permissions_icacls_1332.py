@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 import subprocess
 import sys
+from itertools import pairwise
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -66,6 +67,14 @@ class TestHardenCommandConstruction:
         assert "BUILTIN\\Administrators" not in joined
         # bare "Users"/"NT AUTHORITY\\SYSTEM" must not appear as /remove targets
         assert "NT AUTHORITY\\SYSTEM" not in joined
+
+    def test_quita_owner_rights_de_la_carpeta_del_cofre(self, tmp_path):
+        carpeta = tmp_path / "cofre"
+        carpeta.mkdir(mode=0o700)
+
+        cmd = fp_mod._build_harden_command(carpeta, "alice")
+
+        assert ("/remove", "*S-1-3-4") in pairwise(cmd)
 
     def test_directory_grant_is_inheritable(self, tmp_path):
         """Directories grant (OI)(CI)(F) so children inherit owner-only access."""
@@ -323,6 +332,15 @@ class TestStrictOwnerFullControl:
 
 @pytest.mark.skipif(sys.platform != "win32", reason="icacls is Windows-only")
 class TestWindowsIntegration:
+    def test_restringe_carpeta_del_cofre_creada_con_modo_700(self, tmp_path):
+        carpeta = tmp_path / "cofre"
+        carpeta.mkdir(mode=0o700)
+        restrict_to_owner(carpeta)
+
+        archivo = carpeta / "prueba.bin"
+        archivo.write_bytes(b"prueba")
+        assert archivo.read_bytes() == b"prueba"
+
     def test_restrict_directory_does_not_fail_closed(self, tmp_path):
         """On the live (possibly localized) Windows, restricting a dir succeeds."""
         d = tmp_path / "tokens"

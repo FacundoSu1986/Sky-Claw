@@ -371,6 +371,7 @@ _STRIP_SIDS: tuple[str, ...] = (
     "*S-1-5-18",  # NT AUTHORITY\SYSTEM
     "*S-1-5-32-544",  # BUILTIN\Administrators
     "*S-1-3-0",  # CREATOR OWNER
+    "*S-1-3-4",  # OWNER RIGHTS, agregado por mkdir(mode=0o700) en Windows desde Python 3.12.4
 )
 
 

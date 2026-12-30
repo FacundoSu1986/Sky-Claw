@@ -172,7 +172,7 @@ class ChainPreviewService:
             load_order_file: The load-order file to preview (e.g. ``plugins.txt``).
                 Read only: it is never written, not even to restore it.
             plugins_for_scan: Plugin names to scan for conflicts; defaults to the
-                LOOT-sorted order so xEdit reads exactly what LOOT produced.
+                order captured at the start of the preview.
             target_plugin: The would-be patch target (preview only; never written).
             dyndolod_preset: LOD quality preset for the DynDOLOD estimate.
             run_texgen: Whether the (estimated) DynDOLOD run would include TexGen.
@@ -203,16 +203,16 @@ class ChainPreviewService:
             ) as tx,
         ):
             tx.acreditar_cierre()
-            al_empezar = await asyncio.to_thread(self._contenido, safe_load_order)
-            loot_stage = await self._preview_loot(safe_load_order)
-            sorted_order = loot_stage.load_order_diff.after if loot_stage.load_order_diff else []
+            # La comparación final y todas las etapas deben partir de los mismos bytes.
+            al_empezar, sorted_order = await self._read_plugin_order(safe_load_order)
+            loot_stage = self._preview_loot(sorted_order)
 
-            # Read-only 255-plugin guard against the LOOT-sorted order.
+            # Control de límites sobre el orden capturado.
             manifest_warnings.extend(
                 await self._plugin_limit_warnings(sorted_order, modlist_file=safe_load_order.parent / "modlist.txt")
             )
 
-            # xEdit reads the freshly LOOT-sorted order (the chain dependency).
+            # xEdit usa esa misma captura salvo selección explícita.
             scan_plugins = plugins_for_scan if plugins_for_scan is not None else sorted_order
             xedit_stage = await self._preview_xedit(scan_plugins, target)
 
@@ -239,14 +239,14 @@ class ChainPreviewService:
     # Per-stage previews
     # ------------------------------------------------------------------
 
-    async def _preview_loot(self, load_order_file: pathlib.Path) -> StageChangeSet:
+    @staticmethod
+    def _preview_loot(current: list[str]) -> StageChangeSet:
         """Etapa LOOT del preview: NO se ejecuta LOOT (A3); se usa el orden actual.
 
         Las etapas siguientes (guard de 255 y scan de xEdit) leen el orden vigente
         del perfil. El orden que produciría LOOT sólo existe tras el sort real,
         que tiene su propia aprobación y su veredicto verificado.
         """
-        current = await self._read_plugin_order(load_order_file)
         aviso = (
             "LOOT no se simula en el preview: el sort real corre bajo USVFS con aprobación "
             "(execute_loot_sorting). Las etapas siguientes usan el orden actual del perfil."
@@ -336,11 +336,10 @@ class ChainPreviewService:
             return None
 
     @staticmethod
-    async def _read_plugin_order(path: pathlib.Path) -> list[str]:
-        """Parse a plugins.txt-style file into plugin names (off the event loop)."""
-        if not path.exists():
-            return []
-        text = await asyncio.to_thread(path.read_text, encoding="utf-8", errors="replace")
+    async def _read_plugin_order(path: pathlib.Path) -> tuple[bytes, list[str]]:
+        """Si falla la captura inicial, el preview falla antes de escanear o publicar."""
+        contenido = await asyncio.to_thread(path.read_bytes)
+        text = contenido.decode("utf-8", errors="replace")
         order: list[str] = []
         for raw in text.splitlines():
             line = raw.strip()
@@ -348,7 +347,7 @@ class ChainPreviewService:
                 continue
             # A leading '*' marks an enabled plugin in plugins.txt.
             order.append(line.lstrip("*").strip())
-        return order
+        return contenido, order
 
     async def _publish_preview(self, manifest: PreviewManifest) -> None:
         """Fan the manifest out to the Operations Hub via the event bus."""

@@ -190,7 +190,7 @@ funcionando.
 
 | Clave keyring (`service="sky_claw"`) | Uso |
 |---|---|
-| `llm_api_key` | API key del proveedor LLM (genérica) |
+| `llm_api_key` | API key genérica: se usa solo para el proveedor guardado en `llm_provider`, si no tiene la suya |
 | `<provider>_api_key` (`anthropic_api_key`, `deepseek_api_key`) | API key específica por proveedor (tiene precedencia) |
 | `nexus_api_key` | API de Nexus Mods |
 | `telegram_bot_token` | Bot de Telegram |
@@ -198,10 +198,11 @@ funcionando.
 Cargá cada uno con el wizard (`first_run.py`) o `keyring.set_password("sky_claw", "<clave>", "<valor>")`.
 
 **Proveedores LLM soportados** (`agent/providers.py:create_provider`,
-`--provider`, el wizard y el ops-hub web): **`anthropic`, `deepseek`, `openai`,
-`ollama`**. El modelo es **provider-scoped**: cada provider tiene su campo
+`--provider`, los selectores gráficos y el ops-hub web): **`anthropic`, `deepseek`,
+`openai`, `ollama`**. El asistente de consola no ofrece `ollama` mientras siga abierto P6.
+El modelo es **provider-scoped**: cada provider tiene su campo
 `{provider}_model` en `config.toml` (`anthropic_model`, `deepseek_model`,
-`openai_model`, `ollama_model`), seteado por el wizard CLi; vacío → el
+`openai_model`, `ollama_model`), y el asistente de consola carga el del que elegís; vacío → el
 `DEFAULT_MODEL` del provider (p.ej. `gpt-6-sol` para OpenAI). Así cambiar de
 provider nunca arrastra un modelo incompatible. **`ollama` hoy no funciona**: el gateway
 de red bloquea `localhost` (pendiente P6 en [`docs/pending_ooda_status.md`](docs/pending_ooda_status.md)). El `llm_model` global es legacy

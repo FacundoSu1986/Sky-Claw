@@ -29,7 +29,43 @@ from tenacity import (
     wait_exponential,
 )
 
+from sky_claw.app.security.network_gateway import DEFAULT_REQUEST_TIMEOUT
+
 logger = logging.getLogger(__name__)
+
+DEFAULT_PROVIDER_CHAT_TIMEOUT = 120.0
+_PLAZO_CHAT = aiohttp.ClientTimeout(total=DEFAULT_PROVIDER_CHAT_TIMEOUT, connect=DEFAULT_REQUEST_TIMEOUT.connect)
+
+
+class ModeloNoDisponibleError(RuntimeError):
+    """El proveedor rechazó el modelo solicitado o no encontró el recurso."""
+
+
+async def _comprobar_respuesta(resp: aiohttp.ClientResponse, proveedor: str) -> None:
+    """Clasifica el rechazo sin volcar al log el cuerpo que puede repetir el prompt."""
+    if resp.status >= 400:
+        logger.error("%s error %d", proveedor, resp.status)
+        if resp.status == 404:
+            raise ModeloNoDisponibleError
+        if resp.status == 400:
+            try:
+                datos = await resp.json(content_type=None)
+            except ValueError:
+                datos = None
+            error = datos.get("error") if isinstance(datos, dict) else None
+            if isinstance(error, dict) and (
+                error.get("param") == "model" or error.get("code") in ("model_not_found", "model_decommissioned")
+            ):
+                raise ModeloNoDisponibleError
+    resp.raise_for_status()
+
+
+def _reintentar_pago(exc: BaseException) -> bool:
+    # Una desconexión o timeout no permite saber si el POST ya se cobró.
+    return isinstance(exc, aiohttp.ClientConnectorError) or (
+        isinstance(exc, aiohttp.ClientResponseError) and exc.status == 429
+    )
+
 
 # Internal response format returned by all providers.
 # {
@@ -52,7 +88,8 @@ def _should_retry(exc: BaseException) -> bool:
 _PAID_API_RETRY: dict[str, Any] = {
     "wait": wait_exponential(multiplier=1.5, min=2, max=60),
     "stop": stop_after_attempt(5),
-    "retry": retry_if_exception(_should_retry),
+    "reraise": True,
+    "retry": retry_if_exception(_reintentar_pago),
 }
 
 # P-1: Ollama es local — sin rate-limiting, así que un hipo se reintenta
@@ -173,11 +210,10 @@ class AnthropicProvider(LLMProvider):
             "anthropic-version": "2023-06-01",
             "content-type": "application/json",
         }
-        async with await gateway.request("POST", self.API_URL, session, json=body, headers=headers) as resp:
-            if resp.status >= 400:
-                text = await resp.text()
-                logger.error("Anthropic error %d: %s", resp.status, text)
-            resp.raise_for_status()
+        async with await gateway.request(
+            "POST", self.API_URL, session, json=body, headers=headers, timeout=_PLAZO_CHAT
+        ) as resp:
+            await _comprobar_respuesta(resp, "Anthropic")
             data: dict[str, Any] = await resp.json()
 
         return {
@@ -377,21 +413,10 @@ class DeepSeekProvider(LLMProvider):
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
         }
-        async with await gateway.request("POST", self.API_URL, session, json=body, headers=headers) as resp:
-            if resp.status >= 400:
-                text = await resp.text()
-                # M-6: loguear sólo metadata — NO el request body, que contiene
-                # los mensajes del usuario (prompt/tool content, sensible y
-                # verboso). Consistente con el sibling OpenAIProvider.
-                logger.error(
-                    "DeepSeek error %d: %s (model=%s, %d msgs, %d tools)",
-                    resp.status,
-                    text,
-                    model,
-                    len(oai_messages),
-                    len(oai_tools),
-                )
-            resp.raise_for_status()
+        async with await gateway.request(
+            "POST", self.API_URL, session, json=body, headers=headers, timeout=_PLAZO_CHAT
+        ) as resp:
+            await _comprobar_respuesta(resp, "DeepSeek")
             data = await resp.json()
         return _parse_openai_response(data)
 
@@ -440,21 +465,10 @@ class OpenAIProvider(LLMProvider):
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
         }
-        async with await gateway.request("POST", self.API_URL, session, json=body, headers=headers) as resp:
-            if resp.status >= 400:
-                text = await resp.text()
-                # Log metadata only — NOT the request body (prompt/tool content
-                # is not credential-grade but is sensitive and verbose; the
-                # redaction filter targets secrets, not arbitrary prompts).
-                logger.error(
-                    "OpenAI error %d: %s (model=%s, %d msgs, %d tools)",
-                    resp.status,
-                    text,
-                    model,
-                    len(oai_messages),
-                    len(oai_tools),
-                )
-            resp.raise_for_status()
+        async with await gateway.request(
+            "POST", self.API_URL, session, json=body, headers=headers, timeout=_PLAZO_CHAT
+        ) as resp:
+            await _comprobar_respuesta(resp, "OpenAI")
             data = await resp.json()
         return _parse_openai_response(data)
 

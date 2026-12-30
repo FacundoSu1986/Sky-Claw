@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import configparser
+import hashlib
 import json
 import os
 from collections.abc import Callable
@@ -22,6 +23,7 @@ from sky_claw.local.loot.data_root import resolve_loot_data_path
 from sky_claw.local.loot.masterlist_provision import MasterlistFetcher
 from sky_claw.local.mo2 import wb315_externo as externo
 from sky_claw.local.mo2 import wb315_perfil as perfiles
+from sky_claw.local.mo2 import wb315_salida as salida
 from sky_claw.local.mo2 import wb315_sesion as sesion
 from sky_claw.local.mo2.bridge_bundle import digest_del_bundle_del_producto
 from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.protocol import bundle_digest
@@ -30,6 +32,7 @@ from sky_claw.local.mo2.vfs_contracts import VFS_PROTOCOL_VERSION
 from sky_claw.local.mo2.wb315_candidate_lab import digest
 from sky_claw.local.mo2.wb315_preparacion import _directorio_usuario, _nuevo, estado_puente_copia
 from sky_claw.local.mo2.wrye_bash_contract import _path
+from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
 
 _JUEGO = "Skyrim Special Edition"
 _VERSION_LOOT = "0.29.2"
@@ -48,6 +51,7 @@ class Lanzamiento:
     comando: tuple[str, ...]
     directorio: Path
     entorno: dict[str, str]
+    huella_sesion: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +60,7 @@ class _Plan:
     auxiliar: Path
     listas: Path
     version: str
+    huella_sesion: str = ""
 
     @property
     def privado(self) -> Path:
@@ -91,7 +96,7 @@ class _Plan:
         for nombre in ("HOME", "TEMP", "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME"):
             if not _path(env[nombre]).is_dir():
                 raise ValueError("La sesión perdió una de las carpetas privadas.")
-        return Lanzamiento(cmd, datos.mo2_root if organizador else base, env)
+        return Lanzamiento(cmd, datos.mo2_root if organizador else base, env, self.huella_sesion)
 
 
 def _copia_fisica(carpeta: Path) -> None:
@@ -100,7 +105,9 @@ def _copia_fisica(carpeta: Path) -> None:
         raise ValueError("Se necesita una copia física sin archivos compartidos por enlaces duros.")
 
 
-def _perfil(d: sesion.DatosCopiaLanzable) -> externo.InventarioPerfil:
+def _perfil(
+    d: sesion.DatosCopiaLanzable, *, reabrir: bool = False, reconciliar: bool = False
+) -> externo.InventarioPerfil | salida.VistaPublicada:
     mo = d.mo2_root
     carpeta = perfiles.carpeta(mo, d.perfil)
     config = configparser.ConfigParser(interpolation=None)
@@ -109,17 +116,33 @@ def _perfil(d: sesion.DatosCopiaLanzable) -> externo.InventarioPerfil:
         raise ValueError("Activá los INI locales en el perfil de la copia.")
     if not externo.ini_para_ordenar(mo, d.perfil):
         raise ValueError("Comprobá [Launcher] y bEnableFileSelection=1 en el Skyrim.ini de la copia.")
+    if reabrir:
+        almacen = salida.almacen_copia(mo)
+        clave = salida.clave_de(carpeta, d.skyrim_path)
+        if not almacen.disponible_wb315(clave):
+            if reconciliar and (pendiente := almacen.pendiente_wb315(clave)) is not None:
+                from sky_claw.local.tools.stage_readiness import capturar_perfil
+
+                return salida.inspeccionar(mo, d.skyrim_path, carpeta, pendiente, capturar_perfil(carpeta))
+            recibo = almacen.leer_recibo(clave)
+            if recibo is None or recibo.wb315 is None or recibo.captura is None:
+                raise ValueError("Activación incompleta o recibo ajeno. Conservá la copia para reconciliarla.")
+            publicada = salida.inspeccionar(mo, d.skyrim_path, carpeta, recibo.wb315, recibo.captura)
+            if almacen.leer_recibo(clave) != recibo:
+                raise ValueError("Cambió el recibo durante la apertura de la copia.")
+            return publicada
+    salida.exigir_destino(mo, d.skyrim_path)
     # La lista puede estar desordenada. La previsión de las fusiones corresponde
     # al orden REAL posterior a LOOT, nunca a este chequeo previo en disco.
     vista = externo.inventario_perfil(mo, d.skyrim_path, d.perfil)
     externo.ini_del_perfil(mo, d.perfil, vista.entradas)
     externo.tablas_verificables(vista.orden.orden, vista.entradas)
-    if "bashed patch, 0.esp" in vista.entradas:
+    if BASHED_PATCH_NAME.lower() in vista.entradas:
         raise ValueError("La vista de esta copia ya contiene un Bashed Patch.")
     return vista
 
 
-def _plan(s: Solicitud, *, nueva: bool) -> _Plan:
+def _plan(s: Solicitud, *, nueva: bool, reabrir: bool = False, reconciliar: bool = False) -> _Plan:
     raiz, exe, aux = _path(s.copia), _path(s.sky_claw), _path(s.auxiliar)
     if not raiz.is_dir() or raiz.parent == raiz or exe.name.lower() != "skyclawapp.exe" or not exe.is_file():
         raise ValueError("Elegí una copia privada y el SkyClawApp.exe de esta versión.")
@@ -155,7 +178,7 @@ def _plan(s: Solicitud, *, nueva: bool) -> _Plan:
         admin / "tools",
         ejecutable,
     )
-    inventario = _perfil(d)
+    inventario = _perfil(d, reabrir=reabrir and not nueva, reconciliar=reconciliar and not nueva)
     base = _path(d.controller / "home/.sky_claw/state/loot")
     esperado = _path(base / d.ident / d.perfil)
     listas = resolve_loot_data_path(
@@ -264,6 +287,7 @@ def _recibo(plan: _Plan) -> bytes:
             "perfil": d.perfil,
             "instancia": d.ident,
             "auxiliar": str(plan.auxiliar),
+            "plugin_wb315": BASHED_PATCH_NAME,
             "puente": digest_del_bundle_del_producto(),
             "archivos": {str(p): digest(_path(p)) for p in (d.exe, d.loot_exe, plan.config, *_archivos(plan.listas))},
         },
@@ -317,16 +341,24 @@ def preparar(
     _nuevo(plan.privado / "sesion.json", recibo)
 
 
+def comprobar_sesion(solicitud: Solicitud, *, reconciliar: bool = False) -> _Plan:
+    """Para reconciliar también se admite una reserva verificable, nunca para lanzar programas."""
+    plan = _plan(solicitud, nueva=False, reabrir=True, reconciliar=reconciliar)
+    _puente(plan)
+    ruta = _path(plan.privado / "sesion.json")
+    esperado = _recibo(plan)
+    if ruta.stat().st_size > 65536 or ruta.read_bytes() != esperado:
+        raise ValueError("La sesión quedó incompleta o cambiaron los programas o las listas.")
+    # El puente sólo acepta el nombre canónico de esta misma sesión comprobada.
+    return replace(plan, huella_sesion=hashlib.sha256(esperado).hexdigest())
+
+
 def abrir(solicitud: Solicitud, accion: str, *, manual: bool = False) -> Lanzamiento:
     """Volver a comparar identidades y construir el comando sin leer argumentos del recibo."""
     if accion not in {"mo2", "panel"} or (manual and accion != "panel"):
         raise ValueError("Elegí el Panel o MO2.")
-    plan = _plan(solicitud, nueva=False)
+    plan = comprobar_sesion(solicitud)
     d = plan.datos
-    _puente(plan)
-    ruta = _path(plan.privado / "sesion.json")
-    if ruta.stat().st_size > 65536 or ruta.read_bytes() != _recibo(plan):
-        raise ValueError("La sesión quedó incompleta o cambiaron los programas o las listas.")
     if accion == "mo2":
         return plan.lanzamiento(str(d.mo2_root / "ModOrganizer.exe"), organizador=True)
     args = sesion.construir_comando_sesion(d)

@@ -40,6 +40,7 @@ class OrdenAsentada:
     juego: Path
     perfil: str
     foto: Foto
+    job_id: str | None = None
 
     def coincide(self, tx_loot: int, turno: int, mo: Path, juego: Path, lectura: externo.Lectura) -> bool:
         return (
@@ -106,7 +107,9 @@ class Entrega:
             # Todavía no hay commit. La revisión comprobará el journal y el informe
             # independientemente antes de ofrecer o consumir una aprobación.
             if type(tx_loot) is int and tx_loot > 0:
-                broker.orden_lectura_wb315 = OrdenAsentada(tx_loot, turno, self.mo, self.juego, self.perfil, final)
+                broker.orden_lectura_wb315 = OrdenAsentada(
+                    tx_loot, turno, self.mo, self.juego, self.perfil, final, job_id
+                )
             logger.info("Orden de LOOT verificado en la misma sesión de MO2. Recarga solicitada=%s", recargar)
             return recargar
 
