@@ -144,7 +144,7 @@ def test_sin_un_perfil_elegido_pide_elegirlo_en_mo2(copia, valor):
         ("MO2/mods/Mayor/BashTags/Mayor.txt", b"Delev", "BashTags"),
         ("perfil/settings.ini", b"[General]\nLocalSettings=false\n", "profile-specific Game INI Files"),
         ("MO2/overwrite/resto.txt", b"resto", "MO2/overwrite"),
-        ("MO2/mods/Mayor/Bashed Patch, 0.esp", b"TES4", "Bashed Patch, 0.esp"),
+        ("MO2/mods/Mayor/Bashed Patch, 0.esp", b"TES4", "ya tiene un Bashed Patch"),
         ("MO2/mods/Sky-Claw WB315/meta.ini", b"", "Sky-Claw WB315"),
         ("MO2/ModOrganizer.exe", b"otra version", "Mod Organizer 2.5.2 original"),
     ],
@@ -161,7 +161,7 @@ def test_la_revision_y_la_preparacion_explican_lo_mismo(copia, capsys, destino, 
 
 
 def test_cada_correccion_reemplaza_un_aviso_que_existe(copia):
-    """Si cambia el aviso original, la persona volvería a leer el texto técnico sin que nada falle."""
+    """Si cambia el comienzo del original, la persona volvería a leer el texto técnico sin que nada falle."""
     _, _, inicio, _ = copia
     avisos = {
         r.exc.args[0].value
@@ -172,7 +172,30 @@ def test_cada_correccion_reemplaza_un_aviso_que_existe(copia):
         and r.exc.args
         and isinstance(r.exc.args[0], ast.Constant)
     }
-    assert set(inicio._CORRECCIONES) <= avisos
+    huerfanas = [c for c in inicio._CORRECCIONES if not any(a.startswith(c) for a in avisos)]
+    assert not huerfanas
+
+
+def test_una_correccion_no_oculta_que_el_aviso_se_puede_mostrar(copia, monkeypatch):
+    """El control del Panel decide por el tipo. Un aviso también puede sumar una frase sin perder su corrección."""
+    raiz, _, inicio, _ = copia
+
+    class PropioError(inicio.externo.DiagnosticoIncompletoError):
+        pass
+
+    def con(mensaje):
+        def perfil(*_args, **_kw):
+            raise PropioError(mensaje)
+
+        monkeypatch.setattr(inicio, "_perfil", perfil)
+        with pytest.raises(inicio.externo.DiagnosticoIncompletoError) as rechazo:
+            inicio.revisar(str(raiz))
+        return rechazo.value
+
+    entero = con("Un aviso que ya se entiende.")
+    assert type(entero) is PropioError and str(entero) == "Un aviso que ya se entiende."
+    ampliado = con("La copia de WB315 requiere Overwrite vacío. Con otra frase.")
+    assert str(ampliado) == inicio._CORRECCIONES["La copia de WB315 requiere Overwrite vacío."]
 
 
 # ── Puentes que ya estaban y preparaciones cortadas ───────────────────────────

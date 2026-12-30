@@ -287,7 +287,8 @@ def explicar(exc: BaseException) -> str:
     """El motivo en palabras de la persona. El detalle técnico queda en el registro."""
     if isinstance(exc, LootMasterlistError):
         return f"No se pudieron obtener las listas de LOOT. Revisá la conexión a Internet y volvé a intentar. {exc}"
-    if isinstance(exc, ValueError) and str(exc):
+    # Los avisos propios son ``ValueError`` y ya están escritos para la persona. Los de Python, no.
+    if isinstance(exc, ValueError) and str(exc) and not isinstance(exc, UnicodeError | json.JSONDecodeError):
         return str(exc)
     if isinstance(exc, OSError):
         if exc.errno == errno.ENOSPC:

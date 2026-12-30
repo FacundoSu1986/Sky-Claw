@@ -59,7 +59,7 @@ _COMO_CREARLO = {
     "MO2/ModOrganizer.ini": " Abrí una vez el MO2 de la copia, elegí el Skyrim de la copia y cerralo.",
 }
 _CARPETAS_AFUERA = (
-    "La copia de MO2 usa carpetas que están fuera de ella. Abrila, entrá en Settings, pestaña Paths, dejá todas las "
+    "La copia de MO2 usa carpetas que están fuera de ella. Abrila, entrá en Settings, sección Paths, dejá todas las "
     "carpetas dentro de la copia y cerrala."
 )
 _ELEGIR_PERFIL = "Abrí la copia de MO2, elegí tu perfil y cerrala. No se encontró el que figura en su configuración."
@@ -77,7 +77,7 @@ _CORRECCIONES = {
         "La copia necesita Mod Organizer 2.5.2 original. Instalá esa versión en la carpeta «MO2» de la copia."
     ),
     "gamePath de MO2 no coincide con la corrida": (
-        "La copia de MO2 todavía administra otro Skyrim. Abrila, entrá en Settings, pestaña Paths, elegí en Managed "
+        "La copia de MO2 todavía administra otro Skyrim. Abrila, entrá en Settings, sección Paths, elegí en Managed "
         "Game el SkyrimSE.exe de la copia y cerrala."
     ),
     "perfil de MO2 ausente o ambiguo": _ELEGIR_PERFIL,
@@ -86,10 +86,10 @@ _CORRECCIONES = {
         "Files» y cerrá MO2."
     ),
     "La copia de WB315 requiere Overwrite vacío.": (
-        "La carpeta «MO2/overwrite» de la copia tiene archivos. Pasalos a un mod desde MO2 o vaciala."
+        "La copia necesita Overwrite vacío. Pasá a un mod, desde MO2, los archivos de «MO2/overwrite» o vacialo."
     ),
     "Hay otro proveedor del parche o el destino de WB315 es ambiguo.": (
-        "La copia ya tiene un «Bashed Patch, 0.esp» o un mod «Sky-Claw WB315», aunque esté apagado. Quitalo de la copia."
+        "La copia ya tiene un Bashed Patch o un mod «Sky-Claw WB315», aunque esté apagado. Quitalo de la copia."
     ),
     "Comprobá [Launcher] y bEnableFileSelection=1 en el Skyrim.ini de la copia.": (
         "Abrí con el Bloc de notas el Skyrim.ini de tu perfil, que está en «MO2/profiles» de la copia. Debajo de "
@@ -331,7 +331,11 @@ def _entrada(
         externo.validar_instancia(d.mo2_root, d.skyrim_path, d.perfil)
         inventario = _perfil(d, reabrir=reabrir, reconciliar=reconciliar)
     except ValueError as exc:
-        raise ValueError(_CORRECCIONES.get(str(exc), str(exc))) from exc
+        # Por el comienzo, porque un aviso puede sumar una frase. El tipo dice que se puede mostrar en pantalla.
+        correccion = next((c for aviso, c in _CORRECCIONES.items() if str(exc).startswith(aviso)), None)
+        if correccion is None:
+            raise
+        raise externo.DiagnosticoIncompletoError(correccion) from exc
     base = _path(d.controller / "home/.sky_claw/state/loot")
     listas = resolve_loot_data_path(
         instance_id=d.ident,

@@ -323,7 +323,7 @@ def test_la_ayuda_dice_donde_esta_lo_que_hay_que_copiar():
     portable = Instaladas(Path("/juegos/MO2"), Path("/juegos/Skyrim"), Path("/juegos/MO2"), Path("/juegos/MO2/mods"))
     pasos = vista._pasos(portable)
     assert any(p.endswith(f"Está en {portable.skyrim}.") for p in pasos)
-    assert any(p.endswith(f"Están en {portable.datos}.") for p in pasos)
+    assert any(p.endswith(f"Están en {portable.mods} y en {portable.datos / 'profiles'}.") for p in pasos)
     aparte = portable._replace(datos=Path("/local/Skyrim"), mods=Path("/disco/mods"))
     [paso] = [p for p in vista._pasos(aparte) if "profiles" in p]
     assert str(aparte.mods) in paso and str(aparte.datos / "profiles") in paso and "/juegos/MO2" not in paso

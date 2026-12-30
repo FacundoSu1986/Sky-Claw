@@ -73,10 +73,7 @@ def _columna(separacion: int) -> ui.element:
 
 def _pasos(instaladas: Instaladas) -> list[str]:
     _, skyrim, datos, mods = instaladas
-    donde = ""
-    if datos is not None and mods is not None:
-        aparte = f" Están en {mods} y en {datos / 'profiles'}."
-        donde = f" Están en {datos}." if mods == datos / "mods" else aparte
+    donde = f" Están en {mods} y en {datos / 'profiles'}." if datos is not None and mods is not None else ""
     return [
         "Creá una carpeta nueva en una unidad con lugar, por ejemplo D:\\WB\\Copia. Va a ocupar lo mismo que tu Skyrim "
         "y tus mods.",

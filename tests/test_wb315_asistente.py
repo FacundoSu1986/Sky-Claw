@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import json
 import shutil
 import sys
 import threading
@@ -446,6 +447,8 @@ def test_preparar_y_abrir_no_construyen_ni_activan_un_parche():
         (PermissionError(13, "denegado", "D:\\WB\\x"), "D:\\WB\\x"),
         (FileNotFoundError(2, "detalle interno", "D:\\WB\\x.ini"), "No se encontró «D:\\WB\\x.ini»"),
         (RuntimeError("detalle interno"), "Falló un paso"),
+        (UnicodeDecodeError("utf-8", b"x", 0, 1, "detalle interno"), "Falló un paso"),
+        (json.JSONDecodeError("detalle interno", "", 0), "Falló un paso"),
         (ValueError(""), "Falló un paso"),
     ],
 )
