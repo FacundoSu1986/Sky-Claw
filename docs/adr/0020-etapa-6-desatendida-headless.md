@@ -1,5 +1,15 @@
 # ADR 0020 — Etapa 6 desatendida: evaluación de A (UIA) y B (headless); **no implementar todavía**
 
+## Preparación guiada de la copia
+
+**Decisión experimental del 30 de diciembre de 2026.** El Panel habitual ofrece un asistente que prepara la copia y la abre sin comandos. Comparte con `scripts.wb315_panel` la preparación, el comprobante y la apertura de `wb315_inicio.py`. Las autorizaciones no cambian. Construir y activar se siguen aprobando por separado en el Panel de la copia.
+
+- **El auxiliar GPL se compila en la PC de la persona.** `wb315_receta.py` fija un commit de este repositorio y el SHA-256 de cada archivo de la receta. Sky-Claw los baja, exige el inventario exacto y los ejecuta con CPython 3.11.9 como un programa aparte. No incluye ni redistribuye el binario. Admite el resultado sólo si `comprobar_auxiliar` reconoce todos sus archivos y lo repite cada vez que lo reutiliza.
+- **La copia queda ligada a un programa fijo.** El comprobante incluye el SHA-256 de Sky-Claw. El asistente guarda ese ejecutable en la carpeta de trabajo y después le pide a él que abra la copia con `--mode wb315-copia`. Así, actualizar Sky-Claw no la invalida. El comando, el entorno y la respuesta son un contrato entre versiones. El comprobante no elige qué se ejecuta. Se admite el programa en uso o uno guardado en la carpeta de trabajo que indicó la persona.
+- **Una preparación cortada se repite.** Cada intento usa una carpeta nueva. En Windows un Job termina todo el árbol de programas. El comprobante se escribe al final. Los restos de un intento se mueven al lado de la copia, sin borrarlos, y sólo si el almacén de la etapa 6 no registra ninguna activación.
+- **Los Ajustes cambiados no invalidan la copia.** Al abrirla se repone la configuración que acredita el comprobante. La otra queda como `config.anterior.toml` y el comprobante no se toca. `scripts.wb315_panel` conserva el rechazo.
+- **Límites.** El asistente aparece sólo en el ejecutable de Windows y fuera de un perfil aislado. Las pruebas automáticas simulan la compilación, la red y el instalador del puente. El recorrido en Windows está pendiente. Los casos se cubren en `tests/test_wb315_receta.py`, `tests/test_wb315_compilacion.py`, `tests/test_wb315_asistente.py`, `tests/test_wb315_apertura.py`, `tests/test_wb315_copia_mode.py` y `tests/test_gui_asistente_wb315.py`.
+
 ## Activación en la copia portable
 
 **Decisión experimental del 28 de diciembre de 2026.** Para la sesión preparada por [el Panel de WB315](../user/wb315.md) en #1318 se admite una primera activación de listas niveladas. El resto de este ADR documenta las opciones y restricciones históricas. [ADR 0016](0016-etapa-6-wrye-bash-asistida.md) conserva la vía predeterminada.

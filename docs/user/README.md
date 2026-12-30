@@ -21,7 +21,9 @@
 6. [Flujo seguro](safe_workflows.md) antes de ejecutar un ritual.
 7. [Diagnóstico](troubleshooting.md) si el preflight o una operación falla.
 
-Para generar un parche de listas niveladas sin activarlo, consultá [WB315 con MO2 original y LOOT](wb315.md).
+Para crear un Bashed Patch sin abrir Wrye Bash, en una copia independiente, seguí la
+[guía del parche automático](wb315.md). Para desarrollo está el
+[recorrido por consola](wb315_consola.md).
 
 Para inspeccionar registros o crear parches con SSEEdit, consultá [xEdit Bridge 1.6](xedit_bridge.md).
 
