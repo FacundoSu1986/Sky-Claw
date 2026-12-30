@@ -77,6 +77,7 @@ from .sections.cofre import crear_tarjeta_cofre
 from .sections.copia_wb import boton_copia_wb
 from .sections.crash_juego import crear_informe_de_crash
 from .sections.guia_etapa9 import crear_guia_antes_de_arrancar, html_del_paso, vista_de_checklist
+from .sections.voz import BORRADOR, controles_de_voz
 
 # Stash for the HITL respond callback so the module-level modal refreshable can
 # reach it (set per render in render_forge_dashboard, like the live panels read
@@ -471,6 +472,9 @@ def render_forge_dashboard(
     conflicts = int(_safe(stats, "conflicts_count"))
     storage = _safe(stats, "storage_used")
     connected = bool(get_store().get("is_agent_connected"))
+
+    if active_section not in ("Dashboard", "Panel"):
+        ui.run_javascript("window.skyClawVoz?.cancelar()")
 
     # Shell de aplicación a pantalla completa: alto fijo al viewport y el scroll
     # vive DENTRO del contenido (.sc-scroll). Con ``min-height`` la página entera
@@ -2526,7 +2530,7 @@ def _asistente_panel(callbacks: dict[str, Callable]) -> None:
     # La lista de mensajes se recrea en cada refresco: se la deja mostrando lo último.
     ui.run_javascript(
         "requestAnimationFrame(() => { const e = document.getElementById('sc-chat-mensajes');"
-        " if (e) e.scrollTop = e.scrollHeight; });"
+        " if (e) e.scrollTop = e.scrollHeight; window.skyClawVoz?.actualizar(); });"
     )
 
 
@@ -2574,19 +2578,21 @@ def _asistente(chat_messages: list[dict[str, Any]], is_thinking: bool, callbacks
                     '<span class="sc-deco" style="width:5px; height:5px; border-radius:50%; background:#c8a86a; animation:scBlink 1.2s .4s infinite;"></span></span>'
                     "Consultando los pergaminos…</div>"
                 )
+        controles_de_voz()
         # Input row
-        with ui.element("div").style(
-            "position:relative; display:flex; gap:9px; padding:13px 16px; border-top:1px solid rgba(200,168,106,.16);"
-        ):
+        with ui.element("div").style("position:relative; display:flex; gap:9px; padding:0 16px 13px;"):
             on_send = _cb(callbacks, "on_send_message")
+            # Un mensaje entrante reconstruye este panel. El borrador es efímero y de esta ventana.
+            sesion = app.storage.client
             chat_input = (
-                ui.input(placeholder="Habla, y escucharé…")
+                ui.input(placeholder="Habla, y escucharé…", value=sesion.get(BORRADOR, ""))
+                .bind_value_to(sesion, BORRADOR)
                 .classes("sc-chat-input")
                 .props(
-                    'dense borderless dark input-style="color:#e8e2d4; font-family:EB Garamond,serif; font-size:14.5px"'
+                    'dense borderless dark aria-label="Mensaje" input-style="color:#e8e2d4; font-family:EB Garamond,serif; font-size:14.5px"'
                 )
                 .style(
-                    "flex:1; padding:4px 13px;"
+                    "flex:1; min-width:0; padding:4px 13px;"
                     "background:rgba(0,0,0,.34); border:1px solid rgba(200,168,106,.26); border-radius:5px;"
                     "box-shadow:inset 0 2px 6px rgba(0,0,0,.45);"
                 )
@@ -2616,6 +2622,7 @@ def _asistente(chat_messages: list[dict[str, Any]], is_thinking: bool, callbacks
                 "width:44px; flex-shrink:0; display:flex; align-items:center; justify-content:center; cursor:pointer;"
                 "background:linear-gradient(180deg,#f3dca0,#c8a86a 58%,#9c7a40); border:1px solid #f6e6bd; border-radius:5px; box-shadow:inset 0 1px 0 rgba(255,255,255,.12);"
             )
+            sb.props('type="button" aria-label="Enviar mensaje"')
             sb.on("click", _send)
             with sb:
                 ui.html(

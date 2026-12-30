@@ -43,7 +43,8 @@ from sky_claw.app.comms._transport import (
     enviar_si_conectado,
 )
 from sky_claw.app.comms.telegram_polling import normalizar_operador_telegram_estricto
-from sky_claw.config import Config
+from sky_claw.app.security.keyring_reader import leer_secreto_de_keyring
+from sky_claw.config import Config, clave_generica_es_de, hay_clave_en_perfil_aislado
 
 if TYPE_CHECKING:
     from sky_claw.app_context import AppContext
@@ -545,6 +546,26 @@ class FrontendBridge:
             if perfil_aislado() and any((llm_api_key, nexus_api_key, search_api_key, telegram_token)):
                 await self._send_config_result(
                     msg_id, False, mensaje_de_claves_con_perfil_aislado("la configuración desde el frontend", None)
+                )
+                return
+
+            # Cambiar de proveedor exige su clave, igual que en Ajustes: sin ella, la recarga tomaría la genérica,
+            # que es del proveedor anterior. Se rechaza ANTES de escribir nada.
+            clave_propia = PROVIDER_KEY_MAP.get(llm_provider)
+            if (
+                clave_propia
+                and not llm_api_key
+                and not leer_secreto_de_keyring(clave_propia, logger=logger)
+                and not (
+                    clave_generica_es_de(llm_provider, getattr(self.config, "llm_provider", None))
+                    and leer_secreto_de_keyring("llm_api_key", logger=logger)
+                )
+                and not hay_clave_en_perfil_aislado(llm_provider, self.config)
+            ):
+                await self._send_config_result(
+                    msg_id,
+                    False,
+                    f"Ingresá la API Key de {llm_provider}: no hay una clave guardada para ese proveedor",
                 )
                 return
 

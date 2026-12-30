@@ -76,9 +76,13 @@ _SVG_DEL_TEMA = frozenset(
         "sky_claw/app/gui/assets/medallas.svg",
     }
 )
+# Los dos perfiles sirven estos archivos. Sólo se permite este script de PowerShell por su ruta exacta.
+_PREPARADOR_DE_VOZ = "sky_claw/app/gui/assets/PrepararVoz.ps1"
 _OBLIGATORIOS = frozenset(
     {
         *_SVG_DEL_TEMA,
+        _PREPARADOR_DE_VOZ,
+        "sky_claw/app/gui/assets/voz.js",
         "LICENSE",
         "sky_claw/__main__.py",
         "scripts/sqlite_fijado.py",
@@ -100,7 +104,7 @@ def verificar_archivo_fuentes(archivo: zipfile.ZipFile, commit: str) -> None:
     if archivo.comment != commit.encode("ascii") or not nombres.issuperset(_OBLIGATORIOS):
         raise ValueError("Identidad o recetas de construcción ausentes en las fuentes")
     for nombre in nombres:
-        if nombre in _ARCHIVOS or nombre in _SVG_DEL_TEMA:
+        if nombre in _ARCHIVOS or nombre in _SVG_DEL_TEMA or nombre == _PREPARADOR_DE_VOZ:
             continue
         ruta = PurePosixPath(nombre)
         if not nombre.startswith(_DIRECTORIOS) or ruta.suffix.lower() not in _EXTENSIONES:
