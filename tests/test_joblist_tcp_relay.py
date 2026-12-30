@@ -96,6 +96,8 @@ async def test_cortar_durante_la_limpieza_no_deja_la_conexion_registrada(monkeyp
             assert relay.pending_connections == 1
             await asyncio.wait_for(relay.cut(), 2)
         assert relay.pending_connections == 0
+        await asyncio.sleep(0)  # Dejar correr el callback de baja.
+        assert not relay._tasks
     finally:
         await relay.close()
         server.close()
@@ -126,6 +128,8 @@ async def test_una_conexion_terminada_no_cuenta_como_pendiente():
         assert relay.pending_connections == 0
         await relay.cut()
         assert relay.pending_connections == 0
+        await asyncio.sleep(0)  # Dejar correr el callback de baja.
+        assert not relay._tasks
     finally:
         await relay.close()
         server.close()
