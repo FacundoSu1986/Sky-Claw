@@ -10,6 +10,7 @@ import pytest
 
 from sky_claw.app.core.event_bus import CoreEventBus
 from sky_claw.app.core.path_resolver import PathResolutionService
+from sky_claw.app.db.journal import StagingJournal
 from sky_claw.app.db.locks import SnapshotTransactionLock
 from sky_claw.app.security.path_validator import PathValidator
 from sky_claw.local.tools import synthesis_service as servicio
@@ -61,18 +62,19 @@ def entrada(calculada, monkeypatch):
         encoding="utf-8",
     )
 
-    def abrir():
+    def abrir(journal=d.grupo.journal, **opciones):
         resolver = PathResolutionService(
             PathValidator(roots=[d.raiz]), d.perfil, mo2_install_dir=d.mo, skyrim_install_dir=d.juego
         )
         return servicio.SynthesisPipelineService(
             lock_manager=d.grupo.lock_manager,
             snapshot_manager=d.grupo.snapshot_manager,
-            journal=d.grupo.journal,
+            journal=journal,
             path_resolver=resolver,
             event_bus=CoreEventBus(),
             synthesis_settings_path=d.settings,
             pipeline_config_path=d.control / "sin-pipeline-interno.json",
+            **opciones,
         )
 
     d.abrir = abrir
@@ -102,6 +104,26 @@ async def test_antes_rechazo_despues_y_reapertura_sin_ningun_runner(entrada):
         assert s._synthesis_runner is None and not (d.control / "sin-pipeline-interno.json").exists()
         assert await d.grupo.lock_manager.get_lock_info(s.RESOURCE_ID) is None
         assert d.a.ruta.read_bytes() == antes and d.trabajos == [d.id]
+
+
+async def test_el_sandbox_acredita_el_recibo_en_el_journal_real(entrada, tmp_path):
+    """La vía predeterminada difiere su propio commit. Las tres operaciones previas ya son durables."""
+    d = entrada
+    r = await d.activacion.responder(await _prever(d), d.persona, True)
+    assert r["success"]
+    clon = tmp_path / "clon/overwrite"
+    clon.mkdir(parents=True)
+    s = d.abrir(StagingJournal(d.grupo.journal), output_path=clon)
+
+    lectura = await s.consultar_entrada_etapa6()
+
+    assert lectura["success"] and lectura["etapa6"] == "COMMITTED_FRESH", lectura
+    assert lectura["tx_activacion"] == r["tx_id"] and lectura["tx_loot"] == d.sort
+    assert lectura["tx_calculo"] == d.tx_calculo
+    # Un sort nuevo se ve a través del mismo journal diferido y deja de acreditar la salida.
+    await _ordenar(d.grupo.journal, d.mo, d.perfil)
+    vencida = await s.consultar_entrada_etapa6()
+    assert (vencida["success"], vencida["etapa6"]) == (False, "STALE"), vencida
 
 
 @pytest.mark.parametrize(

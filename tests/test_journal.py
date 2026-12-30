@@ -1644,3 +1644,59 @@ class TestFailOperationHermanos:
         """Firma idéntica y sin efecto: un `fail_operation` con metadata no puede
         tirar `TypeError` en el modo no-op."""
         await NoOpJournal().fail_operation(1, error="boom", metadata={"k": "v"})
+
+
+class TestStagingJournalConsultaElJournalReal:
+    """`StagingJournal` sólo difiere su commit. Todo lo demás vive en el journal real.
+
+    No tiene conexión propia, así que una lectura heredada falla con `AttributeError`
+    al tocar `_db`. Los guards que la usan no la capturan como un rechazo.
+    """
+
+    # Lo que se hereda a propósito, con el motivo por el que no se reenvía.
+    HEREDADOS = {
+        "transaction": "compone begin, commit y rollback, que ya están redefinidos",
+        "sweep_stale_pending": "mantenimiento al abrir el journal real; un sandbox no barre",
+    }
+
+    def test_ancla_ningun_metodo_publico_se_hereda_sin_decidirlo(self):
+        """Un método nuevo de `OperationJournal` rompe acá hasta que se reenvíe o se anote."""
+        publicos = {n for n in vars(OperationJournal) if not n.startswith("_")}
+        assert publicos - set(vars(StagingJournal)) == set(self.HEREDADOS)
+
+    @pytest.mark.asyncio
+    async def test_todas_las_lecturas_ven_lo_que_guardo_otra_corrida(self, tmp_path):
+        lifecycle = DatabaseLifecycleManager(
+            db_paths=[],
+            config=DatabaseLifecycleConfig(enable_signal_handlers=False),
+        )
+        real = OperationJournal(tmp_path / "lecturas.db", lifecycle=lifecycle)
+        await real.open()
+        try:
+            entry_id = await _entrada(real)
+            await real.complete_operation(entry_id)
+            (tx,) = await real.list_recent_transactions()
+            await real.commit_transaction(tx.transaction_id)
+            guardada = await real.get_operation_by_id(entry_id)
+            lecturas = {
+                "get_operation_by_id": ((entry_id,), {}),
+                "get_transaction": ((tx.transaction_id,), {}),
+                "get_operations_by_transaction": ((tx.transaction_id,), {}),
+                "get_operations_by_agent": ((guardada.agent_id,), {"limit": 5}),
+                "get_operations_by_path": ((guardada.target_path,), {"limit": 5}),
+                "get_last_operation": (
+                    (guardada.agent_id,),
+                    {"statuses": [OperationStatus.COMPLETED], "excluir_kind": "flight_report"},
+                ),
+                "list_recent_transactions": ((), {"status": TransactionStatus.COMMITTED}),
+            }
+            assert set(lecturas) == {n for n in vars(OperationJournal) if n.startswith(("get_", "list_"))}
+            staging = StagingJournal(real)
+            for nombre, (args, kwargs) in lecturas.items():
+                esperado = await getattr(real, nombre)(*args, **kwargs)
+                assert esperado, nombre
+                assert await getattr(staging, nombre)(*args, **kwargs) == esperado, nombre
+            assert staging.swept_pending_transaction_ids_this_open == real.swept_pending_transaction_ids_this_open
+        finally:
+            await real.close()
+            await lifecycle.shutdown_all()
