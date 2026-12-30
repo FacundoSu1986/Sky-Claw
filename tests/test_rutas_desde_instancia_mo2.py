@@ -305,8 +305,9 @@ async def test_el_asistente_inicial_propone_el_juego_de_la_instancia(
     mo2 = _ini_mo2(tmp_path / "mo2-portable", game_path=juego_del_rig)
     (mo2 / "ModOrganizer.exe").write_bytes(b"MZ")
     config = SimpleNamespace(
-        llm_provider="ollama",
-        ollama_model="",
+        llm_provider="deepseek",
+        deepseek_api_key="",
+        deepseek_model="",
         nexus_api_key="",
         mo2_root="",
         skyrim_path="",

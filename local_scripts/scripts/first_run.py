@@ -11,9 +11,9 @@ from sky_claw.app.agent.providers import (
     AnthropicProvider,
     DeepSeekProvider,
     LLMProvider,
-    OllamaProvider,
     OpenAIProvider,
 )
+from sky_claw.app.comms.frontend_bridge import VALID_PROVIDERS
 from sky_claw.config import Config
 from sky_claw.local.auto_detect import AutoDetector, juego_declarado_por_la_instancia_mo2_async
 
@@ -37,6 +37,23 @@ def _prompt_for_secret(label: str, saved: str) -> str:
         # evita que una terminal sin control de eco exponga el valor nuevo.
         warnings.simplefilter("error", getpass.GetPassWarning)
         return getpass.getpass(f"{label} [{_mask_secret(saved)}]: ").strip() or saved
+
+
+def _preguntar_proveedor(guardado: object) -> str:
+    """Valida también el proveedor guardado cuando se pulsa Enter."""
+    # P6 (docs/pending_ooda_status.md): el gateway de red todavía bloquea localhost.
+    disponibles = VALID_PROVIDERS - {"ollama"}
+    opciones = "/".join(sorted(disponibles))
+    anterior = guardado.strip().lower() if isinstance(guardado, str) else ""
+    sugerencia = f" [{anterior}]" if anterior in disponibles else ""
+    while True:
+        provider = input(f"Proveedor de LLM ({opciones}){sugerencia}: ").strip().lower() or anterior
+        if provider in disponibles:
+            return provider
+        elif provider == "ollama":
+            print("AVISO: Ollama todavía no funciona en Sky-Claw (el gateway de red bloquea localhost). Elegí otro.")
+        else:
+            print("Proveedor no válido. Elegí una de las opciones.")
 
 
 def _preguntar_modelo(proveedor: type[LLMProvider], guardado: str) -> str:
@@ -120,10 +137,7 @@ async def first_run_wizard() -> None:
     config = Config()
 
     print("[1/3] LLM y API Keys")
-    provider = (
-        input(f"Proveedor de LLM (anthropic/openai/deepseek/ollama) [{config.llm_provider}]: ").strip().lower()
-        or config.llm_provider
-    )
+    provider = _preguntar_proveedor(config.llm_provider)
 
     if provider == "openai":
         api_key = _prompt_for_secret("API Key para OpenAI", config.openai_api_key)
@@ -131,18 +145,11 @@ async def first_run_wizard() -> None:
     elif provider == "deepseek":
         api_key = _prompt_for_secret("API Key para DeepSeek", config.deepseek_api_key)
         model = _preguntar_modelo(DeepSeekProvider, config.deepseek_model)
-    elif provider == "ollama":
-        # P6 (docs/pending_ooda_status.md): el gateway de red bloquea localhost, así
-        # que el chat con Ollama falla. Avisar acá, donde el usuario elige.
-        print(
-            "AVISO: Ollama todavía no funciona en Sky-Claw (el gateway de red bloquea localhost).\n"
-            "       Te recomendamos elegir anthropic, openai o deepseek con su API key."
-        )
-        api_key = ""
-        model = _preguntar_modelo(OllamaProvider, config.ollama_model)
-    else:  # anthropic default
+    elif provider == "anthropic":
         api_key = _prompt_for_secret("API Key para Anthropic", config.anthropic_api_key)
         model = _preguntar_modelo(AnthropicProvider, config.anthropic_model)
+    else:
+        raise ValueError("El asistente no tiene configurado este proveedor de LLM.")
 
     nexus_key = _prompt_for_secret("API Key de Nexus Mods (opcional)", config.nexus_api_key)
 
