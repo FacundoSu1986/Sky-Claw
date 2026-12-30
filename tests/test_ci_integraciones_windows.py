@@ -1,4 +1,4 @@
-"""El build base debe ejecutar los catorce casos con insumos reales, sin aceptar omisiones."""
+"""El build base debe ejecutar los quince casos con insumos reales, sin aceptar omisiones."""
 
 from __future__ import annotations
 
@@ -34,16 +34,16 @@ def test_el_build_base_exige_las_integraciones_despues_de_verificar_el_exe() -> 
     )
 
 
-def test_los_catorce_casos_son_distintos_y_solo_dos_usan_mo2_stock() -> None:
+def test_los_quince_casos_son_distintos_y_solo_dos_usan_mo2_stock() -> None:
     from tests import test_texconv_real
 
     casos = (RAIZ / "tests/integraciones_windows.txt").read_text(encoding="utf-8").splitlines()
 
-    assert len(set(casos)) == 14
+    assert len(set(casos)) == 15
     assert Counter(caso.split("::")[0] for caso in casos) == {
         "tests/test_texconv_real.py": 9,
         "tests/test_wb315_candidate_lab.py": 1,
-        "tests/test_wb315_compilacion_windows.py": 1,
+        "tests/test_wb315_compilacion_windows.py": 2,
         "tests/test_vfs_job_identity_e2e_windows.py": 3,
     }
     assert "tests/test_wb315_candidate_lab.py::test_instrumentacion_funciona_sobre_la_fuente_real_de_wrye_bash" in casos
