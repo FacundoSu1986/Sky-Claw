@@ -5,18 +5,22 @@ from __future__ import annotations
 import ast
 import asyncio
 import threading
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from nicegui import ui
 
 from sky_claw.app.gui import sky_claw_gui
+from sky_claw.app.gui.controllers import apariencia
 from sky_claw.app.gui.controllers import mo2_wb315 as ctl
 from sky_claw.app.gui.controllers.ritual_runner import (
     STORE_KEY_RITUAL_FEEDBACK,
     ritual_en_curso,
     tomar_single_flight_de_rituales,
 )
+from sky_claw.app.gui.models.app_state import AppState
 from sky_claw.app.gui.state import ReactiveStore
 from sky_claw.app.gui.state.reactive_store import get_store
 from sky_claw.app.gui.views import forge_dashboard as fd
@@ -165,7 +169,63 @@ async def test_ajustes_dice_cuanto_duran_los_cambios_en_el_panel_de_una_copia(mo
     acciones = {"on_abrir_mo2_wb315": lambda: None} if de_una_copia else {}
     with _dibujar(monkeypatch, lambda: fd._settings_screen({}, acciones)) as cliente:
         textos = [str(getattr(e, "text", "")) for e in cliente.elements.values()]
-    assert any("hasta que cierres" in t for t in textos) is de_una_copia
+    assert any("hasta que cierres" in t and "claves" in t for t in textos) is de_una_copia
+
+
+@pytest.mark.parametrize("de_una_copia", [True, False])
+async def test_los_ajustes_de_una_copia_no_tocan_lo_que_acredita_su_comprobante(panel, monkeypatch, de_una_copia):
+    """Activar exige ``config.toml`` byte a byte. Recorre la página y los dos guardados de producción."""
+    config = panel.copia / "WB315/control/home/.sky_claw/config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_bytes(b'first_run = false\nllm_provider = "ollama"\ntema_gui = "forja"\n')
+    original = config.read_bytes()
+    monkeypatch.setenv("SKYCLAW_ISOLATED", "1")
+    estado = AppState(config, user_display_name="Ana")
+    monkeypatch.setattr(sky_claw_gui, "get_app_state_instance", lambda: estado)
+    monkeypatch.setattr(sky_claw_gui, "_state", None)
+    if not de_una_copia:
+        panel.contexto.auxiliar_lectura_wb315 = None
+
+    def guardados():
+        return tomllib.loads(sky_claw_gui.get_runtime_context().config_path.read_text(encoding="utf8"))
+
+    sky_claw_gui.set_runtime_context(panel.contexto, config)
+    get_store().set("active_section", "Settings")
+    with _dibujar(monkeypatch, sky_claw_gui.main_page) as cliente:
+        piezas = list(cliente.elements.values())
+        [tema] = [e for e in piezas if isinstance(e, ui.toggle) and e.options == apariencia.TEMAS]
+        tema.set_value("hielo_fuego")
+        async with asyncio.timeout(10):
+            while get_store().get("tema_gui") != "hielo_fuego":
+                await asyncio.sleep(0.01)
+        [nombre] = [e for e in piezas if isinstance(e, ui.input) and e.value == "Ana"]
+        nombre.set_value("Lydia")
+        [guardar] = [
+            e for e in piezas if [getattr(h, "content", "") for h in e.default_slot.children] == ["Guardar Ajustes"]
+        ]
+        for oyente in guardar._event_listeners.values():
+            oyente.handler(None)
+    assert estado.user_display_name == "Lydia"
+    assert (guardados()["tema_gui"], guardados()["user_display_name"]) == ("hielo_fuego", "Lydia")
+    assert (config.read_bytes() == original) is de_una_copia
+    # La próxima vez que se abre, la copia empieza como la acredita el comprobante.
+    sky_claw_gui.set_runtime_context(panel.contexto, config)
+    assert (guardados() == tomllib.loads(original.decode())) is de_una_copia
+
+
+def test_todos_los_ajustes_usan_la_ruta_que_publica_el_contexto():
+    """Uno que escriba en otra ruta volvería a cambiar lo que acredita el comprobante de una copia."""
+    rutas, publican = set(), set()
+    for archivo in Path(sky_claw_gui.__file__).parent.rglob("*.py"):
+        arbol = ast.parse(archivo.read_text(encoding="utf8"))
+        if archivo.name == Path(sky_claw_gui.__file__).name:
+            rutas = {
+                ast.unparse(n) for n in ast.walk(arbol) if isinstance(n, ast.Attribute) and n.attr == "config_path"
+            }
+        for funcion in (n for n in ast.walk(arbol) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)):
+            if any(isinstance(n, ast.Call) and ast.unparse(n.func) == "RuntimeContext" for n in ast.walk(funcion)):
+                publican.add(funcion.name)
+    assert rutas == {"runtime.config_path"} and publican == {"set_runtime_context"}
 
 
 def test_cada_accion_de_la_copia_esta_cableada():

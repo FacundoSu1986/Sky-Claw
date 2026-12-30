@@ -3181,9 +3181,9 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
             inputs[key] = inp
 
     if _cb(callbacks, "on_abrir_mo2_wb315") is not None:
-        ui.label("Este es el Panel de una copia. Lo que cambies acá vale hasta que cierres Sky-Claw.").style(
-            f"{_HINT} margin-bottom:14px;"
-        )
+        ui.label(
+            "Este es el Panel de una copia. Lo que cambies acá vale hasta que cierres Sky-Claw. Las claves no se guardan."
+        ).style(f"{_HINT} margin-bottom:14px;")
 
     # El cambio de apariencia no envía ni reconstruye el formulario de credenciales.
     on_tema = _cb(callbacks, "on_tema")

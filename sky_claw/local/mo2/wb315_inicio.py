@@ -483,9 +483,9 @@ def _configuracion(d: sesion.DatosCopiaLanzable) -> bytes:
 
 
 def reponer_configuracion(s: Solicitud) -> None:
-    """Lo que se cambia en los Ajustes de la copia vale hasta cerrar su Panel.
+    """Vuelve el archivo que acredita el comprobante y el cambiado queda al lado. Falta comprobar la sesión entera.
 
-    Vuelve el archivo que acredita el comprobante y el cambiado queda al lado. Falta comprobar la sesión entera.
+    Los Ajustes de la copia usan otro archivo. Éste puede cambiar, por ejemplo, al instalar una herramienta.
     """
     d = _datos(_path(s.copia), s.perfil, Path())
     config, original = _path(_config(d)), _configuracion(d)
@@ -555,7 +555,9 @@ def _puente(plan: _Plan) -> None:
 def _recibo(plan: _Plan) -> bytes:
     d = plan.datos
     if _path(plan.config).read_bytes() != _configuracion(d):
-        raise ValueError("Cambió la configuración de la sesión privada.")
+        raise externo.DiagnosticoIncompletoError(
+            "Cambió la configuración de esta copia. Cerrá su Panel y volvé a abrirla con el asistente."
+        )
     if _path(plan.broker / f".{d.ident}.quarantine").exists():
         raise ValueError("Esta instancia está en cuarentena. Conservá la sesión para revisión.")
     for p in (d.staging_dir, d.install_dir, plan.privado / "salida"):

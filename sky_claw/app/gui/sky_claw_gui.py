@@ -191,10 +191,13 @@ def set_runtime_context(
     supervisor: Any | None = None,
 ) -> None:
     """Publish the live AppContext + config path into the reactive store."""
+    from sky_claw.app.gui.controllers.mo2_wb315 import ajustes_de_este_panel
+
+    ajustes = ajustes_de_este_panel(app_context, config_path)
     store = get_store()
     store.set(
         _RUNTIME_KEY,
-        RuntimeContext(app_context=app_context, config_path=config_path, supervisor=supervisor),
+        RuntimeContext(app_context=app_context, config_path=ajustes, supervisor=supervisor),
     )
 
 

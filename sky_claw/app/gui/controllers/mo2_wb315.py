@@ -1,4 +1,4 @@
-"""«Abrir MO2 de esta copia» en el Panel privado de WB315.
+"""El Panel privado de una copia de WB315: sus Ajustes y «Abrir MO2 de esta copia».
 
 El puente se conecta con el Panel que ya está abierto, así que el organizador se abre después y desde acá. No usa el
 MO2 habitual de la persona ni su configuración.
@@ -35,6 +35,18 @@ def copia_de_este_panel(app_context: Any) -> Path | None:
         return None
     copia = organizador.parent
     return copia if organizador.name == "MO2" and (copia / "WB315/sesion.json").is_file() else None
+
+
+def ajustes_de_este_panel(app_context: Any, config: Path) -> Path:
+    """Dónde leen y guardan los Ajustes. En una copia es un archivo que vale hasta cerrar su Panel.
+
+    El comprobante acredita ``config`` y activar un parche exige que no haya cambiado, ni siquiera el tema.
+    """
+    if copia_de_este_panel(app_context) is None:
+        return config
+    propio = config.with_name("config.sesion.toml")
+    propio.write_bytes(config.read_bytes())
+    return propio
 
 
 async def _puente_conectado(broker: Any) -> bool:
