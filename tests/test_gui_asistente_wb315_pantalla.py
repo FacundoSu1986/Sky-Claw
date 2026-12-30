@@ -334,7 +334,9 @@ def test_la_ayuda_aisla_el_mo2_de_la_copia_antes_de_abrirlo():
     """Sin ``portable.txt`` ese MO2 puede abrir la instancia de siempre. Ya pasó en un equipo de pruebas."""
     pasos = vista._pasos(Instaladas())
     [crear] = [i for i, p in enumerate(pasos) if "portable.txt" in p]
-    assert crear < min(i for i, p in enumerate(pasos) if "Abrí" in p)
+    primera_vez = min(i for i, p in enumerate(pasos) if "Abrí" in p)
+    assert crear < primera_vez
+    assert "«nxm»" in pasos[primera_vez], "Con «Yes» Windows asocia los enlaces de Nexus con esta copia"
 
 
 def test_la_instalacion_habitual_sale_de_lo_que_resolvio_el_arranque():

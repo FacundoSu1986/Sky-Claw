@@ -81,8 +81,9 @@ def _pasos(instaladas: Instaladas) -> list[str]:
         "En «Skyrim SE» copiá tu Skyrim completo." + (f" Está en {skyrim}." if skyrim is not None else ""),
         "En «MO2» descomprimí Mod Organizer 2.5.2. Antes de abrirlo, creá al lado de ModOrganizer.exe un documento de "
         "texto vacío llamado portable.txt. Así ese MO2 usa sólo su carpeta y no la de siempre.",
-        "Abrí ese MO2, elegí el Skyrim de la copia y cerralo. Después copiá en «MO2» tus carpetas «mods» y "
-        f"«profiles».{donde}",
+        "Abrí ese MO2, elegí el Skyrim de la copia y cerralo. Si pregunta por los enlaces «nxm», elegí «No». Así las "
+        "descargas de Nexus siguen yendo a tu MO2 de siempre.",
+        f"Copiá en «MO2» tus carpetas «mods» y «profiles».{donde}",
         "En «LOOT» descomprimí LOOT 0.29.2. El que trae MO2 no sirve.",
         "Abrí otra vez el MO2 de la copia, elegí tu perfil, esperá a que cargue y cerralo.",
     ]
