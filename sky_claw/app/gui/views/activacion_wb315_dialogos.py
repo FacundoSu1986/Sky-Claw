@@ -89,7 +89,7 @@ def mostrar_control(ventana: Ventana, activa: dict[str, Any], entrada: dict[str,
                 if activa["pendientes"]:
                     ui.label(
                         f"La lista de MO2 está desactualizada para {', '.join(activa['pendientes'])}. "
-                        "Pulsá F5 en MO2 y volvé a comprobar."
+                        "Pulsá F5 en MO2. Si aparece sin marcar, marcalo. Después volvé a comprobar."
                     )
             if entrada:
                 _dato("Etapa 6 · Entrada de Synthesis", entrada.get("etapa6", "Sin verificar"))

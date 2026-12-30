@@ -452,6 +452,27 @@ async def test_todos_los_consumidores_coinciden_y_mo2_confirma_el_orden_real(ent
     assert d.a.ruta.read_bytes() == recibo and d.trabajos == [d.id]
 
 
+async def test_un_plugin_nuevo_en_una_salida_activa_necesita_que_lo_marquen(entrada):
+    """MO2 2.5.2 lo muestra sin marcar al actualizar y no toca las listas. Con F5 solo no se sale de ahí."""
+    d = entrada
+    await _activada(d)
+    carpeta = _instalar(d, ADMINISTRADA, SYNTHESIS)
+    _releer_en_mo2(d)
+    nuevo = carpeta / "Synthesis_2.esp"
+    nuevo.write_bytes(plugin(padres=(BASE,)))
+    sin_releer = await d.activacion.consultar()
+    d.orden["synthesis_2.esp"], d.archivos["synthesis_2.esp"] = -1, str(nuevo)
+    sin_marcar = [await d.activacion.consultar() for _ in range(2)]
+    _listar(d, nuevo.name)
+    _releer_en_mo2(d)
+    marcado = await d.activacion.consultar()
+
+    assert sin_releer["success"] and sin_releer["pendientes"] == ["Synthesis_2.esp"], sin_releer
+    for r in sin_marcar:
+        assert not r["success"] and "F5" in r["message"] and "sin marcar, marcalo" in r["message"], r
+    assert marcado["success"] and not marcado["pendientes"], marcado
+
+
 async def test_el_panel_dice_que_corregir_sin_mostrar_rutas(entrada):
     d = entrada
     await _activada(d)
@@ -497,7 +518,7 @@ def test_el_panel_nombra_las_salidas_y_avisa_si_mo2_quedo_desactualizado(monkeyp
     assert "siguientes" not in textos() and "F5" not in textos()
     assert f"{ADMINISTRADA}, {LODS}" in textos(salidas=[ADMINISTRADA, LODS])
     aviso = textos(salidas=[ADMINISTRADA], pendientes=["Synthesis_2.esp"])
-    assert "Synthesis_2.esp" in aviso and "F5" in aviso
+    assert "Synthesis_2.esp" in aviso and "F5" in aviso and "sin marcar, marcalo" in aviso
 
 
 async def test_un_recibo_pendiente_no_se_reconcilia_sobre_un_perfil_que_siguio_cambiando(entrada, monkeypatch):

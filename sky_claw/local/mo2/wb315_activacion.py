@@ -49,7 +49,8 @@ AGENTE = "wb315-native-activation"
 _PLAZO = 180.0
 _SIN_RELEER = (
     "MO2 no confirmó el mismo orden y los mismos archivos que hay en el disco. "
-    "Comprobá que siga abierto, pulsá F5, esperá a que termine y volvé a comprobar."
+    "Comprobá que siga abierto, pulsá F5 y esperá a que termine. "
+    "Si un plugin nuevo aparece sin marcar, marcalo. Después volvé a comprobar."
 )
 
 
