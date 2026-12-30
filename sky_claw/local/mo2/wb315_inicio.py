@@ -43,6 +43,8 @@ _JUEGO = "Skyrim Special Edition"
 _VERSION_LOOT = "0.29.2"
 _PUENTE = "skyclaw_bridge"
 _TOPE_JSON = 65536
+#: Cada construcción suma 166 caracteres a la ruta de la copia y Windows corta las rutas en 260.
+_LARGO_MAXIMO = 80
 _COMPONENTES = (
     "MO2/ModOrganizer.exe",
     "MO2/portable.txt",
@@ -236,6 +238,10 @@ def _componentes(raiz: Path, *, nueva: bool) -> str:
     """Un mensaje por problema, con el nombre de lo que hay que corregir. Devuelve la versión de LOOT."""
     if not raiz.is_dir() or raiz.parent == raiz:
         raise ValueError("Elegí la carpeta de la copia. No puede ser una unidad entera.")
+    if nueva and len(str(raiz)) > _LARGO_MAXIMO:
+        raise ValueError(
+            f"La ruta de la copia es muy larga. Usá hasta {_LARGO_MAXIMO} caracteres, por ejemplo D:\\WB\\Copia."
+        )
     presentes = {p.name for p in raiz.iterdir()}
     if nueva and "WB315" in presentes:
         raise ValueError("Esta copia ya tiene una carpeta WB315. Cada copia se prepara una sola vez.")

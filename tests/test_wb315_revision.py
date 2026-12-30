@@ -51,6 +51,21 @@ def test_nombra_la_carpeta_que_falta(copia, nombre):
         inicio.revisar(str(raiz))
 
 
+def test_una_ruta_muy_larga_se_avisa_antes_de_preparar_y_no_bloquea_una_copia_lista(copia, monkeypatch, capsys):
+    """Cada construcción copia el auxiliar dentro de la copia y Windows corta las rutas en 260 caracteres."""
+    raiz, _, inicio, invocar = copia
+    antes = _inventario(raiz)
+    monkeypatch.setattr(inicio, "_LARGO_MAXIMO", len(str(raiz)) - 1)
+    with pytest.raises(ValueError, match="ruta de la copia es muy larga"):
+        inicio.revisar(str(raiz))
+    assert invocar() != 0 and "muy larga" in "".join(capsys.readouterr())
+    assert _inventario(raiz) == antes
+    monkeypatch.setattr(inicio, "_LARGO_MAXIMO", len(str(raiz)))
+    assert invocar() == 0
+    monkeypatch.setattr(inicio, "_LARGO_MAXIMO", 1)
+    assert inicio.revisar(str(raiz)).situacion == "preparada" and invocar("panel") == 0
+
+
 def test_nombra_lo_que_sobra(copia):
     raiz, _, inicio, _ = copia
     (raiz / "Capturas").mkdir()

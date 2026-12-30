@@ -69,6 +69,7 @@ def ingreso(tmp_path, monkeypatch):
     (cache / "settings.toml").write_bytes(b"esto nunca se copia")
     monkeypatch.setattr(cli, "_windows", lambda: True)
     monkeypatch.setattr(inicio, "read_loot_binary_version", lambda p: _VERSION if p == loot else "0.0.0")
+    monkeypatch.setattr(inicio, "_LARGO_MAXIMO", 400)  # las carpetas de pytest son largas
     monkeypatch.setenv("SKYCLAW_ALLOW_DEV_WORKER", "1")
     monkeypatch.setenv("SKY_CLAW_GUI_NO_BROWSER", "1")
     monkeypatch.setenv("NEXUS_API_KEY", "no propagar")
