@@ -169,6 +169,15 @@ def _lanzamiento(
     return Lanzamiento(cmd, datos.mo2_root if organizador else base, env, huella)
 
 
+def exigir_proceso_privado(copia: Path, perfil: str) -> None:
+    """Este proceso debe ser el que lanzó ``delegar``. Si no, usaría la configuración y las cuentas de la persona."""
+    esperado = _lanzamiento(_datos(_path(copia), perfil, Path()))
+    heredadas = {"PATH", *sesion._VARS_SISTEMA}
+    propias = {k: v for k, v in esperado.entorno.items() if k not in heredadas}
+    if Path.cwd() != esperado.directorio or any(os.environ.get(k) != v for k, v in propias.items()):
+        raise ValueError("Esta copia se abre desde el asistente de Sky-Claw.")
+
+
 def _copia_fisica(carpeta: Path) -> None:
     try:
         exigir_arbol_copiable_sin_reparse(carpeta)

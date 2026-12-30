@@ -29,8 +29,8 @@ from sky_claw.local.tools._process import _kill_tree_windows
 _VERSION = 1
 _TOPE = 65536
 _PULSO = 0.5
-#: El ejecutable se descomprime en cada arranque. En el equipo de pruebas tardó hasta 44 segundos.
-_PLAZO = 300.0
+#: El ejecutable se descomprime (hasta 44 segundos en el equipo de pruebas) y después recorre toda la copia.
+_PLAZO = 900.0
 _CIERRE = 15.0
 
 
@@ -145,7 +145,9 @@ def _pedir(
 
 def abrir_panel(copia: str, trabajo: str, avance: Avance) -> subprocess.Popen[bytes]:
     """El Panel de la copia queda abierto y espera a que se cierre este Sky-Claw para usar sus puertos."""
-    return _pedir("panel", copia, trabajo, avance, "Abriendo el Panel de la copia. Puede tardar un minuto", os.getpid())
+    return _pedir(
+        "panel", copia, trabajo, avance, "Abriendo el Panel de la copia. Puede tardar unos minutos", os.getpid()
+    )
 
 
 def completar(copia: str, trabajo: str, avance: Avance) -> None:

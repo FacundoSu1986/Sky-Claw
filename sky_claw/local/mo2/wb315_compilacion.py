@@ -16,6 +16,7 @@ from typing import Any
 
 from sky_claw.local import auto_detect
 from sky_claw.local.mo2 import wb315_externo as externo
+from sky_claw.local.mo2 import wb315_sesion as sesion
 from sky_claw.local.mo2.wb315_candidate_lab import external_dll_search
 from sky_claw.local.mo2.wb315_taller import Avance, PasoError, Taller
 from sky_claw.sin_consola import creationflags_sin_consola
@@ -27,17 +28,6 @@ _ESPACIO = 2**30
 _PULSO = 0.5
 #: Cada paso de la receta ya tiene su propio límite. Este sólo evita una espera sin fin.
 _PLAZO = 6000.0
-_VARIABLES = (
-    "SYSTEMROOT",
-    "WINDIR",
-    "SYSTEMDRIVE",
-    "COMSPEC",
-    "PATHEXT",
-    "TEMP",
-    "TMP",
-    "NUMBER_OF_PROCESSORS",
-    "PROCESSOR_ARCHITECTURE",
-)
 _SONDA = (
     "import importlib.util as u, json, platform, struct, sys;"
     "print(json.dumps([platform.python_implementation(), platform.python_version(), struct.calcsize('P') * 8,"
@@ -55,7 +45,7 @@ class Requisito:
 
 def _entorno(hogar: Path) -> dict[str, str]:
     """Lo mínimo de Windows. No viajan claves, rutas de herramientas ni ajustes de Python de la persona."""
-    env = {k: v for k in _VARIABLES if (v := os.environ.get(k))}
+    env = {k: v for k in (*sesion._VARS_SISTEMA, "TEMP", "TMP") if (v := os.environ.get(k))}
     return {**env, "HOME": str(hogar), "USERPROFILE": str(hogar)}
 
 
