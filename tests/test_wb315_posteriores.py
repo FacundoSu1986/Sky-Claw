@@ -285,7 +285,11 @@ def test_una_salida_que_no_se_puede_acreditar_mantiene_el_rechazo(d, tmp_path, c
         for archivo in ("plugins.txt", "loadorder.txt"):
             _editar(d, archivo, lambda b: b.replace(b"Norte", b"x").replace(b"Sur", b"Norte").replace(b"x", b"Sur"))
     elif caso == "otra prioridad de fuentes":
-        _editar(d, "modlist.txt", lambda b: b.replace(b"+Mayor\n+Menor\n", b"+Menor\n+Mayor\n"))
+        _editar(
+            d,
+            "modlist.txt",
+            lambda b: b.replace(b"+Mayor", b"+x").replace(b"+Menor", b"+Mayor").replace(b"+x", b"+Menor"),
+        )
     else:
         _instalar(d, "Grass Cache Helper NG", {"NoGrassIAS.esp": plugin(padres=(BASE,))})
 
