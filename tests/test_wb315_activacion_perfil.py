@@ -17,6 +17,7 @@ from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME as BP
 from tests.test_wb315_activacion_cas import _reserva
 from tests.test_wb315_externo import _perfil
 from tests.test_wb315_inicio import ingreso as ingreso
+from tests.test_wb315_lectura import plugin, vista
 from tests.test_wb315_prevision import A, B, C, esperado
 
 pytestmark = pytest.mark.usefixtures("estado_durable_real")
@@ -213,8 +214,8 @@ def test_abrir_solo_readmite_la_propia_salida_acreditada(ingreso, monkeypatch, c
         assert len(acciones) == 1
 
 
-@pytest.mark.parametrize("caso", ["sin maestro", "maestro apagado", "llenos full", "llenos light", "header roto"])
-def test_cotejo_de_maestros_y_slots_sin_lanzar_motor(tmp_path, monkeypatch, caso):
+@pytest.mark.parametrize("caso", ["sin maestro", "maestro apagado", "header roto"])
+def test_cotejo_de_maestros_sin_lanzar_motor(tmp_path, monkeypatch, caso):
     from sky_claw.local.mo2 import wb315_salida as salida
 
     mo, juego, perfil = _perfil(tmp_path, monkeypatch)
@@ -223,17 +224,41 @@ def test_cotejo_de_maestros_y_slots_sin_lanzar_motor(tmp_path, monkeypatch, caso
     parche.write_bytes(esperado((A, B, C)))
     salida.comprobar_plugins(inv.orden, inv.entradas, parche)
 
-    if caso.startswith("maestro") or caso == "sin maestro":
+    if caso != "header roto":
         nombre = "Testigo.esp" if caso == "maestro apagado" else "Ausente.esp"
         parche.write_bytes(esperado((A, B, C), maestros=(nombre,)))
-    elif caso == "llenos full":
-        monkeypatch.setattr(salida, "FULL_PLUGIN_LIMIT", 1)
-    elif caso == "llenos light":
-        monkeypatch.setattr(salida, "LIGHT_PLUGIN_LIMIT", 0)
     else:
         parche.write_bytes(b"sin cabecera")
     with pytest.raises(ValueError):
         salida.comprobar_plugins(inv.orden, inv.entradas, parche)
+
+
+LIGERO = 0x200
+
+
+@pytest.mark.parametrize("del_parche", [0, LIGERO], ids=["parche completo", "parche ligero"])
+@pytest.mark.parametrize(("tipo", "capacidad"), [(0, 254), (LIGERO, 4096)], ids=["completos", "ligeros"])
+def test_la_capacidad_del_juego_se_mide_con_perfiles_reales(tmp_path, tipo, capacidad, del_parche):
+    """El parche ocupa un lugar de su propio tipo. Nunca se sustituyen 254 ni 4096."""
+    from sky_claw.local.mo2 import wb315_salida as salida
+    from sky_claw.local.mo2.wb315_perfil import Orden
+    from sky_claw.local.mo2.wb315_primarios import PRIMARIOS
+
+    parche = tmp_path / BP
+    parche.write_bytes(plugin(flags=del_parche))
+    base = vista(tmp_path / "fuentes", {"0": plugin(), str(LIGERO): plugin(flags=LIGERO)})
+    primarios = {n.lower(): LIGERO if n.endswith(".esl") else 0 for n in PRIMARIOS}
+    ocupados = [*primarios.values(), del_parche].count(tipo)
+
+    def comprobar(agregados):
+        nuevos = tuple(f"Fuente {i}.esp" for i in range(agregados))
+        tipos = primarios | {n.lower(): tipo for n in nuevos}
+        entradas = {n: base[str(t)] for n, t in tipos.items()}
+        salida.comprobar_plugins(Orden((*PRIMARIOS, *nuevos), ()), entradas, parche)
+
+    comprobar(capacidad - ocupados)
+    with pytest.raises(ValueError, match="capacidad"):
+        comprobar(capacidad - ocupados + 1)
 
 
 def test_salida_dependiente_solo_puede_ir_despues(tmp_path, monkeypatch):
