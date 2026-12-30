@@ -313,7 +313,9 @@ class TestRestrictPosix:
 
         if hasattr(os, "O_NOFOLLOW"):
             mock_open.assert_called_once()
-            assert mock_open.call_args.args[1] & os.O_DIRECTORY, "sin O_DIRECTORY se abriría algo que dejó de ser carpeta"
+            assert mock_open.call_args.args[1] & os.O_DIRECTORY, (
+                "sin O_DIRECTORY se abriría algo que dejó de ser carpeta"
+            )
             mock_fchmod.assert_called_once_with(43, 0o700)
             mock_close.assert_called_once_with(43)
             mock_chmod_fallback.assert_not_called()
