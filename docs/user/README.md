@@ -25,7 +25,7 @@ Para crear un Bashed Patch sin abrir Wrye Bash, en una copia independiente, segu
 [guía del parche automático](wb315.md). Para desarrollo está el
 [recorrido por consola](wb315_consola.md).
 
-Para inspeccionar registros o crear parches con SSEEdit, consultá [xEdit Bridge 1.6](xedit_bridge.md).
+Para inspeccionar registros o crear parches con SSEEdit, consultá [xEdit Bridge 2.0](xedit_bridge.md).
 
 El modo [Telegram](telegram.md) es opcional. La documentación de usuario no
 reemplaza el [SOP técnico del pipeline](../pipeline/skyrim_sop.md), que define

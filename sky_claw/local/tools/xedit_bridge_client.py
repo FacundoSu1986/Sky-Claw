@@ -26,9 +26,11 @@ from sky_claw.local.tools._process import IncompleteOutputError, OutputLimitExce
 
 PROTOCOLO_MCP = "2025-06-18"
 NOMBRE_SERVIDOR = "xedit-bridge"
-#: Rango de versiones del bridge que este cliente entiende: >= 1.1.0 (admisión de plugins reales) y < 2.
+#: La auditoría y la admisión originales no cambiaron de contrato desde 1.1.0. El catálogo completo exige
+#: 2.0.0: desde ahí se publica una vista previa por sus huellas y no un plan. Tope: < 3.
 VERSION_MINIMA = (1, 1, 0)
-VERSION_TOPE = (2, 0, 0)
+VERSION_CATALOGO = (2, 0, 0)
+VERSION_TOPE = (3, 0, 0)
 #: Margen sobre el timeout del motor: hashes de integridad, carga de masters y cierre del bridge.
 MARGEN_TIMEOUT_S = 60.0
 TIMEOUT_ADMISION_S = 900.0
@@ -370,6 +372,8 @@ async def llamar_mcp(
     esperado = 1
     version = ""
     trabajo = None
+    # El informe de una vista siempre viene en páginas, aunque no haya nada recortado.
+    recorte = _Recorte(nombre, dict(argumentos)) if nombre == "xedit_patch_details" else None
     final: RespuestaAuditoria | None = None
 
     def pedir(tool: str, params: dict[str, Any]) -> bytes:
@@ -380,7 +384,7 @@ async def llamar_mcp(
         )
 
     def responder(linea: bytes) -> bytes | None:
-        nonlocal version, final, trabajo
+        nonlocal version, final, trabajo, recorte
         try:
             respuesta = json.loads(_decodificar(linea, utf8_estricto=True))
         except (ValueError, RecursionError) as exc:
@@ -398,10 +402,10 @@ async def llamar_mcp(
             if info.get("name") != NOMBRE_SERVIDOR:
                 raise BridgeError("el servidor no es el xEdit Bridge")
             version = str(info.get("version"))
-            minima = VERSION_MINIMA if auditoria_legacy else (1, 6, 0)
+            minima = VERSION_MINIMA if auditoria_legacy else VERSION_CATALOGO
             if not minima <= _version(version) < VERSION_TOPE:
                 raise BridgeError(
-                    f"versión del xEdit Bridge no soportada: {version}, se requiere >= {'.'.join(map(str, minima))} y <2"
+                    f"versión del xEdit Bridge no soportada: {version}, se requiere >= {'.'.join(map(str, minima))} y <3"
                 )
             params = argumentos
             if auditoria_legacy and _version(version) >= (1, 6, 0):
@@ -410,6 +414,12 @@ async def llamar_mcp(
             return _linea({"jsonrpc": "2.0", "method": "notifications/initialized"}) + pedir(nombre, params)
         entrega = _resultado_mcp(resultado, version)
         payload = entrega.payload
+        if recorte is not None:
+            cursor = recorte.sumar(payload)
+            if cursor is not None:
+                return pedir(recorte.tool, {**recorte.clave, "cursor": cursor})
+            final = RespuestaAuditoria(payload=recorte.completar(), version=version)
+            return None
         if payload.get("status") == "running":
             job = payload.get("job_id")
             if (
@@ -423,6 +433,10 @@ async def llamar_mcp(
                 raise BridgeError("el bridge devolvió un trabajo inválido")
             trabajo = job
             return pedir("xedit_job", {"job_id": job})
+        # Un informe nativo recortado no se rearma: no acredita la auditoría y hay que repetirla.
+        recorte = None if nombre == "xedit_check" else _Recorte.de(payload)
+        if recorte is not None:
+            return pedir(recorte.tool, dict(recorte.clave))
         final = entrega
         return None
 
@@ -439,6 +453,74 @@ async def llamar_mcp(
     if final is None:
         raise BridgeError("el xEdit Bridge no devolvió un resultado final")
     return final
+
+
+@dataclass
+class _Recorte:
+    """Una respuesta que el bridge recortó y guardó entera, para pedirla por páginas en la misma sesión.
+
+    Las vistas previas salen por ``xedit_patch_details``, que entrega ``review_token`` recién en la última
+    página, y el resto por ``xedit_result``. Una página fuera de lugar o un total que no cierra es un error.
+    """
+
+    tool: str
+    clave: dict[str, str]
+    partes: list[str] = field(default_factory=list)
+    leidos: int = 0
+    total: int | None = None
+    token: str | None = None
+
+    @classmethod
+    def de(cls, payload: dict[str, Any]) -> _Recorte | None:
+        if payload.get("mcp_response_truncated") is not True:
+            return None
+        preview = _objeto(payload.get("untrusted_data")).get("preview_id")
+        if isinstance(preview, str) and re.fullmatch(r"[a-f0-9]{16}", preview):
+            return cls("xedit_patch_details", {"preview_id": preview})
+        resultado = payload.get("result_id")
+        if isinstance(resultado, str) and re.fullmatch(r"[a-f0-9]{32}", resultado):
+            return cls("xedit_result", {"result_id": resultado})
+        return None
+
+    def sumar(self, payload: dict[str, Any]) -> str | None:
+        """Agrega una página y devuelve el cursor de la siguiente, o ``None`` si era la última."""
+        if payload["ok"] is not True and payload.get("errors"):
+            raise BridgeError(f"el xEdit Bridge no entregó la respuesta completa: {payload['errors']}")
+        datos = _objeto(payload.get("untrusted_data"))
+        parte, total, cursor = datos.get("chunk"), datos.get("total_chars"), datos.get("next_cursor")
+        if (
+            payload["ok"] is not True
+            or payload.get("mcp_response_truncated", False) is not False
+            or not isinstance(parte, str)
+            or not parte
+            or type(total) is not int
+            or self.total not in (None, total)
+            or type(datos.get("offset")) is not int
+            or datos["offset"] != self.leidos
+            or not (cursor is None or isinstance(cursor, str))
+            or any(datos.get(k) != v for k, v in self.clave.items())
+        ):
+            raise BridgeError("no se pudo recuperar la respuesta completa del xEdit Bridge")
+        self.partes.append(parte)
+        self.leidos += len(parte)
+        self.total = total
+        if (cursor is None) != (self.leidos == total):
+            raise BridgeError("la respuesta recuperada del xEdit Bridge no coincide con su tamaño")
+        self.token = datos.get("review_token")
+        return cursor
+
+    def completar(self) -> dict[str, Any]:
+        try:
+            entero = json.loads("".join(self.partes))
+        except (ValueError, RecursionError) as exc:
+            raise BridgeError("la respuesta recuperada del xEdit Bridge no es JSON") from exc
+        if not isinstance(entero, dict):
+            raise BridgeError("la respuesta recuperada del xEdit Bridge no es un objeto")
+        if self.tool == "xedit_patch_details":
+            return {"ok": True, "untrusted_data": {**entero, "review_complete": True, "review_token": self.token}}
+        if not isinstance(entero.get("ok"), bool):
+            raise BridgeError("la respuesta recuperada del xEdit Bridge no trae un ok booleano")
+        return entero
 
 
 def _resultado_mcp(resultado: Any, version: str) -> RespuestaAuditoria:
