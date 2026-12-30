@@ -656,3 +656,25 @@ async def test_asentar_stock_no_hereda_el_cierre_del_primer_mo2(tmp_path: Path, 
     assert proceso.pendientes == 1 and proceso.restauraciones == 0
     assert proceso.plugins.read_bytes() == _plugins(_PERMUTACION)
     assert proceso.orden.read_bytes() == _orden(_PERMUTACION)
+
+
+@pytest.mark.parametrize("causa", ["vista", "plazo"])
+async def test_una_vista_sin_confirmar_no_indica_liberar_cuarentenas_ni_restaurar(tmp_path: Path, causa: str) -> None:
+    class SinVista(_Proceso):
+        async def asentar_tras_sort(self) -> bool:
+            if causa == "vista":
+                raise ValueError("MO2 no confirmó la vista solicitada")
+            raise subprocess.TimeoutExpired("ModOrganizer.exe", 30)
+
+    proceso = SinVista(tmp_path)
+    resultado, informe = await proceso.ejecutar(tmp_path)
+    assert resultado["return_code"] == 0 and not resultado["success"]
+    assert not informe or informe.get("transaction_status") != "committed"
+    assert resultado["rollback_vetoed"] and not resultado["rolled_back"] and resultado["snapshots"]
+    assert proceso.pendientes == 1 and proceso.restauraciones == 0
+    assert proceso.plugins.read_bytes() == _plugins(_PERMUTACION)
+    assert proceso.orden.read_bytes() == _orden(_PERMUTACION)
+    for campo in ("message", "outcome_detail", "logs"):
+        aviso = resultado[campo]
+        assert "MO2" in aviso and "pendiente" in aviso.lower()
+        assert "vfs-quarantine" not in aviso and "liberá la cuarentena" not in aviso and "restaurá" not in aviso

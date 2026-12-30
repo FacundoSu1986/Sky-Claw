@@ -3,7 +3,7 @@
 Dos propiedades:
 
 - *una solicitud HITL se dibuja igual en todas las superficies que la muestran*:
-  el modal global y la Puerta de Descargas comparten ``_hitl_solicitud_html``
+  el modal global y la Puerta de Descargas comparten ``_edicto``
   (antes cada uno armaba su HTML y el modal no mostraba la URL de la descarga);
   el ancla enumera los llamadores.
 - *la GUI no afirma lo que no sabe*: el entorno y el perfil se pintan desde lo
@@ -60,13 +60,14 @@ def test_la_solicitud_muestra_motivo_detalle_y_origen_escapados() -> None:
     assert "&lt;b&gt;motivo&lt;/b&gt;" in html
     assert "&lt;i&gt;detalle&lt;/i&gt;" in html
     assert "https://x/y.zip?a=&quot;1&quot;&amp;b=&lt;2&gt;" in html
+    assert "sc-edicto-detalle" in html
     assert "<b>" not in html and "<i>" not in html
 
 
 def test_sin_detalle_ni_url_no_hay_caja_tecnica_y_el_motivo_tiene_default() -> None:
     html = fd._hitl_solicitud_html({"category": "tool_execution"})
     assert "Esta acción requiere tu aprobación." in html
-    assert "Spline Sans Mono',monospace; font-size:11px" not in html
+    assert "sc-edicto-detalle" not in html
 
 
 @pytest.mark.parametrize(
@@ -103,7 +104,8 @@ def _llamadores(nombre: str, archivo: str) -> set[str]:
 
 
 def test_modal_y_puerta_de_descargas_dibujan_la_misma_solicitud() -> None:
-    assert _llamadores("_hitl_solicitud_html", "views/forge_dashboard.py") == {
+    assert _llamadores("_hitl_solicitud_html", "views/forge_dashboard.py") == {"_edicto"}
+    assert _llamadores("_edicto", "views/forge_dashboard.py") == {
         "_hitl_modal_panel",
         "_downloads_screen",
     }

@@ -77,6 +77,7 @@ from .sections.cofre import crear_tarjeta_cofre
 from .sections.copia_wb import boton_copia_wb
 from .sections.crash_juego import crear_informe_de_crash
 from .sections.guia_etapa9 import crear_guia_antes_de_arrancar, html_del_paso, vista_de_checklist
+from .sections.voz import BORRADOR, controles_de_voz
 
 # Stash for the HITL respond callback so the module-level modal refreshable can
 # reach it (set per render in render_forge_dashboard, like the live panels read
@@ -158,6 +159,7 @@ STORE_KEY_GPU = "sys_gpu"
 STORE_KEY_RAM = "sys_ram"
 # EnvironmentSnapshot produced by EnvironmentScanner.scan() at startup.
 STORE_KEY_ENV = "environment_snapshot"
+STORE_KEY_LECTOR_WB315 = "lector_wb315_verificado"
 # Preferencia persistida «Modo local por defecto» (Ajustes → ``config.toml``).
 # La publica ``sky_claw_gui.cargar_modo_local_defecto`` y su ÚNICO lector de
 # decisión es ``modo_local_enabled`` (ancla AST en test_modo_local_persistente.py).
@@ -333,7 +335,7 @@ def _identity_html(name: str, role: str) -> str:
     todo el contenido para no inyectar HTML.
     """
     return (
-        '<div style="display:flex; align-items:center; gap:11px; padding-left:16px; border-left:1px solid rgba(200,168,106,.16);">'
+        '<div class="sc-identity">'
         '<div class="sc-identity-text" style="text-align:right; white-space:nowrap;">'
         f"<div style=\"font-family:'Cinzel',serif; font-size:13px; color:#e6dcc4; letter-spacing:.04em;\">{_e(name)}</div>"
         f"<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:11.5px; color:#a69d88;\">{_e(role)}</div></div>"
@@ -349,7 +351,7 @@ def _vital_bar_width(value: float | None) -> int:
     return max(0, min(100, int(round(value))))
 
 
-def _ritual_status(snapshot: Any, tool_key: str) -> str:
+def _ritual_status(snapshot: Any, tool_key: str, *, lectura: bool | None = None) -> str:
     """Derive a ritual's tool state from the environment snapshot.
 
     Devuelve ``"available"`` / ``"missing"`` / ``"present_unverified"`` cuando
@@ -362,6 +364,9 @@ def _ritual_status(snapshot: Any, tool_key: str) -> str:
     runtime" (presencia) y nadie probó el build. Colapsarlo en ``available`` le
     mostraría al operador un cartel de compatibilidad que #491 rechazó.
     """
+    if tool_key == "wrye_bash" and lectura is not None:
+        # El ejecutable clásico no sustituye un auxiliar no verificado y viceversa.
+        return "available" if lectura is True else "missing"
     if snapshot is None:
         return "unknown"
     has_tool = getattr(snapshot, "has_tool", None)
@@ -467,6 +472,9 @@ def render_forge_dashboard(
     conflicts = int(_safe(stats, "conflicts_count"))
     storage = _safe(stats, "storage_used")
     connected = bool(get_store().get("is_agent_connected"))
+
+    if active_section not in ("Dashboard", "Panel"):
+        ui.run_javascript("window.skyClawVoz?.cancelar()")
 
     # Shell de aplicación a pantalla completa: alto fijo al viewport y el scroll
     # vive DENTRO del contenido (.sc-scroll). Con ``min-height`` la página entera
@@ -614,22 +622,12 @@ def _sidebar(
     connected: bool,
     perfil_mo2: str | None = None,
 ) -> None:
-    aside = (
-        "position:relative; z-index:3; width:266px; flex-shrink:0; display:flex; flex-direction:column;"
-        "background:linear-gradient(176deg,#241710 0%,#1a120c 46%,#0d0907 100%);"
-        "border-right:1px solid rgba(200,168,106,.32); box-shadow:inset -1px 0 0 rgba(255,255,255,.03), 14px 0 40px -20px rgba(0,0,0,.9);"
-    )
     counts = {"Mods": active, "Conflicts": conflicts, "Downloads": pending}
-    with ui.element("aside").style(aside):
-        ui.html(
-            '<div style="position:absolute; top:0; right:0; bottom:0; width:1px;'
-            ' background:linear-gradient(180deg,transparent,#c8a86a,transparent); opacity:.55;"></div>'
-        )
+    with ui.element("aside").classes("sc-lateral"):
         # Marca: el emblema del Draconato apilado sobre el nombre (el nombre sigue siendo texto).
         ui.html(
-            '<div class="sc-marca" style="padding:22px 20px 16px; border-bottom:1px solid rgba(200,168,106,.16); display:flex; flex-direction:column; align-items:center; gap:9px; text-align:center;">'
-            '<div style="filter:drop-shadow(0 0 14px rgba(200,168,106,.4)) drop-shadow(0 4px 8px rgba(0,0,0,.7));">'
-            f"{_icon_emblema(tamano=100)}</div>"
+            '<div class="sc-marca">'
+            f'<div class="sc-lateral-emblema">{_icon_emblema(tamano=100)}</div>'
             '<div style="min-width:0;">'
             '<div style="font-family:\'Cinzel\',serif; font-weight:800; font-size:20px; letter-spacing:.16em; color:#f1e6cf; line-height:1;">SKY<span style="color:#c8a86a;">·</span>CLAW</div>'
             "<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:12.5px; color:#b3955c; margin-top:4px;\">Forja del Dovahkiin</div>"
@@ -658,7 +656,7 @@ def _sidebar(
             ui.html(perfil_html)
         ui.html('<div class="sc-trenza" aria-hidden="true"></div>')
         # Nav
-        with ui.element("nav").style("flex:1; padding:6px 14px; overflow-y:auto;"):
+        with ui.element("nav").classes("sc-lateral-nav"):
             ui.html(
                 "<div style=\"font-family:'Cinzel',serif; font-size:10px; font-weight:600; letter-spacing:.28em; color:#a69d88; padding:6px 12px 12px;\">NAVEGACIÓN</div>"
             )
@@ -687,7 +685,7 @@ def _sidebar(
 
 def _open_cerrar_dialog(on_cerrar: Callable) -> None:
     """Confirmación de «Cerrar Sky-Claw» (P21): apaga limpio, salvo con un ritual en curso."""
-    card = "min-width:400px; max-width:92vw; padding:22px 24px; color:#e8e2d4;"
+    card = "width:min(460px, 92vw); max-width:none; padding:22px 24px; color:#e8e2d4;"
     with _dialogo_fuera_de_paneles("Cerrar Sky-Claw") as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">CERRAR SKY-CLAW</div>"
@@ -990,7 +988,7 @@ def _open_liberar_cuarentena_dialog(on_liberar: Callable) -> None:
     El operador confirma que no queda otro Sky-Claw abierto y escribe qué verificó; sin ese texto no se llama a nada
     (el controlador y ``AppContext.liberar_cuarentena_vfs`` vuelven a exigirlo).
     """
-    card = "min-width:420px; max-width:92vw; padding:22px 24px; color:#e8e2d4;"
+    card = "width:min(540px, 92vw); max-width:none; padding:22px 24px; color:#e8e2d4;"
     with (
         _dialogo_fuera_de_paneles("Liberar cuarentena") as dialog,
         ui.element("div").classes(_TARJETA_MODAL).style(card),
@@ -1008,7 +1006,8 @@ def _open_liberar_cuarentena_dialog(on_liberar: Callable) -> None:
             ui.textarea(
                 placeholder="¿Qué verificaste? (obligatorio — p. ej. «el Administrador de tareas no muestra otro Sky-Claw, ni BodySlide ni DynDOLOD»)"
             )
-            .props("outlined autogrow dense")
+            .props("outlined autogrow dense dark")
+            .classes("sc-campo")
             .style("width:100%; margin-bottom:16px;")
         )
         with ui.element("div").style("display:flex; gap:11px; justify-content:flex-end;"):
@@ -1236,42 +1235,65 @@ def _hitl_tip(pending: dict[str, Any]) -> str:
 
 
 def _hitl_solicitud_html(pending: dict[str, Any]) -> str:
-    """Seam puro: el cuerpo de UNA solicitud HITL, igual en toda superficie que la muestre.
+    """Seam puro: el cuerpo de UNA solicitud HITL. Sólo lo usa :func:`_edicto`.
 
-    Lo consumen el modal global y la Puerta de Descargas (ancla que enumera los
-    llamadores en test_pantallas_forge.py): antes cada uno armaba su HTML y el
-    modal no mostraba el origen de la descarga.
-
-    * Banda + rótulo de categoría: una descarga es salida a internet (frost); el
-      resto, una acción sobre la instalación (ámbar). El rótulo es la señal y el
-      color sólo lo acompaña. La banda es ``position:absolute``: el contenedor
-      que la reciba tiene que ser ``position:relative``.
+    * Lacre + rótulo de categoría: una descarga es salida a internet (cera azul, el cuervo mensajero); el
+      resto, una acción sobre la instalación (cera roja, el martillo). El rótulo es la señal y el lacre sólo
+      lo acompaña.
     * Motivo en prosa y, aparte, lo técnico (detalle y URL) en una caja mono que
       se escanea de un vistazo. Todo escapado: son textos que eligió un tercero.
     """
     reason = str(pending.get("reason", "") or "Esta acción requiere tu aprobación.")
-    banda, rotulo = (FROST, "DESCARGA DE RED") if _es_descarga(pending) else ("#e0a13c", "ACCIÓN SOBRE TU INSTALACIÓN")
+    lacre, emblema, rotulo = (
+        ("red", "cuervo", "DESCARGA DE RED")
+        if _es_descarga(pending)
+        else ("instalacion", "martillo", "ACCIÓN SOBRE TU INSTALACIÓN")
+    )
     lineas_tecnicas = "".join(
-        f'<div style="color:{color};">{_e(texto)}</div>'
-        for texto, color in (
-            (str(pending.get("detail", "") or ""), "#b8b1a0"),
-            (str(pending.get("url", "") or ""), FROST),
+        f'<div class="{clase}">{_e(texto)}</div>'
+        for texto, clase in (
+            (str(pending.get("detail", "") or ""), ""),
+            (str(pending.get("url", "") or ""), "sc-edicto-origen"),
         )
         if texto
     )
-    caja_tecnica = (
-        "<div style=\"font-family:'Spline Sans Mono',monospace; font-size:11px; line-height:1.55; margin-bottom:16px;"
-        " padding:9px 11px; border-radius:4px; background:rgba(0,0,0,.34); border:1px solid rgba(200,168,106,.16);"
-        f' word-break:break-word;">{lineas_tecnicas}</div>'
-        if lineas_tecnicas
-        else '<div style="margin-bottom:16px;"></div>'
-    )
+    caja_tecnica = f'<div class="sc-edicto-detalle">{lineas_tecnicas}</div>' if lineas_tecnicas else ""
     return (
-        f'<div style="position:absolute; left:0; right:0; top:0; height:3px; background:{banda};"></div>'
-        f"<div style=\"font-family:'Spline Sans Mono',monospace; font-size:10px; letter-spacing:.14em; color:{banda}; margin-bottom:8px;\">{rotulo}</div>"
-        f"<div style=\"font-family:'EB Garamond',serif; font-size:14px; line-height:1.5; color:#d8cfba; margin-bottom:8px;\">{_e(reason)}</div>"
-        f"{caja_tecnica}"
+        f'<div class="sc-edicto-cuerpo"><span class="sc-lacre sc-lacre--{lacre}">{emblema_html(emblema, 46)}</span>'
+        f'<div class="sc-edicto-texto"><div class="sc-edicto-rotulo">{rotulo}</div>'
+        f'<div class="sc-edicto-motivo">{_e(reason)}</div>{caja_tecnica}</div></div>'
     )
+
+
+def _edicto(
+    pending: dict[str, Any],
+    on_respond: Callable[[str, bool], Any] | None,
+    *,
+    titulo: str = "",
+    tip: str = "",
+) -> None:
+    """Una solicitud de aprobación, igual en toda superficie que la muestre: pergamino, lacre y sus dos botones.
+
+    La consumen el modal global y la Puerta de Descargas (ancla que enumera los llamadores en
+    test_pantallas_forge.py): antes cada uno armaba lo suyo y el modal no mostraba el origen de la descarga.
+    """
+    rid = str(pending.get("request_id") or "")
+    with ui.element("div").classes("sc-pergamino sc-edicto"):
+        if titulo:
+            ui.html(f'<div class="sc-edicto-titulo">{_ICON_SHIELD_CHECK}<span>{_e(titulo)}</span></div>')
+        ui.html(_hitl_solicitud_html(pending))
+        if tip:
+            ui.html(f'<div class="sc-edicto-tip">{_e(tip)}</div>')
+        if on_respond is not None:
+            with ui.element("div").classes("sc-edicto-pie"):
+                denegar = ui.element("button").classes("sc-btn sc-btn--danger").style("padding:9px 18px;")
+                denegar.on("click", lambda _=None: on_respond(rid, False))
+                with denegar:
+                    ui.html("Denegar")
+                aprobar = ui.element("button").classes("sc-btn sc-btn--gold").style("padding:9px 18px;")
+                aprobar.on("click", lambda _=None: on_respond(rid, True))
+                with aprobar:
+                    ui.html("Aprobar")
 
 
 @ui.refreshable
@@ -1288,34 +1310,15 @@ def _hitl_modal_panel() -> None:
     pending = resolve_visible_pending_hitl(get_store(), current_tab_id())
     if not _hitl_modal_visible(pending, str(get_store().get("active_section") or "")):
         return
-    request_id = str(pending.get("request_id", ""))
-    tip = _hitl_tip(pending)
     overlay = (
         "position:fixed; inset:0; z-index:1000; display:flex; align-items:center; justify-content:center;"
         "background:rgba(7,9,12,.72); backdrop-filter:blur(3px);"
     )
-    card = "max-width:520px; width:90%; padding:26px 26px 22px; color:#e8e2d4;"
-    with ui.element("div").style(overlay), ui.element("div").classes(_TARJETA_MODAL).style(card):
-        ui.html(
-            '<div style="display:flex; align-items:center; gap:10px; margin-bottom:12px;">'
-            f'<span style="color:#ecd9a8; display:inline-flex;" aria-hidden="true">{_ICON_SHIELD_CHECK}</span>'
-            "<span style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf;\">APROBACIÓN REQUERIDA</span></div>"
-            f"{_hitl_solicitud_html(pending)}"
-            + (
-                f"<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:11.5px; color:#857c69; margin-bottom:14px;\">{_e(tip)}</div>"
-                if tip
-                else ""
-            )
-        )
-        with ui.element("div").style("display:flex; gap:11px; justify-content:flex-end;"):
-            deny = ui.element("button").classes("sc-btn sc-btn--danger").style("padding:9px 18px;")
-            deny.on("click", lambda _=None, rid=request_id: _respond_hitl(rid, False))
-            with deny:
-                ui.html("Denegar")
-            ok = ui.element("button").classes("sc-btn sc-btn--gold").style("padding:9px 18px;")
-            ok.on("click", lambda _=None, rid=request_id: _respond_hitl(rid, True))
-            with ok:
-                ui.html("Aprobar")
+    with (
+        ui.element("div").style(overlay),
+        ui.element("div").style("width:min(580px, 92vw); max-height:92vh; overflow-y:auto; padding:14px;"),
+    ):
+        _edicto(pending, _respond_hitl, titulo="APROBACIÓN REQUERIDA", tip=_hitl_tip(pending))
 
 
 def _resume_disponible() -> bool:
@@ -1361,11 +1364,10 @@ def _ritual_feedback_panel() -> None:
     # fija el ancho mínimo de ningún hermano de la ×, y la × (``sc-dismiss``, que no se encoge) queda adentro.
     wrap = (
         "margin-top:10px; pointer-events:auto; display:flex; align-items:flex-start; gap:10px;"
-        "padding:13px 15px; border-radius:5px; color:#e8e2d4; overflow-wrap:anywhere;"
-        f"background:linear-gradient(168deg, rgba(30,22,14,.97), rgba(14,10,7,.98)); border:1px solid {accent};"
-        "box-shadow:0 18px 40px -18px rgba(0,0,0,.85);"
+        "padding:14px 14px 14px 18px; color:#e8e2d4; overflow-wrap:anywhere;"
+        f"--sc-tono:{accent};"
     )
-    with ui.element("div").style(wrap):
+    with ui.element("div").classes("sc-placa sc-aviso").style(wrap):
         ui.html(
             f'<span style="width:8px; height:8px; margin-top:5px; flex-shrink:0; border-radius:50%; background:{accent}; box-shadow:0 0 7px {accent};"></span>'
             f"<span style=\"flex:1; min-width:0; font-family:'EB Garamond',serif; font-size:14px; line-height:1.5;\">{_e(text)}</span>"
@@ -1395,7 +1397,7 @@ def _ritual_feedback_panel() -> None:
                     # El wrapper de ``ui.html`` es el ítem de la fila: reparte el ancho con el texto (#996). Con el
                     # ancho de su contenido, un ``texgen_mod_path`` largo empujaba la × fuera del aviso.
                     ui.html(
-                        f"<div style=\"font-family:'EB Garamond',serif; font-size:11px; color:#8a8270; line-height:1.3;\">"
+                        f"<div style=\"font-family:'EB Garamond',serif; font-size:11px; color:#a69d88; line-height:1.3;\">"
                         f"{detalle}</div>"
                     ).style("flex:1; min-width:0")
         x = ui.element("button").props('aria-label="Cerrar aviso del ritual"').classes("sc-dismiss")
@@ -1434,12 +1436,11 @@ def _ritual_loot_result_panel() -> None:
     }.get(resumen.tono, ACCENT)
     wrap = (
         "margin-top:10px; pointer-events:auto; display:flex; align-items:flex-start; gap:10px;"
-        "padding:13px 15px; border-radius:5px; color:#e8e2d4; overflow-wrap:anywhere;"
-        f"background:linear-gradient(168deg, rgba(24,18,12,.97), rgba(12,9,6,.98)); border:1px solid {accent};"
-        "box-shadow:0 18px 40px -18px rgba(0,0,0,.85);"
+        "padding:14px 14px 14px 18px; color:#e8e2d4; overflow-wrap:anywhere;"
+        f"--sc-tono:{accent};"
     )
     bloques: list[str] = [
-        f"<div style=\"font-family:'Cinzel',serif; font-weight:600; font-size:12.5px; letter-spacing:.06em; color:{accent};\">{_e(resumen.titulo)}</div>"
+        f"<div style=\"font-family:'Cinzel',serif; font-weight:600; font-size:12.5px; letter-spacing:.06em; color:{_tono_de_texto(accent)};\">{_e(resumen.titulo)}</div>"
     ]
     if resumen.motivo_fallo:
         bloques.append(
@@ -1511,7 +1512,7 @@ def _ritual_loot_result_panel() -> None:
         notas_tel.append(f"{resumen.tags_condicionales_omitidos} tag(s) condicionales omitidos")
     if notas_tel:
         bloques.append(
-            f"<div style=\"margin-top:3px; font-family:'Spline Sans Mono',monospace; font-size:10px; color:#8a8270;\">Telemetría: {' · '.join(notas_tel)}</div>"
+            f"<div style=\"margin-top:3px; font-family:'Spline Sans Mono',monospace; font-size:10px; color:#a69d88;\">Telemetría: {' · '.join(notas_tel)}</div>"
         )
     lineas_log = resumen.log_fatales or resumen.log_errores
     if lineas_log:
@@ -1528,11 +1529,11 @@ def _ritual_loot_result_panel() -> None:
         partes_verif.append(f"plugins activos preservados={estado_act}")
     if partes_verif:
         bloques.append(
-            f"<div style=\"margin-top:5px; font-family:'Spline Sans Mono',monospace; font-size:10px; color:#8a8270;\">Verificación: {' · '.join(partes_verif)}</div>"
+            f"<div style=\"margin-top:5px; font-family:'Spline Sans Mono',monospace; font-size:10px; color:#a69d88;\">Verificación: {' · '.join(partes_verif)}</div>"
         )
     on_habilitar = _CUTOVER_CALLBACKS.get("habilitar") if resumen.cutover_requerido else None
     on_recuperar = _CUTOVER_CALLBACKS.get("recuperar") if resumen.reserva_pendiente else None
-    with ui.element("div").style(wrap):
+    with ui.element("div").classes("sc-placa sc-aviso").style(wrap):
         with ui.element("div").style("flex:1; min-width:0;"):
             ui.html(f'<div style="flex:1; min-width:0;">{"".join(bloques)}</div>')
             if on_habilitar is not None:
@@ -1582,10 +1583,12 @@ def _ritual_preflight_panel() -> None:
     if not report:
         return
     # #996: mismo arreglo que el aviso del ritual: la fila parte palabras largas y la × no se encoge.
+    tono = {"red": RED, "yellow": "#e0b341", "green": GREEN}.get(str(report.get("status") or "green"), ACCENT)
     wrap = (
         "margin-top:10px; pointer-events:auto; display:flex; align-items:flex-start; gap:8px; overflow-wrap:anywhere;"
+        f"padding:16px 14px 16px 20px; --sc-tono:{tono};"
     )
-    with ui.element("div").style(wrap):
+    with ui.element("div").classes("sc-placa sc-aviso").style(wrap):
         with ui.element("div").style("flex:1; min-width:0;"):
             create_preflight_panel(report)
         x = ui.element("button").props('aria-label="Cerrar semáforo de preflight"').classes("sc-dismiss")
@@ -1647,13 +1650,10 @@ def _parallax_diagnostico_panel() -> None:
     titulo = "Elegibilidad de parallax" if elegibilidad else "Diagnóstico de parallax"
     wrap = (
         "position:fixed; right:22px; top:84px; z-index:1000; width:min(560px, calc(100vw - 44px));"
-        "max-height:70vh; display:flex; align-items:flex-start; gap:8px; overflow-wrap:anywhere;"
+        "padding:16px 12px 16px 18px; display:flex; align-items:flex-start; gap:8px; overflow-wrap:anywhere;"
     )
-    card = (
-        "flex:1; min-width:0; max-height:70vh; overflow:auto; padding:14px 16px; border-radius:10px;"
-        "background:rgba(14,12,9,.96); border:1px solid rgba(200,168,106,.35);"
-    )
-    with ui.element("div").style(wrap):
+    card = "flex:1; min-width:0; max-height:66vh; overflow:auto;"
+    with ui.element("div").classes("sc-placa sc-aviso").style(wrap):
         with ui.element("div").style(card):
             ui.label(f"{titulo} · {entrada.get('mod', '')}").style(
                 "font-family:'Cinzel',serif; font-weight:700; font-size:13px; letter-spacing:.12em; color:#e7d6ad; margin-bottom:8px;"
@@ -1704,7 +1704,7 @@ def _bodyslide_choques(vista: dict[str, Any], texto: str) -> None:
     ui.label("Outfits que escriben la misma malla: elegí cuál gana en cada una.").style(texto)
     if not vista["construccion_habilitada"]:
         ui.label("La elección se guarda para cuando construir desde Sky-Claw esté habilitado.").style(
-            texto + " font-size:11.5px; color:#8a8270;"
+            texto + " font-size:11.5px; color:#a69d88;"
         )
     on_ganador = _BODYSLIDE_CALLBACKS.get("ganador")
     grupo = vista["grupo"]
@@ -1863,16 +1863,13 @@ def _bodyslide_eleccion_panel() -> None:
         return
     wrap = (
         "position:fixed; right:22px; top:84px; z-index:1000; width:min(480px, calc(100vw - 44px));"
-        "max-height:70vh; display:flex; align-items:flex-start; gap:8px; overflow-wrap:anywhere;"
+        "padding:16px 12px 16px 18px; display:flex; align-items:flex-start; gap:8px; overflow-wrap:anywhere;"
     )
-    card = (
-        "flex:1; min-width:0; max-height:70vh; overflow:auto; padding:14px 16px; border-radius:10px;"
-        "background:rgba(14,12,9,.96); border:1px solid rgba(200,168,106,.35); display:flex; flex-direction:column; gap:10px;"
-    )
+    card = "flex:1; min-width:0; max-height:66vh; overflow:auto; display:flex; flex-direction:column; gap:10px;"
     texto = "font-size:12.5px; line-height:1.5; color:#cfc5ad; word-break:break-word;"
     on_grupo = _BODYSLIDE_CALLBACKS.get("grupo")
     on_confirmar = _BODYSLIDE_CALLBACKS.get("confirmar")
-    with ui.element("div").style(wrap):
+    with ui.element("div").classes("sc-placa sc-aviso").style(wrap):
         with ui.element("div").style(card):
             ui.label("Forjar cuerpos · BodySlide").style(
                 "font-family:'Cinzel',serif; font-weight:700; font-size:13px; letter-spacing:.12em; color:#e7d6ad;"
@@ -1885,7 +1882,7 @@ def _bodyslide_eleccion_panel() -> None:
                     value=vista["grupo"],
                     label="Grupo",
                     on_change=lambda e: on_grupo(e.value) if on_grupo is not None and e.value else None,
-                ).classes("w-full")
+                ).props("dense outlined dark").classes("sc-campo w-full")
             if vista["error"]:
                 ui.label(vista["error"]).style(texto + " color:#e08a7a;")
             elif not vista["grupos"]:
@@ -1893,7 +1890,7 @@ def _bodyslide_eleccion_panel() -> None:
             if vista["nota"]:
                 ui.label(vista["nota"]).style(texto)
             if vista["opciones"]:
-                eleccion = ui.radio(vista["opciones"], value=vista["marcado"])
+                eleccion = ui.radio(vista["opciones"], value=vista["marcado"]).props("dark")
                 grupo = vista["grupo"]
                 with ui.element("div").style("display:flex; gap:8px; flex-wrap:wrap;"):
                     guardar = (
@@ -1922,7 +1919,7 @@ def _bodyslide_eleccion_panel() -> None:
                     else:
                         ui.label(
                             "Construir desde Sky-Claw no está habilitado en esta versión: solo se guarda la elección."
-                        ).style(texto + " font-size:11.5px; color:#8a8270;")
+                        ).style(texto + " font-size:11.5px; color:#a69d88;")
             _bodyslide_choques(vista, texto)
         x = ui.element("button").props('aria-label="Cerrar la elección de BodySlide"').classes("sc-dismiss")
         x.on(
@@ -1962,15 +1959,13 @@ def _header(
     with ui.element("header").style(hdr):
         ui.html(
             '<div style="position:absolute; left:0; right:0; bottom:-1px; height:1px; background:linear-gradient(90deg,transparent,rgba(200,168,106,.45),transparent);"></div>'
-            f'<div class="sc-cabecera" style="min-width:0; flex-shrink:1; overflow:hidden;"><div style="font-family:\'Cinzel\',serif; font-weight:700; font-size:16px; letter-spacing:.1em; color:#f1e6cf; line-height:1.15; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{_e(title)}</div>'
-            f"<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:12px; color:#a69d88; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;\">{_e(sub)}</div></div>"
+            f'<div class="sc-cabecera"><div class="sc-cabecera-titulo">{_e(title)}</div>'
+            f'<div class="sc-cabecera-bajada">{_e(sub)}</div></div>'
         ).style(_FRAGMENTO)
         # Buscador real (A1): al presionar Enter dispara ``on_search`` — el
         # cableado en sky_claw_gui guarda el término y navega a "Mods", donde
         # ``build_mod_list`` lo consume para pre-filtrar (reusa ``_filter_mods``).
-        with ui.element("div").style(
-            "flex:1 1 160px; min-width:140px; max-width:400px; margin:0 16px; position:relative;"
-        ):
+        with ui.element("div").classes("sc-cabecera-buscador"):
             ui.html(
                 '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#7a7159" stroke-width="2" stroke-linecap="round" style="position:absolute; left:14px; top:50%; transform:translateY(-50%); z-index:1; pointer-events:none;"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>'
             )
@@ -2238,7 +2233,17 @@ def _rituales(callbacks: dict[str, Callable]) -> None:
     guia: dict[str, Any] | None = None
     with ui.element("div").classes("sc-rituales"):
         for r in _RITUALS:
-            estado = _ritual_status(snapshot, r["tool"])
+            lectura = get_store().get(STORE_KEY_LECTOR_WB315)
+            estado = _ritual_status(snapshot, r["tool"], lectura=lectura)
+            if r["tool"] == "wrye_bash" and lectura is not None:
+                r = {
+                    **r,
+                    "desc": (
+                        "Combina listas niveladas en una salida privada. El parche queda inactivo."
+                        if lectura is True
+                        else "Revisá la versión y los archivos del auxiliar de listas de WB315."
+                    ),
+                }
             # H-12 y #997: el modo de la etapa 9 y «Antes de arrancar» sólo si el botón va a despachar de verdad.
             con_guia = r["tool"] in RITUALES_CON_MODO_DE_INTERACCION and _ritual_action(r["tool"], estado) == "run"
             if con_guia:
@@ -2478,7 +2483,7 @@ def _mod_row(idx: int, m: dict[str, Any], on_mod: Callable | None) -> None:
         "active": (GREEN, "Activo", "#d9cfb6"),
         "update": ("#e0b341", "Update", "#e7d6ad"),
         "conflict": (RED, "Conflicto", "#e7d6ad"),
-        "inactive": ("#6e6655", "Inactivo", "#8a8270"),
+        "inactive": ("#a39a85", "Inactivo", "#a39a85"),
     }.get(status, (GREEN, "Activo", "#d9cfb6"))
     is_conflict = status == "conflict"
     conflict_badge = (
@@ -2497,7 +2502,7 @@ def _mod_row(idx: int, m: dict[str, Any], on_mod: Callable | None) -> None:
         row.on("click", lambda _=None, n=name: on_mod(n))
     with row:
         ui.html(
-            f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:11px; color:#8a8270; width:18px; flex-shrink:0;\">{idx}</span>"
+            f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:11px; color:#a69d88; width:18px; flex-shrink:0;\">{idx}</span>"
             f'<span style="width:9px; height:9px; flex-shrink:0; border-radius:50%; background:{dot}; box-shadow:0 0 7px {dot};"></span>'
             '<div style="flex:1; min-width:0;"><div style="display:flex; align-items:center; gap:9px;">'
             f"<span style=\"font-family:'Cinzel',serif; font-size:14px; color:{name_color}; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;\">{_e(name)}</span>{conflict_badge}</div>"
@@ -2516,7 +2521,7 @@ def _asistente_panel(callbacks: dict[str, Callable]) -> None:
     # La lista de mensajes se recrea en cada refresco: se la deja mostrando lo último.
     ui.run_javascript(
         "requestAnimationFrame(() => { const e = document.getElementById('sc-chat-mensajes');"
-        " if (e) e.scrollTop = e.scrollHeight; });"
+        " if (e) e.scrollTop = e.scrollHeight; window.skyClawVoz?.actualizar(); });"
     )
 
 
@@ -2564,19 +2569,21 @@ def _asistente(chat_messages: list[dict[str, Any]], is_thinking: bool, callbacks
                     '<span class="sc-deco" style="width:5px; height:5px; border-radius:50%; background:#c8a86a; animation:scBlink 1.2s .4s infinite;"></span></span>'
                     "Consultando los pergaminos…</div>"
                 )
+        controles_de_voz()
         # Input row
-        with ui.element("div").style(
-            "position:relative; display:flex; gap:9px; padding:13px 16px; border-top:1px solid rgba(200,168,106,.16);"
-        ):
+        with ui.element("div").style("position:relative; display:flex; gap:9px; padding:0 16px 13px;"):
             on_send = _cb(callbacks, "on_send_message")
+            # Un mensaje entrante reconstruye este panel. El borrador es efímero y de esta ventana.
+            sesion = app.storage.client
             chat_input = (
-                ui.input(placeholder="Habla, y escucharé…")
+                ui.input(placeholder="Habla, y escucharé…", value=sesion.get(BORRADOR, ""))
+                .bind_value_to(sesion, BORRADOR)
                 .classes("sc-chat-input")
                 .props(
-                    'dense borderless dark input-style="color:#e8e2d4; font-family:EB Garamond,serif; font-size:14.5px"'
+                    'dense borderless dark aria-label="Mensaje" input-style="color:#e8e2d4; font-family:EB Garamond,serif; font-size:14.5px"'
                 )
                 .style(
-                    "flex:1; padding:4px 13px;"
+                    "flex:1; min-width:0; padding:4px 13px;"
                     "background:rgba(0,0,0,.34); border:1px solid rgba(200,168,106,.26); border-radius:5px;"
                     "box-shadow:inset 0 2px 6px rgba(0,0,0,.45);"
                 )
@@ -2606,6 +2613,7 @@ def _asistente(chat_messages: list[dict[str, Any]], is_thinking: bool, callbacks
                 "width:44px; flex-shrink:0; display:flex; align-items:center; justify-content:center; cursor:pointer;"
                 "background:linear-gradient(180deg,#f3dca0,#c8a86a 58%,#9c7a40); border:1px solid #f6e6bd; border-radius:5px; box-shadow:inset 0 1px 0 rgba(255,255,255,.12);"
             )
+            sb.props('type="button" aria-label="Enviar mensaje"')
             sb.on("click", _send)
             with sb:
                 ui.html(
@@ -2640,6 +2648,24 @@ def _filacteria() -> None:
     ui.html('<div class="sc-filacteria">«Que tu orden de carga sea estable y tu juego, eterno.»</div>')
 
 
+def _cabecera_de_seccion_html(emblema: str, titulo: str) -> str:
+    """Seam puro: emblema y título de una placa fuera del Panel."""
+    return (
+        f'<div class="sc-seccion-cab">{medallon_html(emblema, lado=52)}'
+        f'<h2 class="sc-seccion-titulo">{_e(titulo)}</h2></div>'
+    )
+
+
+def _tono_de_texto(color: str) -> str:
+    """El mismo tono, aclarado para letra chica: el verde y el rojo de estado no llegan a 4,5:1 sobre el metal."""
+    return f"color-mix(in oklab, {color} 72%, #fff)"
+
+
+def _vacio_html(emblema: str, texto: str, tono: str = ACCENT) -> str:
+    """Seam puro: una pantalla o un apartado sin nada que mostrar."""
+    return f'<div class="sc-vacio" style="--sc-tono:{tono};">{emblema_html(emblema, 72)}<div>{_e(texto)}</div></div>'
+
+
 def _mods_screen(mods: list[dict[str, Any]], callbacks: dict[str, Callable], search_query: str = "") -> None:
     """Full mod-management screen (search + toggles).
 
@@ -2655,7 +2681,7 @@ def _mods_screen(mods: list[dict[str, Any]], callbacks: dict[str, Callable], sea
     # sidebar (pending_updates). Espejo de "Detectar disputas" de Conflictos.
     on_check = _cb(callbacks, "on_check_updates")
     if on_check is not None:
-        with ui.element("div").style("display:flex; justify-content:flex-end; margin-bottom:6px;"):
+        with ui.element("div").style("display:flex; justify-content:flex-end; margin-bottom:14px;"):
             upd_btn = (
                 ui.element("button")
                 .classes("sc-btn sc-btn--gold")
@@ -2672,13 +2698,14 @@ def _mods_screen(mods: list[dict[str, Any]], callbacks: dict[str, Callable], sea
         }
         for m in mods
     ]
-    build_mod_list(
-        mods=adapted,
-        on_toggle=callbacks.get("on_mod_toggle"),
-        initial_query=search_query,
-        on_diagnose=callbacks.get("on_mod_diagnose"),
-        on_evaluate_eligibility=callbacks.get("on_mod_evaluate_eligibility"),
-    )
+    with ui.element("section").classes("sc-placa sc-seccion sc-seccion--ancha"):
+        build_mod_list(
+            mods=adapted,
+            on_toggle=callbacks.get("on_mod_toggle"),
+            initial_query=search_query,
+            on_diagnose=callbacks.get("on_mod_diagnose"),
+            on_evaluate_eligibility=callbacks.get("on_mod_evaluate_eligibility"),
+        )
 
 
 def _conflicts_screen(
@@ -2696,7 +2723,9 @@ def _conflicts_screen(
     disputas ya resueltas se listan abajo con su nota (``resolved``).
     """
     resolved = resolved or []
-    with ui.element("div").style("display:flex; align-items:center; gap:16px; margin-bottom:14px;"):
+    with ui.element("div").style(
+        "display:flex; flex-wrap:wrap; align-items:center; gap:12px 16px; margin-bottom:14px;"
+    ):
         ui.html(
             "<h2 style=\"margin:0; font-family:'Cinzel',serif; font-weight:700; font-size:17px; letter-spacing:.2em; color:#e7d6ad;\">SIN RESOLVER</h2>"
             f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:12px; color:{RED_SOFT};\">◆ {len(conflicts)}</span>"
@@ -2716,25 +2745,19 @@ def _conflicts_screen(
         # Estilo secundario para distinguirlo del escaneo liviano de arriba.
         on_deep = _cb(callbacks, "on_deep_conflict_scan")
         if on_deep is not None:
-            deep_btn = ui.element("button").style(
-                "flex-shrink:0; padding:9px 18px; cursor:pointer; font-family:'Cinzel',serif; font-size:12px;"
-                " letter-spacing:.06em; color:#e7d6ad; background:rgba(62,39,35,.5);"
-                " border:1.5px solid rgba(200,168,106,.5); border-radius:4px;"
+            deep_btn = (
+                ui.element("button")
+                .classes("sc-btn sc-btn--ghost")
+                .style("flex-shrink:0; padding:9px 18px; font-size:12px; letter-spacing:.06em;")
             )
             with deep_btn:
                 ui.html("Análisis profundo (xEdit)")
             deep_btn.on("click", lambda _=None: on_deep())
     if not conflicts:
-        with ui.element("div").style(
-            "display:flex; flex-direction:column; align-items:center; justify-content:center; padding:70px 0; gap:12px;"
-        ):
-            ui.html(
-                f"<div style=\"font-family:'Noto Sans Runic',serif; font-size:48px; color:{GREEN}; opacity:.55;\">ᚦ</div>"
-                "<div style=\"font-family:'EB Garamond',serif; font-style:italic; color:#8a8068;\">No hay disputas — tu orden de carga está en paz.</div>"
-            )
+        ui.html(_vacio_html("conflicts", "No hay disputas — tu orden de carga está en paz.", GREEN))
     else:
         on_resolve = _cb(callbacks, "on_conflict_resolve")
-        with ui.element("div").style("display:flex; flex-direction:column; gap:10px;"):
+        with ui.element("div").classes("sc-placa sc-lista").style(f"--sc-tono:{RED};"):
             for c in conflicts:
                 _conflict_row(c, on_resolve)
 
@@ -2752,7 +2775,7 @@ def _resolved_section(resolved: list[dict[str, Any]]) -> None:
             f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:11px; color:{GREEN};\">◆ {len(resolved)}</span>"
             + divisor_linea_html("rgba(95,156,107,.35)")
         ).style(_FRAGMENTO)
-    with ui.element("div").style("display:flex; flex-direction:column; gap:7px;"):
+    with ui.element("div").classes("sc-placa sc-lista").style(f"--sc-tono:{GREEN};"):
         for c in resolved:
             ui.html(_resolved_row_html(c))
 
@@ -2760,18 +2783,14 @@ def _resolved_section(resolved: list[dict[str, Any]]) -> None:
 def _resolved_row_html(c: dict[str, Any]) -> str:
     """Seam puro: fila de una disputa resuelta (mods + tipo + nota) como HTML."""
     nota = c.get("resolution")
-    nota_html = _e(nota) if nota else '<span style="font-style:italic; color:#6f7a67;">Sin nota</span>'
-    line = (
-        "display:flex; align-items:center; gap:14px; padding:11px 16px; border-radius:4px;"
-        "background:rgba(38,50,40,.32); border:1px solid rgba(95,156,107,.24);"
-    )
+    nota_html = _e(nota) if nota else '<span style="font-style:italic; color:#a7b0a0;">Sin nota</span>'
     return (
-        f'<div style="{line}">'
+        '<div class="sc-fila">'
         f'<span style="width:8px; height:8px; border-radius:50%; background:{GREEN}; flex-shrink:0;"></span>'
         '<div style="flex:1; min-width:0;">'
         f"<div style=\"font-family:'Cinzel',serif; font-size:13px; color:#d9d2c0;\">{_e(c.get('mod_a', '?'))}"
         f' <span style="color:#8fae86;">✓</span> {_e(c.get("mod_b", "?"))}'
-        f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:10.5px; color:#7d8a75; margin-left:8px;\">{_e(c.get('type', ''))}</span></div>"
+        f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:10.5px; color:#a7b0a0; margin-left:8px;\">{_e(c.get('type', ''))}</span></div>"
         f"<div style=\"font-family:'EB Garamond',serif; font-size:12.5px; color:#a7b0a0; margin-top:2px;\">{nota_html}</div>"
         "</div></div>"
     )
@@ -2781,18 +2800,14 @@ def _conflict_row(c: dict[str, Any], on_resolve: Callable | None) -> None:
     subtitle = str(c.get("type") or "Conflicto")
     if c.get("detected_at"):
         subtitle += f" · {c.get('detected_at')}"
-    row = (
-        "display:flex; align-items:center; gap:16px; padding:14px 18px; border-radius:5px;"
-        "background:rgba(62,39,35,.35); border:1px solid rgba(216,88,78,.35); box-shadow:inset 0 1px 0 rgba(255,255,255,.03);"
-    )
-    with ui.element("div").style(row):
+    with ui.element("div").classes("sc-fila"):
         ui.html(
             f'<span style="color:{RED}; font-size:12px; flex-shrink:0;" aria-hidden="true">◆</span>'
             '<div style="flex:1; min-width:0;">'
             f"<div style=\"font-family:'Cinzel',serif; font-size:14px; color:#f1e6cf;\">{_e(c.get('mod_a', '?'))}"
             f'<span style="color:{RED_SOFT}; display:inline-flex; align-items:center; vertical-align:-2px; margin:0 4px;" aria-hidden="true">{_ICON_SWORDS}</span>'
             f"{_e(c.get('mod_b', '?'))}</div>"
-            f"<div style=\"font-family:'Spline Sans Mono',monospace; font-size:10.5px; color:#8a7f6a; margin-top:3px;\">{_e(subtitle)}</div>"
+            f"<div style=\"font-family:'Spline Sans Mono',monospace; font-size:10.5px; color:#b3a88f; margin-top:3px;\">{_e(subtitle)}</div>"
             "</div>"
         ).style(_FRAGMENTO)
         if on_resolve is not None:
@@ -2819,7 +2834,7 @@ def _open_habilitar_orden_dialog(on_habilitar: Callable) -> None:
     cierra antes cualquier otra versión de Sky-Claw y escribe qué verificó; sin ese texto «Habilitar» no llama a
     nada (el controlador vuelve a exigirlo).
     """
-    card = "min-width:420px; max-width:92vw; padding:22px 24px; color:#e8e2d4;"
+    card = "width:min(540px, 92vw); max-width:none; padding:22px 24px; color:#e8e2d4;"
     with (
         _dialogo_fuera_de_paneles("Habilitar orden de carga") as dialog,
         ui.element("div").classes(_TARJETA_MODAL).style(card),
@@ -2836,7 +2851,8 @@ def _open_habilitar_orden_dialog(on_habilitar: Callable) -> None:
             ui.textarea(
                 placeholder="¿Qué verificaste? (obligatorio — p. ej. «cerré el Sky-Claw viejo; el Administrador de tareas no muestra otro»)"
             )
-            .props("outlined autogrow dense")
+            .props("outlined autogrow dense dark")
+            .classes("sc-campo")
             .style("width:100%; margin-bottom:16px;")
         )
         with ui.element("div").style("display:flex; gap:11px; justify-content:flex-end;"):
@@ -2882,7 +2898,7 @@ def _open_recuperar_orden_dialog(on_recuperar: Callable, token: str) -> None:
     Una corrida anterior de LOOT quedó sin cerrar y la reserva del orden de carga sigue tomada. El operador confirma
     que no queda nada vivo y cómo quedaron los archivos; sin ese texto no se llama a nada.
     """
-    card = "min-width:420px; max-width:92vw; padding:22px 24px; color:#e8e2d4;"
+    card = "width:min(540px, 92vw); max-width:none; padding:22px 24px; color:#e8e2d4;"
     with (
         _dialogo_fuera_de_paneles("Recuperar orden de carga") as dialog,
         ui.element("div").classes(_TARJETA_MODAL).style(card),
@@ -2899,7 +2915,8 @@ def _open_recuperar_orden_dialog(on_recuperar: Callable, token: str) -> None:
             ui.textarea(
                 placeholder="¿Qué verificaste? (obligatorio — p. ej. «no hay LOOT ni worker; plugins.txt igual que antes»)"
             )
-            .props("outlined autogrow dense")
+            .props("outlined autogrow dense dark")
+            .classes("sc-campo")
             .style("width:100%; margin-bottom:16px;")
         )
         with ui.element("div").style("display:flex; gap:11px; justify-content:flex-end;"):
@@ -2938,7 +2955,7 @@ def _open_resolve_dialog(c: dict[str, Any], on_resolve: Callable) -> None:
     y se persiste vía ``on_conflict_resolve(id, resolution)``.
     """
     cid = c.get("id")
-    card = "min-width:420px; max-width:92vw; padding:22px 24px; color:#e8e2d4;"
+    card = "width:min(540px, 92vw); max-width:none; padding:22px 24px; color:#e8e2d4;"
     with _dialogo_fuera_de_paneles("Resolver disputa") as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
         ui.html(
             "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">RESOLVER DISPUTA</div>"
@@ -2950,7 +2967,8 @@ def _open_resolve_dialog(c: dict[str, Any], on_resolve: Callable) -> None:
             ui.textarea(
                 placeholder="¿Cómo se resolvió? (opcional — p. ej. «parche en xEdit», «orden ajustado con LOOT»)"
             )
-            .props("outlined autogrow dense")
+            .props("outlined autogrow dense dark")
+            .classes("sc-campo")
             .style("width:100%; margin-bottom:16px;")
         )
         with ui.element("div").style("display:flex; gap:11px; justify-content:flex-end;"):
@@ -2986,7 +3004,7 @@ _SETTINGS_SECRET_FIELDS: list[tuple[str, str, str]] = [
 ]
 
 _LBL = "font-family:'Cinzel',serif; font-size:11px; font-weight:600; letter-spacing:.18em; color:#b8a87e;"
-_HINT = "font-family:'EB Garamond',serif; font-style:italic; font-size:11.5px; color:#8a7f6a;"
+_HINT = "font-family:'EB Garamond',serif; font-style:italic; font-size:13px; color:#b3a88f;"
 
 
 def _entorno_secciones(snapshot: Any) -> list[tuple[str, list[tuple[str, str]]]]:
@@ -3031,7 +3049,7 @@ def _entorno_html(secciones: list[tuple[str, list[tuple[str, str]]]]) -> str:
     for titulo, filas in secciones:
         filas_html = "".join(
             '<div style="display:flex; gap:12px; padding:3px 0;">'
-            f"<span style=\"flex:0 0 96px; font-family:'EB Garamond',serif; font-size:12.5px; color:#8a7f6a;\">{_e(etiqueta)}</span>"
+            f"<span style=\"flex:0 0 96px; font-family:'EB Garamond',serif; font-size:13px; color:#b3a88f;\">{_e(etiqueta)}</span>"
             f"<span style=\"flex:1; min-width:0; font-family:'Spline Sans Mono',monospace; font-size:11px; color:#d8cfba; word-break:break-all;\">{_e(valor)}</span>"
             "</div>"
             for etiqueta, valor in filas
@@ -3086,6 +3104,7 @@ def _selector_de_tema(on_tema: Callable) -> None:
         ui.toggle(TEMAS, value=tema_vigente(store.get(CLAVE_TEMA)))
         .classes("sc-toggle")
         .props('unelevated no-caps toggle-color=sc-tema toggle-text-color=sc-tema aria-label="Apariencia"')
+        .style("align-self:flex-start;")
     )
 
     async def _cambiar_tema(evento: Any) -> None:
@@ -3118,11 +3137,6 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
     on_save = _cb(callbacks, "on_settings_save")
     inputs: dict[str, Any] = {}
 
-    panel = (
-        "display:flex; flex-direction:column; gap:14px; padding:20px 22px; margin-bottom:18px; border-radius:5px;"
-        "max-width:760px; background:rgba(62,39,35,.3); border:1px solid rgba(200,168,106,.25);"
-    )
-
     def _text_field(key: str, label: str, value: str = "", hint: str = "", password: bool = False) -> None:
         with ui.element("div").style("display:flex; flex-direction:column; gap:3px;"):
             badge = ""
@@ -3136,7 +3150,7 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
             ui.html(f'<span style="{_LBL}">{_e(label)}{badge}</span>')
             inp = (
                 ui.input(value=value)
-                .classes("w-full")
+                .classes("sc-campo w-full")
                 .props("dense outlined dark" + (" type=password" if password else ""))
             )
             if hint:
@@ -3146,14 +3160,17 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
     # El cambio de apariencia no envía ni reconstruye el formulario de credenciales.
     on_tema = _cb(callbacks, "on_tema")
     if on_tema is not None:
-        with ui.element("section").classes("sc-apariencia").style(panel):
-            ui.label("Apariencia").props("role=heading aria-level=2")
+        with ui.element("section").classes("sc-placa sc-seccion"):
+            ui.html(_cabecera_de_seccion_html("community_shaders", "APARIENCIA"))
             _selector_de_tema(on_tema)
-            ui.label("Forja es el tema predeterminado. Tu elección se guarda al cambiar de tema.")
+            ui.html(
+                f'<span class="sc-ayuda" style="{_HINT}">Forja es el tema predeterminado. '
+                "Tu elección se guarda al cambiar de tema.</span>"
+            )
 
     # ── Identidad (cierra A3: el header pinta estos valores) ──
-    with ui.element("section").classes("sc-ajustes").style(panel):
-        ui.html(f'<span style="{_LBL}">IDENTIDAD DEL DOVAHKIIN</span>')
+    with ui.element("section").classes("sc-placa sc-seccion"):
+        ui.html(_cabecera_de_seccion_html("martillo", "IDENTIDAD DEL DOVAHKIIN"))
         # Misma semántica que los secretos: save_settings ignora los vacíos,
         # así que el hint lo hace explícito (review Copilot en #221).
         _text_field(
@@ -3162,8 +3179,8 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
         _text_field("user_role", "TÍTULO / ROL", str(identity.get("role") or ""), hint="Dejar vacío para no cambiar")
 
     # ── Proveedor IA + claves ──
-    with ui.element("section").classes("sc-ajustes").style(panel):
-        ui.html(f'<span style="{_LBL}">PROVEEDOR DE IA</span>')
+    with ui.element("section").classes("sc-placa sc-seccion"):
+        ui.html(_cabecera_de_seccion_html("cuervo", "PROVEEDOR DE IA"))
         # Receta .sc-toggle (styles.css). toggle-color/toggle-text-color = sc-tema,
         # un nombre SIN clase en Quasar: con el default (primary) la opción activa
         # recibe .bg-primary/.text-white, que son !important en la capa
@@ -3190,8 +3207,8 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
         )
 
     # ── Aprobaciones (preferencia persistida de «Modo local») ──
-    with ui.element("section").classes("sc-ajustes").style(panel):
-        ui.html(f'<span style="{_LBL}">APROBACIONES</span>')
+    with ui.element("section").classes("sc-placa sc-seccion"):
+        ui.html(_cabecera_de_seccion_html("pending", "APROBACIONES"))
         aprobaciones_toggle = (
             ui.toggle(
                 {False: "Confirmar cada ritual", True: "Aprobar rituales automáticamente"},
@@ -3241,14 +3258,15 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
     # ── Entorno detectado (sólo lectura) ──
     entorno = _entorno_html(_entorno_secciones(get_store().get(STORE_KEY_ENV)))
     if entorno:
-        with ui.element("section").classes("sc-ajustes").style(panel + "margin-top:22px;"):
+        with ui.element("section").classes("sc-placa sc-seccion").style("margin-top:22px;"):
             ui.html(
-                f'<span style="{_LBL}">ENTORNO DETECTADO</span>'
-                f'<div style="{_HINT} margin-top:3px;">Sólo lectura: lo que encontró el escaneo de arranque.</div>'
+                f"{_cabecera_de_seccion_html('space', 'ENTORNO DETECTADO')}"
+                f'<div style="{_HINT} margin-top:10px;">Sólo lectura: lo que encontró el escaneo de arranque.</div>'
                 f"{entorno}"
             )
 
-    with ui.element("section").classes("sc-ajustes").style(panel + "margin-top:22px;"):
+    with ui.element("section").classes("sc-placa sc-seccion"):
+        ui.html(_cabecera_de_seccion_html("mods", "ACERCA DE SKY-CLAW"))
         crear_tarjeta_acerca_de(_open_documento_legal_dialog)
 
 
@@ -3293,23 +3311,19 @@ def _downloads_screen(downloads: dict[str, Any], callbacks: dict[str, Callable])
     # Misma tool que el agente (`download_mod`): la solicitud cae en la Puerta de abajo y hay que aprobarla.
     on_pedir = _cb(callbacks, "on_descarga_por_id")
     if on_pedir is not None:
-        with ui.element("section").style(
-            "display:flex; flex-direction:column; gap:8px; max-width:760px; padding:16px 18px; margin-bottom:22px;"
-            " border-radius:5px; background:rgba(62,39,35,.3); border:1px solid rgba(200,168,106,.25);"
-        ):
-            ui.html(
-                "<span style=\"font-family:'Cinzel',serif; font-weight:700; font-size:12px; letter-spacing:.16em;"
-                ' color:#c9b998;">PEDIR UNA DESCARGA DE NEXUS</span>'
-            )
+        with ui.element("section").classes("sc-placa sc-seccion"):
+            ui.html(_cabecera_de_seccion_html("cuervo", "PEDIR UNA DESCARGA DE NEXUS"))
             with ui.element("div").style("display:flex; gap:10px; align-items:flex-start; flex-wrap:wrap;"):
                 campo_id = (
                     ui.input(placeholder="Número o enlace del mod (Skyrim SE)")
                     .props("dense outlined dark")
+                    .classes("sc-campo")
                     .style("flex:2; min-width:240px;")
                 )
                 campo_archivo = (
                     ui.input(placeholder="Número de archivo (opcional)")
                     .props("dense outlined dark")
+                    .classes("sc-campo")
                     .style("flex:1; min-width:160px;")
                 )
                 pedir = (
@@ -3324,9 +3338,8 @@ def _downloads_screen(downloads: dict[str, Any], callbacks: dict[str, Callable])
                     lambda _=None: on_pedir(str(campo_id.value or ""), str(campo_archivo.value or "")),
                 )
             ui.html(
-                "<span style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:13px; color:#8a8068;\">"
-                "Sin número de archivo se baja el archivo principal. Antes de bajar nada vas a tener que aprobarlo acá abajo."
-                "</span>"
+                f'<span style="{_HINT}">Sin número de archivo se baja el archivo principal. '
+                "Antes de bajar nada vas a tener que aprobarlo acá abajo.</span>"
             )
 
     # ── Puerta de aprobación ──
@@ -3336,54 +3349,25 @@ def _downloads_screen(downloads: dict[str, Any], callbacks: dict[str, Callable])
         f"{divisor_linea_html('rgba(200,168,106,.4)')}</div>"
     )
     if pending:
-        card = (
-            "position:relative; overflow:hidden; display:flex; flex-direction:column; max-width:760px;"
-            " padding:22px 22px 18px; margin-bottom:22px; border-radius:5px;"
-            "background:linear-gradient(168deg, rgba(26,32,40,.9), rgba(11,14,19,.95)); border:1px solid rgba(200,168,106,.4);"
-        )
-        with ui.element("div").style(card):
-            # Misma solicitud, mismo dibujo que el modal global (seam compartido).
-            ui.html(_hitl_solicitud_html(pending))
-            if on_respond is not None:
-                rid = str(pending.get("request_id") or "")
-                with ui.element("div").style("display:flex; gap:12px; justify-content:flex-end;"):
-                    deny = (
-                        ui.element("button")
-                        .classes("sc-btn sc-btn--danger")
-                        .style("padding:9px 18px; font-size:12px; letter-spacing:.06em;")
-                    )
-                    with deny:
-                        ui.html("Denegar")
-                    deny.on("click", lambda _=None, r=rid: on_respond(r, False))
-                    approve = (
-                        ui.element("button")
-                        .classes("sc-btn sc-btn--gold")
-                        .style("padding:9px 18px; font-size:12px; letter-spacing:.06em;")
-                    )
-                    with approve:
-                        ui.html("Aprobar")
-                    approve.on("click", lambda _=None, r=rid: on_respond(r, True))
+        with ui.element("div").style("max-width:860px; margin-bottom:24px;"):
+            _edicto(pending, on_respond)
     else:
-        ui.html(
-            '<div style="padding:26px 0 34px; text-align:center;">'
-            f"<div style=\"font-family:'Noto Sans Runic',serif; font-size:40px; color:{GREEN}; opacity:.5;\">ᛒ</div>"
-            "<div style=\"font-family:'EB Garamond',serif; font-style:italic; color:#8a8068;\">El guardián descansa — no hay descargas esperando aprobación.</div></div>"
-        )
+        ui.html(_vacio_html("pending", "El guardián descansa — no hay descargas esperando aprobación.", GREEN))
 
     # ── Registro de la Puerta ──
     ui.html(
         '<div style="display:flex; align-items:center; gap:16px; margin:8px 0 14px;">'
         "<h3 style=\"margin:0; font-family:'Cinzel',serif; font-weight:700; font-size:14px; letter-spacing:.18em; color:#c9b998;\">REGISTRO DE LA PUERTA</h3>"
-        f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:11px; color:#857c69;\">{len(history)}</span>"
+        f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:11px; color:#b3a88f;\">{len(history)}</span>"
         f"{divisor_linea_html('rgba(200,168,106,.25)')}</div>"
     )
     if not history:
         ui.html(
-            "<div style=\"font-family:'EB Garamond',serif; font-style:italic; color:#8a8068; padding:8px 0 20px;\">"
+            "<div style=\"font-family:'EB Garamond',serif; font-style:italic; color:#b3a88f; padding:8px 0 20px;\">"
             "Aún no hay actividad registrada — instalaciones, actualizaciones y sincronizaciones aparecerán acá.</div>"
         )
         return
-    with ui.element("div").style("display:flex; flex-direction:column; gap:7px;"):
+    with ui.element("div").classes("sc-placa sc-lista"):
         for row in history:
             ui.html(_task_log_row_html(row))
 
@@ -3393,10 +3377,6 @@ def _task_log_row_html(row: dict[str, Any]) -> str:
     status = str(row.get("status") or "")
     color = _STATUS_COLORS.get(status.lower(), "#c2b48f")
     subject = str(row.get("mod_name") or row.get("detail") or "")
-    line = (
-        "display:flex; align-items:center; gap:14px; padding:10px 16px; border-radius:4px;"
-        "background:rgba(62,39,35,.28); border:1px solid rgba(200,168,106,.16);"
-    )
     # El rombo ◆ reemplaza al dot CSS plano: ya no es una suerte de punto decorativo
     # sino el vocabulario de estado compartido con el hero y los badges de Disputas
     # (D6). POR ACCESIBILIDAD el rombo es decorativo (`aria-hidden="true"`) y la
@@ -3404,15 +3384,16 @@ def _task_log_row_html(row: dict[str, Any]) -> str:
     # reserva como redundancia (quien ve hueco ya tiene qué es).
     # Mapa de estado → etiqueta legible: el color solo la matiza.
     label = _STATUS_LABELS.get(status.lower(), status)
+    tinta = _tono_de_texto(color)
 
     return (
-        f'<div style="{line}">'
+        '<div class="sc-fila">'
         f'<span style="color:{color}; flex-shrink:0; font-size:11px;" aria-hidden="true">◆</span>'
-        f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:11px; color:{color}; min-width:88px;\">{_e(row.get('action', ''))}</span>"
-        f'<span style="font-family:\'Spline Sans Mono\',monospace; font-size:10.5px; color:{color};" aria-hidden="false">[{_e(label)}]</span>'
+        f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:11px; color:{tinta}; min-width:88px;\">{_e(row.get('action', ''))}</span>"
+        f'<span style="font-family:\'Spline Sans Mono\',monospace; font-size:10.5px; color:{tinta};" aria-hidden="false">[{_e(label)}]</span>'
         f"<span style=\"flex:1; min-width:0; font-family:'EB Garamond',serif; font-size:13px; color:#d9d2c0;"
         f' overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">{_e(subject)}</span>'
-        f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:10.5px; color:#857c69;\">{_e(row.get('created_at', ''))}</span>"
+        f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:10.5px; color:#b3a88f;\">{_e(row.get('created_at', ''))}</span>"
         "</div>"
     )
 
@@ -3422,9 +3403,9 @@ def _placeholder(section: str, callbacks: dict[str, Callable]) -> None:
         "display:flex; flex-direction:column; align-items:center; justify-content:center; padding:90px 0; gap:14px;"
     ):
         ui.html(
-            f"<div style=\"font-family:'Noto Sans Runic',serif; font-size:54px; color:#c8a86a; opacity:.5;\">ᛟ</div>"
+            f'<div style="opacity:.6;">{emblema_html("martillo", 72)}</div>'
             f"<div style=\"font-family:'Cinzel',serif; font-size:24px; letter-spacing:.1em; color:#e7d6ad;\">{_e(section)}</div>"
-            "<div style=\"font-family:'EB Garamond',serif; font-style:italic; color:#8a8068;\">Esta cámara de la forja llega en la próxima iteración.</div>"
+            "<div style=\"font-family:'EB Garamond',serif; font-style:italic; color:#b3a88f;\">Esta cámara de la forja llega en la próxima iteración.</div>"
         )
         on_nav = _cb(callbacks, "on_navigate")
         if on_nav:

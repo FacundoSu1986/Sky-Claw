@@ -22,7 +22,8 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from datetime import UTC, datetime
-from typing import Any, Final
+from enum import Enum
+from typing import TYPE_CHECKING, Any, Final
 
 import psutil
 
@@ -52,6 +53,9 @@ from sky_claw.local.mo2.vfs_job_identity import generar_nombre_de_job
 from sky_claw.local.mo2.vfs_manifest import VfsWorkerManifest, write_worker_manifest
 from sky_claw.local.mo2.vfs_session import VfsProcessSession
 from sky_claw.local.mo2.wb315_transaction import fenced_io, fenced_task
+
+if TYPE_CHECKING:
+    from sky_claw.local.mo2.wb315_orden import OrdenAsentada
 
 logger = logging.getLogger(__name__)
 
@@ -191,6 +195,13 @@ def lock_de_instancia_tiene_dueno_vivo(lock_path: pathlib.Path) -> bool:
     if type(pid) is not int or pid <= 0:
         return True
     return proceso_dueno_sigue_vivo(pid, raw.get("create_time") if isinstance(raw, dict) else None)
+
+
+class _RechazoVista(Enum):
+    """Una consulta no es un fence. Perderla nunca acredita la salida de un worker."""
+
+    SIN_CONEXION = "MO2 se desconectó durante la consulta"
+    NO_CONFIRMADA = "MO2 no confirmó la vista solicitada"
 
 
 class VfsBrokerError(RuntimeError):
@@ -367,6 +378,7 @@ class VfsExecutionBroker:
         expected_bundle_digest: str | None = None,
         descriptor_renewal_seconds: float = _DESCRIPTOR_RENEWAL_SECONDS,
         mo2_root: pathlib.Path | None = None,
+        perfil_lectura_wb315: str | None = None,
     ) -> None:
         try:
             self._instance_id = assert_safe_component(instance_id, field="instance_id")
@@ -408,6 +420,8 @@ class VfsExecutionBroker:
         # Raíz de la instancia MO2 (donde está ``plugins/skyclaw_bridge``): con ella, ``start()`` compara el descriptor
         # que el bridge instalado va a buscar con el que este broker publica. ``None`` = no se compara (tests).
         self._mo2_root = None if mo2_root is None else mo2_root.resolve()
+        self.perfil_lectura_wb315 = perfil_lectura_wb315
+        self.orden_lectura_wb315: OrdenAsentada | None = None
         self._state_dir = state_dir.resolve()
         self._session_id = str(uuid.uuid4())
         self._jobs_root = self._state_dir / "jobs"
@@ -434,6 +448,7 @@ class VfsExecutionBroker:
         self._reclaimed_orphan_lock: bool = False
         self._server: asyncio.AbstractServer | None = None
         self._bridge_writer: asyncio.StreamWriter | None = None
+        self._consulta_wb315: tuple[str, asyncio.Future[str | _RechazoVista]] | None = None
         self._bridge_task: asyncio.Task[None] | None = None
         self._worker_writers: set[asyncio.StreamWriter] = set()
         self._worker_by_job: dict[str, asyncio.StreamWriter] = {}
@@ -1269,6 +1284,136 @@ class VfsExecutionBroker:
             raise VfsBrokerError(f"MO2 bridge no se conectó al broker{motivo}") from exc
         self._exigir_proveedor()
 
+    async def consultar_vista_wb315(
+        self, mo2_root: pathlib.Path, perfil: str, rutas: list[str], *, timeout: float = 5.0
+    ) -> tuple[int, str]:
+        """Intercambio de lectura en un préstamo existente. No autoriza ni lanza jobs."""
+        return await self._intercambiar_vista(mo2_root, perfil, rutas, timeout=timeout)
+
+    async def asentar_orden_loot(
+        self,
+        mo2_root: pathlib.Path,
+        perfil: str,
+        rutas: list[str],
+        turno: int,
+        job_id: str,
+        previa: str,
+        nueva: str,
+        *,
+        timeout: float = 30.0,
+    ) -> None:
+        """Entrega de LOOT en el mismo canal. Una consulta de WB315 nunca recarga."""
+        self.exigir_vista_vigente_wb315(turno)
+        vista = await self._intercambiar_vista(
+            mo2_root, perfil, rutas, timeout=timeout, entrega=(turno, job_id, previa, nueva)
+        )
+        if vista != (turno, nueva):
+            raise VfsBrokerError("MO2 no confirmó el orden recién entregado por LOOT")
+
+    async def _intercambiar_vista(
+        self,
+        mo2_root: pathlib.Path,
+        perfil: str,
+        rutas: list[str],
+        *,
+        timeout: float,
+        entrega: tuple[int, str, str, str] | None = None,
+    ) -> tuple[int, str]:
+        from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import orden_loot, vista_activa
+        from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.protocol import LATE_ASSIGN_V1
+
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("Plazo de consulta de MO2 no válido")
+        server = self._server
+        if (
+            server is None
+            or self._titular_etapa6 is not asyncio.current_task()
+            or self._consulta_wb315 is not None
+            or self._mo2_root != mo2_root
+            or self._instance_id != vfs_instance_id(mo2_root)
+        ):
+            raise VfsBrokerError("La consulta requiere la reserva de la instancia indicada")
+        self._verificar_admision_abierta(server)
+        ident = uuid.uuid4().hex
+        mensaje = (
+            vista_activa.consulta(ident, perfil, rutas)
+            if entrega is None
+            else orden_loot.solicitud(ident, perfil, rutas, entrega[1], entrega[2], entrega[3], timeout)
+        )
+        loop = asyncio.get_running_loop()
+        limite = loop.time() + timeout
+        try:
+            async with asyncio.timeout_at(limite):
+                await self.wait_until_ready(timeout=timeout)
+                self._verificar_admision_abierta(server)
+                canal = self._bridge_writer
+                turno = self._bridge_connect_count
+                if canal is None or self._bridge_launch_provider != LATE_ASSIGN_V1 or self._closing:
+                    raise VfsBrokerError("La vista requiere MO2 original conectado")
+                if entrega is not None:
+                    self.exigir_vista_vigente_wb315(entrega[0])
+                espera: asyncio.Future[str | _RechazoVista] = loop.create_future()
+                self._consulta_wb315 = (ident, espera)
+                try:
+                    await self._send_bridge(mensaje, deadline=limite)
+                    huella = await espera
+                    if isinstance(huella, _RechazoVista):
+                        raise VfsBrokerError(huella.value)
+                finally:
+                    self._consulta_wb315 = None
+                    if not espera.done():
+                        espera.cancel()
+                self._verificar_admision_abierta(server)
+                if (
+                    not huella
+                    or canal is not self._bridge_writer
+                    or canal.is_closing()
+                    or self._bridge_connect_count != turno
+                    or self._closing
+                    or self._bridge_launch_provider != LATE_ASSIGN_V1
+                    or loop.time() >= limite
+                ):
+                    raise VfsBrokerError("MO2 no confirmó una vista de la misma sesión")
+                return turno, huella
+        except TimeoutError as exc:
+            raise VfsBrokerError("Venció la consulta de la vista de MO2") from exc
+
+    def exigir_vista_vigente_wb315(self, turno: int) -> None:
+        """Comprueba la misma conexión después de releer el perfil fuera del loop."""
+        from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.protocol import LATE_ASSIGN_V1
+
+        if (
+            self._server is None
+            or self._closing
+            or self._titular_etapa6 is not asyncio.current_task()
+            or self._bridge_launch_provider != LATE_ASSIGN_V1
+            or not self._bridge_ready.is_set()
+            or self._bridge_writer is None
+            or self._bridge_writer.is_closing()
+            or turno != self._bridge_connect_count
+        ):
+            raise VfsBrokerError("La sesión consultada de MO2 dejó de estar disponible")
+        self._verificar_admision_abierta(self._server)
+
+    def _recibir_vista_wb315(self, message: Mapping[str, object]) -> None:
+        import re
+
+        pendiente = self._consulta_wb315
+        datos = message["wb315"]
+        if pendiente is None or pendiente[1].done() or not isinstance(datos, dict) or datos.get("id") != pendiente[0]:
+            return
+        huella = datos.get("huella")
+        if (
+            set(message) != {"protocol_version", "type", "event", "wb315"}
+            or type(message["protocol_version"]) is not int
+            or set(datos) != {"id", "huella"}
+            or not isinstance(huella, str)
+            or not re.fullmatch("[0-9a-f]{64}", huella)
+        ):
+            pendiente[1].set_result(_RechazoVista.NO_CONFIRMADA)
+            return
+        pendiente[1].set_result(huella)
+
     def _exigir_proveedor(self, job: VfsJob | None = None) -> None:
         """Exige un proveedor admitido y, si se conoce el job, el que su contención exige.
 
@@ -1463,6 +1608,8 @@ class VfsExecutionBroker:
         }
         if refresh_profile:
             mensaje["refresh_profile"] = True
+        if job.tool_id == "loot_sort" and self.perfil_lectura_wb315 == job.profile:
+            mensaje["asentar_loot"] = True
         return mensaje
 
     async def submit(
@@ -2584,6 +2731,8 @@ class VfsExecutionBroker:
                     logger.warning("Conexión del MO2 bridge terminada: %s", exc)
         finally:
             if self._bridge_writer is writer:
+                if self._consulta_wb315 is not None and not self._consulta_wb315[1].done():
+                    self._consulta_wb315[1].set_result(_RechazoVista.SIN_CONEXION)
                 self._bridge_writer = None
                 self._bridge_task = None
                 self._bridge_launch_provider = None
@@ -2845,6 +2994,9 @@ class VfsExecutionBroker:
         message_type = message.get("type")
         if message_type in ("event", "launch_ack"):
             event = message.get("event") if message_type == "event" else None
+            if event == "bridge_health" and "wb315" in message:
+                self._recibir_vista_wb315(message)
+                return
             if event == "bridge_error":
                 job_id = message.get("job_id")
                 if not isinstance(job_id, str) or not job_id:

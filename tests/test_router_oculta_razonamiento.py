@@ -140,6 +140,8 @@ class TestElRouterOcultaElRazonamiento:
         router = await _router(herramientas, tmp_path, xml=False)
         guardrail = MagicMock()
         guardrail.before_model_callback = AsyncMock(side_effect=lambda mensaje: mensaje)
+        # SEC-02: router.chat invoca validate_messages_integrity antes del provider.
+        guardrail.validate_messages_integrity = AsyncMock()
         # Como el real, devuelve el texto: el router usa ese valor como respuesta.
         guardrail.after_model_callback = AsyncMock(side_effect=lambda texto: texto)
         router._guardrail = guardrail

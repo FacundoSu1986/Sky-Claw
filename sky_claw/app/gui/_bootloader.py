@@ -26,6 +26,7 @@ from sky_claw.app.gui.views.forge_dashboard import (
     STORE_KEY_CPU,
     STORE_KEY_ENV,
     STORE_KEY_GPU,
+    STORE_KEY_LECTOR_WB315,
     STORE_KEY_RAM,
 )
 from sky_claw.app.orchestrator.supervisor import SupervisorAgent
@@ -159,6 +160,29 @@ def _install_gui_hitl_bridge(ctx: AppContext, store: ReactiveStore) -> None:
             await previous_notice(mensaje)
 
     guard.notice_fn = _aviso_de_operador
+
+
+async def _publicar_lector_wb315(ctx: AppContext, store: ReactiveStore) -> None:
+    """La tarjeta refleja el motor de la sesión sin publicarlo como WRYE_BASH_PATH."""
+    from pathlib import Path
+
+    from sky_claw.local.mo2.wb315_externo import comprobar_auxiliar
+    from sky_claw.local.mo2.wb315_transaction import fenced_io
+    from sky_claw.local.tools.wrye_bash_service import WryeBashPipelineService
+
+    auxiliar = getattr(ctx, "auxiliar_lectura_wb315", None)
+    servicio = getattr(ctx, "wrye_bash_service", None)
+    estado: bool | None = None
+    if isinstance(auxiliar, Path):
+        estado = False
+        if isinstance(servicio, WryeBashPipelineService):
+            try:
+                await fenced_io(comprobar_auxiliar, auxiliar)
+            except (OSError, ValueError) as exc:
+                logger.warning("No se pudo comprobar el auxiliar de listas de WB315 (%s)", type(exc).__name__)
+            else:
+                estado = True
+    store.set(STORE_KEY_LECTOR_WB315, estado)
 
 
 def _build_environment_scanner(ctx: AppContext):
@@ -688,6 +712,7 @@ def run_nicegui(
         # Phase 1: one-shot environment scan → Ritual availability (LOOT/SSEEdit/…).
         # Seeded from the user's configured paths so manual setups report tools as
         # installed (follow-up #2 / #209) rather than relying on auto-detection.
+        await _publicar_lector_wb315(ctx, store)
         ctx._track_task(_run_environment_scan(_build_environment_scanner(ctx), store), name="gui-env-scan")
 
         # aiohttp sub-server for /api/chat + /ws/ui (GUI↔daemon chat).

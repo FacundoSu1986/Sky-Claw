@@ -705,6 +705,25 @@ class TestAnthropicProvider:
 # ------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("proveedor", "clave"),
+    [
+        ("anthropic", "ficticia"),
+        ("deepseek", "ficticia"),
+        ("openai", "ficticia"),
+        ("ollama", None),
+        ("ollama", "ficticia"),
+        (None, "ficticia"),  # Sin nombre y con clave, la fábrica elige Anthropic.
+    ],
+)
+def test_la_fabrica_real_no_modifica_el_entorno(proveedor: str | None, clave: str | None) -> None:
+    """Detecta también escrituras que se revierten antes de devolver el proveedor."""
+    with patch.dict(os.environ), patch("os.putenv") as escribir, patch("os.unsetenv") as borrar:
+        create_provider(provider_name=proveedor, api_key=clave)
+        assert not escribir.called
+        assert not borrar.called
+
+
 class TestCreateProvider:
     def test_explicit_anthropic(self) -> None:
         provider = create_provider(provider_name="anthropic", api_key="sk-1")

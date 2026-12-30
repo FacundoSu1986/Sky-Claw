@@ -415,6 +415,10 @@ class _LootSortFailedError(Exception):
         self.verdict = verdict
 
 
+class _OrdenMO2NoConfirmadoError(_LootSortFailedError):
+    """LOOT ya devolvió su resultado. Falta acreditar el orden en el organizador."""
+
+
 def _mensaje_de_fallo_de_proceso(result: LOOTResult) -> str:
     """Diagnóstico mínimo accionable de un fallo: errores, stderr, stdout o rc.
 
@@ -457,6 +461,7 @@ class _Recuperacion:
     snapshots: tuple[tuple[str, str], ...]
     deriva: bool = False
     sin_mutacion: bool = False
+    orden_mo2_sin_confirmar: bool = False
 
     @classmethod
     def del_lock(cls, tx: SnapshotTransactionLock) -> _Recuperacion:
@@ -479,6 +484,12 @@ class _Recuperacion:
             return (
                 "Se detectó un cambio externo o no se pudo acreditar el perfil. Se vetó la restauración "
                 "automática y se conservan los snapshots y la reserva. Revisá el perfil antes de recuperar."
+            )
+        if self.vetado and self.orden_mo2_sin_confirmar:
+            return (
+                "La sincronización con MO2 quedó sin confirmar. Se vetó la restauración automática y "
+                "la operación sigue pendiente. Conservá la reserva y los snapshots. Antes de volver a "
+                "ordenar, verificá el cierre de las herramientas y revisá el perfil de la copia."
             )
         if self.vetado:
             return (
@@ -1543,13 +1554,14 @@ class LootSortingService:
                         # La segunda sesión puede escribir y tiene su propio cierre.
                         # Si se interrumpe, la primera no autoriza restaurar archivos.
                         tx.iniciar_mutacion()
-                        asentado = await asentar(runner)
+                        con_tx = getattr(type(runner), "asentar_tras_sort_con_transaccion", None)
+                        asentado = await con_tx(runner, journal_tx_id) if callable(con_tx) else await asentar(runner)
                         tx.acreditar_cierre()
                         if perfil_vfs:
                             perfil_vfs.exigir_vigente(asentado_por_mo2=asentado is True)
                     except Exception as exc:  # noqa: BLE001 — mantener el fallo dentro de los locks y TX
                         logger.error("Falló el asentamiento de MO2 original tras LOOT: %s", exc, exc_info=True)
-                        raise _LootSortFailedError(
+                        raise _OrdenMO2NoConfirmadoError(
                             result,
                             LootSortVerdict.fail(
                                 LootSortFailureReason.STATE_UNOBSERVABLE,
@@ -1627,6 +1639,8 @@ class LootSortingService:
             recuperacion = await self._cerrar_journal_tras_fallo(
                 journal_tx_id, tx, contexto=f"veredicto {exc.verdict.failure_reason}"
             )
+            if isinstance(exc, _OrdenMO2NoConfirmadoError):
+                recuperacion = replace(recuperacion, orden_mo2_sin_confirmar=True)
             result = exc.result
             verdict = exc.verdict
             rolled_back = tx.rollback_completed

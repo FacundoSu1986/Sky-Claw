@@ -24,7 +24,9 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import math
 import pathlib
+import stat
 import sys
 from collections.abc import Sequence
 from typing import Final, NoReturn, TextIO
@@ -46,36 +48,55 @@ __all__ = ["CODIGO_DE_USO_INCORRECTO", "decidir_corrida", "leer_informe", "main"
 CODIGO_DE_USO_INCORRECTO: Final[int] = 64
 
 _PROG: Final[str] = "python -m sky_claw.local.parallax_unattended"
+_MAXIMO_DE_BYTES_DEL_INFORME: Final = 128 * 1024 * 1024
 
 
 def _sin_claves_repetidas(pares: list[tuple[str, object]]) -> dict[str, object]:
-    claves = [clave for clave, _ in pares]
-    if len(set(claves)) != len(claves):
-        repetidas = sorted({clave for clave in claves if claves.count(clave) > 1})
-        raise InformeInvalidoError(f"el informe repite claves: {repetidas}")
-    return dict(pares)
+    objeto: dict[str, object] = {}
+    for clave, valor in pares:
+        if clave in objeto:
+            raise InformeInvalidoError(f"el informe repite la clave {clave!r}")
+        objeto[clave] = valor
+    return objeto
 
 
 def _rechazar_constante(nombre: str) -> NoReturn:
     raise InformeInvalidoError(f"el informe contiene la constante no estándar {nombre}")
 
 
+def _real_finito(texto: str) -> float:
+    # Un exponente como 1e999 desborda a infinito sin pasar por parse_constant.
+    valor = float(texto)
+    if not math.isfinite(valor):
+        raise InformeInvalidoError("número fuera del rango finito")
+    return valor
+
+
 def leer_informe(ruta: pathlib.Path) -> dict[str, object]:
     """Carga el informe del generador. Solo lee. Lanza ``InformeInvalidoError`` ante cualquier duda."""
 
     try:
-        crudo = ruta.read_bytes()
-    except OSError as exc:
-        raise InformeInvalidoError(f"no se pudo leer el informe {ruta}: {exc.strerror or exc}") from exc
+        info = ruta.lstat()
+        if not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise InformeInvalidoError(f"el informe {ruta} debe ser un archivo regular")
+        if info.st_size > _MAXIMO_DE_BYTES_DEL_INFORME:
+            raise InformeInvalidoError(f"el informe {ruta} supera el máximo de {_MAXIMO_DE_BYTES_DEL_INFORME} bytes")
+        with ruta.open("rb") as archivo:
+            crudo = archivo.read(info.st_size + 1)
+        if len(crudo) != info.st_size:
+            raise InformeInvalidoError(f"cambió el tamaño del informe {ruta} al leerlo")
+    except (OSError, MemoryError) as exc:
+        raise InformeInvalidoError(f"no se pudo leer el informe {ruta}: {exc}") from exc
     try:
         informe = json.loads(
             crudo.decode("utf-8"),
             object_pairs_hook=_sin_claves_repetidas,
             parse_constant=_rechazar_constante,
+            parse_float=_real_finito,
         )
     except InformeInvalidoError as exc:
         raise InformeInvalidoError(f"informe ilegible ({ruta}): {exc}") from exc
-    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
+    except (ValueError, RecursionError, MemoryError) as exc:
         raise InformeInvalidoError(f"informe ilegible ({ruta}): {exc}") from exc
     if not isinstance(informe, dict):
         raise InformeInvalidoError(f"informe ilegible ({ruta}): debe ser un objeto JSON, no {type(informe).__name__}")
@@ -128,15 +149,12 @@ def _formatear(decision: DecisionDelLote) -> str:
 def _emitir(flujo: TextIO, texto: str) -> None:
     """Escribe sin que un problema del flujo cambie el código de salida: el CÓDIGO es el contrato, no el texto."""
 
-    try:
-        flujo.write(texto)
-    except UnicodeEncodeError:
-        # Consola cp1252/ascii: se reintenta con escapes en vez de convertir el veredicto en un traceback.
-        flujo.write(texto.encode("ascii", "backslashreplace").decode("ascii"))
-    except OSError:
-        # Salida cerrada (p. ej. tubería rota): no hay a quién avisar, y el código de salida sigue siendo el veredicto.
-        return
-    with contextlib.suppress(OSError):
+    with contextlib.suppress(OSError, ValueError):
+        try:
+            flujo.write(texto)
+        except UnicodeEncodeError:
+            # El reintento en una consola de Windows también puede encontrar el flujo cerrado.
+            flujo.write(texto.encode("ascii", "backslashreplace").decode("ascii"))
         flujo.flush()
 
 

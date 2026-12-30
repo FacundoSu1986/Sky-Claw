@@ -229,6 +229,7 @@ LANZADORES_ESPERADOS = {
     # Lanzadores de herramienta: cada uno debe tener entrada en PROCEDENCIA_DE_FLAGS.
     # Edge o Chrome en modo aplicación: la ventana donde se ve la GUI.
     "sky_claw/app/gui/ventana.py": 1,
+    "sky_claw/app/gui/controllers/voz.py": 1,
     "sky_claw/local/loot/cli.py": 1,
     # M1: `local/loot/version.py` ya no lanza `LOOT.exe --version` (tomaba el mutex
     # global de LOOT); lee el VERSIONINFO del PE (`binary_version`).
@@ -259,6 +260,7 @@ LANZADORES_ESPERADOS = {
 LANZADORES_DE_HERRAMIENTA = frozenset(
     {
         "sky_claw/app/gui/ventana.py",
+        "sky_claw/app/gui/controllers/voz.py",
         "sky_claw/local/loot/cli.py",
         "sky_claw/local/mo2/vfs.py",
         "sky_claw/local/tools/bodyslide_runner.py",
@@ -283,6 +285,11 @@ LANZADORES_DE_HERRAMIENTA = frozenset(
 #: cita verificable. Lo único que resolvió las disputas fue leer el parser de cada
 #: herramienta. Un runner sin procedencia es un runner que nadie verificó.
 PROCEDENCIA_DE_FLAGS = {
+    "sky_claw/app/gui/controllers/voz.py": (
+        "ggml-org/whisper.cpp b5907 — examples/cli/cli.cpp, whisper_params_parse y salida a stdout. "
+        "Verificados -m, -l, -np, -nt, -ng, -sns, --prompt, -otxt, -of - y el WAV por stdin (-). "
+        "Ejecutado en Linux y con el binario oficial de Windows x64 bajo Wine."
+    ),
     "sky_claw/app/gui/ventana.py": (
         "Chromium — cada interruptor buscado en los binarios oficiales de Edge 159.0.4402.72 y Chrome for Testing "
         "159.0.8154.112 (Linux, 2026-12-22). Están en los dos salvo --no-default-browser-check (sólo Chrome) y la "

@@ -26,6 +26,19 @@ NOMBRE: Final = "generate_bashed_patch"
 
 def texto_de_aprobacion(perfil: str) -> TextoDeAprobacion:
     """Lo que ve el operador, igual venga el pedido de la GUI o del agente."""
+    from sky_claw.local.mo2.wb315_calculo_lectura import presentacion
+
+    lectura = presentacion.get()
+    if lectura is not None and lectura.perfil == perfil:
+        return TextoDeAprobacion(
+            motivo=f"Construir el Bashed Patch del perfil {perfil!r} sin intervención (experimental)",
+            detalle=(
+                f"MO2 tiene {lectura.mods} mods y {lectura.plugins} plugins activos. "
+                "Sky-Claw comprobará el orden de LOOT y usará WB315 sólo para las listas niveladas. "
+                "El parche quedará inactivo en la salida privada, fuera del perfil y del juego. "
+                f"Referencia de la solicitud {lectura.referencia}."
+            ),
+        )
     return TextoDeAprobacion(
         motivo=f"Construir el Bashed Patch del perfil {perfil!r} sin intervención (experimental)",
         detalle=(

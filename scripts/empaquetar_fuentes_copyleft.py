@@ -41,7 +41,7 @@ if __package__ in (None, ""):
     if str(_SCRIPTS_DIR.parent) not in sys.path:
         sys.path.insert(0, str(_SCRIPTS_DIR.parent))
 
-from scripts.build_controlado import aprueba_gate_de_release
+from scripts.build_controlado import aprueba_gate_de_release, entorno_git_fuentes
 from scripts.recombinar_lgpl import (
     COMPONENTES_COPYLEFT_BASE,
     SCHEMA_VERSION,
@@ -818,8 +818,10 @@ def descargar_sdists_verificados(
 
 def _verificar_git_commit_y_tree(repo_root: Path, *, commit_sha: str, tree_sha: str) -> None:
     """Comprueba en Git que commit_sha existe y apunta exactamente a tree_sha (una sola identidad fuente)."""
+    env = entorno_git_fuentes()
     proc_c = subprocess.run(
         ["git", "-C", str(repo_root), "rev-parse", "--verify", f"{commit_sha}^{{commit}}"],
+        env=env,
         capture_output=True,
         text=True,
         timeout=30,
@@ -829,6 +831,7 @@ def _verificar_git_commit_y_tree(repo_root: Path, *, commit_sha: str, tree_sha: 
         raise EmpaquetadoCopyleftError(f"Commit {commit_sha} no existe en el repositorio {repo_root}")
     proc_t = subprocess.run(
         ["git", "-C", str(repo_root), "rev-parse", "--verify", f"{commit_sha}^{{tree}}"],
+        env=env,
         capture_output=True,
         text=True,
         timeout=30,
@@ -838,6 +841,33 @@ def _verificar_git_commit_y_tree(repo_root: Path, *, commit_sha: str, tree_sha: 
         raise EmpaquetadoCopyleftError(
             f"Tree real de Git ({proc_t.stdout.strip()}) no coincide con build_manifest.git.tree ({tree_sha})"
         )
+
+
+def _archivar_fuentes_git(repo_root: Path, commit_sha: str, app_zip_path: Path) -> None:
+    """Escribe en el área de preparación el ZIP del mismo repositorio que se verificó."""
+    proc_git = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo_root),
+            "-c",
+            "core.autocrlf=false",
+            "archive",
+            "--format=zip",
+            "-o",
+            str(app_zip_path),
+            commit_sha,
+            "--",
+            *RUTAS_FUENTE,
+        ],
+        env=entorno_git_fuentes(),
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    if proc_git.returncode != 0 or not app_zip_path.is_file():
+        raise EmpaquetadoCopyleftError(f"git archive falló para {commit_sha}: {proc_git.stderr.strip()}")
 
 
 def empaquetar_paquete_cumplimiento(
@@ -876,28 +906,7 @@ def empaquetar_paquete_cumplimiento(
         app_rel = f"app_source/sky_claw_{commit_sha[:12]}.zip"
         app_zip_path = staging / app_rel
         app_zip_path.parent.mkdir(parents=True, exist_ok=True)
-        proc_git = subprocess.run(
-            [
-                "git",
-                "-C",
-                str(repo_root),
-                "-c",
-                "core.autocrlf=false",
-                "archive",
-                "--format=zip",
-                "-o",
-                str(app_zip_path),
-                commit_sha,
-                "--",
-                *RUTAS_FUENTE,
-            ],
-            capture_output=True,
-            text=True,
-            timeout=120,
-            check=False,
-        )
-        if proc_git.returncode != 0 or not app_zip_path.is_file():
-            raise EmpaquetadoCopyleftError(f"git archive falló para {commit_sha}: {proc_git.stderr.strip()}")
+        _archivar_fuentes_git(repo_root, commit_sha, app_zip_path)
         err_app_zip = validar_archivo_comprimido_seguro(app_zip_path)
         if err_app_zip:
             raise EmpaquetadoCopyleftError(f"app_source ZIP inseguro: {err_app_zip}")

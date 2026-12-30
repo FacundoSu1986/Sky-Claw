@@ -22,6 +22,7 @@ path).
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import mimetypes
 import os
@@ -119,6 +120,7 @@ from sky_claw.app.gui.views.forge_dashboard import (
     modo_local_enabled,
 )
 from sky_claw.app.gui.views.sections.arranque import aviso_del_cierre, contenido_del_arranque, pantalla_de_arranque
+from sky_claw.app.gui.views.sections.voz import BORRADOR, LEER
 from sky_claw.config import Config, clave_generica_es_de
 from sky_claw.local.mo2.version_de_mod import MOTIVO_SIN_COMPARAR
 
@@ -152,6 +154,8 @@ RUTA_ICONO = _ASSETS_PATH / "sky_claw.ico"
 # sirve el emblema y las fuentes como application/octet-stream donde el sistema no los
 # registra (registro de Windows del .exe congelado, contenedores sin /etc/mime.types).
 _MIME_DE_ASSETS: dict[str, str] = {
+    ".js": "text/javascript",
+    ".ps1": "application/octet-stream",
     ".svg": "image/svg+xml",
     ".webp": "image/webp",
     ".woff2": "font/woff2",
@@ -436,9 +440,16 @@ class ReactiveState:
         self.is_agent_connected.set(connected)
 
     def _handle_llm_notification(self, event: SkyClawEvent) -> None:
-        # Rig MVP 2026-12-07 (P13): sin toast «AI:»; la respuesta ya se ve en el chat. Se mantiene la suscripción para
-        # que el ancla de handlers siga enumerándola.
-        return None
+        # Sólo eventos nuevos, nunca el saludo ni el historial al repintar el panel.
+        texto = event.data.get("response", event.data.get("text"))
+        if not isinstance(texto, str) or not texto.strip():
+            return
+        for cliente in list(Client.instances.values()):
+            if cliente_con_socket_vivo(cliente) and cliente.storage.get(LEER) is True:
+                try:
+                    cliente.run_javascript(f"window.skyClawVoz?.leer({json.dumps(texto)})")
+                except RuntimeError:
+                    logger.debug("Se cerró la ventana antes de leer la respuesta.")
 
     def _handle_agent_status(self, event: SkyClawEvent) -> None:
         self.is_loading.set(event.data.get("is_thinking", False))
@@ -519,6 +530,14 @@ def _handle_daemon_message(data: dict[str, Any]) -> None:
             )
         )
     elif msg_type == "chat_reset":
+        # Tanto el botón como /nueva pasan por la confirmación del daemon.
+        for cliente in list(Client.instances.values()):
+            cliente.storage.pop(BORRADOR, None)
+            if cliente_con_socket_vivo(cliente):
+                try:
+                    cliente.run_javascript("window.skyClawVoz?.cancelar()")
+                except RuntimeError:
+                    logger.debug("Se cerró la ventana al cambiar de charla.")
         event_bus.publish(SkyClawEvent(type=EventType.CHAT_RESET, data={}, source="daemon"))
     elif msg_type == "broadcast":
         event_bus.publish(
