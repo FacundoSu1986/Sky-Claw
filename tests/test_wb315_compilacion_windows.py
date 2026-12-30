@@ -57,6 +57,7 @@ def taller() -> Iterator[Taller]:
 
 def _describir(taller: Taller, python: Path, fuente) -> None:
     """Diagnóstico temporal. Escribe las huellas de cada pieza del resultado, sin publicar ningún binario."""
+    import asyncio
     import base64
     import hashlib
     import json
@@ -71,7 +72,7 @@ def _describir(taller: Taller, python: Path, fuente) -> None:
         return hashlib.sha256(b).hexdigest()
 
     destino = taller.raiz / "diagnostico"
-    compilador = receta.obtener(taller, fuente, Avance())
+    compilador = receta.obtener(taller, lambda url: asyncio.run(fuente(url)), Avance())
     opciones = ("--lectura", "--descargar", "--pypi", "--destino", str(destino))
     r = subprocess.run([str(python), "-I", "-B", "-X", "utf8", str(compilador), *opciones], capture_output=True)
     sys.stderr.write(f"[wb315 diag] sale con {r.returncode}\n")
