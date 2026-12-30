@@ -1,4 +1,4 @@
-"""El build base debe ejecutar los trece casos con insumos reales, sin aceptar omisiones."""
+"""El build base debe ejecutar los catorce casos con insumos reales, sin aceptar omisiones."""
 
 from __future__ import annotations
 
@@ -34,15 +34,16 @@ def test_el_build_base_exige_las_integraciones_despues_de_verificar_el_exe() -> 
     )
 
 
-def test_los_trece_casos_son_distintos_y_solo_dos_usan_mo2_stock() -> None:
+def test_los_catorce_casos_son_distintos_y_solo_dos_usan_mo2_stock() -> None:
     from tests import test_texconv_real
 
     casos = (RAIZ / "tests/integraciones_windows.txt").read_text(encoding="utf-8").splitlines()
 
-    assert len(set(casos)) == 13
+    assert len(set(casos)) == 14
     assert Counter(caso.split("::")[0] for caso in casos) == {
         "tests/test_texconv_real.py": 9,
         "tests/test_wb315_candidate_lab.py": 1,
+        "tests/test_wb315_compilacion_windows.py": 1,
         "tests/test_vfs_job_identity_e2e_windows.py": 3,
     }
     assert "tests/test_wb315_candidate_lab.py::test_instrumentacion_funciona_sobre_la_fuente_real_de_wrye_bash" in casos
@@ -108,7 +109,7 @@ def test_el_plugin_limita_los_insumos_y_el_control_a_su_sesion(monkeypatch: pyte
     monkeypatch.setattr(ci, "_descargar", lambda url: {pin.origen: datos}[url])
     monkeypatch.setattr(ci, "verificar", lambda registro, exe: 0)
     monkeypatch.setattr(ci, "preparar_mopy", lambda ruta: ruta.mkdir())
-    variables = ("WB315_TEST_MOPY", "SKYCLAW_TEXCONV_EXE", "SKYCLAW_FROZEN_EXE")
+    variables = ("WB315_TEST_MOPY", "SKYCLAW_TEXCONV_EXE", "SKYCLAW_FROZEN_EXE", "WB315_TEST_TRABAJO")
     antes = [os.getenv(nombre) for nombre in variables]
     registrados = []
 
@@ -117,10 +118,11 @@ def test_el_plugin_limita_los_insumos_y_el_control_a_su_sesion(monkeypatch: pyte
             add_cleanup=sesion.callback, pluginmanager=SimpleNamespace(register=registrados.append)
         )
         ci.pytest_configure(config)
-        mopy, texconv, exe = (Path(os.environ[nombre]) for nombre in variables)
+        mopy, texconv, exe, trabajo = (Path(os.environ[nombre]) for nombre in variables)
         assert mopy.is_absolute() and mopy.is_dir()
         assert texconv.read_bytes() == datos
         assert exe == RAIZ / "dist/SkyClawApp.exe"
+        assert trabajo.parent == mopy.parent and not trabajo.exists()
         assert len(registrados) == 1 and isinstance(registrados[0], ci.ControlDeCasos)
 
     assert [os.getenv(nombre) for nombre in variables] == antes

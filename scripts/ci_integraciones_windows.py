@@ -79,6 +79,7 @@ def pytest_configure(config: pytest.Config) -> None:
     entorno.setenv("WB315_TEST_MOPY", str(mopy))
     entorno.setenv("SKYCLAW_TEXCONV_EXE", str(texconv))
     entorno.setenv("SKYCLAW_FROZEN_EXE", str(exe))
+    entorno.setenv("WB315_TEST_TRABAJO", str(raiz / "wb315"))
     config.pluginmanager.register(ControlDeCasos())
 
 

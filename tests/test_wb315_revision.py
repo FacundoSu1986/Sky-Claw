@@ -347,7 +347,11 @@ def test_el_comprobante_indica_con_que_se_preparo_la_copia(copia, tmp_path):
     assert (revision.situacion, revision.perfil) == ("preparada", carpeta.name)
 
 
-@pytest.mark.parametrize("contenido", [b"", b"[]", b"{}", b"\xff", b"x" * 70000, b'{"perfil": 1, "archivos": {}}'])
+@pytest.mark.parametrize(
+    "contenido",
+    [b"", b"[]", b"{}", b"\xff", b"x" * 70000, b'{"perfil": 1, "archivos": {}}'],
+    ids=["vacio", "lista", "sin_datos", "no_es_texto", "enorme", "otros_datos"],
+)
 def test_un_comprobante_danado_no_se_interpreta(copia, contenido):
     raiz, _, inicio, preparar = copia
     assert preparar() == 0

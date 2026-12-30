@@ -83,3 +83,9 @@ def test_en_windows_solo_ofrece_unidades_fijas(monkeypatch):
     tipos = {"C:\\": 3, "D:\\": 5, "E:\\": 3, "Z:\\": 4}
     mascara = sum(1 << (ord(letra[0]) - 65) for letra in tipos)
     assert carpetas._fijas(mascara, tipos.__getitem__) == ["C:\\", "E:\\"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Consulta las unidades de Windows")
+def test_en_windows_ofrece_las_unidades_de_esta_pc(tmp_path):
+    lugar = carpetas.listar("")
+    assert tmp_path.anchor in _nombres(lugar) and lugar.padre is None
