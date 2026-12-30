@@ -41,8 +41,9 @@ _NOTAS = {
         "las listas de LOOT e instala el puente en la copia. No activa ningún parche. Puede tardar varios minutos."
     ),
     "abrir": (
-        "Esta ventana de Sky-Claw se cierra y aparece la de la copia. Ahí abrís su MO2, ordenás con LOOT, creás el "
-        "parche y decidís si activarlo. Para volver a tu instalación de siempre, cerrala y abrí Sky-Claw como siempre."
+        "Cerrá antes tu MO2 de siempre. Esta ventana de Sky-Claw se cierra y aparece la de la copia. Ahí abrís su MO2, "
+        "ordenás con LOOT, creás el parche y decidís si activarlo. Para volver a tu instalación, cerrala y abrí "
+        "Sky-Claw como siempre."
     ),
     "completar": "MO2 ya confirmó la activación. Falta terminar de anotarla para poder abrir la copia.",
 }
@@ -81,10 +82,12 @@ def _pasos(instaladas: Instaladas) -> list[str]:
         "y tus mods.",
         "Adentro creá tres carpetas que se llamen exactamente «MO2», «Skyrim SE» y «LOOT».",
         "En «Skyrim SE» copiá tu Skyrim completo." + (f" Está en {skyrim}." if skyrim is not None else ""),
-        "En «MO2» instalá Mod Organizer 2.5.2 como instancia portable para esa copia de Skyrim. Después copiá tus "
-        f"carpetas «mods» y «profiles».{donde}",
-        "En «LOOT» poné LOOT 0.29.2 independiente. El que trae MO2 no sirve.",
-        "Abrí el MO2 de la copia, elegí tu perfil y cerralo.",
+        "En «MO2» descomprimí Mod Organizer 2.5.2. Antes de abrirlo, creá al lado de ModOrganizer.exe un documento de "
+        "texto vacío llamado portable.txt. Así ese MO2 usa sólo su carpeta y no la de siempre.",
+        "Abrí ese MO2, elegí el Skyrim de la copia y cerralo. Después copiá en «MO2» tus carpetas «mods» y "
+        f"«profiles».{donde}",
+        "En «LOOT» descomprimí LOOT 0.29.2. El que trae MO2 no sirve.",
+        "Abrí otra vez el MO2 de la copia, elegí tu perfil, esperá a que cargue y cerralo.",
     ]
 
 
@@ -280,6 +283,10 @@ def _pintar(a: Asistente, cerrar: Callable[[], object]) -> None:
         ui.label(
             "Sky-Claw puede crear el Bashed Patch sin que uses Wrye Bash. Trabaja en una copia aparte de MO2, Skyrim y "
             "LOOT. Tu instalación de siempre no cambia."
+        ).style(_TEXTO)
+        ui.label(
+            "Sirve para Skyrim Special Edition actualizado y en inglés. Todavía no admite el contenido pago de "
+            "Anniversary Edition."
         ).style(_TEXTO)
         _ayuda(a.instaladas)
         with ui.element("div").style("display:flex; align-items:center; gap:10px;"):

@@ -444,6 +444,7 @@ def test_preparar_y_abrir_no_construyen_ni_activan_un_parche():
         (listas.LootMasterlistError("Sin lista."), "Sin lista."),
         (OSError(28, "No space left on device"), "No hay espacio suficiente"),
         (PermissionError(13, "denegado", "D:\\WB\\x"), "D:\\WB\\x"),
+        (FileNotFoundError(2, "detalle interno", "D:\\WB\\x.ini"), "No se encontró «D:\\WB\\x.ini»"),
         (RuntimeError("detalle interno"), "Falló un paso"),
         (ValueError(""), "Falló un paso"),
     ],

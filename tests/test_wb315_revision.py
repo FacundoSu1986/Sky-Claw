@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import sys
@@ -10,6 +11,8 @@ from pathlib import Path
 import pytest
 
 from sky_claw.local.loot.binary_version import read_loot_binary_version as version_real_de_loot
+from sky_claw.local.mo2 import wb315_copia as recursos
+from sky_claw.local.mo2 import wb315_lista_ampliada as lista
 from sky_claw.local.mo2.vfs_broker import vfs_instance_id
 from tests.test_wb315_externo import _inventario
 from tests.test_wb315_inicio import ingreso as ingreso
@@ -60,6 +63,18 @@ def test_nombra_el_programa_que_falta_en_cada_carpeta(copia, archivo):
     raiz, _, inicio, _ = copia
     (raiz / archivo).unlink()
     with pytest.raises(ValueError, match=f"falta «{archivo}»"):
+        inicio.revisar(str(raiz))
+
+
+def test_sin_portable_txt_explica_como_crearlo_antes_de_abrir_mo2(copia):
+    """Sin ese archivo, el MO2 de la copia puede abrir la instancia de siempre."""
+    raiz, _, inicio, _ = copia
+    (raiz / "MO2/portable.txt").unlink()
+    (raiz / "MO2/ModOrganizer.ini").unlink()
+    with pytest.raises(ValueError, match=r"MO2/portable\.txt.*documento de texto"):
+        inicio.revisar(str(raiz))
+    (raiz / "MO2/portable.txt").write_bytes(b"")
+    with pytest.raises(ValueError, match=r"MO2/ModOrganizer\.ini.*Abrí"):
         inicio.revisar(str(raiz))
 
 
@@ -121,7 +136,12 @@ def test_sin_un_perfil_elegido_pide_elegirlo_en_mo2(copia, valor):
 @pytest.mark.parametrize(
     ("destino", "contenido", "ayuda"),
     [
-        ("perfil/Skyrim.ini", b"[General]\nsLanguage=ENGLISH\n", "bEnableFileSelection"),
+        ("perfil/Skyrim.ini", b"[General]\nsLanguage=ENGLISH\n", "Bloc de notas"),
+        ("perfil/SkyrimPrefs.ini", b"[General]\nsLanguage=SPANISH\n", "otro idioma"),
+        (f"MO2/mods/Mayor/{recursos.RECURSOS['archive']}", b"otra edicion", "archivos de idioma"),
+        ("MO2/mods/Mayor/Otro.esp", b"TES4", "pulsá F5"),
+        ("Skyrim SE/Skyrim.ccc", lista.lineas((*lista.CONTENIDO, "Testigo.esp")), "Creation Club"),
+        ("MO2/mods/Mayor/BashTags/Mayor.txt", b"Delev", "BashTags"),
         ("perfil/settings.ini", b"[General]\nLocalSettings=false\n", "profile-specific Game INI Files"),
         ("MO2/overwrite/resto.txt", b"resto", "MO2/overwrite"),
         ("MO2/mods/Mayor/Bashed Patch, 0.esp", b"TES4", "Bashed Patch, 0.esp"),
@@ -138,6 +158,21 @@ def test_la_revision_y_la_preparacion_explican_lo_mismo(copia, capsys, destino, 
         inicio.revisar(str(raiz))
     assert preparar() != 0
     assert ayuda in str(revision.value) and str(revision.value) in capsys.readouterr().err
+
+
+def test_cada_correccion_reemplaza_un_aviso_que_existe(copia):
+    """Si cambia el aviso original, la persona volvería a leer el texto técnico sin que nada falle."""
+    _, _, inicio, _ = copia
+    avisos = {
+        r.exc.args[0].value
+        for modulo in Path(inicio.__file__).parent.glob("*.py")
+        for r in ast.walk(ast.parse(modulo.read_text(encoding="utf8")))
+        if isinstance(r, ast.Raise)
+        and isinstance(r.exc, ast.Call)
+        and r.exc.args
+        and isinstance(r.exc.args[0], ast.Constant)
+    }
+    assert set(inicio._CORRECCIONES) <= avisos
 
 
 # ── Puentes que ya estaban y preparaciones cortadas ───────────────────────────

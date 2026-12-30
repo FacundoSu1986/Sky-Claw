@@ -45,16 +45,30 @@ _PUENTE = "skyclaw_bridge"
 _TOPE_JSON = 65536
 _COMPONENTES = (
     "MO2/ModOrganizer.exe",
-    "MO2/ModOrganizer.ini",
     "MO2/portable.txt",
+    "MO2/ModOrganizer.ini",
     "Skyrim SE/SkyrimSE.exe",
     "LOOT/LOOT.exe",
 )
+#: Lo que no viene en ninguna descarga. Sin ``portable.txt``, ese MO2 puede abrir la instancia de siempre.
+_COMO_CREARLO = {
+    "MO2/portable.txt": (
+        " Antes de abrir ese MO2, creá ahí un documento de texto vacío llamado portable.txt para que use sólo su "
+        "carpeta. Si Windows no muestra las extensiones, escribí sólo portable."
+    ),
+    "MO2/ModOrganizer.ini": " Abrí una vez el MO2 de la copia, elegí el Skyrim de la copia y cerralo.",
+}
 _CARPETAS_AFUERA = (
     "La copia de MO2 usa carpetas que están fuera de ella. Abrila, entrá en Settings, pestaña Paths, dejá todas las "
     "carpetas dentro de la copia y cerrala."
 )
 _ELEGIR_PERFIL = "Abrí la copia de MO2, elegí tu perfil y cerrala. No se encontró el que figura en su configuración."
+_LISTA_VIEJA = (
+    "La lista de plugins del perfil no coincide con los archivos de la copia. Abrí su MO2, pulsá F5, revisá que no "
+    "falte ningún mod y cerralo."
+)
+#: La salida cuando el perfil queda fuera de lo que esta receta puede comprobar.
+_ASISTIDA = " Para este perfil usá «Crear Parche» en tu Panel de siempre."
 #: Cómo corregir en MO2 lo que detectan las comprobaciones compartidas. La clave es el mensaje de cada una.
 _CORRECCIONES = {
     "INI cambió las raíces físicas de la instancia preparada": _CARPETAS_AFUERA,
@@ -76,6 +90,33 @@ _CORRECCIONES = {
     ),
     "Hay otro proveedor del parche o el destino de WB315 es ambiguo.": (
         "La copia ya tiene un «Bashed Patch, 0.esp» o un mod «Sky-Claw WB315», aunque esté apagado. Quitalo de la copia."
+    ),
+    "Comprobá [Launcher] y bEnableFileSelection=1 en el Skyrim.ini de la copia.": (
+        "Abrí con el Bloc de notas el Skyrim.ini de tu perfil, que está en «MO2/profiles» de la copia. Debajo de "
+        "[Launcher] tiene que decir bEnableFileSelection=1. Si no está [Launcher], agregá las dos líneas al final."
+    ),
+    "Los plugins del perfil y los archivos disponibles difieren.": _LISTA_VIEJA,
+    "Revisá el orden y la activación en MO2. El perfil debe concordar con los primarios de Skyrim.ccc.": (
+        f"{_LISTA_VIEJA} Si sigue igual, este Skyrim no está actualizado o tiene contenido de Creation Club que el "
+        f"parche automático todavía no admite.{_ASISTIDA}"
+    ),
+    "Esta edición sólo ha sido probada con tablas en inglés.": (
+        f"Este perfil usa Skyrim en otro idioma y el parche automático sólo admite inglés.{_ASISTIDA}"
+    ),
+    **dict.fromkeys(
+        (
+            "El BSA de idioma no corresponde a una edición verificada.",
+            "El BSA de interfaz no está declarado en los INI del perfil elegido.",
+            "Hay una segunda fuente para las tablas de idioma de Survival Mode.",
+            "Se encontró una tabla de idioma ambigua.",
+            "Se necesita el archivo de idioma admitido de Survival Mode.",
+            "Tabla de idioma sin correspondencia independiente",
+        ),
+        f"Los archivos de idioma de esta copia no son los que el parche automático puede comprobar.{_ASISTIDA}",
+    ),
+    "datos de Bash externos, parche u ocultación sin correspondencia demostrada": (
+        "Un mod activo de la copia trae datos propios de Wrye Bash («BashTags» o «Bash Patches»), otro parche o un "
+        f"archivo «.ghost». El parche automático todavía no los admite.{_ASISTIDA}"
     ),
 }
 
@@ -210,7 +251,7 @@ def _componentes(raiz: Path, *, nueva: bool) -> str:
         except ValueError as exc:
             raise ValueError(f"«{archivo}» es un enlace o está compartido. Copiá los archivos reales.") from exc
         if not ruta.is_file():
-            raise ValueError(f"En la copia falta «{archivo}».")
+            raise ValueError(f"En la copia falta «{archivo}».{_COMO_CREARLO.get(archivo, '')}")
     if not _path(raiz / "MO2/plugins").is_dir():
         raise ValueError("En la copia falta la carpeta «MO2/plugins».")
     for nombre in ("MO2", "Skyrim SE", "LOOT"):

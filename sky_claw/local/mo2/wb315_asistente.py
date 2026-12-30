@@ -292,6 +292,11 @@ def explicar(exc: BaseException) -> str:
     if isinstance(exc, OSError):
         if exc.errno == errno.ENOSPC:
             return "No hay espacio suficiente en la unidad. Liberá espacio y volvé a intentar."
+        if isinstance(exc, FileNotFoundError) and exc.filename:
+            return (
+                f"No se encontró «{exc.filename}». Si es de la copia, abrí su MO2, elegí tu perfil y cerralo, o volvé "
+                "a copiar ese archivo."
+            )
         archivo = f" «{exc.filename}»" if exc.filename else " uno de los archivos"
         return f"Windows no permitió usar{archivo}. Cerrá MO2, LOOT y Skyrim, y volvé a intentar."
     return "Falló un paso que no se esperaba. Volvé a intentar. El detalle quedó en el registro de Sky-Claw."

@@ -113,6 +113,7 @@ async def test_la_primera_vez_pide_la_copia(caso, abrir):
         assert p.campo("Carpeta de la copia").value == "" and p.campo("Carpeta de trabajo").value == ""
         assert p.principal.text == "Revisar la copia" and p.casilla is None and p.boton("Detener") is None
         assert "Tu instalación de siempre no cambia" in p.texto()
+        assert "en inglés" in p.texto(), "Se dice antes de copiar el juego entero"
         assert not caso.revisiones, "Sin una copia elegida no hay nada que revisar"
 
 
@@ -327,6 +328,13 @@ def test_la_ayuda_dice_donde_esta_lo_que_hay_que_copiar():
     [paso] = [p for p in vista._pasos(aparte) if "profiles" in p]
     assert str(aparte.mods) in paso and str(aparte.datos / "profiles") in paso and "/juegos/MO2" not in paso
     assert not any("None" in p or "Está" in p for p in vista._pasos(Instaladas()))
+
+
+def test_la_ayuda_aisla_el_mo2_de_la_copia_antes_de_abrirlo():
+    """Sin ``portable.txt`` ese MO2 puede abrir la instancia de siempre. Ya pasó en un equipo de pruebas."""
+    pasos = vista._pasos(Instaladas())
+    [crear] = [i for i, p in enumerate(pasos) if "portable.txt" in p]
+    assert crear < min(i for i, p in enumerate(pasos) if "Abrí" in p)
 
 
 def test_la_instalacion_habitual_sale_de_lo_que_resolvio_el_arranque():

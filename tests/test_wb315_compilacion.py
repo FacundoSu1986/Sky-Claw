@@ -5,6 +5,7 @@ Compilar Wrye Bash y leer el registro real sólo se puede comprobar en Windows.
 
 from __future__ import annotations
 
+import argparse
 import json
 import shutil
 import sys
@@ -109,6 +110,35 @@ def test_compila_en_otro_proceso_aislado_y_sin_datos_de_la_persona(ensayo, monke
     assert f"hogar {hogar} {hogar}" in texto
     # Las fuentes quedan intactas para poder reutilizarlas.
     assert {p.name for p in ensayo.compilador.parent.iterdir()} == {"compilar.py", "modo.txt", "producto"}
+
+
+def test_el_compilador_publicado_declara_las_opciones_que_recibe(ensayo, monkeypatch):
+    """El de estas pruebas declara las suyas y aceptaría una inventada. Acá las lee el de verdad."""
+    from auxiliares.wb315 import compilar as publicado
+
+    comandos, leidas = [], []
+
+    def correr(_, comando, *, registro, **_kw):
+        registro.touch()
+        comandos.append(comando)
+        return 1
+
+    monkeypatch.setattr(Taller, "correr", correr)
+    with pytest.raises(PasoError):
+        ensayo.compilar()
+    [comando] = comandos
+    leer = argparse.ArgumentParser.parse_args
+
+    def hasta_aca(cli, argv=None, espacio=None):
+        leidas.append(vars(leer(cli, argv, espacio)))
+        raise SystemExit("Alcanza con haberlas leído.")
+
+    monkeypatch.setattr(argparse.ArgumentParser, "parse_args", hasta_aca)
+    with pytest.raises(SystemExit, match="Alcanza"):
+        publicado.main(comando[comando.index(str(ensayo.compilador)) + 1 :])
+    [opciones] = leidas
+    assert opciones.pop("destino").parent == ensayo.taller.raiz
+    assert {k for k, v in opciones.items() if v} == {"lectura", "descargar", "pypi"}
 
 
 def test_un_auxiliar_valido_se_reutiliza_y_uno_alterado_no(ensayo):
