@@ -511,6 +511,17 @@ jobs:
           if ($recExit -ne 0 -and $recExit -ne 1) { exit $recExit }
           python scripts/build_controlado.py --verify-report dist/build-evidence/reconciliation_report.json --profile ${{ matrix.profile }} --require-legal-gate --exe dist/SkyClawApp.exe --exe-sha256-json dist/build-evidence/exe_sha256.json --validate-venv $venvDir --analysis-toc dist/build-evidence/analysis_toc.json --sbom dist/build-evidence/sbom.spdx.json --source-pre dist/build-evidence/source_identity_pre.json --run-id "${{ github.run_id }}-${{ github.run_attempt }}" --smoke-outcome "${{ steps.smoke_frozen_executable.outcome }}"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # Una sola vez, después de verificar el build. El Python de setup-python es independiente
+      # del venv controlado que usaron PyInstaller y el inventario. El .exe no sale del runner.
+      - name: Run Windows integration tests
+        if: matrix.profile == 'base'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install -e ".[dev]"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pytest -v -rA -p scripts.ci_integraciones_windows "@tests/integraciones_windows.txt"
       # PR-LIC-03B (B15 — Opción B ampliada): publicación de SkyClawApp.exe vía Actions suspendida
       # temporalmente en TODOS los eventos (pull_request, push, schedule, workflow_dispatch) mientras
       # permanezcan abiertos los bloqueos jurídicos de distribución. Su reactivación corresponde a
