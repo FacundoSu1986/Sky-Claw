@@ -14,7 +14,7 @@ from sky_claw.app.agent.providers import (
     OpenAIProvider,
 )
 from sky_claw.app.comms.frontend_bridge import VALID_PROVIDERS
-from sky_claw.config import Config
+from sky_claw.config import Config, clave_generica_es_de
 from sky_claw.local.auto_detect import AutoDetector, juego_declarado_por_la_instancia_mo2_async
 
 
@@ -37,6 +37,22 @@ def _prompt_for_secret(label: str, saved: str) -> str:
         # evita que una terminal sin control de eco exponga el valor nuevo.
         warnings.simplefilter("error", getpass.GetPassWarning)
         return getpass.getpass(f"{label} [{_mask_secret(saved)}]: ").strip() or saved
+
+
+def _pedir_clave_llm(nombre: str, proveedor: str, config: Config) -> str:
+    """Pide la clave hasta tener una: sin ella el chat no responde.
+
+    Enter conserva la clave guardada de ese proveedor. La genérica solo se ofrece si el proveedor no cambia: la de
+    otro no sirve y no hay que mandársela.
+    """
+    guardada = getattr(config, f"{proveedor}_api_key")
+    if not guardada and clave_generica_es_de(proveedor, config.llm_provider):
+        guardada = config.llm_api_key
+    while True:
+        clave = _prompt_for_secret(f"API Key para {nombre}", guardada)
+        if clave:
+            return clave
+        print(f"Falta la API key de {nombre}: sin ella el chat no funciona. Pegala o salí sin guardar con Ctrl+C.")
 
 
 def _preguntar_proveedor(guardado: object) -> str:
@@ -140,13 +156,13 @@ async def first_run_wizard() -> None:
     provider = _preguntar_proveedor(config.llm_provider)
 
     if provider == "openai":
-        api_key = _prompt_for_secret("API Key para OpenAI", config.openai_api_key)
+        api_key = _pedir_clave_llm("OpenAI", provider, config)
         model = _preguntar_modelo(OpenAIProvider, config.openai_model)
     elif provider == "deepseek":
-        api_key = _prompt_for_secret("API Key para DeepSeek", config.deepseek_api_key)
+        api_key = _pedir_clave_llm("DeepSeek", provider, config)
         model = _preguntar_modelo(DeepSeekProvider, config.deepseek_model)
     elif provider == "anthropic":
-        api_key = _prompt_for_secret("API Key para Anthropic", config.anthropic_api_key)
+        api_key = _pedir_clave_llm("Anthropic", provider, config)
         model = _preguntar_modelo(AnthropicProvider, config.anthropic_model)
     else:
         raise ValueError("El asistente no tiene configurado este proveedor de LLM.")
@@ -213,3 +229,5 @@ if __name__ == "__main__":
         asyncio.run(first_run_wizard())
     except getpass.GetPassWarning:
         sys.exit("No se puede ocultar la entrada de credenciales en esta terminal. Abrí una terminal interactiva.")
+    except KeyboardInterrupt:
+        sys.exit("\nConfiguración cancelada.")

@@ -121,7 +121,7 @@ from sky_claw.app.gui.views.forge_dashboard import (
 )
 from sky_claw.app.gui.views.sections.arranque import aviso_del_cierre, contenido_del_arranque, pantalla_de_arranque
 from sky_claw.app.gui.views.sections.voz import BORRADOR, LEER
-from sky_claw.config import Config
+from sky_claw.config import Config, clave_generica_es_de, hay_clave_en_perfil_aislado
 from sky_claw.local.mo2.version_de_mod import MOTIVO_SIN_COMPARAR
 
 if TYPE_CHECKING:
@@ -703,16 +703,20 @@ def save_settings(
         except Exception:
             has_slot = False
         if not has_slot:
+            guardada: Config | None = None
+            current_provider = ""
             try:
-                current_provider = str(Config(config_path)._data.get("llm_provider") or "")
+                guardada = Config(config_path)
+                current_provider = str(guardada._data.get("llm_provider") or "")
             except Exception:
                 logger.exception("No se pudo leer el provider actual desde %s", config_path)
-                current_provider = ""
             try:
                 has_generic = bool(keyring.get_password("sky_claw", "llm_api_key"))
             except Exception:
                 has_generic = False
-            if not (provider == current_provider and has_generic):
+            if not (
+                has_generic and clave_generica_es_de(provider, current_provider)
+            ) and not hay_clave_en_perfil_aislado(provider, guardada):
                 return f"Ingresá la API Key de {provider}: no hay una clave guardada para ese proveedor"
 
     # Secretos → keyring, solo si el usuario tipeó algo (vacío = conservar).

@@ -181,7 +181,7 @@ def _cargar_first_run() -> types.ModuleType:
 async def _correr_asistente(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, toml: str, *, proveedores: tuple[str, ...] = ("",)
 ) -> tuple[str, Config]:
-    """Corre el asistente sobre un ``config.toml`` real, con Enter a todo salvo los intentos de proveedor.
+    """Corre el asistente sobre un ``config.toml`` real, con Enter a todo salvo los intentos de proveedor y la clave del LLM.
 
     Devuelve la pregunta por el modelo y la config como la lee el arranque siguiente.
     """
@@ -194,7 +194,8 @@ async def _correr_asistente(
     rutas = {"mo2_root": str(tmp_path), "skyrim_path": str(tmp_path)}
     monkeypatch.setattr(first_run, "Config", lambda: Config(ruta))
     monkeypatch.setattr(first_run.AutoDetector, "detect_all", AsyncMock(return_value=rutas))
-    monkeypatch.setattr(first_run.getpass, "getpass", lambda _pregunta: "")
+    # La API key del LLM es obligatoria; Nexus y Telegram siguen siendo opcionales.
+    monkeypatch.setattr(first_run.getpass, "getpass", lambda p: "clave" if p.startswith("API Key para") else "")
     preguntas: list[str] = []
     intentos = iter(proveedores)
 
