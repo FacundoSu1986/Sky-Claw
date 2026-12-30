@@ -361,7 +361,7 @@ confirmarlo contra código y tests.
 |---|---|---|---|---|
 | T-10 | Parcial | `local/tools/` | Retirar BLE001 incrementalmente del resto del árbol | `pyproject.toml` |
 | T-11 | Parcial | `local/xedit/` | Retirar BLE001 incrementalmente del resto del árbol | `pyproject.toml` |
-| T-12 | Parcial | `local/fomod/`, `local/loot/`; exención invertida a lista explícita sin comodines (2026-12-20): de 220 módulos exentos quedan 77 y todo módulo nuevo nace chequeado; mypy fijado en 2.5.0 en pip, `uv.lock` y pre-commit (2026-12-22) | Sacar de la lista los 77 módulos que todavía tienen errores (425 con mypy 2.5.0 en win32) | `pyproject.toml`, `tests/test_mypy_exencion_explicita.py`, `tests/test_gates_version_fijada.py` |
+| T-12 | Parcial | `local/fomod/`, `local/loot/`; exención invertida a lista explícita sin comodines (2026-12-20): de 220 módulos exentos quedan 77 y todo módulo nuevo nace chequeado; mypy fijado en 2.5.0 en pip, `uv.lock` y pre-commit (2026-12-22); ningún módulo sale ya entero sin type-check: `ignore_errors` pasó a una deuda por módulo y código, y 7 módulos salieron (2026-12-30) | Pagar la deuda de los 70 módulos que todavía tienen errores (427 con mypy 2.5.0 en win32); orden sugerido por riesgo: seguridad, base de datos, arranque y orquestación, herramientas locales, agente y comunicaciones, GUI | `pyproject.toml`, `tests/test_mypy_exencion_explicita.py`, `tests/test_gates_version_fijada.py` |
 | T-16c | Cerrado | #288, #306, #323 | — | tests de preflight por ritual |
 | T-22 | Parcial | #522 para `prefers-reduced-motion` | Revisar/cerrar el resto del contrato de transiciones | `test_gui_theme_contracts.py` y humano |
 | T-23 | Abierto | — | Virtualizar listas grandes de mods | humano |

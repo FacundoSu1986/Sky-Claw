@@ -49,16 +49,17 @@ Gestión de mods de Skyrim SE/AE vía Mod Organizer 2 (LOOT, xEdit, DynDOLOD…)
   `ruff check sky_claw/ scripts/ tests/` **y**
   `ruff format --check sky_claw/ scripts/ tests/`.
   `mypy sky_claw/ scripts/` corre bloqueante **pero no cubre todo**: `pyproject.toml`
-  tiene `ignore_errors = true` para una **lista explícita** de módulos que todavía
-  tienen errores. No usa comodines, así que un módulo nuevo nace chequeado, y con los
-  flags estrictos: `strict = true` en un override se aplica a todo el proyecto. La lista
-  solo se achica (ancla: `tests/test_mypy_exencion_explicita.py`). Las versiones de
+  tiene un bloque de deuda (`disable_error_code`) por cada módulo que todavía tiene
+  errores, con los códigos que calla. Ningún módulo sale entero sin type-check y no hay
+  comodines, así que un módulo nuevo nace chequeado, y con los flags estrictos:
+  `strict = true` en un override se aplica a todo el proyecto. La deuda solo se
+  achica (ancla: `tests/test_mypy_exencion_explicita.py`). Las versiones de
   ruff y mypy están fijadas con `==` y son las mismas en el extra `dev`, `uv.lock` y
   el hook de pre-commit: para subir una se cambian los tres juntos (ancla:
   `tests/test_gates_version_fijada.py`). `BLE001` de ruff,
   en cambio, sigue exento en todo `sky_claw/app/**`. Antes de confiar en que un gate te
-  cubre, verificá que tu archivo no esté en la lista de exentos — si lo está, ese
-  código sale a producción sin type-check.
+  cubre, fijate si tu archivo tiene un bloque de deuda: los códigos que nombra salen a
+  producción sin chequear en ese módulo.
 - Una rama + un PR por cambio; no commitear directo a `main`. El revisor
   automático (`qodo-merge-adversarial.yml`) corre **solo** en `pull_request`:
   un push directo saltea el único control que empíricamente ataja defectos acá.
