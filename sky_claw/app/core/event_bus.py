@@ -677,5 +677,5 @@ def create_bus_with_dlq(db_path: Path | None = None, *, lifecycle=None) -> CoreE
     )
     bus = CoreEventBus(dlq=dlq, require_dlq=True)
     # Re-direccionar el handler_resolver al índice del bus definitivo.
-    dlq._handler_resolver = bus._resolve_handler  # type: ignore[attr-defined]
+    dlq._handler_resolver = bus._resolve_handler
     return bus

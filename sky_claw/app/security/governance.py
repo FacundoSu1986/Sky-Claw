@@ -108,7 +108,7 @@ class GovernanceManager:
         implícita que aiosqlite haya podido abrir, evitando que un checkpoint
         WAL en ``shutdown_all()`` encuentre transacciones pendientes.
         """
-        await db.execute(  # type: ignore[union-attr]
+        await db.execute(  # type: ignore[attr-defined]
             """
             CREATE TABLE IF NOT EXISTS scan_cache (
                 file_hash TEXT PRIMARY KEY,
@@ -119,7 +119,7 @@ class GovernanceManager:
             )
             """
         )
-        await db.commit()  # type: ignore[union-attr]
+        await db.commit()  # type: ignore[attr-defined]
 
     def _get_or_create_hmac_key(self) -> bytes:
         """Obtiene la clave HMAC del disco o genera una nueva.
