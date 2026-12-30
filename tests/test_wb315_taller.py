@@ -55,6 +55,26 @@ def test_un_intento_terminado_queda_y_uno_interrumpido_se_borra_solo_a_si_mismo(
     assert primero.name.startswith("auxiliar-") and primero.parent == taller.raiz
 
 
+def test_al_cancelar_espera_a_que_windows_suelte_los_archivos(taller, monkeypatch):
+    """Los programas que cierra el Job, y a veces el antivirus, los retienen un instante más."""
+    from sky_claw.local.mo2 import wb315_taller as modulo
+
+    monkeypatch.setattr("sky_claw.local.tools._dir_rollback._FS_BACKOFF_SECONDS", 0)
+    vistos, borrar = [], modulo.rmtree_link_aware
+
+    def ocupado_al_principio(ruta, **opciones):
+        vistos.append(ruta)
+        if len(vistos) < 3:
+            raise PermissionError(13, "en uso")
+        return borrar(ruta, **opciones)
+
+    monkeypatch.setattr(modulo, "rmtree_link_aware", ocupado_al_principio)
+    with pytest.raises(CanceladoError), taller.intento("auxiliar") as carpeta:
+        (carpeta / "env").mkdir(parents=True)
+        raise CanceladoError
+    assert vistos == [carpeta] * 3 and not carpeta.exists()
+
+
 def test_un_error_al_limpiar_no_tapa_el_motivo_original(taller, monkeypatch):
     from sky_claw.local.mo2 import wb315_taller as modulo
 
@@ -62,6 +82,7 @@ def test_un_error_al_limpiar_no_tapa_el_motivo_original(taller, monkeypatch):
         raise PermissionError("el antivirus lo tiene abierto")
 
     monkeypatch.setattr(modulo, "rmtree_link_aware", ocupado)
+    monkeypatch.setattr("sky_claw.local.tools._dir_rollback._FS_BACKOFF_SECONDS", 0)
     with pytest.raises(PasoError, match="motivo"), taller.intento("auxiliar") as carpeta:
         carpeta.mkdir()
         raise PasoError("motivo")
@@ -162,6 +183,34 @@ def test_en_windows_el_programa_no_corre_si_no_se_lo_puede_contener(taller, monk
     assert len(pedidos) == 1 and pedidos[0][1] is True and cerrados == [None]
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Usa el Job de Windows")
+@pytest.mark.parametrize("cancela", [True, False])
+def test_en_windows_no_queda_ningun_programa_ni_sus_archivos(taller, cancela):
+    """Sin simular nada. El programa lanza otro, que retiene un archivo y seguiría abierto por su cuenta."""
+    with pytest.raises(CanceladoError if cancela else PasoError), taller.intento("auxiliar") as carpeta:
+        carpeta.mkdir()
+        abierto = carpeta / "abierto"
+        otro = f"import time; f = open({str(abierto)!r}, 'w'); time.sleep(60)"
+        codigo = f"""
+import os, subprocess, sys, time
+subprocess.Popen([sys.executable, "-I", "-c", {otro!r}])
+while not os.path.exists({str(abierto)!r}):
+    time.sleep(0.02)
+time.sleep({60 if cancela else 0})
+"""
+        avance = Avance()
+
+        def latido() -> None:
+            avance.esperar(0.02)
+            if cancela and abierto.exists():
+                avance.cancelar()
+
+        assert _correr(taller, codigo, latido=latido)[0] == 0
+        raise PasoError("terminó, pero el resultado no se admite")
+    assert not carpeta.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="El Job se simula")
 def test_en_windows_cerrar_el_job_es_lo_que_termina_el_arbol(taller, monkeypatch):
     from sky_claw.local.mo2 import wb315_taller as modulo
 

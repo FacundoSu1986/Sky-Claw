@@ -21,6 +21,7 @@ from typing import TypeVar
 from sky_claw.app.security.links import rmtree_link_aware
 from sky_claw.local.mo2.wb315_candidate_lab import external_dll_search
 from sky_claw.local.mo2.wrye_bash_contract import _path
+from sky_claw.local.tools._dir_rollback import _fs_op_with_retry_sync
 from sky_claw.local.tools._process import assign_kill_on_close_job, close_job
 from sky_claw.sin_consola import creationflags_sin_consola
 
@@ -117,7 +118,8 @@ class Taller:
             yield carpeta
         except BaseException:
             try:
-                rmtree_link_aware(carpeta, limpiar_readonly=True)
+                # Los programas que termina el Job tardan un instante en soltar sus archivos.
+                _fs_op_with_retry_sync(lambda: rmtree_link_aware(carpeta, limpiar_readonly=True))
             except OSError as exc:
                 logger.warning("Quedó un intento de WB315 sin borrar (%s)", type(exc).__name__)
             raise
