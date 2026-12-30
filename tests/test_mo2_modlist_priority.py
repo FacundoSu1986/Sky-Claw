@@ -345,6 +345,8 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
     "FAMILY_A_PRIORITY_READERS": {
         # G54 lee el orden canónico y compara los ganadores con la API de MO2 original.
         "sky_claw/local/mo2/wb315_vista.py",
+        # Prioridad efectiva del parche y de las entradas. Usa parsear_modlist_bytes.
+        "sky_claw/local/mo2/wb315_salida.py",
         "sky_claw/local/mo2/vfs_attestation.py",
         "sky_claw/local/assets/asset_scanner.py",
         "sky_claw/local/mo2/brokered_dyndolod.py",
@@ -391,6 +393,8 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
     },
     # Family B: Writers (mutadores autorizados de modlist.txt)
     "FAMILY_B_WRITERS": {
+        # Solicita a MO2 escribir la selección mediante su API. Sólo compara las listas en disco.
+        "sky_claw/local/mo2/plugin_bundle/skyclaw_bridge/activar_wb315.py",
         # El asistente duplica modlist.txt byte a byte en un perfil nuevo. La lectura de
         # prioridad queda en wb315_vista.habilitados, registrada en la familia A.
         "sky_claw/local/mo2/wb315_preparacion.py",
@@ -410,6 +414,8 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
     },
     # Family C: Non-Priority I/O (operaciones sobre modlist.txt sin interpretar jerarquía/orden)
     "FAMILY_C_NON_PRIORITY_IO": {
+        # Respalda bytes y ausencias, sin interpretar prioridad ni reescribir modlist.
+        "sky_claw/local/mo2/wb315_respaldo.py",
         "sky_claw/local/fomod/plugin_state.py",
         "sky_claw/local/mo2/vfs.py",
         "sky_claw/local/mo2/vfs_attestation.py",

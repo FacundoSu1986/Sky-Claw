@@ -13,6 +13,28 @@ Los `AGENTS.md` de subárbol son punteros de alcance y no reemplazan esta guía.
 
 Gestión de mods de Skyrim SE/AE vía Mod Organizer 2 (LOOT, xEdit, DynDOLOD…).
 
+## Operar Sky-Claw en un rig
+
+1. Esperá a que terminen los trabajos y usá solo el botón «Cerrar Sky-Claw».
+   Nunca uses `Stop-Process` ni `taskkill`. Un cierre brusco puede dejar un lock huérfano
+   y poner la instancia de MO2 en cuarentena al reiniciar.
+2. Antes de liberar la cuarentena, comprobá en el Administrador de tareas que no quedan
+   Sky-Claw de la sesión anterior, workers (`--vfs-worker`), MO2, LOOT ni otros procesos
+   del trabajo. Revisá el perfil y los archivos afectados. Si hay dudas, no liberes.
+   Registrá qué verificaste y cómo, sin copiar los marcadores de ejemplo.
+   - En la GUI actual, usá «Liberar cuarentena» en la etapa 9 solo si se ofrece
+     para un lock huérfano sin trabajo registrado ni trabajos activos.
+   - Por CLI, cerrá también la GUI y verificá que no quede ningún Sky-Claw. Usá la
+     raíz de la misma instancia y reemplazá ambos valores entre ángulos:
+     `.\SkyClawApp.exe --mode vfs-quarantine --vfs-quarantine-action release --mo2-root "<MO2>" --vfs-evidence "<qué verificaste y cómo>"`
+3. Si falta `mo2_root` en la configuración, pasá `--mo2-root "<MO2>"` con la carpeta
+   de `ModOrganizer.exe`. En Windows el valor por defecto es `C:\MO2Portable`.
+   Si no se encuentra el ejecutable, no arranca el broker y la guarda F8 bloquea LOOT.
+4. Con `plugin_python` en la lista negra de MO2 o un puente desactualizado, LOOT
+   puede quedar bloqueado. Avisá al usuario antes de modificar MO2, el plugin o el puente.
+   Si autoriza reinstalar el puente, cerrá MO2, ejecutá
+   `.\SkyClawApp.exe --mode install-vfs-bridge --mo2-root "<MO2>"` y volvé a abrir MO2.
+
 ## Convenciones
 
 - **Tests y comentarios de código en español** (convención del repo).

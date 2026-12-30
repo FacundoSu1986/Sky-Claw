@@ -64,7 +64,7 @@ from sky_claw.app.security.keyring_reader import leer_secreto_de_keyring
 from sky_claw.app.security.network_gateway import GatewayTCPConnector, NetworkGateway
 from sky_claw.app.security.path_validator import PathValidator, assert_safe_component
 from sky_claw.app.security.prompt_armor import build_system_header
-from sky_claw.config import SEARCH_TIMEOUT_SECONDS, Config, SystemPaths
+from sky_claw.config import SEARCH_TIMEOUT_SECONDS, Config, SystemPaths, clave_generica_es_de
 from sky_claw.local.ai.patch_advisor_llm import LLMCallable
 from sky_claw.local.auto_detect import AutoDetector, juego_declarado_por_la_instancia_mo2_async, run_off_loop
 from sky_claw.local.local_config import escribir_campo, persistir_campo_bloqueante
@@ -175,6 +175,7 @@ _LOCK_STAGING_DIR = _BaseDeCoordinacionDurable()
 _SNAPSHOT_STAGING_DIR = pathlib.Path(".skyclaw_backups") / "snapshots"
 
 if TYPE_CHECKING:
+    from sky_claw.local.mo2.wb315_activacion import ActivacionWB315
     from sky_claw.local.tools.bodyslide_operador import EstadoParaLaVentana
     from sky_claw.local.tools.loot_service import LootSortingService
 
@@ -211,7 +212,9 @@ def resolver_api_key_de_arranque(local_cfg: Any, provider_name: str) -> str:
     """API key con la que arranca el proveedor elegido.
 
     La específica del proveedor (``<proveedor>_api_key``) y, si está vacía, la
-    genérica ``llm_api_key``. Un proveedor que no exige key (Ollama) arranca con
+    genérica ``llm_api_key``, solo si es del proveedor guardado: con ``--provider``
+    se puede pedir otro, y no debe recibir la clave ajena ni quedar sembrada en
+    la bóveda como propia. Un proveedor que no exige key (Ollama) arranca con
     ``""``; uno que la exige y no la tiene levanta ``ProviderConfigError``, y el
     arranque deja el router sin proveedor (nunca cae a otro).
     """
@@ -219,7 +222,7 @@ def resolver_api_key_de_arranque(local_cfg: Any, provider_name: str) -> str:
         return ""
     provider_key_name = f"{provider_name}_api_key"
     api_key = getattr(local_cfg, provider_key_name, None)
-    if not api_key:
+    if not api_key and clave_generica_es_de(provider_name, getattr(local_cfg, "llm_provider", None)):
         api_key = local_cfg.llm_api_key
         if api_key:
             logger.info(
@@ -230,7 +233,8 @@ def resolver_api_key_de_arranque(local_cfg: Any, provider_name: str) -> str:
     if not api_key:
         raise ProviderConfigError(
             f"No API key found for provider '{provider_name}'. "
-            f"Checked keyring keys: '{provider_key_name}' and 'llm_api_key'."
+            f"Checked keyring keys: '{provider_key_name}' and 'llm_api_key' "
+            "(the generic key only counts for the provider saved in config.toml)."
         )
     return str(api_key)
 
@@ -725,6 +729,7 @@ class AppContext:
         self.dyndolod_spawn_strategy: BrokeredDynDOLODSpawnStrategy | VfsRequiredDynDOLODSpawnStrategy | None = None
         self.wrye_bash_service: WryeBashPipelineService | None = None
         self.auxiliar_lectura_wb315: pathlib.Path | None = None
+        self.activacion_wb315: ActivacionWB315 | None = None
         #: PR-4a (ADR 0019): cableado del backend de Synthesis de esta sesión (backend, broker,
         #: `instance_id`, Fase 1). Retiene el broker, así que vive y muere con él.
         self.synthesis_cableado: CableadoDeSynthesis | None = None
@@ -1164,6 +1169,7 @@ class AppContext:
         self.dyndolod_spawn_strategy = None
         self.wrye_bash_service = None
         self.auxiliar_lectura_wb315 = None
+        self.activacion_wb315 = None
         self.synthesis_cableado = None
         self.pandora_lanzador = None
         self.bodyslide_cableado = None
@@ -2479,8 +2485,11 @@ class AppContext:
                 )
             if lectura_wb315 is not None and headless_backend is None:
                 raise ValueError("La sesión de lectura de WB315 requiere el puente de la instancia seleccionada.")
-            # Al Panel sólo le hace falta la ruta ya validada. El permiso y el resultado quedan en el backend.
             self.auxiliar_lectura_wb315 = lectura_wb315.auxiliar if lectura_wb315 is not None else None
+            if lectura_wb315 is not None and headless_backend is not None:
+                from sky_claw.local.mo2.wb315_activacion import ActivacionWB315
+
+                self.activacion_wb315 = ActivacionWB315(headless_backend)
             self.wrye_bash_service = WryeBashPipelineService(
                 path_resolver=path_service,
                 plugin_limit_guard=PluginLimitGuard(path_resolver=path_service).run,
@@ -3051,6 +3060,7 @@ class AppContext:
                 vault=credential_vault,
                 # Falta la API key → router sin proveedor (el chat lo avisa), nunca Ollama.
                 arrancar_sin_proveedor=True,
+                nombre_proveedor=provider_name,
                 # Inyección y PII sobre el mensaje del usuario en vivo; sin el
                 # detector de rutas, que bloquearía respuestas con rutas de MO2.
                 guardrail=construir_guardrail_del_agente(),

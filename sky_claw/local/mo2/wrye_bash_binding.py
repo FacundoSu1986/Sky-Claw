@@ -141,6 +141,64 @@ async def _guard_orden_bajo_lease(
     return motivo
 
 
+async def exigir_commit_calculo(
+    journal: Any, tx_id: object, run: pathlib.Path, profile: str, *, data_root: pathlib.Path | None
+) -> None:
+    """La publicación del informe precede al commit. Un ESP y dos JSON no prueban ese commit."""
+    from sky_claw.app.db.journal import OperationStatus, OperationType, TransactionStatus
+
+    if type(tx_id) is not int or tx_id <= 0:
+        raise ValueError("transacción de WB315 ausente o inválida")
+    txn = await journal.get_transaction(tx_id)
+    if (
+        txn is None
+        or txn.transaction_id != tx_id
+        or txn.description != _AGENTE
+        or txn.status is not TransactionStatus.COMMITTED
+        or txn.committed_at is None
+        or txn.rolled_back_at is not None
+    ):
+        raise ValueError("transacción WB315 sin confirmar")
+    rows = await journal.get_operations_by_transaction(tx_id)
+    expected = {
+        "ritual_id": "wb315-" + run.name,
+        "tool": "Wrye Bash",
+        "tool_version": "315",
+        "files_touched": [str(run.parent.parent)]
+        if data_root is None
+        else [str(p) for p in wrye_mutation_targets(run, data_root, profile)],
+    }
+    if (
+        len(rows) != 2
+        or rows[0].id >= rows[1].id
+        or any(
+            row.target_path != str(run.parent.parent if data_root is None else run)
+            or row.agent_id != _AGENTE
+            or row.status is not OperationStatus.COMPLETED
+            or row.operation_type is not OperationType.FILE_MODIFY
+            or not isinstance(row.metadata, dict)
+            or any(row.metadata.get(k) != v for k, v in expected.items())
+            for row in rows
+        )
+    ):
+        raise ValueError("transacción WB315 sin manifiesto e informe del mismo run")
+    action, flight = rows[0].metadata, rows[1].metadata
+    validation = {"success": True, "terminal_state": "confirmed", "quarantine": False, "rollback_verified": False}
+    if (
+        "kind" in action
+        or "transaction_status" in action
+        or "post_run_validation" in action
+        or flight.get("kind") != "flight_report"
+        or flight.get("degraded") is not False
+        or flight.get("transaction_status") != "committed"
+        or not same_json(flight.get("post_run_validation"), validation)
+        or any(not same_json(action.get(k), flight.get(k)) for k in ("summary", "load_order_diff", "rollback_plan"))
+        or not same_json(action.get("records_forwarded"), flight.get("conflicts_resolved"))
+        or await journal.get_transaction(tx_id) != txn
+    ):
+        raise ValueError("informe contradictorio en transacción WB315")
+
+
 def _lease_orden(
     *,
     estado: pathlib.Path,
@@ -416,10 +474,13 @@ class PreparedWryeBackend:
                 ultimo = lectura.ultimo
                 if ultimo is None or ultimo.trabajo.revision.raiz != root:
                     raise ValueError("No hay una construcción vigente en esta sesión.")
+                lectura.verificado_por = None
                 verificado = await calculo.verificar(ultimo, assert_owned)
                 await self._exigir_commit(ultimo.transaccion, run, profile)
                 await assert_owned()
                 ultimo.trabajo.exigir_sesion()
+                if calculo.verificacion_solicitada.get() == run_id:
+                    lectura.verificado_por = calculo.cliente_verificador.get()
                 return verificado
             if self.pregunta is None or self.pregunta.trabajo.revision.raiz != root:
                 raise ValueError("Falta la selección de lectura.")
@@ -501,6 +562,7 @@ class PreparedWryeBackend:
             if trabajo is None or muestra is None or self.pregunta is None:
                 raise ValueError("Falta la captura de la selección aprobada.")
             lectura.ultimo = None
+            lectura.verificado_por = None
             trabajo.exigir_sesion()
             calculado = await calculo.calcular(trabajo, muestra, tx_id, assert_owned)
             if isinstance(calculado, calculo.FalloPreparacion):
@@ -629,59 +691,9 @@ class PreparedWryeBackend:
         return verified
 
     async def _exigir_commit(self, tx_id: object, run: pathlib.Path, profile: str) -> None:
-        """La publicación del informe precede al commit. Un ESP y dos JSON no prueban ese commit."""
-        from sky_claw.app.db.journal import OperationStatus, OperationType, TransactionStatus
-
-        if type(tx_id) is not int or tx_id <= 0:
-            raise ValueError("transacción de WB315 ausente o inválida")
-        txn = await self.journal.get_transaction(tx_id)
-        if (
-            txn is None
-            or txn.transaction_id != tx_id
-            or txn.description != _AGENTE
-            or txn.status is not TransactionStatus.COMMITTED
-            or txn.committed_at is None
-            or txn.rolled_back_at is not None
-        ):
-            raise ValueError("transacción WB315 sin confirmar")
-        rows = await self.journal.get_operations_by_transaction(tx_id)
-        expected = {
-            "ritual_id": "wb315-" + run.name,
-            "tool": "Wrye Bash",
-            "tool_version": "315",
-            "files_touched": [str(run.parent.parent)]
-            if self.lectura is not None
-            else [str(p) for p in wrye_mutation_targets(run, self.data_root, profile)],
-        }
-        if (
-            len(rows) != 2
-            or rows[0].id >= rows[1].id
-            or any(
-                row.target_path != str(run.parent.parent if self.lectura is not None else run)
-                or row.agent_id != _AGENTE
-                or row.status is not OperationStatus.COMPLETED
-                or row.operation_type is not OperationType.FILE_MODIFY
-                or not isinstance(row.metadata, dict)
-                or any(row.metadata.get(k) != v for k, v in expected.items())
-                for row in rows
-            )
-        ):
-            raise ValueError("transacción WB315 sin manifiesto e informe del mismo run")
-        action, flight = rows[0].metadata, rows[1].metadata
-        validation = {"success": True, "terminal_state": "confirmed", "quarantine": False, "rollback_verified": False}
-        if (
-            "kind" in action
-            or "transaction_status" in action
-            or "post_run_validation" in action
-            or flight.get("kind") != "flight_report"
-            or flight.get("degraded") is not False
-            or flight.get("transaction_status") != "committed"
-            or not same_json(flight.get("post_run_validation"), validation)
-            or any(not same_json(action.get(k), flight.get(k)) for k in ("summary", "load_order_diff", "rollback_plan"))
-            or not same_json(action.get("records_forwarded"), flight.get("conflicts_resolved"))
-            or await self.journal.get_transaction(tx_id) != txn
-        ):
-            raise ValueError("informe contradictorio en transacción WB315")
+        await exigir_commit_calculo(
+            self.journal, tx_id, run, profile, data_root=None if self.lectura is not None else self.data_root
+        )
 
     def verify_saved(self, root: pathlib.Path, run_id: str, profile: str) -> dict[str, Any]:
         """Verifica bytes físicos y contexto del recibo; no reconstruye ni activa."""

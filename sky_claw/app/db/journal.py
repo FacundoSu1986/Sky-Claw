@@ -4074,6 +4074,45 @@ class StagingJournal(OperationJournal):
     async def mark_rolled_back(self, *args: Any, **kwargs: Any) -> None:
         await self._real_journal.mark_rolled_back(*args, **kwargs)
 
+    # Las lecturas también. El guard de la etapa 7 acredita operaciones de OTRAS
+    # corridas (LOOT, cálculo y activación de la etapa 6), que ya son durables. Esta
+    # clase no tiene conexión propia: heredarlas fallaba con ``AttributeError``.
+
+    @property
+    def swept_pending_transaction_ids_this_open(self) -> frozenset[int]:
+        return self._real_journal.swept_pending_transaction_ids_this_open
+
+    async def get_transaction(self, *args: Any, **kwargs: Any) -> Transaction | None:
+        return await self._real_journal.get_transaction(*args, **kwargs)
+
+    async def list_recent_transactions(self, *args: Any, **kwargs: Any) -> list[Transaction]:
+        return await self._real_journal.list_recent_transactions(*args, **kwargs)
+
+    async def get_operations_by_transaction(self, *args: Any, **kwargs: Any) -> list[JournalEntry]:
+        return await self._real_journal.get_operations_by_transaction(*args, **kwargs)
+
+    async def get_last_operation(
+        self,
+        agent_id: str,
+        statuses: list[OperationStatus] | None = None,
+        *,
+        bajo_raiz: pathlib.Path | None = None,
+        excluir_kind: str | None = None,
+    ) -> JournalEntry | None:
+        # Firma explícita: el límite de instalación que pide el llamador no puede perderse acá.
+        return await self._real_journal.get_last_operation(
+            agent_id, statuses, bajo_raiz=bajo_raiz, excluir_kind=excluir_kind
+        )
+
+    async def get_operation_by_id(self, *args: Any, **kwargs: Any) -> JournalEntry | None:
+        return await self._real_journal.get_operation_by_id(*args, **kwargs)
+
+    async def get_operations_by_agent(self, *args: Any, **kwargs: Any) -> list[JournalEntry]:
+        return await self._real_journal.get_operations_by_agent(*args, **kwargs)
+
+    async def get_operations_by_path(self, *args: Any, **kwargs: Any) -> list[JournalEntry]:
+        return await self._real_journal.get_operations_by_path(*args, **kwargs)
+
     # D2 (PR #493): el handoff durable vive en el journal REAL — el sandbox no
     # crea identidad durable hasta la promoción. Las lecturas se delegan sin
     # diferir: un resume no ocurre dentro del sandbox.

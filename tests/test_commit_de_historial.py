@@ -109,6 +109,10 @@ _COMMITS_DIRECTOS: dict[tuple[str, str], str] = {
     ("app/orchestrator/sync_engine.py::SyncEngine._check_and_update_mod", "commit_transaction"): (
         "propaga; producción construye SyncEngine sin rollback_manager (ver el test de abajo)"
     ),
+    ("local/mo2/wb315_activacion.py::_Operacion.ejecutar", "commit_transaction"): (
+        "Sin commit no hay recibo. Tras despachar a MO2 se preservan el respaldo y la reserva "
+        "para reconciliar, sin anunciar éxito (test_wb315_activacion_transaccion.py, cortes commit y flight)."
+    ),
     ("local/mo2/wrye_bash_binding.py::PreparedWryeBackend._bajo_reserva", "commit_transaction"): (
         "propaga y retiene la reserva: la etapa exige la transacción COMMITTED"
         " (test_wb315_prepared_binding.py, caso ``commit-error``)"
