@@ -4,6 +4,23 @@
 > lo que `main` superó está marcado **`[SUPERADO]`**. El estado vigente vive en
 > [`pending_ooda_status.md`](../pending_ooda_status.md).
 
+## Actualización 2026-12-28: #1246 retiró la adopción de descendientes `[LEÍDO]`
+
+#1246 (en `main` desde el 2026-12-23) sacó la adopción de descendientes por PID/PPID (#877) y el censo y la
+terminación de descendientes en el worker. Lo que contiene hoy es:
+
+- el Job con nombre se crea antes del proceso, y el proceso nace dentro (`job_list_v1`) o el bridge lo asigna por
+  handle (`late_assign_v1`, el MO2 original); sin un proveedor admitido no hay `launch_ack`;
+- el worker espera a verse dentro de ESE Job antes de hacer nada; si no entra, sale con 72 sin abrir un socket y
+  el bridge, dueño del Job, termina lo que haya en él (`vfs_arranque.abortar_por_identidad`). **Límite:** un proceso
+  creado antes de la asignación por handle nace fuera del Job, y ya nadie lo busca por PID: puede quedar vivo;
+- siguen igual el fence de supervisión (#856), `worker_exit` solo con el Job vacío y la cuarentena (#980).
+
+**Evidencia de rig anterior a #1246, sin repetir sobre el árbol nuevo:** DynDOLOD (2026-11-22), Synthesis (2026-12-08)
+y LOOT brokered ([2026-12-12](../validation/2026-12-12_loot_contencion/final-report.md), sin barrera propia). Los dos
+literales siguen en `True` por decisión del propietario; la re-verificación está anotada en
+[`pending_ooda_status.md`](../pending_ooda_status.md), fila F8.
+
 ## Actualización 2026-11-22: el HOLD se levantó `[EJECUTADO EN RIG WINDOWS REAL]`
 
 `_CONTENCION_DEL_WORKER_VERIFICADA` pasa a `True`, en un PR aparte que cambia solo la constante y sus anclas, con las
@@ -45,7 +62,7 @@ El hueco que este informe midió **está cerrado en `main`** y sus tests ya no l
 |---|---|
 | Un mensaje de supervisión entre `launch_ack` y el despacho (el «fence mínimo») | #856: el broker envía `supervised` solo tras un `launch_ack` de ESE job y el worker lo espera antes de crear el nieto. [Informe](2026-11-02_fence_de_supervision_del_broker.md) |
 | El matiz onefile: el hijo Python del bootloader podía quedar fuera del Job | #860/#872: el broker pide un Job con nombre aleatorio (`generar_nombre_de_job`), el bridge lo crea ANTES del proceso y el worker comprueba que vive en ESE Job antes de hablar con el broker. [Informe](2026-11-03_identidad_del_job_onefile.md) |
-| Descendientes creados antes de la asignación | #877 (P1): el bridge adopta a los descendientes antes del `launch_ack` y emite `worker_exit` solo con el Job vacío. [Informe](2026-11-03_identidad_del_job_onefile.md), §12 |
+| Descendientes creados antes de la asignación | **`[SUPERADO por #1246]`** #877 (P1): el bridge adopta a los descendientes antes del `launch_ack` y emite `worker_exit` solo con el Job vacío. [Informe](2026-11-03_identidad_del_job_onefile.md), §12 |
 
 `tests/test_vfs_supervision_fence.py` **cambió de signo**, como este informe lo exigía («el fence no puede
 aterrizar sin invertir su propia evidencia»): la caracterización del hueco pasó a **regresión de la barrera** y la
@@ -109,7 +126,9 @@ se construyó el binario (restricción de la tarea), así que no se puede afirma
 **`[SUPERADO]`** El orden con el ejecutable congelado se midió después (informe de identidad del Job, §4–§5, en
 `windows-latest`) y el matiz quedó cubierto por P2 y P1.
 
-## Secuencia vigente (reconciliada con `main`) `[LEÍDO]`
+## Secuencia reconciliada con `main` al 2026-11-08 `[LEÍDO; SUPERADO en parte por #1246]`
+
+Los pasos 4, 5 y 7 cambiaron: ver «Actualización 2026-12-28» al principio.
 
 | # | Quién | Qué | Dónde |
 |---|---|---|---|

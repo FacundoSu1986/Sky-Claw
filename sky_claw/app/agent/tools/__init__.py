@@ -1156,6 +1156,7 @@ class AsyncToolRegistry:
                 lock_manager=self._lock_manager,
                 # PR-4b2: `synthesis` se instala como trabajo en el MISMO gestor de run_synthesis.
                 synthesis_jobs=self._synthesis_jobs,
+                hitl=self._hitl,
             ),
         )
 

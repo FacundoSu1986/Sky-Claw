@@ -64,7 +64,7 @@ from sky_claw.app.security.keyring_reader import leer_secreto_de_keyring
 from sky_claw.app.security.network_gateway import GatewayTCPConnector, NetworkGateway
 from sky_claw.app.security.path_validator import PathValidator, assert_safe_component
 from sky_claw.app.security.prompt_armor import build_system_header
-from sky_claw.config import SEARCH_TIMEOUT_SECONDS, Config, SystemPaths
+from sky_claw.config import SEARCH_TIMEOUT_SECONDS, Config, SystemPaths, clave_generica_es_de
 from sky_claw.local.ai.patch_advisor_llm import LLMCallable
 from sky_claw.local.auto_detect import AutoDetector, juego_declarado_por_la_instancia_mo2_async, run_off_loop
 from sky_claw.local.local_config import escribir_campo, persistir_campo_bloqueante
@@ -210,7 +210,9 @@ def resolver_api_key_de_arranque(local_cfg: Any, provider_name: str) -> str:
     """API key con la que arranca el proveedor elegido.
 
     La específica del proveedor (``<proveedor>_api_key``) y, si está vacía, la
-    genérica ``llm_api_key``. Un proveedor que no exige key (Ollama) arranca con
+    genérica ``llm_api_key``, solo si es del proveedor guardado: con ``--provider``
+    se puede pedir otro, y no debe recibir la clave ajena ni quedar sembrada en
+    la bóveda como propia. Un proveedor que no exige key (Ollama) arranca con
     ``""``; uno que la exige y no la tiene levanta ``ProviderConfigError``, y el
     arranque deja el router sin proveedor (nunca cae a otro).
     """
@@ -218,7 +220,7 @@ def resolver_api_key_de_arranque(local_cfg: Any, provider_name: str) -> str:
         return ""
     provider_key_name = f"{provider_name}_api_key"
     api_key = getattr(local_cfg, provider_key_name, None)
-    if not api_key:
+    if not api_key and clave_generica_es_de(provider_name, getattr(local_cfg, "llm_provider", None)):
         api_key = local_cfg.llm_api_key
         if api_key:
             logger.info(
@@ -229,7 +231,8 @@ def resolver_api_key_de_arranque(local_cfg: Any, provider_name: str) -> str:
     if not api_key:
         raise ProviderConfigError(
             f"No API key found for provider '{provider_name}'. "
-            f"Checked keyring keys: '{provider_key_name}' and 'llm_api_key'."
+            f"Checked keyring keys: '{provider_key_name}' and 'llm_api_key' "
+            "(the generic key only counts for the provider saved in config.toml)."
         )
     return str(api_key)
 
@@ -3234,6 +3237,9 @@ class AppContext:
         """
         from sky_claw.app.db.load_order_coordination import hay_mutacion_de_load_order_en_vuelo
 
+        coordinador = self.golden_master_coordinator
+        if coordinador is not None and (aviso := coordinador.aviso_cierre_cofre):
+            return aviso
         # Corridas en segundo plano del agente: no todas pasan por el broker (DynDOLOD standalone es un subproceso
         # local). Se enumeran TODOS los gestores; el ancla ``test_el_cierre_consulta_todos_los_gestores_del_agente``
         # rompe si aparece uno nuevo sin consultarse acá.

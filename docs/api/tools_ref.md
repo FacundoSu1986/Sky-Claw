@@ -113,14 +113,24 @@ instalar no los activa: sin `+<Nombre>` en el `modlist.txt` del perfil el VFS no
 monta. Por eso `setup_tools` recibe el `mo2` y el perfil de la sesión (los mismos que
 inyecta `AsyncToolRegistry`) y activa cada mod instalado con `add_mod_to_modlist`. Un
 único helper (`_activar_en_modlist`) resuelve esa activación para las dos ramas. Cada
-entrada devuelve `activados` y `activacion` (`ok`, `parcial`, `fallo`, `no_disponible` o
-`vacio`); al salir de la activación `success` vale exactamente `activacion == "ok"` y
+entrada devuelve `activados` y `activacion` (`ok`, `parcial`, `fallo`, `no_disponible`,
+`denegada` o `vacio`); al salir de la activación `success` vale exactamente `activacion == "ok"` y
 `message` sólo es vacío en éxito. Sin `mo2` o sin perfil la activación es `no_disponible`
 y `success` es `false`: el mod quedó en disco pero no se afirma que esté activo.
 `vacio` significa que el instalador no devolvió ningún componente (ni siquiera hay qué
 activar): se reporta como fallo para que una lista vacía no se lea como «todo activado».
 Hoy ningún instalador lo produce; existe como guard del helper y lo ejerce un test con
 Community Shaders.
+
+Esa activación pide aprobación siempre (también con «Modo local»), aparte de las de descarga y
+aunque los mods ya estuvieran en disco (SEC-08). El pedido nombra sólo los mods que va a activar:
+si ya están todos activos en el perfil no pregunta y responde `ok`. Sin aprobación (rechazo, 60 s
+sin respuesta o sin canal) no toca el `modlist.txt` y responde `success: false`, `status: "denied"`
+y `activacion: "denegada"`: lo instalado queda en disco y `activados` lista lo que ya estaba activo.
+Si acaba de instalar algo guarda igual el registro en la configuración; si ya estaba todo instalado
+no lo reescribe. `ngio` y `community_shaders` en la misma llamada son dos pedidos, y el router
+suma tiempo por uno solo: conviene pedirlos por separado.
+Ancla: `tests/test_seguridad_autorizacion_binding.py`.
 
 El guardado de la configuración corre **después** y puede degradar el resultado, sin
 tocar `activacion`:
