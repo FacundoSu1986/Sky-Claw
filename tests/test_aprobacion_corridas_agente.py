@@ -417,8 +417,9 @@ HERRAMIENTAS_CON_HITL_DIRECTO: dict[str, tuple[str, str]] = {
     "save_bodyslide_preset": ("sky_claw/app/agent/tools/bodyslide_tools.py", "guardar_preset_bodyslide"),
     "save_bodyslide_winner": ("sky_claw/app/agent/tools/bodyslide_tools.py", "guardar_ganador_bodyslide"),
     "fijar_preset_synthesis": ("sky_claw/local/tools/synthesis_fuentes_git.py", "resolver_refs_remotos"),
-    # ``operar_xedit`` envuelve las tres operaciones de ``CON_APROBACION`` con ``HitlGateMiddleware(hitl)``.
+    # ``operar_xedit`` envuelve las cuatro operaciones de ``CON_APROBACION`` con ``HitlGateMiddleware(hitl)``.
     "xedit_patch_create": ("sky_claw/app/orchestrator/tool_strategies/middleware.py", "HitlGateMiddleware"),
+    "xedit_patch_commit": ("sky_claw/app/orchestrator/tool_strategies/middleware.py", "HitlGateMiddleware"),
     "xedit_refresh": ("sky_claw/app/orchestrator/tool_strategies/middleware.py", "HitlGateMiddleware"),
     "xedit_admit_snapshot": ("sky_claw/app/orchestrator/tool_strategies/middleware.py", "HitlGateMiddleware"),
 }
@@ -460,6 +461,15 @@ HERRAMIENTAS_SOLO_LECTURA: frozenset[str] = frozenset(
         # Operaciones de solo lectura / vista previa de ``xedit_bridge_catalogo.CATALOGO``.
         "xedit_status",
         "xedit_job",
+        "xedit_capabilities",
+        "xedit_resolve",
+        "xedit_schema",
+        "xedit_scan",
+        "xedit_batch_read",
+        "xedit_compare",
+        "xedit_dependencies",
+        "xedit_snapshot_diff",
+        "xedit_list_cycles",
         "xedit_plugins",
         "xedit_plugin_contents",
         "xedit_query",
@@ -472,6 +482,12 @@ HERRAMIENTAS_SOLO_LECTURA: frozenset[str] = frozenset(
         "xedit_snapshot",
         "xedit_proposal",
         "xedit_patch_preview",
+        "xedit_merge",
+        "xedit_redirect",
+        "xedit_translate",
+        "xedit_leveled_list",
+        "xedit_recipe",
+        "xedit_verify_patch",
     }
 )
 
@@ -577,7 +593,10 @@ def test_cada_tool_con_hitl_directo_invoca_request_approval_en_su_modulo() -> No
 
     # Ancla de hermanos para xEdit Bridge: quitar una operación de CON_APROBACION o el gate de operar_xedit rompe esto.
     xedit_en_directo = {t for t in HERRAMIENTAS_CON_HITL_DIRECTO if t.startswith("xedit_")}
-    assert frozenset({"xedit_patch_create", "xedit_refresh", "xedit_admit_snapshot"}) == CON_APROBACION
+    assert (
+        frozenset({"xedit_patch_create", "xedit_patch_commit", "xedit_refresh", "xedit_admit_snapshot"})
+        == CON_APROBACION
+    )
     assert xedit_en_directo == CON_APROBACION
 
     ruta_op = raiz / "sky_claw/app/agent/tools/xedit_operaciones.py"

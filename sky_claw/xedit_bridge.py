@@ -1,4 +1,4 @@
-"""Consola local de xEdit Bridge 1.6. Uso: python -m sky_claw.xedit_bridge --help.
+"""Consola local de xEdit Bridge 2.0. Uso: python -m sky_claw.xedit_bridge --help.
 
 Solo para el operador. El agente y el dispatcher no tienen una herramienta de consola.
 Las rutas relativas de las opciones se interpretan desde la raíz del bridge.
@@ -17,7 +17,7 @@ from sky_claw.local.tools.xedit_bridge_client import BridgeError, InstalacionBri
 def main() -> int:
     raiz = Path(os.environ.get("XEDIT_BRIDGE_ROOT", "").strip())
     if not raiz.is_absolute() or not (raiz / "bridge.py").is_file():
-        print("Definí XEDIT_BRIDGE_ROOT con la ruta absoluta del bridge 1.6 que contiene bridge.py.", file=sys.stderr)
+        print("Definí XEDIT_BRIDGE_ROOT con la ruta absoluta del bridge que contiene bridge.py.", file=sys.stderr)
         return 2
     args = sys.argv[1:] or ["--help"]
     try:
