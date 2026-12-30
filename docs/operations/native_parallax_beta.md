@@ -33,6 +33,18 @@
 Son medidas contra alturas conocidas, no pruebas dentro del juego. Detalle en el
 [ensayo NP-D2](../design/research/native-parallax/np-d2-red-periodica.md).
 
+## Qué cambia al repetir un lote
+
+- La primera vez que autorices la escritura con el cálculo `pcg-rfft2-v1`, Sky-Claw vuelve a generar
+  las salidas de versiones anteriores. El manifiesto guarda la versión en `procedencia.entorno`.
+  Si repetís el lote con la misma entrada, parámetros y entorno, una salida vigente figura como `OMITIDA`.
+- Una normal frontal uniforme puede quedar un poco inclinada al guardar los canales con pocos bits.
+  Sky-Claw reconoce los códigos centrales del formato y evita amplificar esa diferencia.
+  El informe marca `NO_PROCESADA` y explica que falta rango de altura. El lote queda incompleto.
+  **Si ya existía un `_p.dds` para esa textura, sigue en disco.** Revisalo antes de usar el resultado.
+- Con bordes periódicos una pendiente constante tampoco produce relieve. Si la inclinación es
+  intencional y la textura no se repite, probá `--bordes neumann` sobre una copia.
+
 ## Probar la corrección de inclinaciones
 
 En `generar`, `--filtro coherencia` reduce el relieve de las escalas donde las pendientes de la normal

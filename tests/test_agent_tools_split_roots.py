@@ -16,6 +16,7 @@ import pytest
 from sky_claw.app.agent.tools import AsyncToolRegistry
 from sky_claw.app.agent.tools.external_tools import setup_tools
 from sky_claw.app.agent.tools.system_tools import install_mod_from_archive
+from sky_claw.app.security.hitl import Decision
 from sky_claw.app.security.path_validator import PathValidator
 from sky_claw.local.mo2.vfs import MO2Controller
 from tests._candado_libre import GestorQueConcede
@@ -153,6 +154,7 @@ async def test_setup_tools_ngio_y_cs_usan_mods_dir_explicito(split_topology: dic
             mo2=mo2,
             profile="Test",
             lock_manager=GestorQueConcede(),
+            hitl=MagicMock(request_approval=AsyncMock(return_value=Decision.APPROVED)),
         )
 
         res = json.loads(res_raw)

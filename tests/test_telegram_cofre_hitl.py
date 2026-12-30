@@ -363,3 +363,78 @@ async def test_cerrar_senala_cancelacion_al_inventario_del_paso_aprobado() -> No
             await coordinador.cerrar()
         else:
             await asyncio.gather(cierre, return_exceptions=True)
+
+
+@pytest.mark.parametrize("accion", ["copia", "sellado", "reanudar", "completar", "abortar"])
+async def test_boton_cerrar_avisa_solo_mientras_el_cofre_trabaja(monkeypatch, accion, tmp_path):
+    from sky_claw.app.gui import sky_claw_gui as gui
+    from sky_claw.app.gui.controllers.ritual_runner import STORE_KEY_RITUAL_FEEDBACK
+    from sky_claw.app.gui.state.reactive_store import ReactiveStore
+    from sky_claw.app_context import AppContext
+
+    sender = _crear_sender_simulado()
+    objetivo = gm.ObjetivoTransicionGoldenMaster(tmp_path, tmp_path, "prueba")
+    coordinador = gm.CoordinadorTelegramGoldenMaster(sender=sender, operador_autorizado=OPERADOR, objetivo=objetivo)
+    contexto = AppContext.__new__(AppContext)
+    contexto.golden_master_coordinator = coordinador
+    for nombre in (
+        "lod_jobs",
+        "synthesis_jobs",
+        "bodyslide_jobs",
+        "admisiones_nativas",
+        "servicio_de_etapa9",
+        "vfs_broker",
+    ):
+        setattr(contexto, nombre, None)
+    store = ReactiveStore()
+    store.set(gui._APP_CONTEXT_KEY, contexto)
+    monkeypatch.setattr(gui, "get_store", lambda: store)
+    apagar = MagicMock()
+    monkeypatch.setattr(gui.app, "shutdown", apagar)
+    loop = asyncio.get_running_loop()
+    inicio = asyncio.Event()
+    liberar = threading.Event()
+
+    def demorar(*args, **kwargs):
+        loop.call_soon_threadsafe(inicio.set)
+        assert liberar.wait(5)
+        raise gm.FrozenRuntimeError("fallo simulado")
+
+    monkeypatch.setattr(gm, "_soltar_lock_huerfano", lambda *_: None)
+    sesion = MagicMock()
+    sesion.ejecutar.side_effect = sesion.reanudar.side_effect = sesion.completar_pendiente.side_effect = demorar
+    monkeypatch.setattr(gm, "SesionTransicionGoldenMaster", lambda **_: sesion)
+    if accion == "copia":
+        await coordinador.solicitar_desde_cofre("preparar", propuesta=gm.PropuestaCofre("A4a", "Guardar", demorar))
+        assert contexto.operacion_externa_en_curso() is None
+        boton, mensaje = _ultimo_boton_cofre(sender)
+        trabajo = coordinador.procesar_actualizacion(_update_callback(1, boton, message_id=mensaje))
+    elif accion == "sellado":
+        activa = gm._SesionActiva(sesion, MagicMock(), MagicMock(), "token", OPERADOR, 1)
+        trabajo = coordinador._correr_decision_y_ejecucion(
+            sesion_activa=activa, decision=gm.DecisionConsentimiento.APROBAR, identidad=MagicMock()
+        )
+    elif accion == "abortar":
+        sesion.abortar_pendiente.side_effect = demorar
+        comando = "/gm_abortar_pendiente 459cc31e-2754-4e02-9a52-4a8fef4b8efa ninguna prueba"
+        trabajo = coordinador.procesar_actualizacion(_update_texto(1, comando))
+    else:
+        recuperar = coordinador._correr_reanudar if accion == "reanudar" else coordinador._correr_completar_pendiente
+        trabajo = recuperar(chat_id=OPERADOR, transition_id="prueba")
+    tarea = asyncio.create_task(trabajo)
+    try:
+        await asyncio.wait_for(inicio.wait(), 2)
+        assert gui._cerrar_sky_claw() is False
+        aviso = store.get(STORE_KEY_RITUAL_FEEDBACK)
+        assert aviso["type"] == "warning"
+        esperado = {"copia": "copia", "abortar": "reversión del sellado"}.get(accion, "sellado")
+        assert esperado in aviso["text"]
+        apagar.assert_not_called()
+        liberar.set()
+        await tarea
+        assert coordinador.aviso_cierre_cofre is None
+        assert gui._cerrar_sky_claw() is True
+        apagar.assert_called_once()
+    finally:
+        liberar.set()
+        await coordinador.cerrar()
