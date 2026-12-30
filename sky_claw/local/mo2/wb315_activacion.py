@@ -46,6 +46,13 @@ AGENTE = "wb315-native-activation"
 _PLAZO = 180.0
 
 
+def _causa(error: BaseException) -> str:
+    """Tipo y código del sistema. El mensaje puede contener rutas privadas."""
+    if isinstance(error, OSError):
+        return calculo.FalloPreparacion.desde(error).causa
+    return type(error).__name__
+
+
 def _ahora() -> float:
     return time.monotonic()
 
@@ -325,6 +332,7 @@ class _Operacion:
     tx_id: int | None = None
     enviada: bool = False
     restaurada: bool = False
+    causa: str | None = None
 
     async def ejecutar(self) -> dict[str, Any]:
         c = self.custodia
@@ -404,11 +412,16 @@ class _Operacion:
             )
             await c.comprobar()
             await journal.persist_flight_report(vuelo, agent_id=AGENTE, transaction_id=ident)
+            # El journal cedió el loop. El control que sólo cubre las tres listas no ve
+            # un cambio en los demás archivos respaldados, ni antes ni después del commit.
+            await tx.fenced_io(respaldo.comprobar, activado=True)
             await c.comprobar()
             await journal.commit_transaction(ident)
             await exigir_commit(journal, reserva, foto)
             if await _comprobar_posterior(c, reserva, datos) != foto:
                 raise ValueError("Cambiaron las listas durante el commit.")
+            await tx.fenced_io(respaldo.comprobar, activado=True)
+            await c.comprobar()
             # Desde aquí el cambio de MO2 está concluido y respaldado por el
             # journal. Una interrupción del CAS sólo admite reconciliar ese commit.
             c.orden.acreditar_cierre()
@@ -427,7 +440,9 @@ class _Operacion:
                 "perfil": r.perfil,
                 "patch_active": True,
             }
-        except (Exception, asyncio.CancelledError):
+        except (Exception, asyncio.CancelledError) as original:
+            # Un fallo al restaurar reemplaza a esta excepción antes de llegar al registro.
+            self.causa = _causa(original)
             if not self.enviada:
                 await c.comprobar()
                 if respaldo is not None:
@@ -609,20 +624,26 @@ class ActivacionWB315:
             # Una única emisión correlacionada. Nunca registrar la excepción con rutas privadas.
             ident = operacion.tx_id if operacion else None
             pendiente = bool(ident and operacion and not operacion.restaurada)
+            final = _causa(exc)
+            causa = operacion.causa if operacion and operacion.causa else final
+            sin_restaurar = bool(operacion and operacion.causa and not operacion.enviada and not operacion.restaurada)
             logger.error(
-                "Activación WB315 interrumpida (%s). Reconciliación pendiente=%s.",
-                type(exc).__name__,
+                "Activación WB315 interrumpida (%s). Fallo posterior al restaurar o cerrar: %s. "
+                "Reconciliación pendiente=%s.",
+                causa,
+                final if sin_restaurar or final != causa else "ninguno",
                 pendiente,
                 extra={"pipeline_stage": 6, "tx_id": ident},
             )
             if isinstance(exc, asyncio.CancelledError):
                 raise
-            respuesta = _rechazo(
-                "Conservá la copia y el respaldo. Hace falta reconciliar la activación."
-                if pendiente
-                else "Activación detenida. Volvé a verificar el parche y el orden de LOOT.",
-                pendiente=pendiente,
-            )
+            if pendiente:
+                mensaje = "Conservá la copia y el respaldo. Hace falta reconciliar la activación."
+            elif causa == "OSError:ENOSPC":
+                mensaje = "No hay espacio suficiente en la unidad. Liberá espacio y volvé a verificar el parche."
+            else:
+                mensaje = "Activación detenida. Volvé a verificar el parche y el orden de LOOT."
+            respuesta = _rechazo(mensaje, pendiente=pendiente)
             respuesta.update(tx_id=ident, rollback_verified=bool(operacion and operacion.restaurada))
             return respuesta
         finally:

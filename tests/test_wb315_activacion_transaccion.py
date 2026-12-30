@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import logging
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
@@ -25,6 +26,7 @@ from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker, vfs_instance_id
 from sky_claw.local.tools import etapa6_testigos as store
 from sky_claw.local.tools import stage_readiness as dag
 from tests.test_wb315_activacion_puente import _drenar, organizar
+from tests.test_wb315_activacion_respaldo import llenar_disco
 from tests.test_wb315_inicio import ingreso as ingreso
 from tests.test_wb315_orden_mo2 import JOB
 from tests.test_wb315_panel_lectura import _entradas, _motor, _servicio
@@ -380,6 +382,82 @@ async def test_cortes_por_frontera_sin_falso_exito(calculada, punto, monkeypatch
         assert not (await d.activacion.responder(ficha, d.persona, True))["success"]
 
 
+@pytest.mark.parametrize("escritos", [0, 40])
+async def test_sin_espacio_al_copiar_restaura_todo_y_permite_reintentar(calculada, monkeypatch, caplog, escritos):
+    d = calculada
+    ficha = await _prever(d)
+    with monkeypatch.context() as m, caplog.at_level(logging.ERROR, logger=d.act.__name__):
+        llenar_disco(m, d.qt.destino, escritos)
+        r = await d.activacion.responder(ficha, d.persona, True)
+
+    assert not r["success"] and r["rollback_verified"] and not r["recuperacion_pendiente"], r
+    assert "espacio" in r["message"]
+    assert not d.qt.destino.parent.exists() and not d.qt.pasos
+    assert _entradas(d) == d.antes and d.a.disponible_wb315(d.clave)
+    assert (await estado_reserva()).token is None
+    assert (await d.grupo.journal.get_transaction(r["tx_id"])).status is TransactionStatus.ROLLED_BACK
+    (incidente,) = [x for x in caplog.records if x.name == d.act.__name__]
+    assert "OSError:ENOSPC" in incidente.getMessage()
+    nueva = await d.activacion.responder(await _prever(d), d.persona, True)
+    assert nueva["success"] and nueva["tx_id"] > r["tx_id"], nueva
+    assert _seis(d) == dag.StageReadinessState.COMMITTED_FRESH
+
+
+@pytest.mark.parametrize("origen", ["error", "cancelación"])
+async def test_el_registro_no_pierde_la_causa_si_tambien_falla_la_restauracion(calculada, monkeypatch, caplog, origen):
+    d = calculada
+    ficha = await _prever(d)
+    copiar = d.act.copias.Alta.copiar
+
+    def copiar_y_fallar(*args):
+        copiar(*args)
+        d.qt.destino.write_bytes(b"tercero")
+        if origen == "cancelación":
+            raise asyncio.CancelledError()
+        raise PermissionError(errno.EACCES, str(d.carpeta))
+
+    monkeypatch.setattr(d.act.copias.Alta, "copiar", copiar_y_fallar)
+
+    with caplog.at_level(logging.ERROR, logger=d.act.__name__):
+        r = await d.activacion.responder(ficha, d.persona, True)
+
+    assert r["recuperacion_pendiente"] and not r["rollback_verified"]
+    assert d.qt.destino.read_bytes() == b"tercero"
+    (incidente,) = [x for x in caplog.records if x.name == d.act.__name__]
+    mensaje = incidente.getMessage()
+    assert {"error": "OSError:EACCES", "cancelación": "CancelledError"}[origen] in mensaje
+    assert "ValueError" in mensaje and str(d.carpeta) not in mensaje
+    assert incidente.pipeline_stage == 6 and incidente.tx_id == r["tx_id"] and incidente.exc_info is None
+
+
+@pytest.mark.parametrize("archivo", ["archives.txt", "lockedorder.txt", "settings.ini", "ajeno.ini"])
+@pytest.mark.parametrize(("momento", "estado"), [("informe", "PENDING"), ("commit", "COMMITTED")])
+async def test_el_resto_del_perfil_se_vuelve_a_cotejar_hasta_publicar_el_recibo(
+    calculada, monkeypatch, momento, estado, archivo
+):
+    """Las tres listas ya se releían después del commit. Los demás archivos respaldados también."""
+    d = calculada
+    ficha = await _prever(d)
+    nombre = {"informe": "persist_flight_report", "commit": "commit_transaction"}[momento]
+    original = getattr(d.grupo.journal, nombre)
+
+    async def intercalar(*args, **kwargs):
+        await original(*args, **kwargs)
+        (d.carpeta / archivo).write_bytes(b"cambio externo")
+
+    monkeypatch.setattr(d.grupo.journal, nombre, intercalar)
+
+    r = await d.activacion.responder(ficha, d.persona, True)
+
+    assert not r["success"] and r["recuperacion_pendiente"], r
+    assert (await d.grupo.journal.get_transaction(r["tx_id"])).status is TransactionStatus[estado]
+    assert d.a.leer_recibo(d.clave) is None
+    assert d.a.pendiente_wb315(d.clave).tx_activacion == r["tx_id"]
+    assert (await estado_reserva()).token is not None
+    assert _seis(d) != dag.StageReadinessState.COMMITTED_FRESH
+    assert (d.carpeta / archivo).read_bytes() == b"cambio externo"
+
+
 @pytest.mark.parametrize(
     "cambio", ["ninguno", "respaldo", "nuevo sort", "ganador", "sin cierre", "sesion", "informe", "otra base"]
 )
@@ -511,18 +589,25 @@ async def _reemplazar_lease_de_mods(gestor, d):
     return nueva
 
 
-@pytest.mark.parametrize("punto", ["copia", "rollback", "commit"])
+@pytest.mark.parametrize("punto", ["copia", "rollback", "commit", "cierre"])
 async def test_sustituir_solo_candado_de_mods_impide_publicar_o_revertir(calculada, monkeypatch, punto):
     d = calculada
     ficha = await _prever(d)
     gestor = d.grupo.lock_manager
     original = d.act.tx.fenced_io
     nuevas = []
+    cotejos = []
 
     async def intercalar(fn, *args, **kwargs):
         resultado = await original(fn, *args, **kwargs)
         tras_copia = getattr(fn, "__func__", None) is d.act.copias.Alta.copiar
-        if (tras_copia and punto != "commit") or (fn is salida.inspeccionar and punto == "commit" and not nuevas):
+        if kwargs == {"activado": True}:
+            cotejos.append(fn)
+        if (
+            (tras_copia and punto in ("copia", "rollback"))
+            or (fn is salida.inspeccionar and punto == "commit" and not nuevas)
+            or (len(cotejos) == 3 and punto == "cierre" and not nuevas)
+        ):
             nuevas.append(await _reemplazar_lease_de_mods(gestor, d))
             if punto == "rollback":
                 raise OSError("corte antes del envío")
@@ -538,9 +623,11 @@ async def test_sustituir_solo_candado_de_mods_impide_publicar_o_revertir(calcula
     assert d.a.leer_recibo(d.clave) is None
     assert d.a.pendiente_wb315(d.clave).tx_activacion == respuesta["tx_id"]
     assert d.qt.destino.read_bytes() == d.privado.read_bytes()
-    if punto != "commit":
+    if punto in ("copia", "rollback"):
         assert not d.qt.pasos
-    assert (await d.grupo.journal.get_transaction(respuesta["tx_id"])).status is TransactionStatus.PENDING
+    # El último cotejo es posterior al commit. Sin el candado no se publica el recibo.
+    estado = TransactionStatus.COMMITTED if punto == "cierre" else TransactionStatus.PENDING
+    assert (await d.grupo.journal.get_transaction(respuesta["tx_id"])).status is estado
     assert _seis(d) != dag.StageReadinessState.COMMITTED_FRESH
 
 

@@ -7,6 +7,7 @@ archivos es preferible a competir con el gestor por el perfil.
 
 from __future__ import annotations
 
+import hashlib
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,7 @@ from sky_claw.local.mo2.wrye_bash_contract import _path
 from sky_claw.local.tools.etapa6_testigos import ReservaWB315
 
 _LISTAS = ("modlist.txt", "plugins.txt", "loadorder.txt")
+_BLOQUE = 1024**2
 
 
 def _digest(archivo: Path) -> str | None:
@@ -145,12 +147,24 @@ def _identidad(p: Path) -> tuple[int, int]:
     return s.st_dev, s.st_ino
 
 
+def _es_comienzo(copia: Path, original: Path, sha256: str) -> bool:
+    """``copia`` sólo contiene los primeros bytes de ``original``, que sigue siendo el aprobado."""
+    huella = hashlib.sha256()
+    with _path(copia).open("rb") as escrito, _path(original).open("rb") as fuente:
+        while datos := fuente.read(_BLOQUE):
+            huella.update(datos)
+            if not datos.startswith(escrito.read(len(datos))):
+                return False
+        return not escrito.read(1) and huella.hexdigest() == sha256
+
+
 @dataclass(slots=True)
 class Alta:
     destino: Path
     sha256: str
     directorio: tuple[int, int] | None = None
     archivo: tuple[int, int] | None = None
+    privado: Path | None = None
 
     def crear(self) -> None:
         carpeta = _path(self.destino.parent)
@@ -160,10 +174,11 @@ class Alta:
     def copiar(self, privado: Path) -> None:
         if _identidad(self.destino.parent) != self.directorio or _digest(privado) != self.sha256:
             raise ValueError("Se perdió la identidad de la salida o del ESP privado.")
+        self.privado = privado
         with _path(privado).open("rb") as origen, _path(self.destino).open("xb") as destino:
             st = os.fstat(destino.fileno())
             self.archivo = st.st_dev, st.st_ino
-            while datos := origen.read(1024**2):
+            while datos := origen.read(_BLOQUE):
                 destino.write(datos)
             destino.flush()
             os.fsync(destino.fileno())
@@ -174,6 +189,18 @@ class Alta:
         ):
             raise ValueError("El ESP original y su copia no coinciden.")
 
+    def _es_propio(self) -> bool:
+        """Sin espacio en la unidad queda un ESP cortado, que nunca tendrá el SHA-256 aprobado.
+
+        Se acepta si es el mismo archivo que se creó y todo su contenido es el comienzo
+        del original. Un solo byte distinto significa que intervino otro programa.
+        """
+        if _identidad(self.destino) != self.archivo:
+            return False
+        return _digest(self.destino) == self.sha256 or (
+            self.privado is not None and _es_comienzo(self.destino, self.privado, self.sha256)
+        )
+
     def deshacer(self) -> None:
         carpeta = _path(self.destino.parent)
         if self.directorio is None and not carpeta.exists():
@@ -182,7 +209,7 @@ class Alta:
         if _identidad(carpeta) != self.directorio or list(carpeta.iterdir()) != esperados:
             raise ValueError("No se puede atribuir el contenido del mod a esta operación.")
         if self.archivo is not None:
-            if _digest(self.destino) != self.sha256 or _identidad(self.destino) != self.archivo:
+            if not self._es_propio():
                 raise ValueError("El ESP ya no corresponde a esta operación.")
             self.destino.unlink()
         if _identidad(carpeta) != self.directorio:
