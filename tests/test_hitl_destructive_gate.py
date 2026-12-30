@@ -484,6 +484,7 @@ class TestDestructiveToolPatterns:
             # ADR 0018: copia archivos al laboratorio del xEdit Bridge.
             "admitir_plugin_nativo",
             "xedit_patch_create",
+            "xedit_patch_commit",
             "xedit_refresh",
             "xedit_admit_snapshot",
             # PR 4b2a: BodySlide reconstruye las mallas del grupo.
