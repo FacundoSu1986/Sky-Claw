@@ -16,11 +16,13 @@ import subprocess
 import time
 import tomllib
 import uuid
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from sky_claw.app.gui import ventana
 from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import portable, vista_stock
+from sky_claw.local.mo2.wb315_candidate_lab import external_dll_search
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _SYNCHRONIZE = 0x00100000
@@ -231,6 +233,26 @@ def construir_comando_sesion(datos: DatosCopiaLanzable, *, wait_pid: int | None 
     return cmd
 
 
+def lanzar_desacoplado(
+    comando: Sequence[str], *, directorio: Path, entorno: Mapping[str, str], registro: Path
+) -> subprocess.Popen[bytes]:
+    """Lanza un programa que sigue abierto cuando termina éste. Sus bibliotecas no salen del runtime congelado."""
+    flags = 0
+    if os.name == "nt":
+        flags = _DETACHED_PROCESS | _CREATE_NEW_PROCESS_GROUP | _CREATE_NO_WINDOW
+    with registro.open("xb") as salida, external_dll_search():
+        return subprocess.Popen(
+            list(comando),
+            cwd=directorio,
+            env=dict(entorno),
+            stdin=subprocess.DEVNULL,
+            stdout=salida,
+            stderr=subprocess.STDOUT,
+            close_fds=True,
+            creationflags=flags,
+        )
+
+
 def lanzar_sesion_aislada(raiz: Path, *, wait_pid: int | None = None) -> int:
     """Lanza la GUI de la copia preparada en un proceso desacoplado y devuelve su PID."""
     datos = verificar_copia_lanzable(raiz)
@@ -239,21 +261,7 @@ def lanzar_sesion_aislada(raiz: Path, *, wait_pid: int | None = None) -> int:
     logs_dir = portable.regular(datos.controller / "logs")
     logs_dir.mkdir(parents=True, exist_ok=True)
     log_path = portable.regular(logs_dir / f"handoff-{uuid.uuid4().hex}.log")
-    flags = 0
-    if os.name == "nt":
-        flags = _DETACHED_PROCESS | _CREATE_NEW_PROCESS_GROUP | _CREATE_NO_WINDOW
-    with log_path.open("xb") as log_file:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=datos.controller,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=log_file,
-            stderr=subprocess.STDOUT,
-            close_fds=True,
-            creationflags=flags,
-        )
-    return int(proc.pid)
+    return int(lanzar_desacoplado(cmd, directorio=datos.controller, entorno=env, registro=log_path).pid)
 
 
 def _esperar_pid_windows(wait_pid: int, restante_ms: int) -> None:

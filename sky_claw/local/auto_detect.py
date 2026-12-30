@@ -153,6 +153,26 @@ def programa_registrado(ejecutable: str) -> pathlib.Path | None:
     return None
 
 
+def pythons_registrados(version: str) -> list[pathlib.Path]:
+    """Intérpretes de python.org de esa versión («3.11»), primero el del usuario y después el de todos (PEP 514).
+
+    ``PythonCore`` es el nombre reservado para python.org. Conda, uv y otros se registran con el suyo. Con el perfil
+    aislado no busca nada.
+    """
+    if perfil_aislado() or not _HAS_WINREG:
+        return []
+    clave = rf"SOFTWARE\Python\PythonCore\{version}\InstallPath"
+    rutas = []
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        programa = _read_registry_value(hive, clave, "ExecutablePath")
+        if not programa:
+            carpeta = _read_registry_value(hive, clave, "")
+            programa = os.path.join(carpeta, "python.exe") if carpeta else ""
+        if programa and pathlib.Path(programa).is_file():
+            rutas.append(pathlib.Path(programa))
+    return rutas
+
+
 # ---------------------------------------------------------------------------
 # Steam library folders parser
 # ---------------------------------------------------------------------------
