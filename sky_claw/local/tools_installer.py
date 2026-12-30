@@ -3204,6 +3204,7 @@ class ToolsInstaller:
         assets: list[dict[str, Any]] = data.get("assets", [])
         archives = [a for a in assets if str(a.get("name", "")).lower().endswith((".zip", ".7z"))]
 
+        chosen: dict[str, Any] | None
         if select is not None:
             chosen = select(archives)  # el selector lanza ToolInstallError si nada matchea
         else:
