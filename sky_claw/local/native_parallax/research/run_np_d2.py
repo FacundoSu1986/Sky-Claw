@@ -36,6 +36,7 @@ import numpy as np
 from sky_claw.local.native_parallax import gates
 from sky_claw.local.native_parallax.experiments import seleccion
 from sky_claw.local.native_parallax.research import np_d2_corpus as corpus
+from sky_claw.local.native_parallax.research._entrenamiento import exigir_entrenamiento_local
 
 REGISTRO = Path(__file__).resolve().parents[4] / "docs/design/research/native-parallax/np-d2-red-periodica.json"
 TOLERANCIA = 0.05
@@ -74,6 +75,7 @@ def _matriz(mediciones: Sequence[Mapping[str, Any]]) -> np.ndarray:
 
 def ajustar_selector(x: np.ndarray, malo: np.ndarray, *, penalizacion: float = 3.0) -> dict[str, list[float]]:
     """Regresión logística con penalización cuadrática sobre variables tipificadas. Newton hasta converger."""
+    exigir_entrenamiento_local()
     media, desvio = x.mean(0), x.std(0) + 1e-9
     a = np.column_stack([np.ones(len(x)), (x - media) / desvio])
     castigo = np.diag([0.0] + [penalizacion] * x.shape[1])
@@ -395,6 +397,7 @@ def _lote_de_desarrollo(a: argparse.Namespace) -> tuple[Any, list[str]]:
 
 
 def _orden_entrenar(a: argparse.Namespace) -> None:
+    exigir_entrenamiento_local()
     import torch
 
     from sky_claw.local.native_parallax.research import np_d2_red as red

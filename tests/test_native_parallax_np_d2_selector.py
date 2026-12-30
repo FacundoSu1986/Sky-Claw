@@ -14,6 +14,7 @@ import pytest
 from sky_claw.local.native_parallax.experiments import seleccion
 from sky_claw.local.native_parallax.research import np_d2_corpus as corpus
 from sky_claw.local.native_parallax.research import run_np_d2 as ensayo
+from tests._entrenamiento_manual import solo_entrenamiento_manual
 
 
 def _medicion(i: int, azar: np.random.Generator, *, dificil: float) -> dict[str, Any]:
@@ -31,6 +32,23 @@ def _muestra(n: int, semilla: int, inicio: int = 0) -> list[dict[str, Any]]:
     return [_medicion(inicio + i, azar, dificil=float(azar.normal(0.3, 1))) for i in range(n)]
 
 
+def _selector_fijo() -> dict[str, list[float]]:
+    """La muestra sintética define la dificultad como q. El puntaje solo debe conservar ese orden."""
+    rasgos = (*ensayo.RASGOS_LOGARITMICOS, *ensayo.RASGOS_LINEALES)
+    return {
+        "media": [0.0] * len(rasgos),
+        "desvio": [1.0] * len(rasgos),
+        "pesos": [0.0, *(float(k == "q") for k in rasgos)],
+    }
+
+
+@pytest.fixture
+def selector_fijo(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Congelar y validar cortes sigue recorriendo los pliegues sin estimar coeficientes."""
+    monkeypatch.setattr(ensayo, "ajustar_selector", lambda x, malo: _selector_fijo())
+
+
+@solo_entrenamiento_manual
 def test_el_selector_ordena_y_su_gradiente_se_anula() -> None:
     muestra = _muestra(400, 0)
     x = ensayo._matriz(muestra)
@@ -43,20 +61,26 @@ def test_el_selector_ordena_y_su_gradiente_se_anula() -> None:
     assert abs((p - malo).sum()) < 1e-6
 
 
+def test_puntuar_con_coeficientes_fijos_conserva_el_orden_y_la_escala() -> None:
+    azar = np.random.default_rng(20)
+    muestra = [_medicion(i, azar, dificil=q) for i, q in enumerate((-math.log(3), 0.0, math.log(3)))]
+    np.testing.assert_allclose(ensayo.puntuar(_selector_fijo(), ensayo._matriz(muestra)), [0.25, 0.5, 0.75])
+
+
 def test_los_puntajes_de_desarrollo_no_usan_la_propia_familia(monkeypatch: pytest.MonkeyPatch) -> None:
     muestra = _muestra(200, 1)
     vistos: list[int] = []
-    original = ensayo.ajustar_selector
 
-    def espia(x: np.ndarray, malo: np.ndarray, **k: Any) -> dict[str, list[float]]:
+    def espia(x: np.ndarray, malo: np.ndarray) -> dict[str, list[float]]:
         vistos.append(len(x))
-        return original(x, malo, **k)
+        return _selector_fijo()
 
     monkeypatch.setattr(ensayo, "ajustar_selector", espia)
     ensayo.puntajes_fuera_de_pliegue(muestra)
     assert len(vistos) == 5 and sum(200 - v for v in vistos) == 200
 
 
+@pytest.mark.usefixtures("selector_fijo")
 def test_congelar_elige_un_corte_aprobado_y_no_ve_la_reserva() -> None:
     c = ensayo.congelar(_muestra(1200, 2), _muestra(400, 3, 5000), 700)
     aprobados = [r for r in c["recorrido"] if r["aprobado"]]
@@ -77,6 +101,7 @@ def test_solo_es_apto_si_un_mismo_corte_cumple_las_dos_metas() -> None:
     assert ensayo.elegir_corte(casos, [0.1, 0.3, 0.6], 700)["apto_para_reserva"] is False
 
 
+@pytest.mark.usefixtures("selector_fijo")
 def test_congelar_sin_senal_no_ofrece_corte() -> None:
     azar = np.random.default_rng(4)
     muestra = _muestra(600, 5)
@@ -141,7 +166,7 @@ def _reserva_medible(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[st
     (tmp_path / "registro.json").write_text(json.dumps({"materiales": {"columnas": columnas, "filas": filas}}))
     for n in "ab":
         (tmp_path / f"{n}.npz").touch()
-    selector = ensayo.ajustar_selector(ensayo._matriz(_muestra(40, 9)), np.arange(40) % 2)
+    selector = _selector_fijo()
     for nombre, corte in (("uno", 0.9), ("dos", 0.8)):
         candidato = {"pesos": {"pliegue-0.pt": "a" * 64}, "apto_para_reserva": True, "corte": corte}
         (tmp_path / f"{nombre}.json").write_text(json.dumps(candidato | {"selector": selector}), encoding="utf-8")
@@ -199,6 +224,7 @@ def test_evaluar_exige_la_reserva_completa_y_el_mismo_candidato(
         ensayo.main([*orden, str(tmp_path / "medicion.json"), "--congelado", str(tmp_path / "uno.json")])
 
 
+@pytest.mark.usefixtures("selector_fijo")
 @pytest.mark.parametrize(
     ("cambio", "motivo"),
     [

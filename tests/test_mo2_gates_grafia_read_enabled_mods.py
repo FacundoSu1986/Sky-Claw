@@ -648,6 +648,8 @@ CLASIFICACION_DE_CONSUMIDORES = {
     # BodySlide 2d-2c-2b: qué mod gana cada malla publicada lo contesta ``indexar_ganadores``.
     "sky_claw/local/tools/bodyslide_service.py": "delega_a_indexar_ganadores",
     "sky_claw/local/tools/wrye_bash_service.py": "delega_a_bashed_patch_en_overlay",
+    # La activación WB315 acredita el ganador con el mismo lector que el servicio asistido.
+    "sky_claw/local/mo2/wb315_salida.py": "delega_a_bashed_patch_en_overlay",
     # P0-B: la resolución del ganador respeta el overlay y su prioridad, sin mutar el perfil.
     "sky_claw/local/tools/stage_readiness.py": "delega_a_bashed_patch_en_overlay",
     # P0-C / Stage 9: el guard valida la captura del modlist con ``parsear_modlist_bytes``
@@ -1026,7 +1028,10 @@ def test_censo_del_parser_canonico_de_capturas() -> None:
         # WB315 comprueba los 65 proveedores y sus filas físicas sobre la misma captura.
         # El fixture mínimo conserva su única lectura por ruta y la resolución de identidad.
         "sky_claw/local/mo2/wb315_candidate_lab.py": 1,
+        # Dos capturas distintas. Perfil activo para el ganador, proyección original para las fuentes.
+        "sky_claw/local/mo2/wb315_salida.py": 2,
     }
+    assert CLASIFICACION_DE_CONSUMIDORES["sky_claw/local/mo2/wb315_salida.py"] == "delega_a_bashed_patch_en_overlay"
     assert CLASIFICACION_DE_CONSUMIDORES["sky_claw/local/mo2/wb315_candidate_lab.py"] == "resuelve_indice"
     assert (
         CLASIFICACION_DE_CONSUMIDORES["sky_claw/local/tools/stage_readiness.py"] == "delega_a_bashed_patch_en_overlay"

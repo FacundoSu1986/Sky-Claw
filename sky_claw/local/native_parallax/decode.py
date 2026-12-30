@@ -132,6 +132,7 @@ class DecodedNormal:
     ``dds_pixel_format``: formato de píxel del DDS (``BC5``, ``BC7``, ``DXT1``...), ``None`` si no es DDS.
     ``z_reconstructed``: ``True`` si Z se reconstruyó (BC5 o DXT5nm).
     ``clamped_pixels``: píxeles con ``x² + y² > 1`` cuyo Z reconstruido se fijó en 0.
+    ``neutra_uniforme``: toda la dirección codifica la normal frontal, salvo el redondeo del formato.
     """
 
     normal: NDArray[np.float64]
@@ -140,6 +141,7 @@ class DecodedNormal:
     dds_pixel_format: str | None
     z_reconstructed: bool
     clamped_pixels: int
+    neutra_uniforme: bool = False
 
 
 def exigir_dependencias() -> None:
@@ -269,6 +271,32 @@ def _exigir_formato_verificado(
         )
 
 
+def _es_neutra_uniforme(
+    pixeles: NDArray[np.uint8], formato_dds: str | None, alfa_verde: bool, reconstruye_z: bool
+) -> bool:
+    """Reconoce el cero cuantizado antes de normalizar, sin redondear el campo de vectores."""
+    # Experimento propio (2026-12-29): bloques sólidos y normales planas de 32×32 comprimidas con
+    # DirectXTex may2026. Reproducción por formato en test_native_parallax_normales_fuera_de_dominio.py.
+    # En UNORM de 8 bits el cero cae entre 127 y 128. Los extremos RGB565 de BC1 y BC3
+    # expanden los dos códigos centrales de 5 y 6 bits a 123/132 y 125/130 respectivamente.
+    rgb565 = formato_dds in {"DXT1", "BC1"} or formato_dds in _FORMATOS_DXT5
+    centro_x = (123, 127, 128, 132) if rgb565 and not alfa_verde else (127, 128)
+    centro_y = (125, 127, 128, 130) if rgb565 else (127, 128)
+    # El bit compartido de BC7 puede dejar el extremo superior de B en 254.
+    frente = (254, 255) if formato_dds == "BC7" else (255,)
+
+    def constante(canal: int, codigos: tuple[int, ...]) -> bool:
+        valores = pixeles[..., canal]
+        primero = int(valores[0, 0])
+        return primero in codigos and bool((valores == primero).all())
+
+    return (
+        constante(3 if alfa_verde else 0, centro_x)
+        and constante(1, centro_y)
+        and (reconstruye_z or constante(2, frente))
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class NormalDecoder:
     """Decodifica mapas de normales PNG/DDS a vectores unitarios DirectX (ver el docstring del módulo)."""
@@ -338,4 +366,5 @@ class NormalDecoder:
             dds_pixel_format=formato_dds,
             z_reconstructed=reconstruye_z,
             clamped_pixels=fijados,
+            neutra_uniforme=_es_neutra_uniforme(pixeles, formato_dds, alfa_verde, reconstruye_z),
         )

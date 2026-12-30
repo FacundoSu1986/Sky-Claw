@@ -181,7 +181,7 @@ def test_arranque_con_nube_sin_key_sigue_fallando_de_configuracion() -> None:
     cfg = SimpleNamespace(llm_api_key="", deepseek_api_key="")
     with pytest.raises(ProviderConfigError):
         resolver_api_key_de_arranque(cfg, "deepseek")
-    cfg_generica = SimpleNamespace(llm_api_key="clave-generica", deepseek_api_key="")
+    cfg_generica = SimpleNamespace(llm_provider="deepseek", llm_api_key="clave-generica", deepseek_api_key="")
     assert resolver_api_key_de_arranque(cfg_generica, "deepseek") == "clave-generica"
 
 

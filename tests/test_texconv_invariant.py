@@ -24,6 +24,8 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parents[1]
 
 MODULOS_QUE_NOMBRAN_TEXCONV = {
+    # El plugin del build base descarga el binario fijado y verifica la huella. No lanza procesos.
+    "scripts/ci_integraciones_windows.py",
     # el núcleo puro: pin, mips, cuantización, constructor de la entrada y validador de la salida
     "sky_claw/local/native_parallax/export.py",
     # el único que ejecuta el binario
