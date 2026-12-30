@@ -15,13 +15,13 @@ from sky_claw.local.mo2.wb315_transaction import inventory
 
 #: Para cambiarla, publicar primero el commit que la modifica y fijarlo en el siguiente junto con la tabla.
 #: GitHub conserva ese commit en la referencia del PR aunque después se integre con squash.
-COMMIT = "9a0933332b538bb1bd35d748f19c0ce30f0b1f47"
+COMMIT = "f0f77300af2ed1db7d10fecfd68c4495d2dbfa00"
 _ORIGEN = f"https://raw.githubusercontent.com/FacundoSu1986/Sky-Claw/{COMMIT}/"
 COMPILADOR = "auxiliares/wb315/compilar.py"
 ARCHIVOS: dict[str, str] = {
     "auxiliares/wb315/.gitattributes": "a79691a93b46e49ce460c26ef22afcc03d6eca1e63bf2edbc20e96159510f6c9",
     "auxiliares/wb315/LICENSE": "e6037104443f9a7829b2aa7c5370d0789a7bda3ca65a0b904cdc0c2e285d9195",
-    "auxiliares/wb315/README.md": "042857439392cc17cf46f9f7be18348691b842bca5019b160c729c1de49dd46f",
+    "auxiliares/wb315/README.md": "de9c3b42792a6acac98593e7d1ec01d3a04d4bfceee5f0ecdb1539226a692fda",
     "auxiliares/wb315/adaptacion/CHANGELOG.md": "80890a5ed2a27c1875bbfee3e8f1cb58cf5c772acea49af124611e689e7deba4",
     "auxiliares/wb315/adaptacion/REBUILD_WB315_AUX.md": "30339edccc8056b8620f6bbf206a3c0ec46f42dda4ca265b069c6bb66c023cb5",
     "auxiliares/wb315/adaptacion/SkyClawWB315LL.spec": "1431b034676b004763d268e754b0be4ee89a35cf2d4eb00ece875e9ae7ade2db",
@@ -39,11 +39,11 @@ ARCHIVOS: dict[str, str] = {
     "auxiliares/wb315/adaptacion/requirements-wb315.lock": "506685567df1b9f4f785ccce0af97abc30a052527d7eb4a9aa97d6f6fa230ed6",
     "auxiliares/wb315/adaptacion/verify_wb315.py": "235b5aa92a30b6b686b0a747a80e2ddcdee0b3dfc0e154ea831cc1c0b5cefbef",
     "auxiliares/wb315/adaptacion/version.txt": "68110cd4ec160739da8b8f9381f6caf608c2525670ef9aa1b7335a1fd5aa640d",
-    "auxiliares/wb315/compilar.py": "d8e3a5ab25074fae2cdda66426681fe14ab23c96a5246ffab5f21bf45fdc4073",
+    "auxiliares/wb315/compilar.py": "5cfdca703f408113c77a351f991b255ea1491db6dd1cae1785fe5b433bc93ad0",
     "auxiliares/wb315/procedencia.json": "3ac1680a345520fa7ee9c50e2a752616e7058db360dccf553c51e2952ffa5862",
     "auxiliares/wb315_lectura/.gitattributes": "a79691a93b46e49ce460c26ef22afcc03d6eca1e63bf2edbc20e96159510f6c9",
-    "auxiliares/wb315_lectura/README.md": "8a9e971b77ad33a9eff6b6f9d959e098cc035f7b73291288a536064d1d23f493",
-    "auxiliares/wb315_lectura/edicion.py": "bbb0e576c8033269cea50db764f5c1ec450d8aabb608d83b1ebe238fdec62bab",
+    "auxiliares/wb315_lectura/README.md": "27060c8ee8a3cdbac26effcab8aae49cc1dc843ea0f4a710fd6ba16539330850",
+    "auxiliares/wb315_lectura/edicion.py": "8b099e0e84525c1fa2b7323f54979753ae15993128318906b66ad35ae6e33b25",
     "auxiliares/wb315_lectura/motor.py": "ae3d14976c96784f1b188bf8b6141e674f50b9328f81b4f03e82464c363db68f",
     "auxiliares/wb315_lectura/recursos.py": "1a58ee4a2e31baf6142dd8abd31c0ecc844e71255417f942fa71540e0863482c",
     "auxiliares/wb315_lectura/vista.py": "f29447abe1652c57706eb19cff899bba0f3d86709f0d345b840163ef67491284",
