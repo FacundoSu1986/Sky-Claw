@@ -1,4 +1,4 @@
-"""Estrategia del catálogo xEdit 1.6. El gate guarda el permiso en su propia invocación."""
+"""Estrategia del catálogo xEdit 2.0. El gate guarda el permiso en su propia invocación."""
 
 from __future__ import annotations
 
