@@ -1,7 +1,7 @@
 """Cuánto puede esperar una tool del agente la aprobación del operador DENTRO del round del router.
 
-LOOT, Pandora, ``toggle_mod`` y ``uninstall_mod`` corren dentro del round de tools, que el router corta a
-``DEFAULT_TOOL_ROUND_TIMEOUT`` CANCELANDO la llamada. Su pedido de aprobación vence a :data:`PLAZO_APROBACION_EN_ROUND_S`, y el router
+LOOT, Pandora, ``toggle_mod``, ``uninstall_mod`` y la activación de ``setup_tools`` corren dentro del round de
+tools, que el router corta a ``DEFAULT_TOOL_ROUND_TIMEOUT`` CANCELANDO la llamada. Su pedido de aprobación vence a :data:`PLAZO_APROBACION_EN_ROUND_S`, y el router
 les suma ese mismo plazo al presupuesto del round (``presupuesto_del_round``): la espera de la
 aprobación no le come tiempo a la corrida. Sin esa suma, aprobar tarde dejaba a LOOT con menos tiempo
 que su propio runner (120 s) y el router podía cancelarlo a mitad.
@@ -26,6 +26,8 @@ HERRAMIENTAS_QUE_ESPERAN_APROBACION_EN_EL_ROUND: frozenset[str] = frozenset(
         # SEC-01: la etapa 9 asistida pregunta antes de lanzar el trabajo, dentro del round. Ya no es
         # «lock-only» (#217) para esa corrida; el modo desatendido sigue preguntando en el pipeline.
         "generate_lods",
+        # SEC-08: activar en modlist.txt los mods de ngio/community_shaders pide aprobación dentro del round.
+        "setup_tools",
     }
 )
 

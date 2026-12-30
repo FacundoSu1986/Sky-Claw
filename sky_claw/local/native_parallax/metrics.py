@@ -85,6 +85,9 @@ __all__ = [
 # Cota numérica para decir "esta magnitud es cero" al dividir (no es un umbral de calidad).
 _EPS = 1e-12
 
+# A 8192 de ancho, cada vector float64 de tres componentes ocupa 24 MiB por bloque en vez de 1,5 GiB.
+_FILAS_POR_BLOQUE = 128
+
 
 @dataclass(frozen=True, slots=True)
 class AcuerdoNormal:
@@ -158,19 +161,24 @@ def acuerdo_normal(
     p_alt, q_alt = _gradientes_de_altura(_np, campo_altura, modo)
     peso = _np.maximum(normal[..., 2], NZ_PISO_NUMERICO) ** 2
     peso_x, peso_y = peso * escala_x**2, peso * escala_y**2
+    del peso
     numerador = float(_np.sum(peso_x * p_alt * gradientes.p + peso_y * q_alt * gradientes.q))
     denominador = float(_np.sum(peso_x * p_alt * p_alt + peso_y * q_alt * q_alt))
     escala = numerador / denominador if denominador > 0.0 else 0.0
+    del gradientes, peso_x, peso_y
 
-    nx = -escala_x * escala * p_alt
-    ny = -escala_y * escala * q_alt
-    norma_rec = _np.sqrt(nx * nx + ny * ny + 1.0)
-    reconstruida = _np.stack((nx / norma_rec, ny / norma_rec, 1.0 / norma_rec), axis=-1)
-    # ``atan2`` es homogénea en el vector de entrada (|n × m| y n · m escalan igual): una normal NO unitaria, como las
-    # cuantizadas a 2 canales, da el mismo ángulo sin normalizarla.
-    producto_cruzado = _np.linalg.norm(_np.cross(reconstruida, normal), axis=-1)
-    producto_punto = _np.sum(reconstruida * normal, axis=-1)
-    grados = _np.degrees(_np.arctan2(producto_cruzado, producto_punto))
+    # Solo el ángulo es local a cada píxel. Las derivadas, el ajuste y los percentiles usan la imagen completa.
+    grados = _np.empty(campo_altura.shape, dtype=_np.float64)
+    for inicio in range(0, campo_altura.shape[0], _FILAS_POR_BLOQUE):
+        filas = slice(inicio, inicio + _FILAS_POR_BLOQUE)
+        nx = -escala_x * escala * p_alt[filas]
+        ny = -escala_y * escala * q_alt[filas]
+        norma_rec = _np.sqrt(nx * nx + ny * ny + 1.0)
+        reconstruida = _np.stack((nx / norma_rec, ny / norma_rec, 1.0 / norma_rec), axis=-1)
+        # atan2 es homogénea en el vector de entrada. Una normal no unitaria da el mismo ángulo sin normalizarla.
+        producto_cruzado = _np.linalg.norm(_np.cross(reconstruida, normal[filas]), axis=-1)
+        producto_punto = _np.sum(reconstruida * normal[filas], axis=-1)
+        grados[filas] = _np.degrees(_np.arctan2(producto_cruzado, producto_punto))
     return AcuerdoNormal(
         media_grados=float(grados.mean()),
         mediana_grados=float(_np.median(grados)),

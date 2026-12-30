@@ -53,7 +53,7 @@ from sky_claw.app.db.async_registry import AsyncModRegistry
 from sky_claw.app.db.journal import OperationJournal
 from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
-from sky_claw.app.orchestrator.sync_engine import SyncEngine
+from sky_claw.app.orchestrator.sync_engine import SyncEngine, esperar_cambios_de_mods
 from sky_claw.app.scraper.masterlist import MasterlistClient
 from sky_claw.app.scraper.nexus_downloader import NexusDownloader
 from sky_claw.app.security.agent_guardrail import construir_guardrail_del_agente
@@ -64,7 +64,7 @@ from sky_claw.app.security.keyring_reader import leer_secreto_de_keyring
 from sky_claw.app.security.network_gateway import GatewayTCPConnector, NetworkGateway
 from sky_claw.app.security.path_validator import PathValidator, assert_safe_component
 from sky_claw.app.security.prompt_armor import build_system_header
-from sky_claw.config import SEARCH_TIMEOUT_SECONDS, Config, SystemPaths
+from sky_claw.config import SEARCH_TIMEOUT_SECONDS, Config, SystemPaths, clave_generica_es_de
 from sky_claw.local.ai.patch_advisor_llm import LLMCallable
 from sky_claw.local.auto_detect import AutoDetector, juego_declarado_por_la_instancia_mo2_async, run_off_loop
 from sky_claw.local.local_config import escribir_campo, persistir_campo_bloqueante
@@ -210,7 +210,9 @@ def resolver_api_key_de_arranque(local_cfg: Any, provider_name: str) -> str:
     """API key con la que arranca el proveedor elegido.
 
     La específica del proveedor (``<proveedor>_api_key``) y, si está vacía, la
-    genérica ``llm_api_key``. Un proveedor que no exige key (Ollama) arranca con
+    genérica ``llm_api_key``, solo si es del proveedor guardado: con ``--provider``
+    se puede pedir otro, y no debe recibir la clave ajena ni quedar sembrada en
+    la bóveda como propia. Un proveedor que no exige key (Ollama) arranca con
     ``""``; uno que la exige y no la tiene levanta ``ProviderConfigError``, y el
     arranque deja el router sin proveedor (nunca cae a otro).
     """
@@ -218,7 +220,7 @@ def resolver_api_key_de_arranque(local_cfg: Any, provider_name: str) -> str:
         return ""
     provider_key_name = f"{provider_name}_api_key"
     api_key = getattr(local_cfg, provider_key_name, None)
-    if not api_key:
+    if not api_key and clave_generica_es_de(provider_name, getattr(local_cfg, "llm_provider", None)):
         api_key = local_cfg.llm_api_key
         if api_key:
             logger.info(
@@ -229,7 +231,8 @@ def resolver_api_key_de_arranque(local_cfg: Any, provider_name: str) -> str:
     if not api_key:
         raise ProviderConfigError(
             f"No API key found for provider '{provider_name}'. "
-            f"Checked keyring keys: '{provider_key_name}' and 'llm_api_key'."
+            f"Checked keyring keys: '{provider_key_name}' and 'llm_api_key' "
+            "(the generic key only counts for the provider saved in config.toml)."
         )
     return str(api_key)
 
@@ -723,6 +726,7 @@ class AppContext:
         #: Retiene el broker, así que vive y muere con él (ver `_close_vfs_broker`).
         self.dyndolod_spawn_strategy: BrokeredDynDOLODSpawnStrategy | VfsRequiredDynDOLODSpawnStrategy | None = None
         self.wrye_bash_service: WryeBashPipelineService | None = None
+        self.auxiliar_lectura_wb315: pathlib.Path | None = None
         #: PR-4a (ADR 0019): cableado del backend de Synthesis de esta sesión (backend, broker,
         #: `instance_id`, Fase 1). Retiene el broker, así que vive y muere con él.
         self.synthesis_cableado: CableadoDeSynthesis | None = None
@@ -1161,6 +1165,7 @@ class AppContext:
         self.loot_service = None
         self.dyndolod_spawn_strategy = None
         self.wrye_bash_service = None
+        self.auxiliar_lectura_wb315 = None
         self.synthesis_cableado = None
         self.pandora_lanzador = None
         self.bodyslide_cableado = None
@@ -1835,7 +1840,7 @@ class AppContext:
             local_cfg = Config(config_path)
             from sky_claw.app.modes.stage6_mode import validate_stage6_config
 
-            validate_stage6_config(local_cfg, config_path, self._args)
+            lectura_wb315 = validate_stage6_config(local_cfg, config_path, self._args)
             # H-04: Eliminada mutación de os.environ. Los secretos se pasan explícitamente.
             active_profile = _resolve_mo2_profile(self._args)
 
@@ -1854,7 +1859,7 @@ class AppContext:
                     logger.info("Using mo2_root from config (exists): %s", mo2_root)
 
             if not mo2_root.exists():
-                if getattr(self._args, "mode", None) == "stage6":
+                if getattr(self._args, "mode", None) == "stage6" or lectura_wb315 is not None:
                     raise ValueError("la instancia Stage6 seleccionada desapareció; autodetección bloqueada")
                 detected_mo2 = await self._await_startup(AutoDetector.find_mo2())
                 if detected_mo2 is not None:
@@ -2253,6 +2258,8 @@ class AppContext:
                 if cfg_loot.exists():
                     loot_exe = cfg_loot
             if loot_exe is None or not loot_exe.exists():
+                if lectura_wb315 is not None:
+                    raise ValueError("No está disponible el LOOT de la sesión de WB315.")
                 # P10b (rig MVP del 2026-12-07): el LOOT que la instancia MO2 ya declara en [customExecutables] gana
                 # sobre el que aparezca en la máquina. Sin esto, «Ordenar Mods» ofrecía instalar un LOOT que existía.
                 found = await self._await_startup(
@@ -2286,6 +2293,7 @@ class AppContext:
                     instance_id=instance_id,
                     state_dir=Config.DEFAULT_CONFIG_DIR / "vfs_bridge" / instance_id,
                     mo2_root=mo2_root,
+                    perfil_lectura_wb315=active_profile if lectura_wb315 is not None else None,
                 )
                 self._push_startup_cleanup(self._close_vfs_broker, broker)
                 await self._await_startup(broker.start())
@@ -2464,7 +2472,12 @@ class AppContext:
                     snapshot_manager=snapshot_manager,
                     journal=journal,
                     audit_case=getattr(self._args, "stage6_audit_case", "build"),
+                    lectura=lectura_wb315,
                 )
+            if lectura_wb315 is not None and headless_backend is None:
+                raise ValueError("La sesión de lectura de WB315 requiere el puente de la instancia seleccionada.")
+            # Al Panel sólo le hace falta la ruta ya validada. El permiso y el resultado quedan en el backend.
+            self.auxiliar_lectura_wb315 = lectura_wb315.auxiliar if lectura_wb315 is not None else None
             self.wrye_bash_service = WryeBashPipelineService(
                 path_resolver=path_service,
                 plugin_limit_guard=PluginLimitGuard(path_resolver=path_service).run,
@@ -3223,6 +3236,9 @@ class AppContext:
         """
         from sky_claw.app.db.load_order_coordination import hay_mutacion_de_load_order_en_vuelo
 
+        coordinador = self.golden_master_coordinator
+        if coordinador is not None and (aviso := coordinador.aviso_cierre_cofre):
+            return aviso
         # Corridas en segundo plano del agente: no todas pasan por el broker (DynDOLOD standalone es un subproceso
         # local). Se enumeran TODOS los gestores; el ancla ``test_el_cierre_consulta_todos_los_gestores_del_agente``
         # rompe si aparece uno nuevo sin consultarse acá.
@@ -3440,6 +3456,8 @@ class AppContext:
         async with self._stop_lock:
             self._active_stop_task = task
             self._stopping = True
+            if self.sync_engine is not None:
+                self.sync_engine.cerrar_admision_de_mods()
             self._full_start_committed = False
             self._stop_epoch += 1
             active_startup = self._active_startup_task
@@ -3496,6 +3514,10 @@ class AppContext:
                             )
                         await asyncio.gather(*done, return_exceptions=True)
                         self._background_tasks.difference_update(done)
+
+                    # El chat o el panel pueden haber terminado antes que el reemplazo y la relectura.
+                    mods_timeout = await esperar_cambios_de_mods(self.sync_engine, self._startup_shutdown_timeout_s)
+                    tasks_timeout = tasks_timeout or mods_timeout
 
                     try:
                         if (

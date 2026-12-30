@@ -22,6 +22,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
+from sky_claw.app.orchestrator.sync_engine import CambiosDeModsCerradosError, cambiar_y_releer_mods
 from sky_claw.app.security.hitl import (
     CATEGORIA_DYNDOLOD_CONFIGURACION_LISTA,
     CATEGORIA_DYNDOLOD_ETAPAS_PREVIAS_ASISTIDO,
@@ -739,7 +740,7 @@ def ritual_installer_name(tool_key: str) -> str | None:
     return RITUAL_INSTALLER_MAP.get(tool_key)
 
 
-def summarize_ritual_result(tool_key: str, result: dict[str, Any]) -> tuple[str, str]:
+def summarize_ritual_result(tool_key: str, result: dict[str, Any], *, fase: object = None) -> tuple[str, str]:
     """Build a (message, kind) pair from a dispatcher result dict.
 
     ``kind`` is one of NiceGUI's notify types ("positive"/"negative"/"warning").
@@ -760,6 +761,25 @@ def summarize_ritual_result(tool_key: str, result: dict[str, Any]) -> tuple[str,
         return (f"Ritual «{tool_key}» completado.", "positive")
 
     if es_etapa_pendiente(result):
+        # Ambas fases devuelven el mismo comprobante. Distinguir el segundo clic
+        # en la presentación sin reinterpretar un resultado parcial como éxito.
+        if (
+            tool_key == "wrye_bash"
+            and fase == FASE_VERIFICAR
+            and result.get("reason") == "Stage6ActivacionPendiente"
+            and result.get("stage6_mode") == "headless_experimental"
+            and result.get("build_success") is True
+            and result.get("artifact_verified") is True
+            and result.get("patch_inactive") is True
+            and result.get("terminal_state") == "confirmed"
+            and result.get("confirmed_terminal") is True
+            and result.get("terminality_unknown") is False
+            and result.get("rollback_forbidden") is False
+        ):
+            return (
+                "Parche verificado e inactivo, sin volver a construirlo. La activación requiere otra aprobación.",
+                "warning",
+            )
         # ADR 0016: la etapa ASISTIDA no falló — está esperando que el operador haga su
         # parte fuera de Sky-Claw. Sin esta rama el toast decía, literalmente,
         # «El ritual «wrye_bash» falló: Etapa 6 (Bashed Patch) requiere tu
@@ -1052,8 +1072,25 @@ async def run_ritual(
     # P1-7: mismo scoping por task para el dueño de la aprobación.
     cid_token = _ritual_tab_id.set(tab_id)
     pending_token = _gui_pending_request_id.set(None)
+    fase_solicitada = payload.get("fase") if payload else None
+    esperado = None
     try:
-        result = await supervisor.dispatch_tool(tool_name, dict(payload) if payload else {})
+        argumentos = dict(payload) if payload else {}
+        if tool_key == "wrye_bash" and fase_solicitada == FASE_VERIFICAR and "run_id_esperado" in argumentos:
+            from sky_claw.local.mo2.wb315_calculo_lectura import verificacion_solicitada
+
+            # El identificador proviene del resultado de esta pestaña. No ampliar
+            # el contrato de parámetros de la herramienta compartida con el agente.
+            esperado = argumentos.pop("run_id_esperado")
+            if not isinstance(esperado, str) or not esperado.strip():
+                raise ValueError("Identidad de cálculo ausente.")
+            solicitud = verificacion_solicitada.set(esperado)
+            try:
+                result = await supervisor.dispatch_tool(tool_name, argumentos)
+            finally:
+                verificacion_solicitada.reset(solicitud)
+        else:
+            result = await supervisor.dispatch_tool(tool_name, argumentos)
     except Exception as exc:  # noqa: BLE001 — fire-and-forget task must not crash the loop
         logger.exception("Ritual %s (%s) dispatch failed", tool_key, tool_name)
         store.set(
@@ -1076,11 +1113,21 @@ async def run_ritual(
         if pending_request_id is not None:
             clear_owned_hitl(store, tab_id, request_id=pending_request_id)
     resultado = result if isinstance(result, dict) else {}
+    if (
+        esperado is not None
+        and resultado.get("run_id") != esperado
+        and any(resultado.get(k) for k in ("success", "build_success", "artifact_verified", "pendiente"))
+    ):
+        resultado = {
+            "success": False,
+            "reason": "Stage6VerificacionAjena",
+            "message": "La respuesta corresponde a otro cálculo o no lo identifica. No se verificó el parche solicitado.",
+        }
     # F-001: el panel consume el dict ESTRUCTURAL — needs_deployment + path —
     # para ofrecer la acción de Resume. R-004/R-005: se publica en ENVELOPE
     # (dueño + tool_key real + dict), ANTES del texto del toast.
     publicar_resultado_de_ritual(store, tool_key=tool_key, resultado=resultado, tab_id=tab_id)
-    text, kind = summarize_ritual_result(tool_key, resultado)
+    text, kind = summarize_ritual_result(tool_key, resultado, fase=fase_solicitada)
     store.set(STORE_KEY_RITUAL_FEEDBACK, {"text": text, "type": kind})
     # Surface del reporte de preflight que el dispatch adjuntó (hoy solo LOOT): el
     # panel refrescable lo renderiza con create_preflight_panel (T-16b). Rojo = el
@@ -1206,14 +1253,19 @@ def _accion_etapa6_asistida(result: dict[str, Any]) -> dict[str, Any] | None:
     """
     if not es_etapa_pendiente(result):
         return None
+    payload: dict[str, Any] = {"fase": FASE_VERIFICAR}
     if result.get("stage6_mode") == "headless_experimental" and result.get("build_success") is True:
+        if "run_id" in result:
+            ident = result["run_id"]
+            if not isinstance(ident, str) or not ident.strip():
+                return None
+            payload["run_id_esperado"] = ident
         return {
             "tool_key": "wrye_bash",
             "label": "Verificar parche inactivo",
             "detail": f"Perfil {result.get('profile', '')}: activación independiente requerida",
-            "payload": {"fase": FASE_VERIFICAR},
+            "payload": payload,
         }
-    payload: dict[str, Any] = {"fase": FASE_VERIFICAR}
     testigo = _testigo_utilizable(result.get("testigo_previo"))
     if testigo is not None:
         payload["testigo_previo"] = testigo
@@ -1324,6 +1376,11 @@ async def run_ritual_install(
             )
             return
     elif tool_key == "community_shaders":
+        # Conservar el motor de esta sesión incluso si stop() limpia el contexto durante la descarga.
+        motor_mods = getattr(app_context, "sync_engine", None)
+        if getattr(motor_mods, "cambios_cerrados", False) is True:
+            store.set(STORE_KEY_RITUAL_FEEDBACK, {"text": "La sesión se está cerrando.", "type": "warning"})
+            return
         # Community Shaders se instala como mods de MO2 (clase NGIO, no SKSE):
         # requiere mo2_root + ruta/edición/versión del juego del snapshot y el
         # NexusDownloader de app_context (Address Library y Engine Fixes viven
@@ -1456,6 +1513,12 @@ async def run_ritual_install(
                 return
 
         if tool_key == "community_shaders":
+            if getattr(motor_mods, "cambios_cerrados", False) is True:
+                store.set(
+                    STORE_KEY_RITUAL_FEEDBACK,
+                    {"text": "La sesión se está cerrando. No se activó Community Shaders.", "type": "warning"},
+                )
+                return
             # Contrato NGIO: activar en modlist.txt del perfil de sesión y persistir
             # los nombres. Sin `+Nombre` USVFS no monta los mods.
             mods = list(result) if result is not None else []
@@ -1481,29 +1544,37 @@ async def run_ritual_install(
             activacion_ok = False
             motivo_activacion = ""
             que_hacer = "Reintentá o activá los mods a mano en MO2."
-            if not mods:
-                motivo_activacion = "el instalador no devolvió componentes"
-            elif mo2 is not None and profile:
-                try:
-                    # El mismo candado que toma el agente: mientras LOOT ordena no se activa nada.
-                    # En esta rama ``install_dir`` es ``mods/``: la carpeta donde se acaba de instalar.
-                    async with candado_de_mods(getattr(app_context, "lock_manager", None), install_dir):
-                        for m in mods:
-                            await mo2.add_mod_to_modlist(m.mod_name, profile=profile)
-                            activados.append(m.mod_name)
-                    activacion_ok = len(activados) == len(mods)
-                    if not activacion_ok:
-                        motivo_activacion = "la activación quedó parcial"
-                except CandadoDeModsError as exc:
-                    # Acá NO se sugiere activarlos a mano: es lo que arruina el orden que LOOT está armando.
-                    logger.warning("Community Shaders quedó sin activar: %s", exc)
-                    motivo_activacion = "no se activó en el perfil"
-                    que_hacer = str(exc)
-                except Exception:  # noqa: BLE001 — degradar feedback, no perder el resultado en disco
-                    logger.exception("Activación en modlist falló para Community Shaders (ritual)")
-                    motivo_activacion = "falló la escritura en modlist.txt"
-            else:
-                motivo_activacion = "no hay MO2 o perfil en el contexto de esta sesión"
+
+            async def _activar() -> None:
+                nonlocal activacion_ok, motivo_activacion, que_hacer
+                if not mods:
+                    motivo_activacion = "el instalador no devolvió componentes"
+                elif mo2 is not None and profile:
+                    try:
+                        # El mismo candado que toma el agente: mientras LOOT ordena no se activa nada.
+                        # En esta rama ``install_dir`` es ``mods/``: la carpeta donde se acaba de instalar.
+                        async with candado_de_mods(getattr(app_context, "lock_manager", None), install_dir):
+                            for m in mods:
+                                await mo2.add_mod_to_modlist(m.mod_name, profile=profile)
+                                activados.append(m.mod_name)
+                        activacion_ok = len(activados) == len(mods)
+                        if not activacion_ok:
+                            motivo_activacion = "la activación quedó parcial"
+                    except CandadoDeModsError as exc:
+                        # Acá NO se sugiere activarlos a mano: es lo que arruina el orden que LOOT está armando.
+                        logger.warning("Community Shaders quedó sin activar: %s", exc)
+                        motivo_activacion = "no se activó en el perfil"
+                        que_hacer = str(exc)
+                    except Exception:  # noqa: BLE001 — degradar feedback, no perder el resultado en disco
+                        logger.exception("Activación en modlist falló para Community Shaders (ritual)")
+                        motivo_activacion = "falló la escritura en modlist.txt"
+                else:
+                    motivo_activacion = "no hay MO2 o perfil en el contexto de esta sesión"
+
+            try:
+                await cambiar_y_releer_mods(_activar, motor_mods, profile)
+            except CambiosDeModsCerradosError as exc:
+                motivo_activacion = str(exc)
 
             if persistencia_ok and activacion_ok:
                 store.set(

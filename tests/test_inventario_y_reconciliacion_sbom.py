@@ -2208,7 +2208,7 @@ def test_lic05_emblema_draconato_declarado_por_el_propietario_pasa_gate_sbom(tmp
 def test_todo_activo_grafico_del_gui_tiene_origen_declarado() -> None:
     """La declaración de origen sólo protege la redistribución si TODOS los activos gráficos participan.
 
-    Se enumeran el directorio real, las declaraciones del propietario y los SVG propios del tema.
+    Se enumeran el directorio real, las declaraciones del propietario, los SVG y el código de voz.
     Una imagen sin su origen y su entrada en THIRD_PARTY_NOTICES.md rompe antes del gate del .exe.
     Las fuentes OFL viven en ``assets/fonts`` con su propia receta y quedan fuera.
     """
@@ -2218,7 +2218,7 @@ def test_todo_activo_grafico_del_gui_tiene_origen_declarado() -> None:
     avisos = (raiz / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
 
     # Act
-    graficos = {f"sky_claw/app/gui/assets/{p.name}" for p in assets_dir.iterdir() if p.is_file()}
+    archivos = {f"sky_claw/app/gui/assets/{p.name}" for p in assets_dir.iterdir() if p.is_file()}
 
     # Assert
     declarados_por_el_propietario = {
@@ -2231,15 +2231,25 @@ def test_todo_activo_grafico_del_gui_tiene_origen_declarado() -> None:
         "sky_claw/app/gui/assets/esquina.svg",
         "sky_claw/app/gui/assets/medallas.svg",
     }
+    codigo_de_voz = {
+        "sky_claw/app/gui/assets/voz.js",
+        "sky_claw/app/gui/assets/PrepararVoz.ps1",
+    }
     assert declarados_por_el_propietario == inv._ACTIVOS_IA_DECLARADOS_PROPIETARIO
-    assert graficos == declarados_por_el_propietario | dibujos_del_tema
+    assert archivos == declarados_por_el_propietario | dibujos_del_tema | codigo_de_voz
     for ruta in dibujos_del_tema:
         assert inv._clasificar_entrada_base(ruta, "x", "CArchive") == (
             "FIRST_PARTY_ASSET",
             "REPO_PROPIO",
             "PROPIO_GPL3",
         )
-    for ruta in graficos:
+    for ruta in codigo_de_voz:
+        assert inv._clasificar_entrada_base(ruta, "x", "CArchive") == (
+            "FIRST_PARTY_CODE",
+            "REPO_PROPIO",
+            "PROPIO_GPL3",
+        )
+    for ruta in archivos:
         assert f"`{ruta}`" in avisos, f"{ruta} sin su decisión registrada en THIRD_PARTY_NOTICES.md"
 
 

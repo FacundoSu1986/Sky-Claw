@@ -347,6 +347,13 @@ def _barrera_antes_del_stop(funcion: _Funcion, receptores: frozenset[str]) -> bo
 _ATRIBUTO_PRESUPUESTO = "_startup_shutdown_timeout_s"
 
 
+def _ramas_del_presupuesto(nodo: ast.AST | None) -> list[ast.AST | None]:
+    """Cada rama cuenta como una escritura, incluidas las cortas y las no resolubles."""
+    if isinstance(nodo, ast.IfExp):
+        return _ramas_del_presupuesto(nodo.body) + _ramas_del_presupuesto(nodo.orelse)
+    return [nodo]
+
+
 def _escrituras_del_presupuesto(funcion: _Funcion, constantes: dict[str, float]) -> list[tuple[str, float | None]]:
     """``(receptor, valor)`` de cada escritura del presupuesto en la función, con cualquier receptor.
 
@@ -357,11 +364,11 @@ def _escrituras_del_presupuesto(funcion: _Funcion, constantes: dict[str, float])
     escrituras: list[tuple[str, float | None]] = []
     for nodo in ast.walk(funcion):
         if isinstance(nodo, ast.Assign):
-            objetivos, valor = nodo.targets, _valor_numerico(nodo.value, constantes)
+            objetivos, ramas = nodo.targets, _ramas_del_presupuesto(nodo.value)
         elif isinstance(nodo, ast.AnnAssign):
-            objetivos, valor = [nodo.target], _valor_numerico(nodo.value, constantes)
+            objetivos, ramas = [nodo.target], _ramas_del_presupuesto(nodo.value)
         elif isinstance(nodo, ast.AugAssign):
-            objetivos, valor = [nodo.target], None
+            objetivos, ramas = [nodo.target], [None]
         elif (
             isinstance(nodo, ast.Call)
             and _nombre_punteado(nodo.func).endswith("setattr")
@@ -372,9 +379,10 @@ def _escrituras_del_presupuesto(funcion: _Funcion, constantes: dict[str, float])
         else:
             continue
         escrituras.extend(
-            (_nombre_punteado(t.value), valor)
+            (_nombre_punteado(t.value), _valor_numerico(rama, constantes))
             for t in objetivos
             if isinstance(t, ast.Attribute) and t.attr == _ATRIBUTO_PRESUPUESTO
+            for rama in ramas
         )
     return escrituras
 
@@ -638,4 +646,22 @@ def test_escrituras_del_presupuesto_cualquier_receptor_y_formas_no_simples_falla
         ("otro", 0.2),
         ("ctx", None),
         ("ctx", None),
+    ]
+
+
+def test_presupuesto_condicional_evalua_ambas_ramas_y_falla_cerrado() -> None:
+    fuente = (
+        "def t():\n"
+        "    ctx._startup_shutdown_timeout_s = 0.2 if agotado else 5\n"
+        "    ctx._startup_shutdown_timeout_s: float = TOPE if a else (0.01 if b else variable)\n"
+        "    ctx._startup_shutdown_timeout_s = desconocido if a else 0.02\n"
+    )
+    assert _escrituras_del_presupuesto(_primera_funcion(fuente), {"TOPE": 1}) == [
+        ("ctx", 0.2),
+        ("ctx", 5),
+        ("ctx", 1),
+        ("ctx", 0.01),
+        ("ctx", None),
+        ("ctx", None),
+        ("ctx", 0.02),
     ]

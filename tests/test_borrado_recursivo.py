@@ -323,6 +323,9 @@ MECANISMO_DE_MEDICION: dict[str, str] = {
     # junction a un árbol ajeno, daría por ganadora una textura que el overlay no entrega. No
     # tiene contraparte que borre: solo lee.
     "sky_claw/local/mo2/ganadores.py": "link-aware",
+    # Al preparar WB315, _copia_fisica usa iter_archivos_propios para comprobar que
+    # MO2, el juego y LOOT no comparten archivos por enlaces duros.
+    "sky_claw/local/mo2/wb315_inicio.py": "link-aware",
     # Desinstalar un mod: tamaño y fecha de cada plugin, para notar que lo reescribieron mientras el
     # operador decidía. No suma ni descuenta nada, pero el módulo también borra árboles
     # (``_rmtree_force``), así que lee con la misma política: un plugin que es un enlace no aporta huella.

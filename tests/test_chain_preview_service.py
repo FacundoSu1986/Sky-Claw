@@ -195,6 +195,73 @@ async def test_preview_chain_no_mutation_and_full_manifest(tmp_path: pathlib.Pat
         await lock_mgr.close()
 
 
+async def test_el_preview_usa_la_captura_inicial_aunque_mo2_guarde_y_vuelva_al_original(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plugins_txt = tmp_path / "plugins.txt"
+    original = b"# Perfil\r\n*A.esm\r\n*B.esp\r\n"
+    plugins_txt.write_bytes(original)
+    leer = pathlib.Path.read_bytes
+    lecturas = 0
+
+    def leer_y_guardar(path: pathlib.Path) -> bytes:
+        nonlocal lecturas
+        datos = leer(path)
+        if path == plugins_txt:
+            lecturas += 1
+            if lecturas == 1:
+                plugins_txt.write_bytes(b"*Intermedio.esp\n")
+        return datos
+
+    monkeypatch.setattr(pathlib.Path, "read_bytes", leer_y_guardar)
+    escaneados: list[str] = []
+
+    async def analyze(plugins: list[str], _runner: object) -> ConflictReport:
+        escaneados.extend(plugins)
+        plugins_txt.write_bytes(original)
+        return _critical_report()
+
+    service, lock_mgr = await _build_service(tmp_path, analyze=analyze, event_bus=AsyncMock(spec=CoreEventBus))
+    try:
+        manifest = await service.preview_chain(workflow_id="wf-captura", load_order_file=plugins_txt)
+    finally:
+        await lock_mgr.close()
+
+    assert manifest.load_order_diff is not None
+    assert manifest.load_order_diff.before == manifest.load_order_diff.after == escaneados == ["A.esm", "B.esp"]
+    assert lecturas == 2
+    assert not any("cambió" in aviso for aviso in manifest.warnings)
+
+
+async def test_si_fallan_las_lecturas_de_bytes_el_preview_no_usa_una_lectura_intermedia(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Las dos comparaciones fallarían, pero leer como texto todavía funcionaría."""
+    plugins_txt = tmp_path / "plugins.txt"
+    plugins_txt.write_bytes(b"*A.esm\n")
+    leer = pathlib.Path.read_bytes
+
+    def fallar_al_leer(path: pathlib.Path) -> bytes:
+        if path == plugins_txt:
+            raise PermissionError("captura denegada")
+        return leer(path)
+
+    monkeypatch.setattr(pathlib.Path, "read_bytes", fallar_al_leer)
+    assert plugins_txt.read_text(encoding="utf-8") == "*A.esm\n"
+    bus = AsyncMock(spec=CoreEventBus)
+    analizar = AsyncMock(return_value=_critical_report())
+    service, lock_mgr = await _build_service(tmp_path, analyze=analizar, event_bus=bus)
+    try:
+        with pytest.raises(PermissionError, match="captura denegada"):
+            await service.preview_chain(workflow_id="wf-error", load_order_file=plugins_txt)
+    finally:
+        await lock_mgr.close()
+
+    analizar.assert_not_awaited()
+    bus.publish.assert_not_awaited()
+    await _exigir_reserva_libre(tmp_path)
+
+
 async def test_un_cambio_hecho_en_mo2_durante_el_preview_se_conserva_y_se_avisa(tmp_path: pathlib.Path) -> None:
     """El usuario guarda en MO2 mientras xEdit escanea: su orden queda y el manifiesto lo dice."""
     plugins_txt = tmp_path / "plugins.txt"

@@ -63,13 +63,15 @@ from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from sky_claw.app.db.locks import LockError
 from sky_claw.app.security.links import rmtree_link_aware
-from sky_claw.local.native_parallax.decode import ConvencionNormal, NormalDecodeError, NormalDecoder
+from sky_claw.local.native_parallax.decode import CanalesDXT5, ConvencionNormal, NormalDecodeError, NormalDecoder
 from sky_claw.local.native_parallax.export import ExportError
-from sky_claw.local.native_parallax.gates import Decision, GateError, MetricasDeCalidad, Veredicto, decidir
+from sky_claw.local.native_parallax.gates import Decision, GateError, MetricasDeCalidad, Veredicto, decidir, decidir_con
 from sky_claw.local.native_parallax.integrate import (
     PONDERACION_DEL_PRODUCTO,
+    AlturaPlanaError,
     Bordes,
     Centrado,
+    FiltroDeIntegracion,
     IntegracionError,
     ModoNormalizacion,
     _exigir_escala,
@@ -105,7 +107,7 @@ from sky_claw.local.native_parallax.output_writer import (
     abrir_sesion_de_salida,
     validar_raiz_de_salida,
 )
-from sky_claw.local.native_parallax.provider import huella_acotada
+from sky_claw.local.native_parallax.provider import NormalDescubierta, huella_acotada
 from sky_claw.local.thread_bridge import esperar_hilo_ininterrumpible
 
 if TYPE_CHECKING:
@@ -285,13 +287,17 @@ class ParametrosDelLote:
     centrado: Centrado = Centrado.NINGUNO
     escribir_revision: bool = False
     retirar_no_incluidas: bool = False
+    dxt5: CanalesDXT5 = CanalesDXT5.RECHAZAR
+    filtro: FiltroDeIntegracion = FiltroDeIntegracion.NINGUNO
 
     def __post_init__(self) -> None:
         for nombre, tipo in (
             ("convencion", ConvencionNormal),
+            ("dxt5", CanalesDXT5),
             ("bordes", Bordes),
             ("normalizacion", ModoNormalizacion),
             ("centrado", Centrado),
+            ("filtro", FiltroDeIntegracion),
         ):
             if not isinstance(getattr(self, nombre), tipo):
                 raise ParametrosDelLoteInvalidosError(
@@ -301,8 +307,8 @@ class ParametrosDelLote:
             if not isinstance(getattr(self, nombre), bool):
                 raise ParametrosDelLoteInvalidosError(f"{nombre} debe ser un booleano: {getattr(self, nombre)!r}")
         try:
-            _exigir_escala("escala_x", self.escala_x)
-            _exigir_escala("escala_y", self.escala_y)
+            _exigir_escala("escala_x", self.escala_x, ponderacion=PONDERACION_DEL_PRODUCTO)
+            _exigir_escala("escala_y", self.escala_y, ponderacion=PONDERACION_DEL_PRODUCTO)
             if self.normalizacion is ModoNormalizacion.PERCENTILES:
                 _exigir_percentiles(self.percentil_bajo, self.percentil_alto)
             elif self.percentil_bajo is not None or self.percentil_alto is not None:
@@ -312,7 +318,7 @@ class ParametrosDelLote:
         except IntegracionError as exc:
             raise ParametrosDelLoteInvalidosError(str(exc)) from exc
 
-    def a_parametros_de_procedencia(self) -> dict[str, Any]:
+    def a_parametros_de_procedencia(self, *, es_dxt5: bool = True) -> dict[str, Any]:
         """Los parámetros que determinan los bytes de la salida (la política no entra).
 
         ``centrado`` solo figura si está encendido: ausente significa ``ninguno``. Así apagado la procedencia, y con ella
@@ -328,8 +334,12 @@ class ParametrosDelLote:
             "percentil_bajo": None if self.percentil_bajo is None else float(self.percentil_bajo),
             "percentil_alto": None if self.percentil_alto is None else float(self.percentil_alto),
         }
+        if self.filtro is not FiltroDeIntegracion.NINGUNO:
+            procedencia["filtro"] = self.filtro.value
         if self.centrado is not Centrado.NINGUNO:
             procedencia["centrado"] = self.centrado.value
+        if es_dxt5 and self.dxt5 is not CanalesDXT5.RECHAZAR:
+            procedencia["dxt5"] = self.dxt5.value
         return procedencia
 
     def a_diccionario(self) -> dict[str, Any]:
@@ -354,15 +364,18 @@ class ResultadoDeArchivo:
     detalle: str
     # La de la altura que se calculó para exportar (se escriba o no); ``None`` si no se llegó a calcular.
     amplitud: Amplitud | None = None
+    sha256_salida: str | None = None  # del manifiesto final, también cuando el escritor reutilizó la salida
+    salida_anterior: ResultadoDeRuta | None = None  # DDS conservado si la medición nueva no llegó al escritor
 
 
 @dataclass(frozen=True, slots=True)
 class ResultadoDeRuta:
-    """Qué hizo el escritor con una ruta que NO es de la entrada (una salida anterior conservada, retirada, etc.)."""
+    """Qué hizo el escritor con una salida anterior, sea o no una ruta de la entrada actual."""
 
     ruta: str
     efecto: EfectoDeSalida
     detalle: str
+    sha256_salida: str | None = None
 
 
 def _numero_seguro(valor: float) -> float | None:
@@ -400,7 +413,9 @@ class InformeDelLote:
     @property
     def conservadas(self) -> tuple[str, ...]:
         """Salidas anteriores que esta corrida dejó como estaban. Vacía si no se abrió la sesión (nada que escribir)."""
-        return tuple(sorted(r.ruta for r in self.otras_rutas if r.efecto is EfectoDeSalida.OMITIDA))
+        previas = [r.ruta for r in self.otras_rutas if r.efecto is EfectoDeSalida.OMITIDA]
+        previas.extend(a.salida_anterior.ruta for a in self.archivos if a.salida_anterior is not None)
+        return tuple(sorted(previas))
 
     @property
     def retiradas(self) -> tuple[str, ...]:
@@ -432,6 +447,17 @@ class InformeDelLote:
                 "desviacion": _numero_seguro(a.desviacion),
             }
 
+        def anterior(previa: ResultadoDeRuta | None) -> dict[str, Any]:
+            if previa is None:
+                return {}
+            return {
+                "salida_anterior": {
+                    "ruta": previa.ruta,
+                    "efecto": previa.efecto.name,
+                    "sha256_salida": previa.sha256_salida,
+                }
+            }
+
         return {
             "version_del_lote": VERSION_DEL_LOTE,
             "parametros": self.parametros.a_diccionario(),
@@ -443,6 +469,8 @@ class InformeDelLote:
                 {
                     "ruta_de_origen": a.ruta_de_origen,
                     "ruta_de_salida": a.ruta_de_salida,
+                    "sha256_salida": a.sha256_salida,
+                    **anterior(a.salida_anterior),
                     "estado": a.estado.name,
                     "efecto": None if a.efecto is None else a.efecto.name,
                     "veredicto": None if a.veredicto is None else a.veredicto.name,
@@ -453,7 +481,10 @@ class InformeDelLote:
                 }
                 for a in self.archivos
             ],
-            "otras_rutas": [{"ruta": r.ruta, "efecto": r.efecto.name, "detalle": r.detalle} for r in self.otras_rutas],
+            "otras_rutas": [
+                {"ruta": r.ruta, "efecto": r.efecto.name, "detalle": r.detalle, "sha256_salida": r.sha256_salida}
+                for r in self.otras_rutas
+            ],
             "interrupcion": self.interrupcion,
         }
 
@@ -471,6 +502,7 @@ class _Medida:
     metricas: MetricasDeCalidad
     decision: Decision
     amplitud: Amplitud
+    es_dxt5: bool
 
 
 def _huella_acotada(ruta: pathlib.Path) -> str:
@@ -500,11 +532,16 @@ def _huella_acotada(ruta: pathlib.Path) -> str:
 
 def _medir(ruta: pathlib.Path, parametros: ParametrosDelLote, decisor: Decisor) -> _Medida:
     antes = _huella_acotada(ruta)
-    decodificador = NormalDecoder(source_convention=parametros.convencion)
+    decodificador = NormalDecoder(source_convention=parametros.convencion, dxt5=parametros.dxt5)
     decodificada = decodificador.decode(ruta)
     if _huella_acotada(ruta) != antes:
         raise OrigenInvalidoError("el origen cambió mientras se procesaba: no se sabe qué bytes se decodificaron")
+    if decodificada.neutra_uniforme:
+        # Con Neumann hasta el medio código de cuantización se integraría como una rampa de rango completo.
+        raise AlturaPlanaError("la normal es neutra y uniforme, sin rango de altura para normalizar")
     normal = decodificada.normal
+    es_dxt5 = decodificada.dds_pixel_format in {"DXT5", "BC3"}
+    del decodificada  # La confianza por píxel no participa en la integración ni en las métricas.
     # Ponderada: un píxel con nz ~ 0 (un borde que BC7 cuantizó bajo el horizonte) no decide la altura de toda la textura.
     integrada = integrar(
         normal,
@@ -512,6 +549,7 @@ def _medir(ruta: pathlib.Path, parametros: ParametrosDelLote, decisor: Decisor) 
         escala_x=parametros.escala_x,
         escala_y=parametros.escala_y,
         ponderacion=PONDERACION_DEL_PRODUCTO,
+        filtro=parametros.filtro,
     )
     altura = normalizar_altura(
         integrada.altura,
@@ -533,7 +571,16 @@ def _medir(ruta: pathlib.Path, parametros: ParametrosDelLote, decisor: Decisor) 
     )
     bajo, alto = PERCENTILES_DE_LA_AMPLITUD
     descripcion = amplitud(altura, percentil_bajo=bajo, percentil_alto=alto)
-    return _Medida(altura, integrada.algoritmo, antes, metricas, decisor(metricas), descripcion)
+    return _Medida(
+        altura,
+        integrada.algoritmo,
+        antes,
+        metricas,
+        # La política del integrador original (incluso si se inyectó) no valida una reconstrucción distinta.
+        decisor(metricas) if parametros.filtro is FiltroDeIntegracion.NINGUNO else decidir_con(metricas, None),
+        descripcion,
+        es_dxt5,
+    )
 
 
 def _intentar_medir(ruta: pathlib.Path, parametros: ParametrosDelLote, decisor: Decisor) -> _Medida | str:
@@ -558,6 +605,8 @@ def _entorno() -> tuple[tuple[str, str], ...]:
     """Las versiones que condicionan los bytes (ordenadas por nombre, como exige la procedencia)."""
     try:
         pares = {
+            # Mismo sistema y tolerancia, otro orden de redondeo. No reutilizar bytes del cálculo espacial.
+            "integrador": "pcg-rfft2-v1",
             "numpy": importlib.metadata.version("numpy"),
             "pillow": importlib.metadata.version("pillow"),
             "plataforma": sys.platform,
@@ -588,6 +637,8 @@ class _Parcial:
     amplitud: Amplitud | None = None
     fuente: FuenteDeSalida | None = None
     efecto: EfectoDeSalida | None = None
+    sha256_salida: str | None = None
+    salida_anterior: ResultadoDeRuta | None = None
 
 
 def _exigir_entradas(normales: Sequence[NormalAProcesar]) -> None:
@@ -613,7 +664,9 @@ async def _fase_de_calculo(
     parciales: list[_Parcial] = []
     encoder_visto: tuple[str, str] | None = None
     entorno = _entorno()
-    texto_de_parametros = parametros_canonicos(parametros.a_parametros_de_procedencia())
+    # Los canales declarados solo afectan al contenido y a la clave de las texturas que efectivamente son BC3.
+    texto_de_parametros = parametros_canonicos(parametros.a_parametros_de_procedencia(es_dxt5=False))
+    parametros_dxt5 = parametros_canonicos(parametros.a_parametros_de_procedencia())
     medida: _Medida | str | None = None
     for indice, entrada in enumerate(normales):
         if progreso is not None:
@@ -623,6 +676,10 @@ async def _fase_de_calculo(
         medida = await asyncio.to_thread(_intentar_medir, entrada.ruta_absoluta, parametros, decisor)
         if isinstance(medida, str):
             parciales.append(_Parcial(entrada, EstadoDeArchivo.NO_PROCESADA, medida))
+            continue
+        if isinstance(entrada, NormalDescubierta) and medida.huella_de_la_normal != entrada.origen.sha256:
+            # Aunque vuelva el archivo original antes de publicar, estos bytes se midieron sobre una versión distinta.
+            parciales.append(_Parcial(entrada, EstadoDeArchivo.NO_PROCESADA, "la normal cambió desde la enumeración"))
             continue
         decision = medida.decision
         sin_contenido = not tiene_contenido(medida.amplitud)
@@ -654,7 +711,7 @@ async def _fase_de_calculo(
             await esperar_hilo_ininterrumpible(archivo.write_bytes, exportado.datos)
             procedencia = Procedencia(
                 algoritmo_id=medida.algoritmo,
-                parametros=texto_de_parametros,
+                parametros=parametros_dxt5 if medida.es_dxt5 else texto_de_parametros,
                 origenes=(OrigenDeEntrada(rol="normal", sha256=medida.huella_de_la_normal),),
                 encoder=EncoderUsado(
                     exportador_id=EXPORTADOR_ID,
@@ -684,8 +741,15 @@ async def _fase_de_escritura(
     raiz_de_salida: pathlib.Path,
     coordinacion: CoordinacionDeSalida,
 ) -> tuple[ResultadoDeRuta, ...]:
-    generadas = {clave_de_ruta(p.entrada.ruta_de_salida): p for p in parciales if p.fuente is not None}
-    if not generadas and not parametros.retirar_no_incluidas:
+    por_entrada = {clave_de_ruta(p.entrada.ruta_de_salida): p for p in parciales}
+    generadas = {clave: p for clave, p in por_entrada.items() if p.fuente is not None}
+    retirar = parametros.retirar_no_incluidas
+    if retirar:
+        for medida in parciales:
+            if medida.estado is EstadoDeArchivo.NO_PROCESADA:
+                retirar = False
+                medida.detalle += " (se canceló el retiro de salidas anteriores por cálculo incompleto)"
+    if not generadas and not retirar:
         return ()  # nada que escribir ni que retirar: no se abre la sesión ni se crea el mod de salida
     incluidas = {clave_de_ruta(n.ruta_de_salida) for n in normales}
     async with abrir_sesion_de_salida(raiz_de_salida, coordinacion=coordinacion) as sesion:
@@ -698,9 +762,9 @@ async def _fase_de_escritura(
             clave = clave_de_ruta(previa.ruta)
             if clave in generadas:
                 continue
-            if clave in incluidas or not parametros.retirar_no_incluidas:
+            if clave in incluidas or not retirar:
                 deseadas.append(
-                    SalidaDeseada(previa.ruta, previa.clave_de_cache)
+                    SalidaDeseada(previa.ruta, previa.clave_de_cache, solo_conservar=True)
                 )  # se conserva: su clave sigue vigente
         plan = await sesion.planificar(deseadas)
         pedidas = {
@@ -714,13 +778,25 @@ async def _fase_de_escritura(
             if p.fuente is not None and clave in pedidas
         }
         resultado = await sesion.aplicar(plan, fuentes)
+    # Nunca recalcular la huella desde la ruta tras soltar el candado: un reemplazo entre ambos pasos quedaría certificado.
+    huellas = {clave_de_ruta(e.ruta): e.sha256 for e in resultado.manifiesto.entradas}
     otras: list[ResultadoDeRuta] = []
     for ruta in resultado.rutas:
-        parcial = generadas.get(clave_de_ruta(ruta.ruta))
+        clave = clave_de_ruta(ruta.ruta)
+        huella = huellas[clave] if ruta.efecto in _EFECTOS_QUE_DEJAN_LA_SALIDA else None
+        parcial = por_entrada.get(clave)
         if parcial is None:
-            otras.append(ResultadoDeRuta(ruta.ruta, ruta.efecto, ruta.detalle))
+            otras.append(ResultadoDeRuta(ruta.ruta, ruta.efecto, ruta.detalle, huella))
+            continue
+        if parcial.fuente is None:
+            # Una entrada retenida o fallida conserva SU estado y nunca reaparece en otras_rutas.
+            # El efecto describe lo anterior, no una publicación de la textura que acabamos de medir.
+            if ruta.efecto is EfectoDeSalida.OMITIDA:
+                parcial.salida_anterior = ResultadoDeRuta(ruta.ruta, ruta.efecto, ruta.detalle, huella)
+            parcial.detalle += f" (salida anterior: {ruta.efecto.name})"
             continue
         parcial.efecto = ruta.efecto
+        parcial.sha256_salida = huella
         parcial.detalle = ruta.detalle
         parcial.estado = (
             EstadoDeArchivo.ESCRITA if ruta.efecto in _EFECTOS_QUE_DEJAN_LA_SALIDA else EstadoDeArchivo.NO_ESCRITA
@@ -770,6 +846,7 @@ async def procesar_lote(
     directorio_de_trabajo: pathlib.Path | None = None,
     progreso: Callable[[int, int, str], None] | None = None,
     al_empezar: Callable[[], None] | None = None,
+    antes_de_escribir: Callable[[], None] | None = None,
 ) -> InformeDelLote:
     """Procesa *normales* y deja el resultado en la salida gestionada *raiz_de_salida* (ver el docstring del módulo).
 
@@ -778,6 +855,8 @@ async def procesar_lote(
     dónde crear el espacio privado de las salidas intermedias (por defecto el temporal del sistema); se borra siempre.
     ``al_empezar``: se llama UNA vez, con la entrada y la raíz ya validadas y antes de calcular nada; si lanza, el lote no empieza y
     la excepción sube.
+    El control opcional antes_de_escribir se ejecuta en un hilo después de medir y antes de abrir la sesión. Si ya
+    no se puede confirmar el origen, no se publica ni se retira nada. El informe distingue esto de una escritura a medias.
 
     Si la FASE DE ESCRITURA se corta por ``ERRORES_DE_LA_ESCRITURA`` (candado perdido, disco, memoria), no se lanza: el informe vuelve con
     ``interrupcion`` y cada textura entregada al escritor como ``SIN_CONFIRMAR``, para que el operador tenga el censo de lo que
@@ -800,11 +879,22 @@ async def procesar_lote(
     try:
         parciales, encoder = await _fase_de_calculo(lista, efectivos, exportador, decisor, trabajo, progreso)
         try:
-            otras = await _fase_de_escritura(parciales, lista, efectivos, raiz_de_salida, coordinacion)
-        except ERRORES_DE_LA_ESCRITURA as exc:
+            if antes_de_escribir is not None and (efectivos.retirar_no_incluidas or any(p.fuente for p in parciales)):
+                await esperar_hilo_ininterrumpible(antes_de_escribir)
+        except (OrigenInvalidoError, OSError, MemoryError) as exc:
             interrupcion = _texto_del_fallo(exc)
-            otras = ()  # no se sabe qué hizo el escritor con las rutas ajenas a la entrada (un retiro pudo quedar a medias)
-            _marcar_sin_confirmar(parciales, interrupcion)
+            otras: tuple[ResultadoDeRuta, ...] = ()
+            for parcial in parciales:
+                if parcial.fuente is not None:
+                    parcial.estado = EstadoDeArchivo.NO_ESCRITA
+                    parcial.detalle = f"no se abrió la sesión de escritura. {interrupcion}"
+        else:
+            try:
+                otras = await _fase_de_escritura(parciales, lista, efectivos, raiz_de_salida, coordinacion)
+            except ERRORES_DE_LA_ESCRITURA as exc:
+                interrupcion = _texto_del_fallo(exc)
+                otras = ()  # no se sabe qué hizo el escritor con las rutas ajenas a la entrada (un retiro pudo quedar a medias)
+                _marcar_sin_confirmar(parciales, interrupcion)
     finally:
         _borrar_trabajo(trabajo)
     archivos = tuple(
@@ -818,6 +908,8 @@ async def procesar_lote(
             metricas=p.metricas,
             detalle=p.detalle,
             amplitud=p.amplitud,
+            sha256_salida=p.sha256_salida,
+            salida_anterior=p.salida_anterior,
         )
         for p in parciales
     )
