@@ -63,7 +63,9 @@ El recorrido completo está en `docs/user/wb315.md` del repositorio de Sky-Claw.
 
 En Windows, el 26 de diciembre de 2026 se comprobó el motor con 86 plugins activos y 43 fuentes de listas. Dio 392 registros y 25 maestros equivalentes a la previsión independiente y al parche de referencia. Se contrastaron tanto 27 tablas sueltas y tres en un BSA como 30 tablas en seis BSA sin extraerlas. Los primeros ensayos de la vista usaron respuestas simuladas.
 
-El 27 de diciembre de 2026, dos ejecuciones con el controlador de desarrollo, el Panel y MO2 original en Windows completaron el orden de LOOT, la construcción y la verificación privada. Las selecciones de 92 y 90 mods incluían 60 mods sintéticos cada una y 86 y 85 plugins activos respectivamente. Tenían 43 fuentes contribuyentes en común. Los parches fueron equivalentes y quedaron inactivos. Son muestras de laboratorio de una versión concreta. No acreditan combinadores adicionales, perfiles arbitrarios, otros idiomas ni el uso del ESP dentro del juego. Todas usaron el resultado A. Del resultado B sólo se comprobó la compilación y la respuesta a `--help`.
+El 27 de diciembre de 2026, dos ejecuciones con el controlador de desarrollo, el Panel y MO2 original en Windows completaron el orden de LOOT, la construcción y la verificación privada. Las selecciones de 92 y 90 mods incluían 60 mods sintéticos cada una y 86 y 85 plugins activos respectivamente. Tenían 43 fuentes contribuyentes en común. Los parches fueron equivalentes y quedaron inactivos. Son muestras de laboratorio de una versión concreta. No acreditan combinadores adicionales, perfiles arbitrarios, otros idiomas ni el uso del ESP dentro del juego. Todas usaron el resultado A.
+
+El 30 de diciembre de 2026, en el Windows de GitHub, el resultado B se compiló con los pasos del asistente y construyó un parche de ejemplo igual al previsto. Ahí MO2 y LOOT son dobles de prueba. Falta usarlo con MO2 real.
 
 El protocolo `wb315-ll-read/1` y la edición `wb315-lectura-v1` son independientes de la vía anterior. No sustituyas el EXE de una instalación previa ni cambies sus huellas.
 
