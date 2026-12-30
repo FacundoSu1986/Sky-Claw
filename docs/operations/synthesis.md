@@ -48,7 +48,14 @@ del mismo ESP en `overwrite` o en un mod de mayor prioridad no lo tape. Activá 
 `orden_esperado` según la configuración de Synthesis. Dejá juntos y en orden los archivos de cada
 grupo, por ejemplo `Zonas.esp`, `Zonas_2.esp` y después `Alturas.esp`. Deben cargar después de sus
 masters y antes de DynDOLOD y Occlusion. Desactivá los fragmentos obsoletos. Si falta un grupo,
-generalo antes de activarlo. El detalle de trabajos grandes puede venir recortado.
+generalo antes de activarlo.
+
+Para revisar todos los cambios, consultá `trabajo.resultado.activacion`. El campo
+`cambios_requeridos_total` cuenta todas las instrucciones. Si `siguiente_cambio` tiene un número
+(incluso cero), pedí otra página de `synthesis_status` con el mismo `trabajo_id` y ese número en
+`desde_cambio`. Para una instrucción muy larga, uní los textos de `fragmento_cambio` en orden y
+pasá también `desde_caracter` cuando recibas `siguiente_caracter`. La lista termina cuando
+`siguiente_cambio` vale `null`. Consultala antes de iniciar otro trabajo.
 
 Guardá el perfil desde MO2. El estado del trabajo conserva el resultado al terminar. El control
 previo de DynDOLOD comprueba la activación actual sin tener que volver a generar un parche válido.
