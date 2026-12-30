@@ -107,6 +107,11 @@ def _error(codigo, mensaje):
     return {"ok": False, "error_code": codigo, "errors": [mensaje]}
 
 
+def _huella_de(ruta):
+    """Como ``publication.digest``: ``None`` si no hay archivo."""
+    return hashlib.sha256(ruta.read_bytes()).hexdigest() if ruta.exists() else None
+
+
 def _pagina(texto, cursor, **extra):
     """Como ``review.chunked``: páginas de tamaño fijo y ``next_cursor`` nulo en la última."""
     pos = int(cursor.split(".")[0]) if cursor else 0
@@ -196,6 +201,13 @@ def _v20(params):
         if any(args[k] != vista[k] for k in campos - {"idempotency_key"}):
             return _error("PREVIEW_CHANGED", "Las huellas o la captura no coinciden con el ensayo")
         destino = salida / vista["name"]
+        # Mismo orden que ``review.confirm``: primero la aprobación de consola, después el destino.
+        if ESCENARIO == "v20_consola":
+            aprobada = CONFIG.with_name("approved.json")
+            if not aprobada.exists() or json.loads(aprobada.read_text()) != {"review_token": args["review_token"]}:
+                return _error("APPROVAL_REQUIRED", "Falta aprobación por consola con bridge.py approve-preview")
+        if _huella_de(destino) != args["expected_target_sha256"]:
+            return _error("TARGET_CHANGED", "El archivo de destino cambió")
         salida.mkdir(exist_ok=True)
         destino.write_bytes(b"OTRO" if ESCENARIO == "v20_huella" else esp)
         # El recibo real es acotado: sin records ni stages.
@@ -209,12 +221,17 @@ def _v20(params):
     elif nombre in _VISTAS:
         filas = args[_VISTAS[nombre]]
         publicable = ESCENARIO not in ("v20_lectura", "v20_ensayo")
+        previa = _huella_de(salida / args["name"])
+        if previa and not args.get("replace"):
+            return _error("TARGET_CHANGED", "El destino ya existe.")
+        if args.get("replace") and not previa:
+            return _error("REPLACE_DENIED", "Se necesita una publicación propia existente")
         datos.update(
             name=args["name"],
             preview=True,
             preview_id="d" * 16,
             artifact_sha256=huella,
-            expected_target_sha256="9" * 64 if args.get("replace") else None,
+            expected_target_sha256=previa,
             publishable=publicable,
             target=str((salida if ESCENARIO != "v20_otro_destino" else CONFIG.parent) / args["name"]),
             records=[{"key": str(i), "changes": []} for i, _ in enumerate(filas)],

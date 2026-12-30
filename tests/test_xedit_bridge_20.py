@@ -243,7 +243,8 @@ async def test_ejecutar_todo_el_catalogo(tmp_path: Path, via):
         "xedit_patch_preview": PLAN,
         "xedit_patch_commit": VISTA,
         "xedit_verify_patch": {"name": "Prueba.esp"},
-        "xedit_patch_create": PLAN,
+        # Otro destino: el anterior ya quedó publicado y sin ``replace`` no se pisa.
+        "xedit_patch_create": {**PLAN, "name": "Directa.esp"},
         "xedit_admit_snapshot": {"language": "spanish"},
         "xedit_refresh": {},
     }
@@ -320,8 +321,33 @@ async def test_aprobacion_en_consola_deja_un_solo_camino(tmp_path: Path):
     assert not r["success"] and "approve-preview" in r["message"]
     guard.request_approval.assert_not_awaited()
     await _con_vista(agente)
+    # La aprobación de Sky-Claw no reemplaza a la de la consola.
+    r = json.loads(await agente.execute("xedit_patch_commit", VISTA))
+    assert not r["success"] and "approve-preview" in r["message"]
+    guard.request_approval.assert_awaited_once()
+    assert not (raiz / "Parches" / "Prueba.esp").exists()
+    # Lo que deja ``bridge.py approve-preview``: el token del informe revisado.
+    (raiz / "approved.json").write_text(json.dumps({"review_token": PEDIDO["review_token"]}))
     assert json.loads(await agente.execute("xedit_patch_commit", VISTA))["success"]
     assert (raiz / "Parches" / "Prueba.esp").read_bytes() == b"TEST"
+
+
+@pytest.mark.parametrize("nombre", ["xedit_patch_create", "xedit_patch_commit"])
+async def test_no_pisa_un_archivo_aparecido_durante_la_aprobacion(tmp_path: Path, nombre):
+    agente, _, guard, _, raiz, _ = _entorno(tmp_path)
+    await _con_vista(agente)
+    destino = raiz / "Parches" / "Prueba.esp"
+
+    async def aparecer(**kwargs):
+        destino.parent.mkdir(exist_ok=True)
+        destino.write_bytes(b"AJENO")
+        return Decision.APPROVED
+
+    guard.request_approval.side_effect = aparecer
+    r = json.loads(await agente.execute(nombre, ARGUMENTOS[nombre]))
+    assert not r["success"] and r["message"]
+    guard.request_approval.assert_awaited_once()
+    assert destino.read_bytes() == b"AJENO"
 
 
 async def test_vista_desconocida_no_llega_al_operador(tmp_path: Path):
@@ -333,11 +359,15 @@ async def test_vista_desconocida_no_llega_al_operador(tmp_path: Path):
 
 async def test_el_operador_ve_que_reemplaza_y_que_bytes_aprueba(tmp_path: Path):
     agente, _, guard, _, raiz, _ = _entorno(tmp_path)
+    destino = raiz / "Parches" / "Prueba.esp"
+    destino.parent.mkdir()
+    destino.write_bytes(b"ANTERIOR")
     assert json.loads(await agente.execute("xedit_patch_create", {**PLAN, "replace": True}))["success"]
+    assert destino.read_bytes() == b"TEST"
     detalle = guard.request_approval.await_args.kwargs["detail"]
     assert detalle.startswith("REEMPLAZAR") and PEDIDO["artifact_sha256"] in detalle
     recibido = json.loads((raiz / "recibido.json").read_text())["arguments"]
-    assert recibido == {**PEDIDO, "expected_target_sha256": "9" * 64}
+    assert recibido == {**PEDIDO, "expected_target_sha256": hashlib.sha256(b"ANTERIOR").hexdigest()}
 
 
 async def test_recaptura_tiene_su_propio_permiso(tmp_path: Path):
