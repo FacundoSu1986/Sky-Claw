@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import errno
 import logging
+import os
+import shutil
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
@@ -382,12 +384,24 @@ async def test_cortes_por_frontera_sin_falso_exito(calculada, punto, monkeypatch
         assert not (await d.activacion.responder(ficha, d.persona, True))["success"]
 
 
-@pytest.mark.parametrize("escritos", [0, 40])
-async def test_sin_espacio_al_copiar_restaura_todo_y_permite_reintentar(calculada, monkeypatch, caplog, escritos):
+@pytest.mark.parametrize("etapa", ["respaldo", "reserva", "carpeta", "copia vacía", "copia cortada"])
+async def test_sin_espacio_restaura_todo_avisa_y_permite_reintentar(calculada, monkeypatch, caplog, etapa):
+    """El gestor de respaldos y el almacén envuelven el error. El aviso tiene que ser el mismo."""
     d = calculada
     ficha = await _prever(d)
+
+    def lleno(*args, **kwargs):
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(d.carpeta))
+
     with monkeypatch.context() as m, caplog.at_level(logging.ERROR, logger=d.act.__name__):
-        llenar_disco(m, d.qt.destino, escritos)
+        if etapa == "respaldo":
+            m.setattr(shutil, "copy2", lleno)
+        elif etapa == "reserva":
+            m.setattr(store.tempfile, "mkstemp", lleno)
+        elif etapa == "carpeta":
+            m.setattr(d.act.copias.Alta, "crear", lleno)
+        else:
+            llenar_disco(m, d.qt.destino, {"copia vacía": 0, "copia cortada": 40}[etapa])
         r = await d.activacion.responder(ficha, d.persona, True)
 
     assert not r["success"] and r["rollback_verified"] and not r["recuperacion_pendiente"], r

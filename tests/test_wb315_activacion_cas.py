@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -40,6 +41,22 @@ def _foto() -> dict[str, bytes | None]:
         "loadorder.txt": b"Base.esp\nBashed Patch, 0.esp\n",
         "modlist.txt": b"+Sky-Claw WB315\n+Base\n",
     }
+
+
+def test_ancla_solo_dos_caminos_publican_el_recibo() -> None:
+    """Activar coteja el perfil completo. Reconciliar exige las reservas liberadas, después de ese cotejo.
+
+    Un tercer publicador rompe acá hasta que se decida qué comprueba antes de escribir.
+    """
+    raiz = Path(store.__file__).parents[2]
+    publican = {
+        p.relative_to(raiz).as_posix()
+        for p in raiz.rglob("*.py")
+        if any(
+            isinstance(n, ast.Attribute) and n.attr == "confirmar_wb315" for n in ast.walk(ast.parse(p.read_bytes()))
+        )
+    }
+    assert publican == {"local/mo2/wb315_activacion.py", "local/mo2/wb315_recuperacion.py"}
 
 
 def test_reserva_no_es_testigo_ni_recibo_y_los_escritores_compiten(tmp_path: Path) -> None:

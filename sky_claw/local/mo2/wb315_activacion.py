@@ -48,8 +48,10 @@ _PLAZO = 180.0
 
 def _causa(error: BaseException) -> str:
     """Tipo y código del sistema. El mensaje puede contener rutas privadas."""
-    if isinstance(error, OSError):
-        return calculo.FalloPreparacion.desde(error).causa
+    # El gestor de respaldos y el almacén de recibos envuelven el error de Windows.
+    for origen in (error, error.__cause__):
+        if isinstance(origen, OSError) and origen.errno is not None:
+            return calculo.FalloPreparacion.desde(origen).causa
     return type(error).__name__
 
 
