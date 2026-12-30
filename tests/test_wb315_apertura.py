@@ -198,3 +198,37 @@ def test_abrir_recuerda_la_copia(lista):
     lista.modo("abre")
     lista.abrir()
     assert asistente.recordado() == (str(lista.raiz), str(lista.trabajo))
+
+
+# ── El MO2 de la copia, desde su Panel ────────────────────────────────────────
+
+
+@pytest.fixture
+def desde_su_panel(entorno, monkeypatch):
+    """El Panel de la copia corre con el programa que la preparó."""
+    entorno.preparar()
+    p = inicio.preparada(str(entorno.raiz))
+    monkeypatch.setattr(sys, "executable", str(p.programa))
+    lanzados = []
+    monkeypatch.setattr(apertura.sesion, "lanzar_desacoplado", lambda cmd, **o: lanzados.append((cmd, o)))
+    return entorno, lambda: apertura.abrir_mo2(entorno.raiz, p.perfil, Path(p.auxiliar)), lanzados
+
+
+def test_abre_el_organizador_de_la_copia_con_sus_propias_carpetas(desde_su_panel, monkeypatch):
+    e, abrir, lanzados = desde_su_panel
+    monkeypatch.setenv("NEXUS_API_KEY", "no propagar")
+    abrir()
+    [(comando, opciones)] = lanzados
+    assert comando == (str(e.raiz / "MO2/ModOrganizer.exe"),) and opciones["directorio"] == e.raiz / "MO2"
+    privado = e.raiz / "WB315"
+    assert Path(opciones["entorno"]["HOME"]) == privado / "organizador/home"
+    assert "NEXUS_API_KEY" not in opciones["entorno"]
+    assert opciones["registro"].parent == privado / "control/logs" and opciones["registro"].parent.is_dir()
+
+
+def test_el_organizador_no_abre_si_la_copia_cambio(desde_su_panel):
+    e, abrir, lanzados = desde_su_panel
+    (e.raiz / "MO2/plugins/skyclaw_bridge/bridge_config.json").write_text("{}")
+    with pytest.raises(ValueError, match="puente"):
+        abrir()
+    assert not lanzados

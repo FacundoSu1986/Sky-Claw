@@ -1055,6 +1055,7 @@ def main_page() -> None:
     # asistida), y esta función sólo lo transporta. La validación durable del
     # handoff queda en el servicio de cada etapa.
     from sky_claw.app.gui.controllers import activacion_wb315_panel as activacion
+    from sky_claw.app.gui.controllers import mo2_wb315
     from sky_claw.app.gui.views import activacion_wb315_dialogos as dialogos
 
     servicio_wb = getattr(runtime.app_context, "activacion_wb315", None)
@@ -1091,6 +1092,10 @@ def main_page() -> None:
                 dialogos.mostrar_control,
             ),
             name="gui-wb315-comprobar",
+        )
+    if mo2_wb315.copia_de_este_panel(runtime.app_context) is not None:
+        callbacks["on_abrir_mo2_wb315"] = lambda: create_tracked_task(
+            mo2_wb315.abrir_mo2(runtime.app_context, get_store()), name="gui-wb315-mo2"
         )
 
     # Follow-up C: the "Instalar" button (Ritual in "No instalado" state) downloads

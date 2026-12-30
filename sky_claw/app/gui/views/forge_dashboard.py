@@ -2211,6 +2211,13 @@ def _estado_operativo_de_tarjeta(
     return {"insignia": insignia, "bloqueada": en_curso is not None, "accion": propia}
 
 
+#: Lo que sólo tiene sentido en el Panel de una copia de WB315, en el orden en que se usa.
+_ACCIONES_DE_LA_COPIA_WB315 = (
+    ("on_abrir_mo2_wb315", "Abrir MO2 de esta copia"),
+    ("on_comprobar_wb315", "Comprobar parche y entrada a Synthesis"),
+)
+
+
 @ui.refreshable
 def _rituales(callbacks: dict[str, Callable]) -> None:
     ui.html(
@@ -2228,15 +2235,17 @@ def _rituales(callbacks: dict[str, Callable]) -> None:
     # re-renderizar la página (que resetearía el input del chat).
     en_curso = ritual_en_curso(get_store())
     accion = resolve_ritual_resume_action(get_store(), current_tab_id())
-    comprobar = callbacks.get("on_comprobar_wb315")
-    if callable(comprobar) and get_store().get(STORE_KEY_LECTOR_WB315) is True:
-        boton = ui.element("button").classes("sc-btn sc-btn--ghost").style("padding:9px 14px; font-size:12px;")
-        with boton:
-            ui.label("Comprobar parche y entrada a Synthesis")
-        if en_curso is not None:
-            boton.props("disabled")
-        else:
-            boton.on("click", comprobar)
+    de_la_copia = [(callbacks[clave], texto) for clave, texto in _ACCIONES_DE_LA_COPIA_WB315 if callbacks.get(clave)]
+    if de_la_copia and get_store().get(STORE_KEY_LECTOR_WB315) is True:
+        with ui.element("div").style("display:flex; flex-wrap:wrap; gap:12px; margin-bottom:16px;"):
+            for al_tocar, texto in de_la_copia:
+                boton = ui.element("button").classes("sc-btn sc-btn--ghost").style("padding:9px 14px; font-size:12px;")
+                with boton:
+                    ui.label(texto)
+                if en_curso is not None:
+                    boton.props("disabled")
+                else:
+                    boton.on("click", al_tocar)
     _etapa9_estado_panel()
     modo = modo_de_interaccion_del_cliente()
     guia: dict[str, Any] | None = None

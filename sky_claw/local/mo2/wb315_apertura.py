@@ -109,6 +109,14 @@ def _esperar(proceso: subprocess.Popen[bytes], archivo: Path, avance: Avance, te
         avance.esperar(_PULSO)
 
 
+def _lanzar(control: Path, nombre: str, pedido: inicio.Lanzamiento) -> subprocess.Popen[bytes]:
+    registro = _path(control / "logs" / f"{nombre}-{uuid.uuid4().hex}.log")
+    registro.parent.mkdir(exist_ok=True)
+    return sesion.lanzar_desacoplado(
+        pedido.comando, directorio=pedido.directorio, entorno=pedido.entorno, registro=registro
+    )
+
+
 def _pedir(
     accion: str, copia: str, trabajo: str, avance: Avance, texto: str, wait_pid: int | None = None
 ) -> subprocess.Popen[bytes]:
@@ -118,15 +126,9 @@ def _pedir(
     if p is None:
         raise PasoError("Todavía no está preparada. Revisá la copia y elegí «Preparar».")
     exigir_programa(p, carpeta)
-    clave = uuid.uuid4().hex
     control = p.raiz / "WB315/control"
-    archivo = _path(control / "temp" / f"asistente-{clave}.json")
-    registro = _path(control / "logs" / f"apertura-{clave}.log")
-    pedido = inicio.delegar(p, accion, archivo, wait_pid=wait_pid)
-    registro.parent.mkdir(exist_ok=True)
-    proceso = sesion.lanzar_desacoplado(
-        pedido.comando, directorio=pedido.directorio, entorno=pedido.entorno, registro=registro
-    )
+    archivo = _path(control / "temp" / f"asistente-{uuid.uuid4().hex}.json")
+    proceso = _lanzar(control, "apertura", inicio.delegar(p, accion, archivo, wait_pid=wait_pid))
     try:
         respuesta = _esperar(proceso, archivo, avance, texto)
         if not respuesta.success:
@@ -156,3 +158,9 @@ def completar(copia: str, trabajo: str, avance: Avance) -> None:
     with contextlib.suppress(subprocess.TimeoutExpired):
         proceso.wait(timeout=_CIERRE)
     terminar(proceso)
+
+
+def abrir_mo2(copia: Path, perfil: str, auxiliar: Path) -> None:
+    """La pide el Panel de la copia, que corre con el programa que la preparó. Repite la comprobación completa."""
+    pedido = inicio.abrir(inicio.Solicitud(str(copia), perfil, sys.executable, str(auxiliar)), "mo2")
+    _lanzar(copia / "WB315/control", "mo2", pedido)
