@@ -574,21 +574,36 @@ async def test_cancelacion_envia_cancel_al_bridge(tmp_path: pathlib.Path) -> Non
         await broker.close()
 
 
+async def test_cancel_completed_exige_token_vigente_del_mismo_job(tmp_path: pathlib.Path) -> None:
+    _mo2, _data, challenge, job = _entorno(tmp_path)
+    broker = VfsExecutionBroker(instance_id=job.instance_id, state_dir=tmp_path / "state")
+    broker._registrar_job(job, challenge)
+    ahora = asyncio.get_running_loop().time()
+    mensaje = {
+        "protocol_version": VFS_PROTOCOL_VERSION,
+        "type": "cancel_completed",
+        "job_id": job.job_id,
+        "cancel_token": "correcto",
+    }
+    broker._worker_cancel_tokens[job.job_id] = ("correcto", ahora - 1)
+    with pytest.raises(VfsBrokerError, match="cancelación vigente"):
+        broker._handle_worker_message(mensaje, expected_job_id=job.job_id)
+
+    broker._worker_cancel_tokens[job.job_id] = ("correcto", ahora + 60)
+    for campo, valor in (("cancel_token", "incorrecto"), ("job_id", "ajeno")):
+        with pytest.raises(VfsBrokerError, match="cancelación vigente"):
+            broker._handle_worker_message({**mensaje, campo: valor}, expected_job_id=job.job_id)
+    assert not broker._cooperative_cancellations
+    assert broker._handle_worker_message(mensaje, expected_job_id=job.job_id)
+    assert broker._cooperative_cancellations == {job.job_id}
+    assert job.job_id not in broker._worker_cancel_tokens
+
+
 async def test_bridge_no_puede_certificar_la_cancelacion_cooperativa(tmp_path: pathlib.Path) -> None:
     _mo2, _data, challenge, job = _entorno(tmp_path)
     broker = VfsExecutionBroker(instance_id=job.instance_id, state_dir=tmp_path / "state")
     broker._registrar_job(job, challenge)
-    broker._worker_cancel_tokens[job.job_id] = "correcto"
-    for campo, valor in (("cancel_token", "incorrecto"), ("job_id", "ajeno")):
-        mensaje = {
-            "protocol_version": VFS_PROTOCOL_VERSION,
-            "type": "cancel_completed",
-            "job_id": job.job_id,
-            "cancel_token": "correcto",
-            campo: valor,
-        }
-        with pytest.raises(VfsBrokerError, match="cancelación vigente"):
-            broker._handle_worker_message(mensaje, expected_job_id=job.job_id)
+    broker._worker_cancel_tokens[job.job_id] = ("correcto", asyncio.get_running_loop().time() + 60)
     broker._handle_bridge_message(
         {
             "protocol_version": VFS_PROTOCOL_VERSION,
