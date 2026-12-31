@@ -42,11 +42,12 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from sky_claw.app.agent.tools.job_ids import nuevo_id_de_trabajo
-from sky_claw.local.tools.tool_result import aviso_de_historial
+from sky_claw.app.ambito_de_pedido import ambito_de_pedido
+from sky_claw.local.tools.tool_result import aviso_de_historial, es_etapa_pendiente, normalize_tool_result
 
 logger = logging.getLogger(__name__)
 
-EstadoDeTrabajo = Literal["en_curso", "exitoso", "fallido", "cancelado"]
+EstadoDeTrabajo = Literal["en_curso", "exitoso", "pendiente_activacion", "fallido", "cancelado"]
 TipoDeTrabajo = Literal["corrida", "instalacion", "preset"]
 
 #: Cómo se nombra cada tipo de trabajo en los avisos al operador.
@@ -116,6 +117,9 @@ _CLAVES_DEL_ESTADO = (
     "patchers_executed",
     "sandbox",
     "activacion",
+    "build_success",
+    "perfil_listo",
+    "pendiente",
     # Instalación del CLI (PR-4b2): lo que ``setup_tools`` devolvía en línea.
     "status",
     "exe_path",
@@ -146,6 +150,13 @@ class TrabajoDeSynthesis:
     resultado: dict[str, Any] | None = None
     tarea: asyncio.Task[None] | None = field(default=None, repr=False)
 
+    @property
+    def cambios_de_activacion(self) -> list[str] | None:
+        """La lista original del trabajo, antes de acotar campos para el agente."""
+        activacion = (self.resultado or {}).get("activacion")
+        cambios = activacion.get("cambios_requeridos") if isinstance(activacion, dict) else None
+        return cambios if isinstance(cambios, list) else None
+
     def resumen(self, *, detalle: int = _MAXIMO_DETALLE, items: int = _MAXIMO_ITEMS) -> dict[str, Any]:
         """Estado serializable para ``synthesis_status`` (sin la task), con textos y listas acotados."""
         datos: dict[str, Any] = {
@@ -165,6 +176,14 @@ def _resultado_normalizado(crudo: object) -> dict[str, Any]:
     """El dict del dispatcher. Algo que no sea un objeto es un fallo, nunca un éxito."""
     if not isinstance(crudo, dict):
         return {"success": False, "message": "la corrida devolvió una respuesta que no es un objeto"}
+    if crudo.get("reason") == "CircuitBreakerTripped":
+        return {
+            **crudo,
+            "success": False,
+            "message": "La protección contra bucles detuvo el pedido antes de ejecutar Synthesis. Revisá los pedidos repetidos antes de reanudar.",
+        }
+    if "success" not in crudo:
+        return {**crudo, "success": False, "message": normalize_tool_result(crudo)["message"]}
     return crudo
 
 
@@ -212,23 +231,16 @@ def _resultado_acotado(
     return acotado
 
 
-def _estado_serializado(trabajo: TrabajoDeSynthesis | None, limite: int = PRESUPUESTO_RESULTADO_LLM) -> str:
-    """JSON VÁLIDO del estado que entra en ``limite``: aprieta las cotas por escalones.
+def _texto_minimo(valor: object, limite: int) -> str:
+    """Contar también los escapes de JSON para que quede lugar para avanzar en la lista."""
+    texto = str(valor or "")[:limite]
+    while len(json.dumps(texto, ensure_ascii=False)) > limite + 2:  # Las dos comillas.
+        texto = texto[: len(texto) // 2]
+    return texto
 
-    Se mide DESPUÉS de serializar (lo que corta el router es el texto). Si ni el escalón más chico entra,
-    queda el veredicto mínimo —``success``/``reason``, el aviso de historial y el estado del trabajo—, que nunca se
-    pierde.
-    """
-    if trabajo is None:
-        return json.dumps({"success": True, "message": "", "trabajo": None}, ensure_ascii=False)
-    for detalle, items in _ESCALONES_DE_COTA:
-        texto = json.dumps(
-            {"success": True, "message": "", "trabajo": trabajo.resumen(detalle=detalle, items=items)},
-            ensure_ascii=False,
-            default=str,
-        )
-        if len(texto) <= limite:
-            return texto
+
+def _resumen_minimo(trabajo: TrabajoDeSynthesis) -> dict[str, Any]:
+    """Conservar el veredicto y los avisos aunque se omitan los detalles de la corrida."""
     crudo = trabajo.resultado or {}
     minimo: dict[str, Any] = {
         "trabajo_id": trabajo.id,
@@ -239,20 +251,92 @@ def _estado_serializado(trabajo: TrabajoDeSynthesis | None, limite: int = PRESUP
     if trabajo.resultado is not None:
         minimo["resultado"] = {
             "success": crudo.get("success"),
-            "reason": str(crudo.get("reason") or "")[:120],
-            "message": str(crudo.get("message") or "")[:300],
+            "reason": _texto_minimo(crudo.get("reason"), 120),
+            "message": _texto_minimo(crudo.get("message"), 300),
         }
+        for campo in ("build_success", "perfil_listo", "pendiente"):
+            if isinstance(crudo.get(campo), bool):
+                minimo["resultado"][campo] = crudo[campo]
         if (aviso := aviso_de_historial(crudo)) is not None:
-            minimo["resultado"]["aviso_historial"] = aviso[:_MAXIMO_DETALLE]
-    return json.dumps({"success": True, "message": "", "trabajo": minimo}, ensure_ascii=False, default=str)
+            minimo["resultado"]["aviso_historial"] = _texto_minimo(aviso, _MAXIMO_DETALLE)
+    return minimo
+
+
+def _json_de_estado(resumen: dict[str, Any] | None) -> str:
+    return json.dumps(
+        {"success": True, "message": "", "trabajo": resumen}, ensure_ascii=False, default=str, separators=(",", ":")
+    )
+
+
+def _estado_serializado(
+    trabajo: TrabajoDeSynthesis | None,
+    limite: int = PRESUPUESTO_RESULTADO_LLM,
+    *,
+    desde_cambio: int = 0,
+    desde_caracter: int = 0,
+) -> str:
+    """Medir el JSON completo. Los cambios se paginan sobre el original, nunca sobre el resumen podado."""
+    if trabajo is None:
+        return _json_de_estado(None)
+    cambios = trabajo.cambios_de_activacion
+    for detalle, items in (*_ESCALONES_DE_COTA, (0, 1)):
+        resumen = trabajo.resumen(detalle=detalle, items=items) if detalle else _resumen_minimo(trabajo)
+        if cambios is not None:
+            activacion = resumen["resultado"].setdefault("activacion", {})
+            pagina = cambios[desde_cambio : desde_cambio + items]
+            fin = desde_cambio + len(pagina)
+            activacion.update(
+                cambios_requeridos=pagina,
+                cambios_requeridos_total=len(cambios),
+                siguiente_cambio=fin if fin < len(cambios) else None,
+            )
+            if desde_caracter or any(len(c) > limite for c in pagina):
+                continue
+        texto = _json_de_estado(resumen)
+        if len(texto) <= limite:
+            return texto
+
+    # Una sola instrucción (p. ej. el orden de todos los grupos) puede superar el presupuesto.
+    # Reducir el fragmento hasta que entre, contando también los escapes de JSON.
+    if cambios:
+        cambio = cambios[desde_cambio]
+        activacion["cambios_requeridos"] = []
+        cantidad = min(limite, len(cambio) - desde_caracter)
+        while cantidad > 0:
+            fin = desde_caracter + cantidad
+            activacion["fragmento_cambio"] = cambio[desde_caracter:fin]
+            if fin < len(cambio):
+                activacion.update(siguiente_cambio=desde_cambio, siguiente_caracter=fin)
+            texto = _json_de_estado(resumen)
+            if len(texto) <= limite:
+                return texto
+            cantidad //= 2
+        # Si ni un carácter entra, no avanzar el cursor ni ocultar el estado pendiente.
+        return _json_de_estado(
+            {
+                "trabajo_id": trabajo.id,
+                "estado": trabajo.estado,
+                "resultado": {
+                    "success": resumen["resultado"].get("success"),
+                    "perfil_listo": resumen["resultado"].get("perfil_listo"),
+                    "activacion": {"cambios_requeridos_total": len(cambios), "siguiente_cambio": desde_cambio},
+                },
+            }
+        )
+    return _json_de_estado(resumen)
 
 
 def _aviso_de_fin(trabajo: TrabajoDeSynthesis) -> str:
     duracion = round(((trabajo.terminado_en or time.time()) - trabajo.iniciado_en) / 60, 1)
     nombre = _NOMBRE_DEL_TRABAJO[trabajo.tipo]
+    if trabajo.estado == "pendiente_activacion":
+        detalle = str((trabajo.resultado or {}).get("message") or "Activación pendiente en MO2.")[:_MAXIMO_DETALLE]
+        aviso = aviso_de_historial(trabajo.resultado)
+        return f"⚠️ {detalle}" + (f"\n⚠️ {aviso}" if aviso is not None else "")
     if trabajo.estado == "exitoso":
         aviso = aviso_de_historial(trabajo.resultado)
-        return f"✅ {nombre} terminó en {duracion} min." + (f"\n⚠️ {aviso}" if aviso is not None else "")
+        perfil = " Perfil de MO2 verificado." if trabajo.tipo == "corrida" else ""
+        return f"✅ {nombre} terminó en {duracion} min.{perfil}" + (f"\n⚠️ {aviso}" if aviso is not None else "")
     if trabajo.estado == "cancelado":
         return f"⏹️ {nombre} se canceló tras {duracion} min (Sky-Claw se cerró)."
     detalle = str((trabajo.resultado or {}).get("message") or "error sin detalle")[:_MAXIMO_DETALLE]
@@ -345,8 +429,9 @@ class GestorDeTrabajosDeSynthesis:
             instrucciones=(
                 "Synthesis corre en segundo plano: Sky-Claw le avisa al operador por su canal cuando termina, y "
                 "synthesis_status devuelve el estado y el resultado. En standalone el resultado se aplica recién "
-                "cuando alguien lo aprueba en el panel de aprobaciones de la GUI; sin esa aprobación vence y se "
-                "descarta. No vuelvas a lanzarlo mientras tanto."
+                "cuando alguien lo aprueba en el panel de aprobaciones de la GUI. Sin esa aprobación se "
+                "descarta. Si el estado es pendiente_activacion, revisá el perfil en MO2 antes de avanzar. "
+                "No vuelvas a lanzarlo mientras tanto."
             ),
         )
 
@@ -388,6 +473,7 @@ class GestorDeTrabajosDeSynthesis:
             ),
         )
 
+    @ambito_de_pedido()
     async def _correr(self, trabajo: TrabajoDeSynthesis, ejecutar: Callable[[], Awaitable[Any]]) -> None:
         try:
             resultado = _resultado_normalizado(await ejecutar())
@@ -401,8 +487,16 @@ class GestorDeTrabajosDeSynthesis:
                 extra={"pipeline_stage": 7, "tx_id": None},
             )
             resultado = {"success": False, "message": f"error inesperado de Synthesis: {exc}"}
+        if trabajo.tipo == "corrida" and resultado.get("success") is True:
+            from sky_claw.local.tools.synthesis_activacion import resultado_de_publicacion
+
+            activacion = resultado.get("activacion")
+            resultado = resultado_de_publicacion(resultado, activacion if isinstance(activacion, dict) else {})
         trabajo.resultado = resultado
-        trabajo.estado = "exitoso" if resultado.get("success") is True else "fallido"
+        if trabajo.tipo == "corrida" and es_etapa_pendiente(resultado):
+            trabajo.estado = "pendiente_activacion"
+        else:
+            trabajo.estado = "exitoso" if resultado.get("success") is True else "fallido"
         trabajo.terminado_en = time.time()
         await self._avisar(_aviso_de_fin(trabajo))
 
@@ -444,11 +538,38 @@ class GestorDeTrabajosDeSynthesis:
             await self._registrar_cancelacion(self._actual)
 
 
-async def synthesis_status(gestor: GestorDeTrabajosDeSynthesis | None) -> str:
+async def synthesis_status(
+    gestor: GestorDeTrabajosDeSynthesis | None,
+    *,
+    trabajo_id: str | None = None,
+    desde_cambio: int = 0,
+    desde_caracter: int = 0,
+) -> str:
     """Tool ``synthesis_status``: la corrida en curso o la última, con su resultado (solo lectura)."""
     if gestor is None:
         return json.dumps({"success": False, "message": MOTIVO_SIN_GESTOR}, ensure_ascii=False)
-    return _estado_serializado(gestor.actual)
+    trabajo = gestor.actual
+    if trabajo_id is not None and (trabajo is None or trabajo_id != trabajo.id):
+        return json.dumps(
+            {"success": False, "message": "El trabajo solicitado ya no está disponible."}, ensure_ascii=False
+        )
+    if type(desde_cambio) is not int or type(desde_caracter) is not int:
+        return json.dumps(
+            {"success": False, "message": "Los índices de activación deben ser enteros."}, ensure_ascii=False
+        )
+    if desde_cambio or desde_caracter:
+        cambios = trabajo.cambios_de_activacion if trabajo else None
+        if (
+            not trabajo_id
+            or not cambios
+            or not 0 <= desde_cambio < len(cambios)
+            or not 0 <= desde_caracter < len(cambios[desde_cambio])
+        ):
+            return json.dumps(
+                {"success": False, "message": "Usá el trabajo_id y los índices de la página anterior."},
+                ensure_ascii=False,
+            )
+    return _estado_serializado(trabajo, desde_cambio=desde_cambio, desde_caracter=desde_caracter)
 
 
 async def iniciar_run_synthesis(

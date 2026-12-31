@@ -578,6 +578,20 @@ class GenerarGrassParams(SinParametrosGrass):
         return self
 
 
+class SynthesisStatusParams(pydantic.BaseModel):
+    """Continuación opcional sobre los cambios de activación de una corrida concreta."""
+
+    model_config = pydantic.ConfigDict(strict=True, extra="forbid")
+
+    trabajo_id: str | None = pydantic.Field(
+        default=None, min_length=1, max_length=128, description="Use the same trabajo_id for every page."
+    )
+    desde_cambio: int = pydantic.Field(default=0, ge=0, description="Use siguiente_cambio to continue.")
+    desde_caracter: int = pydantic.Field(
+        default=0, ge=0, description="Use siguiente_caracter only to continue a fragmento_cambio."
+    )
+
+
 class RunSynthesisParams(pydantic.BaseModel):
     """Parámetros del tool LLM ``run_synthesis`` (PR-4b1, ADR 0019 §2.6).
 
@@ -627,6 +641,7 @@ class RestoreModParams(UninstallModParams):
 
 __all__ = [
     "RunSynthesisParams",
+    "SynthesisStatusParams",
     "AdmitirPluginNativoParams",
     "AnalyzeConflictsParams",
     "AuditarPluginNativoParams",

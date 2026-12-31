@@ -20,6 +20,7 @@ from sky_claw.app.db.locks import (
 )
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 from sky_claw.local.tools.synthesis_runner import (
+    SynthesisExecutionError,
     SynthesisResult,
     SynthesisRunner,
 )
@@ -1763,7 +1764,42 @@ async def test_service_standalone_rechaza_patcher_omitido_con_exit_0_y_esp_valid
     assert esp.read_bytes() == original
 
 
+@pytest.mark.parametrize("tipo_error", [SynthesisExecutionError, ValueError])
+async def test_incidente_registrado_antes_de_cancelar_rollback(
+    synthesis_service: SynthesisPipelineService,
+    mock_journal: AsyncMock,
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    tipo_error: type[Exception],
+) -> None:
+    causa = tipo_error("fallo de prueba antes de recuperar")
+    mock_journal.mark_transaction_rolled_back.side_effect = asyncio.CancelledError
+    with (
+        patch.object(SynthesisRunner, "run_pipeline", new_callable=AsyncMock, side_effect=causa),
+        patch.dict(
+            "os.environ",
+            {
+                "SKYRIM_PATH": str(tmp_path / "Skyrim"),
+                "MO2_PATH": str(tmp_path / "MO2"),
+                "SYNTHESIS_EXE": str(tmp_path / "Synthesis.exe"),
+            },
+        ),
+        pytest.raises(asyncio.CancelledError),
+    ):
+        await synthesis_service.execute_pipeline(patcher_ids=["patcher_a"])
+
+    mock_journal.mark_transaction_rolled_back.assert_awaited_once_with(1)
+    (registro,) = [
+        r for r in caplog.records if getattr(r, "pipeline_stage", None) == 7 and str(causa) in r.getMessage()
+    ]
+    assert registro.tx_id == 1
+    assert registro.args == (causa,)
+    if tipo_error is ValueError:
+        assert registro.exc_info and registro.exc_info[1] is causa
+
+
 async def test_guard_etapa6_sin_recibo_no_inicia_transaccion(
+    caplog: pytest.LogCaptureFixture,
     synthesis_service: SynthesisPipelineService,
     mock_journal: AsyncMock,
     tmp_path: pathlib.Path,
@@ -1789,6 +1825,13 @@ async def test_guard_etapa6_sin_recibo_no_inicia_transaccion(
     ):
         salida = await synthesis_service.execute_pipeline(patcher_ids=["patcher_a", "patcher_b"])
     assert not salida["success"]
+    assert salida["stderr"].startswith("Stage 6 readiness:")
+    assert "Acción:" in salida["stderr"]
+    (registro,) = [
+        r for r in caplog.records if getattr(r, "pipeline_stage", None) == 7 and "Stage 6 readiness" in r.getMessage()
+    ]
+    assert registro.tx_id is None
+    assert salida["stderr"] in registro.getMessage()
     mock_journal.begin_transaction.assert_not_awaited()
     ejecutar.assert_not_awaited()
 
@@ -1910,15 +1953,20 @@ async def test_sandbox_consulta_recibo_canonico_no_staging(
     staging = StagingJournal(mock_journal)
     synthesis_service._journal = staging
     synthesis_service._output_path = copia
+
+    async def publicar(*args, **kwargs):
+        from tests._perfil_mo2_sintetico import sembrar_synthesis
+
+        sembrar_synthesis(copia)
+        return _make_success_result(salida)
+
     with (
         patch.object(StagingJournal, "get_last_operation", side_effect=AssertionError("no consultar staging")),
-        patch.object(
-            SynthesisRunner, "run_pipeline", new_callable=AsyncMock, return_value=_make_success_result(salida)
-        ),
-        patch.object(SynthesisRunner, "validate_synthesis_esp", new_callable=AsyncMock, return_value=True),
+        patch.object(SynthesisRunner, "run_pipeline", publicar),
     ):
         resultado = await synthesis_service.execute_pipeline(patcher_ids=["patcher_a"])
     assert resultado["success"]
+    assert len(list(copia.glob("*.json.mohidden"))) == 1
     mock_journal.begin_transaction.assert_awaited_once()
 
 

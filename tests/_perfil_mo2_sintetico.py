@@ -104,6 +104,7 @@ def escribir_plugin(
     master: bool = False,
     masters: tuple[str, ...] | None = None,
     form_version: int = 44,
+    descripcion: str = "",
 ) -> None:
     """Plugin con header TES4 válido y los flags pedidos.
 
@@ -114,12 +115,24 @@ def escribir_plugin(
     if masters is None:
         masters = () if master else OFFICIAL_MASTERS
     datos = b"HEDR" + struct.pack("<H", 12) + struct.pack("<fiI", 1.7, 0, 0x800)
+    if descripcion:
+        texto = descripcion.encode("cp1252") + b"\x00"
+        datos += b"SNAM" + struct.pack("<H", len(texto)) + texto
     for nombre in masters:
         zstring = nombre.encode("cp1252") + b"\x00"
         datos += b"MAST" + struct.pack("<H", len(zstring)) + zstring
         datos += b"DATA" + struct.pack("<H", 8) + b"\x00" * 8
     flags = (_FLAG_LIGHT if light else 0) | (_FLAG_MASTER if master else 0)
     ruta.write_bytes(b"TES4" + struct.pack("<IIIIHH", len(datos), flags, 0, 0, form_version, 0) + datos)
+
+
+def sembrar_synthesis(carpeta: pathlib.Path) -> None:
+    """Salida válida sin masters para aislar las pruebas del perfil de la presencia del juego."""
+    escribir_plugin(
+        carpeta / "Synthesis.esp",
+        masters=(),
+        descripcion="Parche de Synthesis de prueba para el perfil temporal de MO2.",
+    )
 
 
 def crear_perfil(

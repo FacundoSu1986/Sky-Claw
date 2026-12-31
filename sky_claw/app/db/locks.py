@@ -70,6 +70,7 @@ from sky_claw.app.core.bootstrap_lock import (
 )
 from sky_claw.app.core.db_lifecycle import (
     BUSY_TIMEOUT_POR_DEFECTO_MS,
+    DatabaseLifecycleManager,
     DatabaseLifecycleShuttingDownError,
     convertir_a_wal,
 )
@@ -375,7 +376,7 @@ class DistributedLockManager:
         max_retries: int = DEFAULT_MAX_RETRIES,
         backoff_base: float = DEFAULT_BACKOFF_BASE,
         backoff_max: float = DEFAULT_BACKOFF_MAX,
-        lifecycle=None,  # DatabaseLifecycleManager | None — evita import circular en runtime
+        lifecycle: DatabaseLifecycleManager | None = None,
     ) -> None:
         self._db_path = str(db_path)
         # Misma clave canónica que usa el lifecycle para conexiones y locks de path.
@@ -384,7 +385,7 @@ class DistributedLockManager:
         self._max_retries = max_retries
         self._backoff_base = backoff_base
         self._backoff_max = backoff_max
-        self._lifecycle = lifecycle  # DatabaseLifecycleManager | None (M-01.1 DI)
+        self._lifecycle = lifecycle  # M-01.1 DI
         self._owns_conn: bool = False  # True when we opened the connection directly (no lifecycle)
         self._conn: aiosqlite.Connection | None = None
         # Fix #473 (C5): serializa la transición de estado de conexión
@@ -444,9 +445,9 @@ class DistributedLockManager:
                 # del cuerpo: el DDL está confirmado y la conexión es utilizable.
                 # ``_owns_conn`` se fija en el MISMO bloque — no antes ni
                 # después — para que ``close()`` no tenga que inferir nada.
-                async with self._lifecycle.bootstrap_operation(self._db_path) as conn:
-                    await _crear_esquema_en_conn(conn)
-                self._conn = conn
+                async with self._lifecycle.bootstrap_operation(self._db_path) as compartida:
+                    await _crear_esquema_en_conn(compartida)
+                self._conn = compartida
             else:
                 # #474: hermano standalone del fix #473. La conexión vive en una
                 # local hasta que PRAGMAs + DDL terminan; ante cualquier fallo
@@ -504,7 +505,7 @@ class DistributedLockManager:
                         # traduce a un error PROPIO para que el llamador
                         # distinga "otra instancia está inicializando" de un
                         # fallo de SQLite.
-                        raise LockBootstrapError(self._db_path, exc) from exc
+                        raise LockBootstrapError(pathlib.Path(self._db_path), exc) from exc
                     raise
                 # C-R1-01: PUBLICACIÓN ATÓMICA. Sólo se publica después de que el
                 # contexto de exclusión salió SATISFACTORIAMENTE. Si la salida

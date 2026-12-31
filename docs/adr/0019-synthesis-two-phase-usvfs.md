@@ -728,11 +728,12 @@ x64 instalado):
     Además, `RAMAS_DE_SETUP_TOOLS` (`test_setup_tools_persistencia.py`) registra que la rama no
     escribe config (lo hace el trabajo), el set de ramas despachadas (`test_ritual_install.py`) suma
     `synthesis` y `RITUAL_INSTALLER_MAP` sigue igual.
-  - **Limitación declarada (🟡, decisión del propietario):** el servicio resuelve el CLI solo desde
+  - **Limitación original de PR-4b2 (resuelta para instalaciones administradas):** el servicio resolvía el CLI solo desde
     `SYNTHESIS_EXE`. Sembrarlo al arranque desde `synthesis_exe` toca `app_context.py` (zona D-01) y
-    queda para un PR coordinado. Hasta entonces, tras reiniciar, el operador vuelve a correr
-    `setup_tools` con `synthesis` (idempotente: `already_installed`, sin red) o declara
-    `SYNTHESIS_EXE`. La respuesta de la tool lo dice en `aviso`.
+    requería coordinar los dos resolutores. Ahora ambos reciben la ruta guardada después de
+    comprobar la instalación. El entorno explícito conserva prioridad. Ver
+    [operación de la etapa 7](../operations/synthesis.md) para la comprobación posterior de los
+    ESP y el estado `pendiente_activacion`. Sigue vigente la restricción de escritura de §2.3.
   - **Pendiente (PR-4b3, ver abajo):** ubicación del preset por perfil, la tool del agente que lo
     corrige y la carga de los pins de `SynthesisPreset` en el preparador.
 - **PR-4b3 (el `SynthesisPreset` por perfil, de punta a punta):**

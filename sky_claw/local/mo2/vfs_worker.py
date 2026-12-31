@@ -70,6 +70,8 @@ from sky_claw.local.tools.synthesis_runner import (
     SynthesisNotFoundError,
     SynthesisRunner,
     SynthesisTimeoutError,
+    SynthesisValidationError,
+    validar_lote_synthesis,
 )
 from sky_claw.logging_config import (
     default_log_dir,
@@ -838,12 +840,18 @@ async def _synthesis_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
             success = False
             errors.append("Synthesis devolvió éxito sin ningún archivo ESP generado")
         else:
-            for esp_file in output_esps:
-                if not await runner.validate_synthesis_esp(esp_file):
-                    success = False
-                    errors.append(
-                        f"Validación TES4 fallida para {esp_file.name}: plugin inválido, truncado o >254 masters"
-                    )
+            try:
+                await validar_lote_synthesis(
+                    runner,
+                    config=config,
+                    grupos=settings_profile.group_names,
+                    salidas=output_esps,
+                    huella=expected_lo_fp,
+                    dentro_de_data=True,
+                )
+            except SynthesisValidationError as exc:
+                success = False
+                errors.append(str(exc))
         if not success:
             output_esp = None
 

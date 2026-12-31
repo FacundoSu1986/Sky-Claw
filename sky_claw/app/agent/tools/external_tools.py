@@ -23,6 +23,7 @@ from sky_claw.app.agent.tools.aprobacion_corridas import PLAZO_APROBACION_EN_ROU
 from sky_claw.app.security.network_gateway import GatewayTCPConnector, NetworkGateway
 from sky_claw.app.security.sanitize import sanitize_for_prompt
 from sky_claw.local.mo2.candado_de_mods import SIN_CANDADO, CandadoDeModsError, candado_de_mods
+from sky_claw.local.tools.synthesis_cableado import SUBCARPETA_DEL_CLI_DE_SYNTHESIS
 
 logger = logging.getLogger(__name__)
 
@@ -70,14 +71,9 @@ _AVISO_PERSISTENCIA = (
 # todo `sky_claw/app/**` (review #455).
 _FALLOS_DE_PERSISTENCIA = (OSError, ValueError, TypeError)
 
-# Subcarpeta de `install_dir` donde vive el Synthesis CLI compilado (PR-4b2).
-SUBCARPETA_DEL_CLI_DE_SYNTHESIS = "SynthesisCLI"
-
-# Limitación declarada de PR-4b2: SYNTHESIS_EXE se fija sólo en la sesión viva. La siembra
-# al arranque vive en app_context.py (zona D-01) y queda para un PR coordinado.
 _AVISO_SYNTHESIS_EXE = (
-    "SYNTHESIS_EXE quedó fijado sólo en esta sesión: tras reiniciar, volvé a correr "
-    "setup_tools con synthesis (idempotente, sin red) o declará SYNTHESIS_EXE."
+    "Se guardó la ruta del CLI de Synthesis. Al reiniciar se verifica la instalación. "
+    "Si configurás SYNTHESIS_EXE, esa ruta tiene prioridad."
 )
 
 
@@ -266,7 +262,7 @@ async def _instalar_synthesis(
     exe = str(resultado.exe_path)
     if local_cfg:
         escribir_campo(local_cfg, "synthesis_exe", exe)
-    # `SynthesisPipelineService` resuelve el CLI SOLO desde SYNTHESIS_EXE. Se pisa (como
+    # La sesión viva usa SYNTHESIS_EXE. Se pisa (como
     # `run_ritual_install` de la GUI): la instalación recién verificada manda sobre un valor
     # previo. `install_dir` ya es raíz del sandbox, así que el exe es alcanzable en esta sesión.
     os.environ["SYNTHESIS_EXE"] = exe
@@ -274,7 +270,6 @@ async def _instalar_synthesis(
         "status": "already_installed" if resultado.already_existed else "installed",
         "exe_path": exe,
         "version": resultado.version,
-        "aviso": _AVISO_SYNTHESIS_EXE,
         "success": True,
         "message": "",
     }
@@ -292,6 +287,8 @@ async def _instalar_synthesis(
     if not persistencia_ok:
         entrada["success"] = False
         entrada["message"] = _AVISO_PERSISTENCIA
+    else:
+        entrada["aviso"] = _AVISO_SYNTHESIS_EXE
     return entrada
 
 

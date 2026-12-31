@@ -12,7 +12,7 @@ import pytest
 
 from sky_claw.local.native_parallax import gates
 from sky_claw.local.native_parallax.bench import matsynth
-from sky_claw.local.native_parallax.experiments import calibracion, medicion, revision
+from sky_claw.local.native_parallax.experiments import calibracion, revision
 from sky_claw.local.native_parallax.integrate import (
     ALGORITMO_COHERENCIA_PERIODICO,
     ALGORITMO_PONDERADO_PERIODICO,
@@ -92,7 +92,7 @@ def test_los_bloques_y_el_candidato_se_fijaron_por_huella_y_la_reserva_no_repite
     assert d["sha256_ficha"] == matsynth.SHA256_FICHA
     assert d["reduccion"] == matsynth.VERSION_REDUCCION
     assert d["convencion"] == "opengl"
-    assert d["medicion"] == medicion.VERSION_DE_LA_MEDICION
+    assert d["medicion"] == "np-x0b.v2"  # El registro histórico precede al cambio del integrador.
     assert d["version_de_metricas"] == gates.VERSION_DE_METRICAS
     assert _huella(d["candidato"]) == _HUELLA_PREVIA == d["confirmacion"]["sha256_congelado"]
     sel = d["seleccion"]
