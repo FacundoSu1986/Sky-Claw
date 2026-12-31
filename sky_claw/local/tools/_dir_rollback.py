@@ -677,7 +677,7 @@ class DirectoryRollback:
             # ventana y el fail-closed no lo vería — exactamente el escenario que
             # existe para prevenir. Fusionarlo con la mutación es la misma razón
             # por la que rmdir+rename ya iban juntos (ver el docstring del método).
-            restaurado = await _fs_op_with_retry(self._restaurar_target_vacio_sync)
+            restaurado: bool = await _fs_op_with_retry(self._restaurar_target_vacio_sync)
             if restaurado:
                 logger.info(
                     "'%s' no fue regenerado por la herramienta; se conserva el contenido previo.",

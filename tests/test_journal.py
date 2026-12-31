@@ -9,6 +9,7 @@ import logging
 import pathlib
 import sqlite3
 import textwrap
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -1553,6 +1554,32 @@ class TestFailOperationHermanos:
                 metadata={"k": "v"},
             )
 
+    def test_ancla_toda_subclase_acepta_las_llamadas_de_la_base(self):
+        """Lo mismo para TODOS los métodos públicos redefinidos, no solo ``fail_operation``.
+
+        Se liga la firma completa de la base, por posición y por nombre: así la usan
+        los servicios, que llaman a ``persist_action_manifest`` por keyword.
+        """
+        rechazadas: list[str] = []
+        for clase in OperationJournal.__subclasses__():
+            for nombre, propio in vars(clase).items():
+                base = vars(OperationJournal).get(nombre)
+                if nombre.startswith("_") or not inspect.isfunction(base):
+                    continue
+                parametros = [
+                    p
+                    for p in list(inspect.signature(base).parameters.values())[1:]
+                    if p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
+                ]
+                por_posicion = [object() for p in parametros if p.kind is not p.KEYWORD_ONLY]
+                solo_nombre = {p.name: object() for p in parametros if p.kind is p.KEYWORD_ONLY}
+                try:
+                    inspect.signature(propio).bind(object(), *por_posicion, **solo_nombre)
+                    inspect.signature(propio).bind(object(), **{p.name: object() for p in parametros})
+                except TypeError as exc:
+                    rechazadas.append(f"{clase.__name__}.{nombre}: {exc}")
+        assert rechazadas == []
+
     @pytest.mark.asyncio
     async def test_rollback_manager_fachada_persiste_el_error(self, tmp_path):
         """El camino REAL de `sync_engine`: la fachada no expone `metadata`, así
@@ -1663,6 +1690,26 @@ class TestStagingJournalConsultaElJournalReal:
         """Un método nuevo de `OperationJournal` rompe acá hasta que se reenvíe o se anote."""
         publicos = {n for n in vars(OperationJournal) if not n.startswith("_")}
         assert publicos - set(vars(StagingJournal)) == set(self.HEREDADOS)
+
+    @pytest.mark.asyncio
+    async def test_persistir_devuelve_el_id_de_la_entrada_real(self, tmp_path):
+        """La base promete el id de la entrada; reenviar sin devolverlo entregaba ``None``."""
+        documento = SimpleNamespace(
+            files_touched=["plugins.txt"], ritual_id="r", tool="t", model_dump=lambda mode: {"kind": mode}
+        )
+        real = OperationJournal(tmp_path / "persistir.db")
+        await real.open()
+        try:
+            staging = StagingJournal(real)
+            tx_id = await staging.begin_transaction("corrida")
+            persistidores = sorted(n for n in vars(OperationJournal) if n.startswith("persist_"))
+            assert persistidores == ["persist_action_manifest", "persist_flight_report"]
+            for nombre in persistidores:
+                devuelto = await getattr(staging, nombre)(documento, agent_id="a", transaction_id=tx_id)
+                guardada = (await real.get_operations_by_transaction(tx_id))[-1]
+                assert devuelto == guardada.id, nombre
+        finally:
+            await real.close()
 
     @pytest.mark.asyncio
     async def test_todas_las_lecturas_ven_lo_que_guardo_otra_corrida(self, tmp_path):

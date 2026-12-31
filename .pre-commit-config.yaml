@@ -33,6 +33,7 @@ repos:
           - nicegui>=4.2,<5
           - numpy>=1.26,<2.5
           - pydantic>=2.0,<3
+          - tenacity>=9.1,<10
         args: [--config-file=pyproject.toml]
         files: ^sky_claw/
         pass_filenames: true
