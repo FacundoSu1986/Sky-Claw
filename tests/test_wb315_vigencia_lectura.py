@@ -88,7 +88,7 @@ async def _atender(datos):
 
         async def responder():
             while True:
-                pregunta = await leer()
+                pregunta = await leer(escucha_continua=True)
                 assert pregunta["type"] == "health" and "wb315" in pregunta
                 reserva = await estado_reserva()
                 lease = await datos.grupo.lock_manager.get_lock_info("load-order")

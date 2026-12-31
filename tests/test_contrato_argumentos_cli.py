@@ -182,6 +182,9 @@ LANZADORES_ESPERADOS = {
     "sky_claw/local/mo2/wb315_stock.py": 1,
     # G58 relanza la GUI congelada propia (--mode gui ... --wait-pid) en la copia verificada.
     "sky_claw/local/mo2/wb315_sesion.py": 1,
+    # Corre dentro de un Job lo que le pasan otros dos módulos, el compilador del auxiliar y el instalador del
+    # puente (--mode install-vfs-bridge de este mismo ejecutable). No arma ningún argumento.
+    "sky_claw/local/mo2/wb315_taller.py": 1,
     "sky_claw/local/tools/_process.py": 3,
     # T5-v2.1: el ejecutor del gate UIA lanza el HELPER de observación (mismo
     # intérprete, módulo propio) para poder matar y reapear una llamada COM
@@ -246,6 +249,8 @@ LANZADORES_ESPERADOS = {
     "sky_claw/local/tools/synthesis_fuentes_git.py": 1,
     "sky_claw/local/tools/texconv_runner.py": 1,
     "sky_claw/local/tools/vramr_service.py": 1,
+    # Le pregunta a cada Python instalado qué es. También arma el pedido al compilador GPL, que corre `wb315_taller`.
+    "sky_claw/local/mo2/wb315_compilacion.py": 1,
     # ADR 0018: un único `run_capture` lanza el xEdit Bridge (run_mcp.py / run_admit.py).
     "sky_claw/local/tools/xedit_bridge_client.py": 1,
     "sky_claw/local/xedit/runner.py": 1,
@@ -263,6 +268,7 @@ LANZADORES_DE_HERRAMIENTA = frozenset(
         "sky_claw/app/gui/controllers/voz.py",
         "sky_claw/local/loot/cli.py",
         "sky_claw/local/mo2/vfs.py",
+        "sky_claw/local/mo2/wb315_compilacion.py",
         "sky_claw/local/tools/bodyslide_runner.py",
         "sky_claw/local/tools/dyndolod_runner.py",
         "sky_claw/local/tools/pandora_runner.py",
@@ -311,6 +317,11 @@ PROCEDENCIA_DE_FLAGS = {
     # SIN VERIFICAR — pendientes de contrastar contra fuente. Se declaran
     # explícitamente para que la deuda sea visible en vez de silenciosa.
     "sky_claw/local/mo2/vfs.py": "SIN VERIFICAR — MO2 `-p` / `moshortcut://`",
+    "sky_claw/local/mo2/wb315_compilacion.py": (
+        "CPython 3.11 — docs.python.org/3.11/using/cmdline.html (-I, -B, -X utf8, -c), EJECUTADOS en Linux por "
+        "tests/test_wb315_compilacion.py. auxiliares/wb315/compilar.py del commit que fija wb315_receta (--lectura, "
+        "--descargar, --pypi, --destino), leídos por su propio parser en esa misma prueba. Pendiente en Windows"
+    ),
     "sky_claw/local/tools/dyndolod_runner.py": (
         "DynDOLOD — dyndolod.info/Help/Command-Line-Argument + Docs/DynDOLOD-Shortcut.txt "
         "del paquete + strings del binario (Subsystem=2, GUI); verificado por efecto en los "

@@ -4,6 +4,8 @@ Lo que se protege, en orden de importancia para quien usa el ``.exe``:
 
 * **Siempre se ve algo.** Sin Edge ni Chrome, si el lanzamiento falla o si la ventana no llega a
   conectarse, se abre el navegador por defecto. Un doble clic nunca termina en nada.
+* **El Panel de una copia tampoco queda tapado.** Su sesión redirige las carpetas del usuario, así que el
+  navegador que las hereda arranca vacío y muestra su bienvenida. Lo abre el Explorador, que no las hereda.
 * **Un segundo doble clic no levanta otra sesión.** Si el puerto ya lo atiende Sky-Claw, se abre una
   ventana sobre esa sesión; si es de otro programa, se avisa y se sale.
 * **El modo web y ``SKY_CLAW_GUI_NO_BROWSER=1`` no abren nada**, como antes.
@@ -290,6 +292,7 @@ def test_si_edge_no_arranca_se_prueba_con_chrome(lanzados: list[Any], monkeypatc
 def test_sin_poder_abrir_la_ventana_se_abre_el_navegador(lanzados: list[Any], monkeypatch: pytest.MonkeyPatch) -> None:
     abiertas: list[str] = []
     monkeypatch.setattr(ventana.webbrowser, "open", abiertas.append)
+    monkeypatch.delenv(ENV_PERFIL_AISLADO, raising=False)
 
     _hay(monkeypatch)
     assert ventana.abrir(PUERTO) is False
@@ -298,6 +301,65 @@ def test_sin_poder_abrir_la_ventana_se_abre_el_navegador(lanzados: list[Any], mo
     _hay(monkeypatch, "msedge.exe")
     assert ventana.abrir(PUERTO) is True
     assert (len(lanzados), abiertas) == (1, [_NUMERICA])
+
+
+# ── La sesión aislada de una copia ────────────────────────────────────────────
+
+
+@pytest.fixture
+def abiertas(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Lo que abrió directamente esta sesión, con las carpetas que tiene."""
+    direcciones: list[str] = []
+    monkeypatch.setattr(ventana.webbrowser, "open", direcciones.append)
+    return direcciones
+
+
+def _sesion(monkeypatch: pytest.MonkeyPatch, *, aislada: bool, sistema: str) -> None:
+    monkeypatch.setenv(ENV_PERFIL_AISLADO, "1" if aislada else "0")
+    monkeypatch.setattr(sys, "platform", sistema)
+    monkeypatch.setenv("SYSTEMROOT", "C:/Windows")
+
+
+def test_la_sesion_aislada_usa_el_navegador_de_siempre(
+    lanzados: list[Any], abiertas: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Medido en Windows el 2026-12-30: heredando sus carpetas, Chrome ni pide la página hasta contestar su bienvenida."""
+    _sesion(monkeypatch, aislada=True, sistema="win32")
+
+    assert ventana.abrir(PUERTO) is True, "Falta comprobar que llegue, como con la ventana propia"
+
+    ((argv, _opciones),) = lanzados
+    assert [pathlib.PurePath(argv[0]).as_posix(), *argv[1:]] == ["C:/Windows/explorer.exe", _NUMERICA]
+    assert abiertas == []
+
+
+@pytest.mark.parametrize(("aislada", "sistema"), [(False, "win32"), (True, "linux"), (False, "linux")])
+def test_el_explorador_solo_interviene_en_una_sesion_aislada_de_windows(
+    aislada: bool, sistema: str, lanzados: list[Any], abiertas: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _hay(monkeypatch)
+    _sesion(monkeypatch, aislada=aislada, sistema=sistema)
+
+    assert ventana.abrir(PUERTO) is False
+    assert (lanzados, abiertas) == ([], [_NUMERICA])
+
+
+@pytest.mark.parametrize("falta", ["explorador", "carpeta de Windows"])
+def test_si_el_explorador_no_arranca_se_abre_el_navegador(
+    falta: str, lanzados: list[Any], abiertas: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _sesion(monkeypatch, aislada=True, sistema="win32")
+    if falta == "explorador":
+        monkeypatch.setattr(ventana.subprocess, "Popen", _no_arranca)
+    else:
+        monkeypatch.delenv("SYSTEMROOT")
+
+    assert ventana.abrir(PUERTO) is False
+    assert (lanzados, abiertas) == ([], [_NUMERICA])
+
+
+def _no_arranca(*_args: Any, **_kwargs: Any) -> None:
+    raise PermissionError(5, "Acceso denegado")
 
 
 def test_el_navegador_no_ofrece_traducir_la_app(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -322,13 +384,13 @@ def test_el_navegador_no_ofrece_traducir_la_app(monkeypatch: pytest.MonkeyPatch)
 # ── El .exe no le presta su carpeta temporal al navegador ─────────────────────
 
 
-@pytest.mark.parametrize("abrir", [ventana.abrir_ventana, ventana.abrir_navegador])
+@pytest.mark.parametrize("abrir", ["abrir_ventana", "abrir_desde_el_explorador", "abrir_navegador"])
 def test_el_exe_restablece_la_ruta_de_dll_mientras_lanza(
-    abrir: Any, lanzados: list[Any], monkeypatch: pytest.MonkeyPatch
+    abrir: str, lanzados: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """PyInstaller fija ``_MEI…`` como ruta de DLL y los hijos la heredan: un navegador abierto la dejaría en uso.
 
-    Los dos lanzamientos participan: la ventana propia y el navegador de respaldo.
+    Los tres lanzamientos participan: la ventana propia, el Explorador y el navegador de respaldo.
     """
     pasos: list[object] = []
     monkeypatch.setattr(sys, "platform", "win32")
@@ -343,8 +405,10 @@ def test_el_exe_restablece_la_ruta_de_dll_mientras_lanza(
     monkeypatch.setattr(ventana.subprocess, "Popen", lambda *_a, **_k: pasos.append("lanzamiento"))
     monkeypatch.setattr(ventana.webbrowser, "open", lambda _url: pasos.append("lanzamiento"))
     _hay(monkeypatch, "msedge.exe")
+    monkeypatch.setenv(ENV_PERFIL_AISLADO, "1")
+    monkeypatch.setenv("SYSTEMROOT", "C:/Windows")
 
-    abrir(PUERTO)
+    getattr(ventana, abrir)(PUERTO)
 
     assert pasos == [None, "lanzamiento", "C:/Temp/_MEI1"]
 

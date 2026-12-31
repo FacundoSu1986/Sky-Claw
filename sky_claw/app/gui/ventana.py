@@ -3,7 +3,8 @@
 NiceGUI dibuja la interfaz en un navegador. Como una pestaña más se pierde entre las otras y convive
 con las extensiones del usuario, que ven la pantalla donde se cargan las claves. En modo aplicación
 (``--app=``) el mismo motor abre una ventana sola, con perfil aparte. No suma dependencias: usa el
-Edge que trae Windows o el Chrome ya instalado, y sin ellos abre el navegador por defecto.
+Edge que trae Windows o el Chrome ya instalado, y sin ellos abre el navegador por defecto. La sesión
+aislada de una copia no busca programas: le pide la página al Explorador.
 
 Anclas: ``tests/test_ventana_propia.py``.
 """
@@ -24,6 +25,7 @@ import sys
 import webbrowser
 from collections.abc import Callable, Iterator
 
+from sky_claw.aislamiento import perfil_aislado
 from sky_claw.app.gui.icons import _ICON_EMBLEMA_SRC
 from sky_claw.config import Config
 from sky_claw.local.auto_detect import programa_registrado, run_off_loop
@@ -62,8 +64,8 @@ window.socket.once("disconnect", (_motivo, detalle) => {{
 
 
 def abrir(puerto: int) -> bool:
-    """Abre la GUI en la ventana propia o, si no se puede, en el navegador. Dice si fue en la ventana."""
-    if abrir_ventana(puerto):
+    """Abre la GUI en la ventana propia o, si no se puede, en el navegador. Dice si falta ver que llegue."""
+    if abrir_ventana(puerto) or abrir_desde_el_explorador(puerto):
         return True
     logger.info("Sin ventana propia: se abre el navegador por defecto")
     abrir_navegador(puerto)
@@ -83,6 +85,22 @@ def abrir_ventana(puerto: int) -> bool:
             continue
         return True
     return False
+
+
+def abrir_desde_el_explorador(puerto: int) -> bool:
+    """Abre la GUI de una sesión aislada en el navegador de siempre. ``False`` si no lo es o si no se pudo.
+
+    Esa sesión redirige las carpetas del usuario y el navegador que las hereda arranca vacío: Edge y Firefox tapan
+    la página con su bienvenida y Chrome ni la pide hasta que se la contesta. El Explorador no las hereda.
+    """
+    if sys.platform != "win32" or not perfil_aislado():
+        return False
+    try:
+        _ejecutar([os.path.join(os.environ["SYSTEMROOT"], "explorer.exe"), _url_numerica(puerto)])
+    except (KeyError, OSError):
+        logger.warning("No se pudo abrir la página desde el Explorador", exc_info=True)
+        return False
+    return True
 
 
 def abrir_navegador(puerto: int) -> None:
@@ -105,7 +123,7 @@ async def abrir_al_arrancar(
         if alguien_llego():
             return
         await asyncio.sleep(_PASO_SEGUNDOS)
-    logger.warning("La ventana propia no pidió la página en %.0f s: se abre el navegador por defecto", espera)
+    logger.warning("Nadie pidió la página en %.0f s: se abre el navegador por defecto", espera)
     await run_off_loop(lambda: abrir_navegador(puerto))
 
 
@@ -144,11 +162,15 @@ def _lanzar(programa: pathlib.Path, url: str, propios: tuple[str, ...]) -> None:
         *propios,
         *geometria,
     ]
+    _ejecutar(argumentos, perfil)
+
+
+def _ejecutar(argumentos: list[str], carpeta: pathlib.Path | None = None) -> None:
     with _sin_dlls_del_exe():
         _VENTANAS.append(
             subprocess.Popen(
                 argumentos,
-                cwd=perfil,
+                cwd=carpeta,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,

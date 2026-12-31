@@ -32,7 +32,7 @@ def _read_gpu_percent() -> float | None:
     a number, every failure path returns ``None`` so the GUI can render "N/D".
     """
     try:
-        import pynvml  # type: ignore[import-untyped]
+        import pynvml
 
         pynvml.nvmlInit()
         try:

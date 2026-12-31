@@ -116,10 +116,10 @@ Optimización: dentro de cada oleada las tareas sin flecha entre sí son **paral
 - Mismo patrón que T-10. **Dependencias:** T-10 (reusar el patrón de excepciones tipadas).
 
 ### T-12 · Plantilla: mypy estricto módulo a módulo (S por módulo, repetible)
-- **Cambio:** quitar un módulo de `ignore_errors = true` (`pyproject.toml:192`), anotar, arreglar.
+- **Cambio:** arreglar los errores de un módulo y borrar esos códigos de su bloque `disable_error_code` en `pyproject.toml` y de `DEUDA_DE_MYPY` (`tests/test_mypy_exencion_explicita.py`).
 - **Orden sugerido:** empezar por los módulos que tocan Oleadas 1 y 4 (`loot_service.py`, `mo2/`, `conflict_analyzer.py`) para que el trabajo nuevo ya nazca tipado.
-- **Aceptación por iteración:** un módulo migrado por PR; contador del TODO en `pyproject.toml` actualizado.
-- **Dependencias:** ninguna; repetir hasta agotar (~30 módulos — no bloquea GA, es mantenimiento continuo).
+- **Aceptación por iteración:** la deuda congelada en el ancla queda más corta y mypy sigue en verde.
+- **Dependencias:** ninguna; repetir hasta vaciar `DEUDA_DE_MYPY` (no bloquea GA, es mantenimiento continuo).
 
 ---
 

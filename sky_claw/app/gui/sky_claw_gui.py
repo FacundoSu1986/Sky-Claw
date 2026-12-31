@@ -191,10 +191,13 @@ def set_runtime_context(
     supervisor: Any | None = None,
 ) -> None:
     """Publish the live AppContext + config path into the reactive store."""
+    from sky_claw.app.gui.controllers.mo2_wb315 import ajustes_de_este_panel
+
+    ajustes = ajustes_de_este_panel(app_context, config_path)
     store = get_store()
     store.set(
         _RUNTIME_KEY,
-        RuntimeContext(app_context=app_context, config_path=config_path, supervisor=supervisor),
+        RuntimeContext(app_context=app_context, config_path=ajustes, supervisor=supervisor),
     )
 
 
@@ -1055,6 +1058,7 @@ def main_page() -> None:
     # asistida), y esta función sólo lo transporta. La validación durable del
     # handoff queda en el servicio de cada etapa.
     from sky_claw.app.gui.controllers import activacion_wb315_panel as activacion
+    from sky_claw.app.gui.controllers import asistente_wb315, mo2_wb315
     from sky_claw.app.gui.views import activacion_wb315_dialogos as dialogos
 
     servicio_wb = getattr(runtime.app_context, "activacion_wb315", None)
@@ -1091,6 +1095,10 @@ def main_page() -> None:
                 dialogos.mostrar_control,
             ),
             name="gui-wb315-comprobar",
+        )
+    if mo2_wb315.copia_de_este_panel(runtime.app_context) is not None:
+        callbacks["on_abrir_mo2_wb315"] = lambda: create_tracked_task(
+            mo2_wb315.abrir_mo2(runtime.app_context, get_store()), name="gui-wb315-mo2"
         )
 
     # Follow-up C: the "Instalar" button (Ritual in "No instalado" state) downloads
@@ -1227,6 +1235,17 @@ def main_page() -> None:
             get_store(),
             cerrar=_cerrar_sky_claw,
             puede_cerrar=_operacion_externa_en_curso,
+        )
+
+    if asistente_wb315.disponible():
+        callbacks["on_asistente_wb315"] = lambda: asistente_wb315.obtener(
+            get_store(),
+            lambda: asistente_wb315.Asistente(
+                get_store(),
+                instaladas=lambda: asistente_wb315.habitual(runtime.app_context),
+                ocupado=_operacion_externa_en_curso,
+                cerrar=_cerrar_sky_claw,
+            ),
         )
 
     callbacks["on_cerrar"] = _cerrar_sky_claw

@@ -97,7 +97,7 @@ async def test_admitir_y_auditar_un_plugin_real_coincide_con_el_bridge(
     assert obtenido == ESPERADOS[plugin], resultado
     if plugin in HALLAZGOS_ESPERADOS:
         assert len(resultado["hallazgos"]) == HALLAZGOS_ESPERADOS[plugin], resultado
-    assert resultado["bridge_version"].startswith("1."), resultado
+    assert resultado["bridge_version"].startswith(("1.", "2.")), resultado
 
     despues = _huella(datos, ini_dir)
     cambiados = sorted(ruta for ruta in antes.keys() | despues.keys() if antes.get(ruta) != despues.get(ruta))

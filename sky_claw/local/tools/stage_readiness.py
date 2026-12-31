@@ -219,9 +219,11 @@ def evaluar_etapa6(
                 or almacen.leer_recibo(clave) != recibo
             ):
                 return StageReadinessState.STALE
-            salida.inspeccionar(
-                mo2, game, perfil, recibo.wb315, recibo.captura, actual=actual, plugins=outputs, mods=mods_salida
-            )
+            # El llamador sólo declara su propia salida. Las demás se acreditan contra el disco y se apartan
+            # igual en los dos lados: una de DynDOLOD no puede invalidar la entrada de Synthesis.
+            vista = salida.inspeccionar(mo2, game, perfil, recibo.wb315, recibo.captura, actual=actual, plugins=outputs)
+            outputs = (*outputs, *vista.salidas.plugins)
+            mods_salida = (*mods_salida, *vista.salidas.mods)
         if huella_de_captura(actual, outputs_plugins=outputs, outputs_mods=mods_salida) != huella_de_captura(
             recibo.captura, outputs_plugins=outputs, outputs_mods=mods_salida
         ):
@@ -402,7 +404,7 @@ def evaluar_frescura_de_informe(
             # demostrar el proveedor y la transformación inversa del mismo sort.
             from sky_claw.local.mo2.wb315_salida import comprobar_salida_de_loot
 
-            comparada = comprobar_salida_de_loot(perfil, actual, tx_loot, huella_base, efectivos, efectivos_mods)
+            comparada = comprobar_salida_de_loot(perfil, actual, tx_loot, huella_base, efectivos)
         # Frescura SIMÉTRICA (mismo patrón que ``evaluar_etapa6``): se re-hashean
         # AMBOS lados con las mismas exclusiones. Los nombres dinámicos salen de
         # las dos capturas, así que un output preexistente o uno nuevo se excluye

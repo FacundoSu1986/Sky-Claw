@@ -370,7 +370,7 @@ Honestidad operativa — esto sigue abierto y conviene saberlo antes de producci
   Authenticode. El workflow incluye `Cosign sign-blob`, pero no un paso de
   Authenticode ni `signtool`; esta tarea no inspeccionó la firma PE histórica.
   Los cambios actuales siguen en `[Unreleased]`.
-- **Frontera de tipos parcial** — el override de mypy con `ignore_errors=true` es una lista explícita de 77 módulos que todavía tienen errores (GUI, agente, db, runners de `local/tools/`, entre otros); el resto del árbol, y todo módulo nuevo, pasa por mypy con los flags estrictos. mypy (2.5.0) y ruff (0.15.11) están fijados en una versión exacta, igual en CI, `uv.lock` y pre-commit. Anclas: `tests/test_mypy_exencion_explicita.py` y `tests/test_gates_version_fijada.py`.
+- **Frontera de tipos parcial** — algunos módulos (GUI, agente, db, runners de `local/tools/`, entre otros; la lista es `DEUDA_DE_MYPY`) todavía tienen errores de mypy y callan, cada uno, solo los códigos de su bloque `disable_error_code`; ninguno sale entero sin type-check, y el resto del árbol, y todo módulo nuevo, pasa por mypy con los flags estrictos. mypy (2.5.0) y ruff (0.15.11) están fijados en una versión exacta, igual en CI, `uv.lock` y pre-commit. Anclas: `tests/test_mypy_exencion_explicita.py` y `tests/test_gates_version_fijada.py`.
 - **Estado vivo** — consultar `docs/pending_ooda_status.md` y reverificar cada
   ítem contra el árbol actual; un roadmap o auditoría fechada no sustituye esa
   comprobación.
