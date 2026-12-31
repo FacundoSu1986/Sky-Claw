@@ -2223,21 +2223,32 @@ class _Compuerta:
 async def _cancelar_con(tarea: asyncio.Task[Any], compuerta: _Compuerta) -> None:
     assert await asyncio.to_thread(compuerta.llego.wait, 30)
     tarea.cancel()
-    await asyncio.sleep(0.05)
-    compuerta.seguir.set()
+    try:
+        await asyncio.sleep(0.05)
+        assert not tarea.done(), "la operación salió con una escritura en curso"
+    finally:
+        compuerta.seguir.set()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(tarea, timeout=30)
 
 
-@pytest.mark.parametrize("momento", ["apartando", "escribiendo", "verificando", "confirmando"])
+@pytest.mark.parametrize(
+    "momento", ["recuperando", "asentando", "apartando", "escribiendo", "verificando", "confirmando"]
+)
 async def test_cancelar_a_mitad_de_la_activacion_no_deja_nada_a_medias(
     rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch, momento: str
 ) -> None:
     """Antes de confirmar se compensa la escritura propia (#1345). Una confirmación iniciada termina.
     En ambos casos quedan resueltos el apartado y la reserva al propagar la cancelación."""
     rig.certificar()
+    en_overwrite = rig.overwrite / "SKSE" / "Plugins" / "GrassControl.ini"
+    if momento == "asentando":
+        _grasscontrol(en_overwrite, **{"Overwrite-grass-distance": "9000"})
+        ini_original = en_overwrite.read_bytes()
     compuerta = _Compuerta()
     objeto, nombre = {
+        "recuperando": (ga, "_recuperar_corridas_muertas"),
+        "asentando": (ga, "asentar_ini"),
         "apartando": (ga, "apartar_overwrite_grass"),
         "escribiendo": (grass_consumo, "fallas_estructurales"),
         "verificando": (ga, "_verificar_activacion"),
@@ -2253,6 +2264,9 @@ async def test_cancelar_a_mitad_de_la_activacion_no_deja_nada_a_medias(
     monkeypatch.setattr(objeto, nombre, _frenada)
     await _cancelar_con(asyncio.create_task(_activar(rig, almacen, lock_manager)), compuerta)
 
+    if momento == "asentando":
+        assert not en_overwrite.exists()
+        assert rig.ini_del_usuario.read_bytes() == ini_original
     if momento == "confirmando":
         assert {f"+{GCH}", f"+{MOD}"} <= set(rig.lineas())
         assert rig.cgid_en_overwrite() == set()

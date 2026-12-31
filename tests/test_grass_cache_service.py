@@ -748,6 +748,39 @@ async def test_generate_devuelve_antes_lo_que_dejo_apartado_una_activacion_muert
     _assert_error_de_contrato(resultado, "caché")
 
 
+async def test_cancelar_al_recuperar_una_activacion_espera_al_hilo_sin_lanzar_el_clon(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No se libera la reserva mientras el hilo todavía está devolviendo los archivos de la caché."""
+    import threading
+
+    monkeypatch.setattr(gcs, "identidad_de_maquina", lambda: "maquina-de-prueba")
+    servicio, colaboradores = _servicio(tmp_path, journal=_journal_con_loot_completado())
+    cgid = _apartado_abandonado(tmp_path / "mo2", _proceso_terminado())
+    inicio, continuar = threading.Event(), threading.Event()
+    recuperar = gcs._apartados_sin_recuperar
+
+    def _recuperar(raiz: pathlib.Path) -> list[str]:
+        inicio.set()
+        assert continuar.wait(timeout=30)
+        return recuperar(raiz)
+
+    monkeypatch.setattr(gcs, "_apartados_sin_recuperar", _recuperar)
+    tarea = asyncio.create_task(servicio.generate(_PAYLOAD))
+    try:
+        assert await asyncio.to_thread(inicio.wait, 25)
+        tarea.cancel()
+        await asyncio.sleep(0.05)
+        assert not tarea.done()
+    finally:
+        continuar.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(tarea, timeout=30)
+    assert cgid.read_bytes() == b"pasto"
+    assert ga.journals_de_apartado(tmp_path / "mo2") == []
+    colaboradores["profile_manager"].create_clone_profile.assert_not_awaited()
+
+
 async def test_generate_con_un_apartado_que_no_se_puede_recuperar_no_muta(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
