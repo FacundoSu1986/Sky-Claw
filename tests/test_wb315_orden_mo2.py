@@ -181,6 +181,13 @@ def test_el_puente_solo_admite_una_recarga_del_ultimo_sort_cerrado(tmp_path, cas
     aceptado = ctl.consumir_orden_loot("otro" if caso == "id" else JOB, "otro" if caso == "perfil" else PERFIL)
     assert aceptado is (caso == "ok")
     assert not ctl.consumir_orden_loot(JOB, PERFIL)
+    # Una recarga de LOOT no consume el permiso independiente para habilitar el mod.
+    assert not ctl.admitir_wb315("otro", PERFIL, True)
+    assert not ctl.admitir_wb315(JOB, "otro", True)
+    vigente = caso in ("ok", "perfil", "id")
+    assert ctl.admitir_wb315(JOB, PERFIL, False) is vigente
+    assert ctl.admitir_wb315(JOB, PERFIL, True) is vigente
+    assert not ctl.admitir_wb315(JOB, PERFIL, True)
 
 
 @pytest.mark.parametrize(

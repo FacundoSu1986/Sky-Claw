@@ -23,8 +23,8 @@ from tests.test_wb315_vigencia_lectura import autoridades as autoridades
 from tests.test_wb315_vigencia_lectura import escenario as escenario
 
 
-def _servicio(d, *, agente=False):
-    d.salida = d.mo.parent / "Trabajos Ñ"
+def _servicio(d, *, agente=False, salida=None):
+    d.salida = salida or d.mo.parent / "Trabajos Ñ"
     d.salida.mkdir(exist_ok=True)
     d.backend = binding.PreparedWryeBackend(
         install_root=d.mo,

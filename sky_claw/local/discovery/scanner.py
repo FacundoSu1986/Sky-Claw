@@ -216,7 +216,7 @@ def _read_pe_product_version(exe_path: pathlib.Path) -> str | None:
     a secas (no de ``OSError``/``ValueError``), por eso se nombra explícita.
     """
     try:
-        import pefile  # type: ignore[import-untyped]
+        import pefile
     except ImportError:
         return None
 

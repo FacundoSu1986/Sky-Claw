@@ -63,6 +63,53 @@ instalado. Tocá «Revisar» y te dice qué está listo, qué falta y cómo arre
 falta, el botón de la tarjeta queda frenado hasta que lo resuelvas. Durante la corrida, el
 paso actual se lee arriba de los rituales.
 
+## Voz en el Asistente Arcano
+
+En **Panel → Asistente Arcano** podés usar el micrófono y el altavoz por separado.
+
+### Preparar el micrófono una sola vez
+
+1. Tocá **Dictar**. Si falta Whisper, seguí el enlace para descargar
+   [PrepararVoz.ps1](../../sky_claw/app/gui/assets/PrepararVoz.ps1). El archivo también viene
+   en el código fuente, en `sky_claw\app\gui\assets`.
+2. En Windows x64 abrí PowerShell en la carpeta donde guardaste el archivo y ejecutá
+   `.\PrepararVoz.ps1` con tu usuario habitual. El instalador descarga unos 157 MB de GitHub y
+   Hugging Face, comprueba las huellas SHA-256 e instala el motor y el modelo en
+   `%USERPROFILE%\.sky_claw\voz`. No necesita permisos de administrador, Python ni una GPU.
+3. Volvé a **Dictar** y permití el uso del micrófono. Decí, por ejemplo, «Mostrame mi orden
+   de carga». Tocá **Terminar** para transcribir. La grabación se detiene sola a los 20 segundos.
+   **Esc** cancela el dictado.
+4. Revisá el borrador, en especial los nombres de mods, y apretá **Enter** o **Enviar**.
+   Lo que dictaste se agrega al texto que ya tenías escrito. El envío conserva las opciones y
+   aprobaciones del chat, incluido el **Modo local** si lo tenés activado.
+
+Si Windows restringe los scripts, consultá la política de ejecución de tu equipo. Si la verificación
+falla, apartá la carpeta `voz` y repetí la instalación. Si el motor no arranca, comprobá que tengas
+el [runtime de Microsoft Visual C++ x64](https://learn.microsoft.com/es-es/cpp/windows/latest-supported-vc-redist).
+
+Para preparar otra PC sin conexión, llevá el instalador junto con
+[whisper-bin-x64.zip de whisper.cpp b5907](https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip)
+y [ggml-base.bin multilingüe](https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin).
+Ejecutá `.\PrepararVoz.ps1 -DesdeCarpeta .` desde esa carpeta. Para quitar Whisper, cerrá
+Sky-Claw y retirá la carpeta `%USERPROFILE%\.sky_claw\voz`.
+
+### Escuchar las respuestas
+
+Tocá **Leer respuestas** para activar la lectura en esa ventana. Vas a escuchar una confirmación
+y las respuestas nuevas del asistente, incluso si escribís la pregunta. **Esc** corta la lectura
+actual. Volvé a tocar el botón para silenciar las siguientes. Al abrir otra ventana empieza apagado.
+
+Sky-Claw prefiere una voz local de español de Argentina y acepta otras voces locales en español.
+Si no encuentra ninguna, abrí **Configuración de Windows → Hora e idioma → Voz → Agregar voces**,
+instalá una voz en español y volvé a abrir Sky-Claw en Edge o Chrome.
+
+### Privacidad
+
+El navegador envía el audio por la conexión local a Sky-Claw en la misma PC. Whisper lo recibe
+en memoria y Sky-Claw no guarda grabaciones. La lectura usa exclusivamente voces que el navegador
+identifica como locales. Al enviar, el **texto** sigue el circuito normal del chat, incluido
+el proveedor de IA elegido y el historial. La instalación del motor es independiente de ese proveedor.
+
 ## Empezar una charla nueva
 
 El asistente recuerda lo último que hablaron, aunque cierres y vuelvas a abrir Sky-Claw. Para

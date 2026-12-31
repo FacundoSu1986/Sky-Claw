@@ -14,7 +14,7 @@ import re
 import socket
 from collections.abc import Callable
 from dataclasses import dataclass
-from urllib.parse import urlparse
+from urllib.parse import ParseResult, urlparse
 
 logger = logging.getLogger("SkyClaw.validators.ssrf")
 
@@ -85,7 +85,7 @@ class SSRFValidator:
         _dns_resolver: Función para resolver DNS (inyectable para testing)
     """
 
-    def __init__(self, dns_resolver: Callable[[str], list] | None = None):
+    def __init__(self, dns_resolver: Callable[[str], list[str]] | None = None):
         """
         Inicializa el validador SSRF.
 
@@ -96,7 +96,7 @@ class SSRFValidator:
         self._dns_resolver = dns_resolver or self._default_resolver
 
     @staticmethod
-    def _default_resolver(hostname: str) -> list:
+    def _default_resolver(hostname: str) -> list[str]:
         """
         Resolvedor DNS por defecto usando socket.getaddrinfo.
 
@@ -108,9 +108,18 @@ class SSRFValidator:
         """
         try:
             results = socket.getaddrinfo(hostname, None)
-            return list({r[4][0] for r in results})
         except socket.gaierror:
             return []
+
+        ips: set[str] = set()
+        for resultado in results:
+            ip = resultado[4][0]
+            if not isinstance(ip, str):
+                # Un Python sin IPv6 da (familia, bytes crudos): no hay una IP que validar.
+                # Sin resolución, ``validate`` bloquea; pasarla a texto la dejaría entrar.
+                return []
+            ips.add(ip)
+        return list(ips)
 
     def validate(self, url: str) -> SSRFValidationResult:
         """
@@ -235,7 +244,7 @@ class SSRFValidator:
             resolved_ip=resolved_ips[0] if resolved_ips else None,
         )
 
-    def _normalize_url(self, parsed) -> str:
+    def _normalize_url(self, parsed: ParseResult) -> str:
         """
         Normaliza URL a forma canónica.
 

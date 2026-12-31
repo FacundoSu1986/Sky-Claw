@@ -74,6 +74,8 @@ class Presentacion:
 presentacion: ContextVar[Presentacion | None] = ContextVar("presentacion_wb315", default=None)
 # Limita la relectura al resultado elegido en la pestaña. Nunca habilita un cálculo.
 verificacion_solicitada: ContextVar[str | None] = ContextVar("verificacion_solicitada_wb315", default=None)
+# Identidad del objeto de cliente del Panel. Ningún payload de herramienta puede fijarla.
+cliente_verificador: ContextVar[object | None] = ContextVar("cliente_verificador_wb315", default=None)
 
 
 class Pregunta:
@@ -133,6 +135,7 @@ class SesionLectura:
     auxiliar: Path
     destino: Path
     ultimo: Confirmado | None = field(default=None, init=False)
+    verificado_por: object | None = field(default=None, init=False, repr=False)
 
     async def proponer(
         self, mo: Path, juego: Path, perfil: str, broker: Any, grupo: contrato.AutoridadesLectura
@@ -321,12 +324,17 @@ def _cotejar(confirmado: Confirmado, muestra: externo._Muestra) -> None:
         raise ValueError("El informe no corresponde a la selección y el ESP actual.")
 
 
-async def verificar(confirmado: Confirmado, controlar: Control) -> dict[str, Any]:
+async def verificar_muestra(confirmado: Confirmado, controlar: Control) -> externo._Muestra:
     t = confirmado.trabajo
     muestra = await t.contrastar(existente=True)
     await tx.fenced_io(_cotejar, confirmado, muestra)
     await controlar()
     t.exigir_sesion()
+    return muestra
+
+
+async def verificar(confirmado: Confirmado, controlar: Control) -> dict[str, Any]:
+    await verificar_muestra(confirmado, controlar)
     return confirmado.resultado()
 
 

@@ -632,7 +632,7 @@ class CoordinadorTelegramGoldenMaster:
         self._executor: _EjecutorDaemonUnico | None = None
         self._worker_fut_activo: asyncio.Future[Any] | None = None
         self._workers_lock = threading.Lock()
-        self._workers_en_vuelo: set[concurrent.futures.Future[Any]] = set()
+        self._workers_en_vuelo: dict[concurrent.futures.Future[Any], str | None] = {}
         self._workers_asyncio_en_vuelo: set[asyncio.Future[Any]] = set()
         self._workers_abandonados_ids: set[concurrent.futures.Future[Any]] = set()
         self._workers_abandonados_count: int = 0
@@ -686,6 +686,12 @@ class CoordinadorTelegramGoldenMaster:
     def trabajando(self) -> bool:
         """Un paso aprobado (o su lectura previa) sigue corriendo, aunque ya no haya una solicitud abierta."""
         return self._esta_ocupado()
+
+    @property
+    def aviso_cierre_cofre(self) -> str | None:
+        """El aviso vive lo que el trabajo en disco, no lo que tarda Telegram en contestar."""
+        with self._workers_lock:
+            return next((aviso for aviso in self._workers_en_vuelo.values() if aviso), None)
 
     @property
     def desenlace_cofre(self) -> str:
@@ -795,7 +801,7 @@ class CoordinadorTelegramGoldenMaster:
 
     def _al_finalizar_worker_en_hilo(self, cfut: concurrent.futures.Future[Any]) -> None:
         with self._workers_lock:
-            self._workers_en_vuelo.discard(cfut)
+            self._workers_en_vuelo.pop(cfut, None)
             abandonado = cfut in self._workers_abandonados_ids
             self._workers_abandonados_ids.discard(cfut)
             cerrado = self._cerrado
@@ -830,6 +836,7 @@ class CoordinadorTelegramGoldenMaster:
         fn: Callable[[], _T],
         *,
         cancelacion_event: threading.Event | None = None,
+        aviso_cierre: str | None = None,
     ) -> _T:
         """Ejecuta ``fn`` en el hilo único del coordinador, resistiendo cancelaciones repetidas."""
         loop = asyncio.get_running_loop()
@@ -838,7 +845,7 @@ class CoordinadorTelegramGoldenMaster:
         executor = self._asegurar_executor()
         concurrent_fut: concurrent.futures.Future[_T] = executor.submit(fn)
         with self._workers_lock:
-            self._workers_en_vuelo.add(concurrent_fut)
+            self._workers_en_vuelo[concurrent_fut] = aviso_cierre
         concurrent_fut.add_done_callback(self._al_finalizar_worker_en_hilo)
 
         worker_fut: asyncio.Future[_T] = asyncio.wrap_future(concurrent_fut, loop=loop)
@@ -1466,7 +1473,9 @@ class CoordinadorTelegramGoldenMaster:
                         raise EntregaPresentacionError("Las aprobaciones del cofre están pausadas.")
                     return propuesta.ejecutar(identidad, cancelacion)
 
-                resultado = await self._ejecutar_en_worker(ejecutar, cancelacion_event=cancelacion)
+                resultado = await self._ejecutar_en_worker(
+                    ejecutar, cancelacion_event=cancelacion, aviso_cierre="una copia o preparación del cofre"
+                )
                 if isinstance(resultado, _ResultadoAbortadoPorCierre):
                     return
                 texto = "Paso del cofre completado. Volvé a la tarjeta para continuar."
@@ -2129,6 +2138,7 @@ class CoordinadorTelegramGoldenMaster:
             res_consentimiento = await self._ejecutar_en_worker(
                 _trabajo_consentimiento,
                 cancelacion_event=cancelacion_pedida,
+                aviso_cierre="un sellado del cofre" if decision is DecisionConsentimiento.APROBAR else None,
             )
             if isinstance(res_consentimiento, _ResultadoAbortadoPorCierre) or self._cerrado:
                 return
@@ -2183,6 +2193,7 @@ class CoordinadorTelegramGoldenMaster:
             resultado = await self._ejecutar_en_worker(
                 _trabajo_reanudar,
                 cancelacion_event=cancelacion_pedida,
+                aviso_cierre="un sellado del cofre",
             )
             if isinstance(resultado, _ResultadoAbortadoPorCierre) or self._cerrado:
                 return
@@ -2278,6 +2289,7 @@ class CoordinadorTelegramGoldenMaster:
             registro = await self._ejecutar_en_worker(
                 _trabajo_abortar_pendiente,
                 cancelacion_event=cancelacion_pedida,
+                aviso_cierre="una reversión del sellado del cofre",
             )
             if isinstance(registro, _ResultadoAbortadoPorCierre) or self._cerrado:
                 return
@@ -2319,6 +2331,7 @@ class CoordinadorTelegramGoldenMaster:
             resultado = await self._ejecutar_en_worker(
                 _trabajo_completar_pendiente,
                 cancelacion_event=cancelacion_pedida,
+                aviso_cierre="un sellado del cofre",
             )
             if isinstance(resultado, _ResultadoAbortadoPorCierre) or self._cerrado:
                 return

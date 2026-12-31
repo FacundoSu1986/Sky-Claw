@@ -24,6 +24,7 @@ SVG_DEL_TEMA = (
     "sky_claw/app/gui/assets/esquina.svg",
     "sky_claw/app/gui/assets/medallas.svg",
 )
+RECURSOS_DE_VOZ = ("sky_claw/app/gui/assets/voz.js", "sky_claw/app/gui/assets/PrepararVoz.ps1")
 
 
 def _sha(data: bytes) -> str:
@@ -67,9 +68,9 @@ def _preparar(tmp_path: Path, perfil: str = "base", extra: str | None = None, *,
                 ".github/workflows/release.yml",
             ):
                 app.writestr(entry, "contenido")
-            for svg in SVG_DEL_TEMA:
-                if svg != omitir:
-                    app.writestr(svg, (RAIZ / svg).read_bytes())
+            for recurso in (*SVG_DEL_TEMA, *RECURSOS_DE_VOZ):
+                if recurso != omitir:
+                    app.writestr(recurso, (RAIZ / recurso).read_bytes())
             if extra:
                 app.writestr(extra, b"elemento externo")
         items[path] = memoria.getvalue()
@@ -185,8 +186,8 @@ def test_las_variables_locales_de_git_no_pasan_a_los_procesos_de_entrega(
 
 
 @pytest.mark.parametrize("perfil", ["base", "native-parallax"])
-@pytest.mark.parametrize("ausente", SVG_DEL_TEMA)
-def test_no_se_entrega_un_tema_incompleto(tmp_path: Path, perfil: str, ausente: str) -> None:
+@pytest.mark.parametrize("ausente", (*SVG_DEL_TEMA, *RECURSOS_DE_VOZ))
+def test_no_se_entrega_la_gui_sin_recursos_de_tema_o_voz(tmp_path: Path, perfil: str, ausente: str) -> None:
     from scripts.verificar_entrega import verificar_perfil
 
     carpeta = _preparar(tmp_path, perfil, omitir=ausente)
@@ -197,9 +198,17 @@ def test_no_se_entrega_un_tema_incompleto(tmp_path: Path, perfil: str, ausente: 
 @pytest.mark.parametrize("perfil", ["base", "native-parallax"])
 @pytest.mark.parametrize(
     "extra",
-    ["sky_claw/app/gui/assets/ajeno.svg", "sky_claw/app/gui/assets/otro.SVG", "scripts/esquina.svg"],
+    [
+        "sky_claw/app/gui/assets/ajeno.svg",
+        "sky_claw/app/gui/assets/otro.SVG",
+        "scripts/esquina.svg",
+        "sky_claw/app/gui/assets/ajeno.ps1",
+        "scripts/PrepararVoz.ps1",
+    ],
 )
-def test_el_permiso_de_svg_es_solo_para_las_rutas_del_tema(tmp_path: Path, perfil: str, extra: str) -> None:
+def test_el_permiso_de_svg_y_powershell_es_solo_para_las_rutas_de_la_gui(
+    tmp_path: Path, perfil: str, extra: str
+) -> None:
     from scripts.verificar_entrega import verificar_perfil
 
     carpeta = _preparar(tmp_path, perfil, extra=extra)

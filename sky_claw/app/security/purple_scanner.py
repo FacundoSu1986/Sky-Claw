@@ -76,7 +76,7 @@ class PurpleScanner(ast.NodeVisitor):
     def report(
         self,
         message: str,
-        node: ast.AST,
+        node: ast.stmt | ast.expr,
         severity: str = "HIGH",
         confidence: float = 0.9,
     ) -> None:

@@ -306,7 +306,7 @@ def test_los_comandos_de_la_guia_usan_un_interprete_que_sobrevive_al_build():
     [opciones] = re.findall(r"\$opciones = @\((.*?)\n\)", bloques, re.S)
     comunes = re.findall(r'"([^"]+)"', opciones)
     lineas = re.findall(r"^& \$py -B -X utf8 -m scripts.wb315_panel (.+)$", bloques, re.M)
-    assert [linea.split()[0] for linea in lineas] == ["preparar", "panel", "mo2"]
+    assert [linea.split()[0] for linea in lineas] == ["preparar", "panel", "mo2", "reconciliar"]
     for linea in lineas:
         accion, variable, *extras = linea.split()
         assert variable == "@opciones"
@@ -315,6 +315,9 @@ def test_los_comandos_de_la_guia_usan_un_interprete_que_sobrevive_al_build():
         assert args.auxiliar.endswith(r"\build\dist\SkyClawWB315LL")
         if accion == "preparar":
             assert args.confirmo_copia and args.descargar_listas and not args.listas
+        elif accion == "reconciliar":
+            assert args.accion == "reconciliar" and not extras
+            assert not hasattr(args, "confirmo_copia")
 
 
 def test_rechaza_identidad_de_otra_instancia_antes_de_crear_el_estado(tmp_path):

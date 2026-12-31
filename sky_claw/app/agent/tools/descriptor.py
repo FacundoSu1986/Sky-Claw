@@ -62,7 +62,7 @@ class ToolDescriptor:
         else:
             self.input_schema = {"type": "object", "properties": {}}
 
-        self.fn = fn  # type: ignore[assignment]
+        self.fn = fn
 
 
 __all__ = ["ToolDescriptor"]
