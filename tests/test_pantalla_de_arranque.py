@@ -402,7 +402,7 @@ async def test_start_full_pasa_el_aviso_al_contexto(monkeypatch: pytest.MonkeyPa
 
 
 @pytest.fixture
-def arrancar(monkeypatch: pytest.MonkeyPatch) -> Callable[[], Awaitable[None]]:
+def arrancar(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> Callable[[], Awaitable[None]]:
     """El handler de arranque real de ``run_nicegui``, sin servidor."""
     handlers: dict[str, Callable[[], Awaitable[None]]] = {}
     app = SimpleNamespace(on_startup=lambda h: handlers.__setitem__(h.__name__, h), on_shutdown=lambda _h: None)
@@ -410,7 +410,7 @@ def arrancar(monkeypatch: pytest.MonkeyPatch) -> Callable[[], Awaitable[None]]:
     monkeypatch.setattr(nicegui, "ui", SimpleNamespace(run=lambda **_k: None))
     monkeypatch.setattr(_bootloader, "setup_app", lambda: None)
     monkeypatch.setattr(_bootloader, "install_loop_exception_handler", lambda: None)
-    monkeypatch.setattr(_bootloader, "_resolve_config_path_static", lambda _args: _CONFIG)
+    monkeypatch.setattr(_bootloader, "_resolve_config_path_static", lambda _args: tmp_path / "config.toml")
     _bootloader.run_nicegui(SimpleNamespace(), port=8080, title="Sky-Claw", show=False)
     return handlers["_arrancar"]
 
