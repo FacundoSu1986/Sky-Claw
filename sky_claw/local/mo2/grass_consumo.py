@@ -303,6 +303,32 @@ def _lineas_criticas(lineas: Iterable[str], mods_dir: pathlib.Path, perfil: str)
     )
 
 
+def _solo_apaga_gch(antes: list[str], despues: list[str], mods_dir: pathlib.Path, perfil: str) -> bool:
+    """Compensación de una sola entrada. La DLL física sigue activa y la caché no se toca."""
+    from sky_claw.local.tools import grass_publicacion as gp
+
+    habilitados = mods_habilitados(antes)
+    retirados = habilitados.keys() - mods_habilitados(despues).keys()
+    if len(retirados) != 1:
+        return False
+    clave = next(iter(retirados))
+    try:
+        if clave == gp.nombre_del_mod(perfil).lower():
+            return False
+        from sky_claw.local.mo2.grass_overlay import carpeta_grass_estricta
+
+        carpeta = resolver_carpeta_de_mod(mods_dir, habilitados[clave])
+        if carpeta is None or not contiene_grass_cache_helper(carpeta) or carpeta_grass_estricta(carpeta).is_dir():
+            return False
+    except (ValueError, OSError):
+        return False
+    previas = entradas_del_modlist(antes)
+    finales = entradas_del_modlist(despues)
+    return finales == [(s, n) for s, n in previas if n.lower() != clave] or finales == [
+        ("-" if n.lower() == clave else s, n) for s, n in previas
+    ]
+
+
 def _permiso_vale(permiso: PermisoDeActivacionGrass | None, perfil: str) -> bool:
     return isinstance(permiso, PermisoDeActivacionGrass) and permiso.perfil.lower() == perfil.lower()
 
@@ -367,10 +393,11 @@ def exigir_transicion_permitida(
             es_gch=True,
         )
     # Regla 4 (precedente de PR-A): el perfil ya venía roto y la escritura no toca lo crítico.
-    if fallas_estructurales(antes, mods_dir=mods_dir, perfil=perfil) and _lineas_criticas(
-        antes, mods_dir, perfil
-    ) == _lineas_criticas(despues, mods_dir, perfil):
-        return
+    if fallas_estructurales(antes, mods_dir=mods_dir, perfil=perfil):
+        if _lineas_criticas(antes, mods_dir, perfil) == _lineas_criticas(despues, mods_dir, perfil):
+            return
+        if fisicas and _solo_apaga_gch(antes, despues, mods_dir, perfil):
+            return
     if fisicas:
         raise GrassCacheHelperSinCacheError(
             f"No cambié el perfil '{perfil}': Grass Cache Helper NG sigue activo en {', '.join(fisicas)} "

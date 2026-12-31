@@ -494,13 +494,16 @@ class GrassProfileManager:
                 + "; ".join(f"{p.mod or p.ruta} ({p.clase.value})" for p in sobrantes)
                 + ". No se genera: NGIO podría borrar esa caché."
             )
+        gch_habilitado, set_grass_load_create = await asyncio.to_thread(
+            self._gch_del_clon, modlist_clon, game_path, modlist_bytes=bytes_final
+        )
         return EvidenciaI2Autenticada(
             perfil_origen=evidencia.perfil_origen,
             perfil_clon=evidencia.perfil_clon,
             mods_excluidos=evidencia.mods_excluidos,
             proveedores=restantes,
-            gch_habilitado=evidencia.gch_habilitado,
-            set_grass_load_create=evidencia.set_grass_load_create,
+            gch_habilitado=gch_habilitado,
+            set_grass_load_create=set_grass_load_create,
             modlist_bytes=bytes_final,
             modlist_digest=digest_seccion_modlist(bytes_final),
             broker_activo=broker_activo,

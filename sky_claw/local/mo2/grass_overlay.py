@@ -37,6 +37,7 @@ from typing import Final
 from sky_claw.app.security.links import reparse_tag_or_zero
 from sky_claw.local.mo2.grass_consumo import GCH_DLL_REL, resolver_carpeta_de_mod
 from sky_claw.local.tools.grass_cache_safety import EXTENSIONES_CACHE
+from sky_claw.local.tools.grass_ini import _inspeccionar_cadena_existente_sin_enlaces
 
 __all__ = [
     "TABLA_I2",
@@ -761,20 +762,16 @@ def clasificar_proveedores_de_grass(
     return tuple(proveedores)
 
 
-def _resolver_sin_enlaces(base: pathlib.Path, partes: tuple[str, ...], *, unica: bool = False) -> pathlib.Path | None:
+def _resolver_sin_enlaces(base: pathlib.Path, partes: tuple[str, ...]) -> pathlib.Path | None:
     """``base/partes`` sin distinguir mayúsculas; ``None`` si falta un tramo. Un enlace en la cadena LANZA.
 
     La cadena incluye la propia ``base`` (raíz de la capa: overwrite, carpeta del mod o ``Data``): un
     ``scandir`` sobre una raíz enlazada enumeraría el destino del enlace.
     """
-    try:
-        if _es_enlace(base.lstat()):
-            raise OSError(f"'{base}' es un enlace: no se sigue")
-    except (FileNotFoundError, NotADirectoryError):
-        return None
+    _inspeccionar_cadena_existente_sin_enlaces(base)
     actual = base
     for indice, parte in enumerate(partes):
-        entrada = _entrada_sin_mayusculas(actual, parte, unica=unica)
+        entrada = _entrada_sin_mayusculas(actual, parte, unica=True)
         if entrada is None:
             return None
         info = entrada.stat(follow_symlinks=False)
@@ -799,7 +796,7 @@ def capas_gch_fisicas(data_root: pathlib.Path, game_path: pathlib.Path | None) -
             continue
         if not base.is_absolute() or ".." in base.parts:
             raise OSError(f"Raíz de {capa} ambigua: {base}")
-        if _resolver_sin_enlaces(base, (capa, *GCH_DLL_REL), unica=True) is not None:
+        if _resolver_sin_enlaces(base, (capa, *GCH_DLL_REL)) is not None:
             capas.append(capa)
     return tuple(capas)
 
@@ -820,17 +817,13 @@ def ganador_del_overlay(
     Cuando se provee ``modlist_bytes`` (captura autenticada), no se relee ``modlist_txt`` de disco.
     """
     partes = rel.parts
-    ganador = _resolver_sin_enlaces(overwrite_dir, partes)
+    ganador = _resolver_sin_enlaces(overwrite_dir.parent, (overwrite_dir.name, *partes))
     if ganador is not None:
         return ganador
     for nombre in reversed(_mods_habilitados(modlist_txt, modlist_bytes)):
-        carpeta = resolver_carpeta_de_mod(mods_dir, nombre)
-        if carpeta is None:
-            continue
-        ganador = _resolver_sin_enlaces(carpeta, partes)
+        ganador = _resolver_sin_enlaces(mods_dir, (nombre, *partes))
         if ganador is not None:
             return ganador
     if game_path is None:
         return None
-    data = _entrada_sin_mayusculas(game_path, "Data")
-    return None if data is None else _resolver_sin_enlaces(pathlib.Path(data.path), partes)
+    return _resolver_sin_enlaces(game_path, ("Data", *partes))

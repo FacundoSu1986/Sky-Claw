@@ -899,7 +899,9 @@ def test_todos_los_consumidores_de_gch_fisico_estan_cubiertos() -> None:
         if "capas_gch_fisicas" not in fuente:
             continue
         for nombre, funcion in _funciones_con_nombre_calificado(ast.parse(fuente)):
-            if _llama(funcion, "capas_gch_fisicas"):
+            if any(
+                isinstance(n, ast.Name | ast.Attribute) and _ident(n) == "capas_gch_fisicas" for n in ast.walk(funcion)
+            ):
                 consumidores.add((py.stem, nombre))
     assert consumidores == {
         ("external_tools", "_estado_de_consumo_de_pasto"),
@@ -934,3 +936,15 @@ def test_lector_indirecto_de_gch_rompe_el_censo(tmp_path: pathlib.Path, monkeypa
     monkeypatch.setitem(globals(), "_modulos_de_sky_claw", lambda: [*originales, nuevo])
     with pytest.raises(AssertionError, match="lector"):
         test_todos_los_consumidores_de_gch_fisico_estan_cubiertos()
+
+
+async def test_escape_gch_no_retirar_el_proveedor_de_grass(tmp_path: pathlib.Path) -> None:
+    mo2, modlist = _mo2(tmp_path, f"+{NOMBRE_GCH}\n")
+    carpeta = _mod_con_gch(mo2) / "grass"
+    carpeta.mkdir()
+    (carpeta / "Tamrielx0001y0002.cgid").write_bytes(b"cache")
+    mo2 = _dll_fisica(mo2, tmp_path, "Data")
+    antes = modlist.read_bytes()
+    with pytest.raises(GrassCacheHelperSinCacheError):
+        await mo2.toggle_mod_in_modlist(NOMBRE_GCH, PERFIL, enable=False)
+    assert modlist.read_bytes() == antes

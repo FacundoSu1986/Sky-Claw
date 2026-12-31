@@ -458,7 +458,13 @@ def _diagnosticar(
         diags.append(Diagnostico(EstadoGrass.BLOQUEADA_POR_JOURNAL, f"no se pudieron leer los journals: {exc}"))
 
     lineas = _leer_lineas(perfil_dir / "modlist.txt")
-    fisicas = capas_gch_fisicas(data_root, game_path)
+    try:
+        fisicas = capas_gch_fisicas(data_root, game_path)
+    except OSError as exc:
+        fisicas = ()
+        diags.append(
+            Diagnostico(EstadoGrass.SOMBREADA, f"No pude verificar Grass Cache Helper NG en Data y overwrite: {exc}")
+        )
     if fisicas:
         diags.append(Diagnostico(EstadoGrass.SOMBREADA, _aviso_fisico(fisicas)))
     gch_hab = bool(fisicas) or any(es_gch_o_no_inspeccionable(mods_dir, n) for n in mods_habilitados(lineas).values())
@@ -1357,6 +1363,15 @@ async def _activar_bajo_locks(
                     "Grass Cache: el apartado '%s' confirmado lo descarta el arranque", apartado.ruta, exc_info=True
                 )
     pendientes.apartado_abierto = False
+    if apartado is not None:
+        # El journal ya quedó confirmado. Un cambio tardío impide acreditar el consumo,
+        # pero no autoriza restaurar el apartado ni revertir el modlist.
+        try:
+            await asyncio.to_thread(_exigir_sin_gch_fisico, mo2)
+        except (OSError, ActivacionNoVerificadaError) as exc:
+            return _resultado(
+                _A.BLOQUEADA, f"Apartado confirmado y modlist escrito. No pude verificar el consumo: {exc}", **extra
+            )
     logger.info("Grass Cache: consumo activado en '%s' con '%s'.", prep.perfil, prep.mod)
     return _resultado(_A.ACTIVADA, **extra)
 
