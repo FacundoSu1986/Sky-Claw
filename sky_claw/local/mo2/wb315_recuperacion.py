@@ -56,16 +56,19 @@ async def reconciliar(s: inicio.Solicitud) -> str:
                 reserva = pendiente if pendiente else recibo.wb315 if recibo else None
                 if reserva is None:
                     raise ValueError("No hay una activación propia que reconciliar.")
-                foto = await tx.fenced_io(dag.capturar_perfil, perfil)
-                if recibo is not None and recibo.captura != foto:
-                    raise ValueError("El perfil ya no coincide con la activación.")
+                actual = await tx.fenced_io(dag.capturar_perfil, perfil)
+                # Lo pendiente sólo se publica sobre la foto de su commit. Un recibo ya confirmado
+                # conserva la suya aunque el perfil haya sumado salidas de las etapas siguientes.
+                foto = actual if pendiente else recibo.captura if recibo else None
+                if foto is None:
+                    raise ValueError("El recibo no conserva la foto de su activación.")
                 run = mo.parent / "WB315/salida" / ("wb315-" + reserva.corrida) / "runs" / reserva.corrida
                 await exigir_commit_calculo(journal, reserva.tx_calculo, run, s.perfil, data_root=None)
                 await act.exigir_commit(journal, reserva, foto)
                 if pendiente is not None:
                     await tx.fenced_io(respaldo.revalidar, perfil, reserva, snapshots)
                 await tx.fenced_io(inicio.comprobar_sesion, s, reconciliar=True)
-                await tx.fenced_io(salida.inspeccionar, mo, d.skyrim_path, perfil, reserva, foto)
+                await tx.fenced_io(salida.inspeccionar, mo, d.skyrim_path, perfil, reserva, foto, actual=actual)
                 await dag.exigir_mismo_sort_wb315(journal, perfil, reserva.tx_loot, reserva.contexto_loot)
                 await lease.assert_owned()
                 await orden.assert_owned()
@@ -77,7 +80,7 @@ async def reconciliar(s: inicio.Solicitud) -> str:
                     final is None
                     or final.wb315 != reserva
                     or final.captura != foto
-                    or await tx.fenced_io(dag.capturar_perfil, perfil) != foto
+                    or await tx.fenced_io(dag.capturar_perfil, perfil) != actual
                 ):
                     raise ValueError("No se pudo confirmar el recibo de activación.")
                 return reserva.corrida

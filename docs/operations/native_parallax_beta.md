@@ -40,8 +40,14 @@ Son medidas contra alturas conocidas, no pruebas dentro del juego. Detalle en el
   Si repetís el lote con la misma entrada, parámetros y entorno, una salida vigente figura como `OMITIDA`.
 - Una normal frontal uniforme puede quedar un poco inclinada al guardar los canales con pocos bits.
   Sky-Claw reconoce los códigos centrales del formato y evita amplificar esa diferencia.
-  El informe marca `NO_PROCESADA` y explica que falta rango de altura. El lote queda incompleto.
-  **Si ya existía un `_p.dds` para esa textura, sigue en disco.** Revisalo antes de usar el resultado.
+  El informe la marca `EN_REVISION`, con veredicto `REVIEW` y motivo `SIN_CONTENIDO`. El lote puede
+  terminar con código 0. Esa textura queda sin métricas de altura y sin DDS nuevo, incluso con
+  `--incluir-revision`. Si pediste retirar salidas que ya no están incluidas, el retiro de esas otras
+  salidas sigue permitido. Una entrada ilegible o que cambió durante el cálculo lo cancela.
+- **Un `_p.dds` anterior de la textura incluida puede seguir en uso.** Revisalo antes de activar el mod.
+  Si Sky-Claw comprobó que conservó ese archivo, lo identifica en `salida_anterior` con su huella.
+  Cuando no hay escrituras ni retiros, el generador avisa sin abrir el mod. En ese caso la ausencia
+  de `salida_anterior` no confirma que la ruta esté vacía.
 - Con bordes periódicos una pendiente constante tampoco produce relieve. Si la inclinación es
   intencional y la textura no se repite, probá `--bordes neumann` sobre una copia.
 

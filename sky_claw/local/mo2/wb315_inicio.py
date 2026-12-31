@@ -37,6 +37,7 @@ from sky_claw.local.mo2.vfs_contracts import VFS_PROTOCOL_VERSION
 from sky_claw.local.mo2.wb315_candidate_lab import digest
 from sky_claw.local.mo2.wb315_preparacion import _directorio_usuario, _nuevo, estado_puente_copia
 from sky_claw.local.mo2.wrye_bash_contract import _path
+from sky_claw.local.tools.stage_readiness import capturar_perfil
 from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
 
 _JUEGO = "Skyrim Special Edition"
@@ -307,14 +308,14 @@ def _perfil(
         almacen = salida.almacen_copia(mo)
         clave = salida.clave_de(carpeta, d.skyrim_path)
         if not almacen.disponible_wb315(clave):
+            foto = capturar_perfil(carpeta)
+            # Una activación sin recibo sólo se reconcilia sobre la foto exacta de su commit.
             if reconciliar and (pendiente := almacen.pendiente_wb315(clave)) is not None:
-                from sky_claw.local.tools.stage_readiness import capturar_perfil
-
-                return salida.inspeccionar(mo, d.skyrim_path, carpeta, pendiente, capturar_perfil(carpeta))
+                return salida.inspeccionar(mo, d.skyrim_path, carpeta, pendiente, foto)
             recibo = almacen.leer_recibo(clave)
             if recibo is None or recibo.wb315 is None or recibo.captura is None:
                 raise ValueError("Activación incompleta o recibo ajeno. Conservá la copia para reconciliarla.")
-            publicada = salida.inspeccionar(mo, d.skyrim_path, carpeta, recibo.wb315, recibo.captura)
+            publicada = salida.inspeccionar(mo, d.skyrim_path, carpeta, recibo.wb315, recibo.captura, actual=foto)
             if almacen.leer_recibo(clave) != recibo:
                 raise ValueError("Cambió el recibo durante la apertura de la copia.")
             return publicada
