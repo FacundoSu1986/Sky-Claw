@@ -854,3 +854,16 @@ def test_otros_destinos_no_son_la_dll_de_gch(destino: str) -> None:
     from sky_claw.app.agent.tools.system_tools import _copio_la_dll_de_gch
 
     assert not _copio_la_dll_de_gch([destino])
+
+
+async def test_setup_tools_advierte_gch_fisico_sin_inventar_un_mod(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mo2, _ = _mo2(tmp_path, "+Otro Mod\n")
+    dll = (mo2.data_root / "overwrite").joinpath(*REL_DLL)
+    dll.parent.mkdir(parents=True)
+    dll.write_bytes(b"MZ")
+    entrada = await _setup_tools_ngio(mo2, tmp_path, monkeypatch, _resultados_ae(mo2))
+    assert entrada["gch"] == "habilitado_previamente"
+    assert entrada["gch_mods"] == [NOMBRE_GCH]
+    assert any("overwrite" in aviso for aviso in entrada["advertencias"])

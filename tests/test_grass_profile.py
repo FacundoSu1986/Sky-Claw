@@ -1406,3 +1406,27 @@ async def test_evidencia_i2_autenticada_distingue_strasse_de_strase_con_lower(
 
     with pytest.raises(GrassProfileError, match="OTRO perfil"):
         await pm.excluir_proveedores_de_grass(game_path=juego)
+
+
+@pytest.mark.parametrize("valor", [0, 1])
+@pytest.mark.parametrize("sombra", [False, True])
+async def test_gch_fisico_en_data_respeta_el_ini_ganador(
+    activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager], valor: int, sombra: bool
+) -> None:
+    root, juego, pm = activado
+    modlist = root / "profiles" / _P / "modlist.txt"
+    modlist.write_bytes(modlist.read_bytes().replace(f"+{_GCH}".encode(), f"-{_GCH}".encode()))
+    plugins = juego / "Data" / "skse" / "PLUGINS"
+    _ini(plugins / "grasscachehelperng.DLL", b"MZ")
+    ini = "GrassCacheHelperNG.ini"
+    _ini(plugins / ini, f"[Settings]\r\nSetGrassLoadCreate = {valor}\r\n".encode())
+    if sombra:
+        valor = 1 - valor
+        _ini(root / "overwrite" / "SKSE" / "Plugins" / ini, f"[Settings]\r\nSetGrassLoadCreate = {valor}\r\n".encode())
+    await pm.create_clone_profile()
+    if not valor:
+        with pytest.raises(GrassProfileError, match="SetGrassLoadCreate"):
+            await pm.excluir_proveedores_de_grass(game_path=juego)
+    else:
+        evidencia = await pm.excluir_proveedores_de_grass(game_path=juego)
+        assert (evidencia.gch_habilitado, evidencia.set_grass_load_create) == (True, 1)

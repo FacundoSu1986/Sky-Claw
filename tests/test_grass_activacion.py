@@ -2051,3 +2051,35 @@ async def test_cancelar_reversion_con_apartado_pendiente(
     assert _reserva_load_order() == [(ga.AGENT_ID,)]
     assert rig.cgid_en_overwrite() == set()
     assert ("sin lease" if perder_lease else "fallo de restauración simulado") in caplog.text
+
+
+@pytest.mark.parametrize("capa", ["Data", "overwrite"])
+@pytest.mark.parametrize("activado", [False, True])
+async def test_gch_fisico_no_se_controla_con_el_modlist(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, capa: str, activado: bool
+) -> None:
+    juego = rig.tmp / "Skyrim"
+    juego.mkdir()
+    if capa == "Data":
+        rig.mo2 = MO2Controller(rig.raiz, path_validator=PathValidator(roots=[rig.tmp]), game_path=juego)
+    if activado:
+        await _activado(rig, almacen, lock_manager)
+    else:
+        rig.certificar()
+    dll = (juego if capa == "Data" else rig.raiz) / capa / "skse" / "PLUGINS" / "grasscachehelperng.DLL"
+    dll.parent.mkdir(parents=True)
+    dll.write_bytes(b"MZ")
+    antes = rig.modlist.read_bytes()
+    estado = await _estado(rig, almacen)
+    assert estado.gch_habilitado and estado.bloquea_la_activacion
+    assert not (await _activar(rig, almacen, lock_manager))["success"]
+    resultado = await _desactivar(rig, lock_manager)
+    assert not resultado["success"] and capa in resultado["message"]
+    assert rig.modlist.read_bytes() == antes
+    assert dll.read_bytes() == b"MZ"
+    if activado:
+        await rig.mo2.toggle_mod_in_modlist(GCH, PERFIL, enable=False)
+        antes = rig.modlist.read_bytes()
+        with pytest.raises(GrassCacheHelperSinCacheError):
+            await rig.mo2.toggle_mod_in_modlist(MOD, PERFIL, enable=False)
+        assert rig.modlist.read_bytes() == antes
