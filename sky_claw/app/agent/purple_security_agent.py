@@ -132,7 +132,7 @@ class PurpleSecurityAgent:
 
         return "\n".join(response)
 
-    def approve_manually(self, file_path: str):
+    def approve_manually(self, file_path: str) -> str:
         """Añade archivo a whitelist tras inspección humana exitosa (HITL)."""
         GovernanceManager.get_instance().approve_file(file_path)
         return f"✅ Archivo `{file_path}` aprobado por el usuario y añadido a la whitelist local."

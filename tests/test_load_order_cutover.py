@@ -498,7 +498,7 @@ def test_el_modal_no_confirma_sin_evidencia(valor: object, esperado: str | None)
 
 
 def _dibujar_panel_de_loot(monkeypatch: pytest.MonkeyPatch, resultado: dict[str, object]) -> tuple[object, list[str]]:
-    """Corre el panel real con un ``ui`` falso (la GUI está exenta de mypy: el test cubre lo que mypy no ve)."""
+    """Corre el panel real con un ``ui`` falso (varios módulos de la GUI callan códigos de mypy: el test cubre lo que mypy no ve)."""
     from unittest.mock import MagicMock
 
     from sky_claw.app.gui.views import forge_dashboard

@@ -667,7 +667,7 @@ def test_la_recuperacion_con_una_raiz_de_backups_invalida_queda_en_hold(
     "modulo", ["sky_claw.local.tools.publicacion_de_mod", "sky_claw.local.tools.bodyslide_publicacion"]
 )
 def test_el_refactor_conserva_el_opt_in_estricto_de_mypy(modulo: str) -> None:
-    """``sky_claw.local.tools.*`` tiene ``ignore_errors = true``: sin su línea, el módulo saldría sin type-check."""
+    """``sky_claw.local.tools.*`` estuvo en ``ignore_errors = true``: sin su línea, el módulo salía sin type-check."""
     datos = tomllib.loads((RAIZ / "pyproject.toml").read_text(encoding="utf-8"))
     veredictos = []
     for override in datos["tool"]["mypy"]["overrides"]:

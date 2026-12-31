@@ -34,7 +34,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path as _Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 from sky_claw.app.security import identidad_windows
 from sky_claw.sin_consola import creationflags_sin_consola
@@ -129,6 +129,13 @@ class EtiquetaIntegridadInseguraError(PermissionError):
         )
 
 
+class _Decodificacion(TypedDict):
+    """Argumentos de decodificación de ``subprocess.run``, con su nombre: así mypy ve que ``stdout`` es texto."""
+
+    encoding: str
+    errors: str
+
+
 # Decodificación de TODA salida de consola de este módulo (whoami, icacls).
 # ``text=True`` a secas usa la codificación "preferida", que con
 # ``PYTHONUTF8=1`` pasa a ser UTF-8 estricto: en Windows en español (cp850) un
@@ -145,7 +152,7 @@ class EtiquetaIntegridadInseguraError(PermissionError):
 # colisiona al pasar a minúsculas (cp850 ``JÜ``/``Jè`` → ``jš``), así que el
 # verificador degradado, que exige una coincidencia exacta, pide ASCII. Ancla:
 # ``tests/test_file_permissions_decodificacion_consola.py``.
-_DECODIFICACION_CONSOLA: dict[str, str] = {"encoding": locale.getencoding(), "errors": "replace"}
+_DECODIFICACION_CONSOLA: _Decodificacion = {"encoding": locale.getencoding(), "errors": "replace"}
 _CARACTER_REEMPLAZADO = "\ufffd"
 
 
@@ -255,8 +262,8 @@ def _restrict_posix_atomic(path: Path) -> None:
     # O_NOFOLLOW: rechaza si el ultimo componente es un symlink (ELOOP).
     # O_RDONLY + (O_DIRECTORY si es dir): suficiente para fchmod.
     flags = os.O_RDONLY | os.O_NOFOLLOW
-    if path.is_dir() and hasattr(os, "O_DIRECTORY"):
-        flags |= os.O_DIRECTORY
+    if path.is_dir():
+        flags |= getattr(os, "O_DIRECTORY", 0)
     try:
         fd = os.open(path, flags)
     except OSError as exc:
@@ -265,7 +272,8 @@ def _restrict_posix_atomic(path: Path) -> None:
         raise PermissionError(f"Owner-only open failed for {path} (symlink race?)") from exc
 
     try:
-        os.fchmod(fd, mode)
+        # Solo POSIX: sin O_NOFOLLOW ya se salió arriba. CI corre mypy como Windows, donde fchmod no existe.
+        os.fchmod(fd, mode)  # type: ignore[attr-defined,unused-ignore]
     except OSError as exc:
         logger.error("fchmod(%s, %o) failed: %s", path, mode, exc)
         raise PermissionError(f"Owner-only fchmod failed for {path}") from exc
