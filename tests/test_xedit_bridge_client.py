@@ -21,6 +21,7 @@ from sky_claw.local.tools.xedit_bridge_client import (
     InstalacionBridge,
     _es_interprete_python,
     admitir_plugin,
+    admitir_snapshot,
     auditar_plugin,
     nombre_visible,
     validar_plugin,
@@ -345,8 +346,33 @@ async def test_admitir_plugin_salida_no_json_falla_cerrada(tmp_path: Path) -> No
         await admitir_plugin(_bridge(tmp_path, "no_json"), Path("G:/MO2"), "P", "Mod.esp")
 
 
-async def test_admitir_plugin_salida_cp1252_se_decodifica(tmp_path: Path) -> None:
-    datos = await admitir_plugin(_bridge(tmp_path, "cp1252"), Path("G:/MO2"), "P", "Mod.esp")
+@pytest.mark.parametrize("snapshot", [False, True], ids=["plugin", "captura"])
+async def test_admision_rechaza_json_cp1252(tmp_path: Path, snapshot: bool) -> None:
+    bridge = _bridge(tmp_path, "cp1252")
+    with pytest.raises(BridgeError, match="UTF-8"):
+        if snapshot:
+            await admitir_snapshot(bridge, Path("G:/MO2"), "P", None)
+        else:
+            await admitir_plugin(bridge, Path("G:/MO2"), "P", "Mod.esp")
+
+
+def test_consola_admit_rechaza_json_cp1252(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from sky_claw.xedit_bridge import main
+
+    raiz = _raiz(tmp_path, "cp1252")
+    (raiz / "bridge.py").touch()
+    monkeypatch.setenv("XEDIT_BRIDGE_ROOT", str(raiz))
+    monkeypatch.setattr(sys, "argv", ["sky_claw.xedit_bridge", "admit", "--mo2", "MO2", "--plugin", "Mod.esp"])
+    assert main() == 1
+    salida = capsys.readouterr()
+    assert not salida.out and "UTF-8" in salida.err
+
+
+@pytest.mark.parametrize("escenario", ["admitido", "texto_sin_escapar"])
+async def test_admision_conserva_unicode_del_perfil(tmp_path: Path, escenario: str) -> None:
+    datos = await admitir_plugin(_bridge(tmp_path, escenario), Path("G:/MO2"), "P", "Mod.esp")
     assert datos["mo2_profile"] == "Perfil Ñandú"
 
 

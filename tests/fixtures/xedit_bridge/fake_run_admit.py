@@ -27,6 +27,10 @@ CONFIG.with_name("entorno_admit.json").write_text(
     ),
     encoding="utf-8",
 )
+if ESCENARIO == "cp1252":
+    # JSON válido salvo por los bytes de la salida, incluso si Python arrancó en modo UTF-8.
+    sys.stdout.buffer.write(json.dumps({"ok": True, "perfil": "Ñandú"}, ensure_ascii=False).encode("cp1252"))
+    sys.exit(0)
 if "--snapshot" in sys.argv:
     print(json.dumps({"ok": True, "snapshot_id": "a" * 16, "count": 1, "load_order": ["Skyrim.esm"]}))
     sys.exit(0)
@@ -63,8 +67,10 @@ resultado = {
     "data": "C:/bridge/Admitidos/Data",
     "mo2_profile": "Perfil Ñandú",
 }
-if ESCENARIO == "cp1252":
-    # run_admit.py imprime con la codificación de la consola (cp1252 en Windows) cuando la salida es un pipe.
-    sys.stdout.buffer.write(json.dumps(resultado, ensure_ascii=False).encode("cp1252") + b"\n")
+if ESCENARIO == "texto_sin_escapar":
+    # Una instalación que imprime texto sin escapar depende de la codificación del pipe.
+    if not sys.flags.utf8_mode or "utf8" not in sys._xoptions:
+        sys.stdout.reconfigure(encoding="cp1252")
+    print(json.dumps(resultado, ensure_ascii=False))
 else:
     print(json.dumps(resultado))
