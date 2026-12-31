@@ -12,7 +12,9 @@ import pytest
 
 from sky_claw.app.gui.controllers import ritual_runner as ritual
 from sky_claw.app.gui.state import ReactiveStore
+from sky_claw.local.local_config import persistir_campo
 from sky_claw.local.mo2 import wb315_calculo_lectura as calculo
+from sky_claw.local.mo2.wb315_externo import DiagnosticoIncompletoError
 from tests.test_wb315_activacion_transaccion import calculada as calculada
 from tests.test_wb315_activacion_transaccion import ingreso as ingreso
 
@@ -165,6 +167,70 @@ async def test_el_clic_siempre_relee_y_avisa_aunque_no_pueda_ofrecer_la_activaci
         servicio.prever.assert_not_awaited()
         pregunta.assert_not_awaited()
         servicio.responder.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "falla, texto",
+    [
+        (DiagnosticoIncompletoError("Cerrá el Panel."), "El parche sigue inactivo. Cerrá el Panel."),
+        (ValueError("detalle interno"), "Comprobá la copia y volvé a verificar."),
+        (OSError("detalle interno"), "Comprobá la copia y volvé a verificar."),
+    ],
+)
+async def test_si_no_se_puede_ofrecer_la_activacion_dice_como_seguir(falla, texto):
+    from sky_claw.app.gui.controllers import activacion_wb315_panel as panel
+
+    store = ReactiveStore()
+    _guardar(store, _pendiente())
+    servicio = SimpleNamespace(prever=AsyncMock(side_effect=falla), responder=AsyncMock())
+    pregunta = AsyncMock()
+    payload = {"fase": "verificar", "run_id_esperado": "calculada"}
+    ventana = panel.Ventana.capturar(_cliente())
+    await panel.verificar_y_ofrecer(ventana, store, servicio, payload, AsyncMock(return_value=_pendiente()), pregunta)
+    aviso = store.get(ritual.STORE_KEY_RITUAL_FEEDBACK)
+    assert aviso["type"] == "warning" and aviso["text"].startswith("El parche sigue inactivo.")
+    assert aviso["text"].endswith(texto) and "detalle interno" not in aviso["text"]
+    pregunta.assert_not_awaited()
+    servicio.responder.assert_not_awaited()
+
+
+async def test_cambiar_los_ajustes_no_impide_activar_y_otro_cambio_explica_como_seguir(calculada):
+    """Los Ajustes tienen su propio archivo. Queda este control para lo demás, como instalar una herramienta."""
+    from sky_claw.app.gui.controllers import activacion_wb315_panel as panel
+    from sky_claw.app.gui.controllers.mo2_wb315 import ajustes_de_este_panel
+
+    d = calculada
+    config = d.raiz / "WB315/control/home/.sky_claw/config.toml"
+    original = config.read_bytes()
+    store = ReactiveStore()
+    _guardar(store, d.resultado)
+    payload = ritual.resolve_ritual_resume_action(store, "pestaña")["payload"]
+    pregunta = AsyncMock(return_value=False)
+
+    async def enviar(_nombre, args):
+        return await d.servicio.ejecutar_fase_asistida(profile=d.perfil, **args)
+
+    async def verificar():
+        supervisor = SimpleNamespace(dispatch_tool=enviar)
+        return await ritual.run_ritual_resume(
+            "wrye_bash", payload=payload, supervisor=supervisor, store=store, tab_id="pestaña"
+        )
+
+    async def ofrecer():
+        ventana = panel.Ventana.capturar(_cliente())
+        await panel.verificar_y_ofrecer(ventana, store, d.activacion, payload, verificar, pregunta)
+        return store.get(ritual.STORE_KEY_RITUAL_FEEDBACK)["text"]
+
+    contexto = SimpleNamespace(mo2_install_dir=d.mo, auxiliar_lectura_wb315=d.auxiliar)
+    persistir_campo(ajustes_de_este_panel(contexto, config), "tema_gui", "hielo_fuego")
+    assert "cancelada" in (await ofrecer()).lower() and pregunta.await_count == 1
+
+    persistir_campo(config, "pandora_exe", str(d.raiz / "Pandora.exe"))
+    aviso = await ofrecer()
+    assert "Cambió la configuración" in aviso and "volvé a abrirla" in aviso
+    assert not d.qt.destino.exists() and pregunta.await_count == 1
+    config.write_bytes(original)
+    assert "cancelada" in (await ofrecer()).lower() and pregunta.await_count == 2
 
 
 async def test_autorizacion_del_panel_y_relectura_viva_sin_otra_publicacion(calculada):

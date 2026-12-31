@@ -45,7 +45,7 @@ HOOKS_DE_GATES = {
 
 # Librerías cuyos tipos necesita el hook de mypy. pre-commit lo corre en un entorno propio donde solo está
 # lo que se declara: lo que falta se resuelve como ``Any`` y, con los flags estrictos, da errores que CI no da.
-DEPENDENCIAS_DEL_HOOK_DE_MYPY = {"aiohttp", "aiosqlite", "keyring", "nicegui", "numpy", "pydantic"}
+DEPENDENCIAS_DEL_HOOK_DE_MYPY = {"aiohttp", "aiosqlite", "keyring", "nicegui", "numpy", "pydantic", "tenacity"}
 
 
 def _version_exacta(requisito: Requirement) -> str | None:

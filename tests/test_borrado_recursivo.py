@@ -109,6 +109,8 @@ MECANISMO_DE_BORRADO: dict[str, str] = {
     "sky_claw/local/mo2/grass_profile.py": "vía-wrapper",
     "sky_claw/local/mo2/profile_sandbox.py": "vía-wrapper",
     "sky_claw/local/mo2/vfs.py": "link-aware",
+    # El asistente de WB315 borra sólo la carpeta del intento que él mismo creó y no llegó a completar.
+    "sky_claw/local/mo2/wb315_taller.py": "link-aware",
     "sky_claw/local/runtime_vault/clone.py": "link-aware",
     "sky_claw/local/tools/_dir_rollback.py": "link-aware",
     # BodySlide 2d-2b2: el armado borra su PROPIO destino (lo creó él) ante cualquier fallo.
@@ -499,6 +501,8 @@ POLITICA_DE_LIMPIAR_READONLY: dict[str, str] = {
     "sky_claw/local/fomod/installer.py": "requiere",
     "sky_claw/local/mo2/bridge_installer.py": "no-requiere",
     "sky_claw/local/mo2/vfs.py": "requiere",
+    # Un intento cortado del auxiliar de WB315 contiene un entorno de Python que escribieron pip y PyInstaller.
+    "sky_claw/local/mo2/wb315_taller.py": "requiere",
     "sky_claw/local/runtime_vault/clone.py": "requiere",
     "sky_claw/local/tools/bodyslide_salida.py": "no-requiere",
     # BodySlide 2d-2c-2b: el staging de la corrida lo escribe BodySlide (herramienta externa), que

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from sky_claw.app.gui.controllers import ritual_runner as ritual
 from sky_claw.local.mo2.wb315_calculo_lectura import cliente_verificador
+from sky_claw.local.mo2.wb315_externo import DiagnosticoIncompletoError
 
 if TYPE_CHECKING:
     from sky_claw.app.gui.state import ReactiveStore
@@ -95,13 +96,10 @@ async def verificar_y_ofrecer(
         logger.warning(
             "No se pudo preparar la activación (%s)", type(exc).__name__, extra={"pipeline_stage": 6, "tx_id": None}
         )
-        store.set(
-            ritual.STORE_KEY_RITUAL_FEEDBACK,
-            {
-                "type": "warning",
-                "text": "El parche sigue inactivo. No se pudo preparar la activación. Comprobá la copia y volvé a verificar.",
-            },
-        )
+        motivo = "No se pudo preparar la activación. Comprobá la copia y volvé a verificar."
+        if isinstance(exc, DiagnosticoIncompletoError):
+            motivo = str(exc)
+        store.set(ritual.STORE_KEY_RITUAL_FEEDBACK, {"type": "warning", "text": f"El parche sigue inactivo. {motivo}"})
         return None
     aceptar = False
     try:

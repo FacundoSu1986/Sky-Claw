@@ -7,6 +7,7 @@ import sqlite3
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import aiosqlite
 
@@ -353,7 +354,7 @@ class DatabaseAgent:
     # Scraper / Circuit Breaker
     # ─────────────────────────────────────────────────────────────────────
 
-    async def get_circuit_breaker_state(self, domain: str) -> dict:
+    async def get_circuit_breaker_state(self, domain: str) -> dict[str, Any]:
         async with (
             self._read_operation() as conn,
             conn.execute("SELECT * FROM scraper_state WHERE domain = ?", (domain,)) as cursor,
@@ -407,7 +408,7 @@ class DatabaseAgent:
     # Mods Repository (consumed by NiceGUI ReactiveState)
     # ─────────────────────────────────────────────────────────────────────
 
-    async def get_mods(self, status: str | None = None) -> list[dict]:
+    async def get_mods(self, status: str | None = None) -> list[dict[str, Any]]:
         """Obtiene lista de mods con filtro opcional por status."""
         async with self._read_operation() as conn:
             if status:
@@ -454,7 +455,7 @@ class DatabaseAgent:
         except sqlite3.Error:
             raise
 
-    async def get_conflicts(self, resolved: bool | None = None) -> list[dict]:
+    async def get_conflicts(self, resolved: bool | None = None) -> list[dict[str, Any]]:
         """Obtiene conflictos con filtro opcional."""
         async with self._read_operation() as conn:
             if resolved is not None:
@@ -497,7 +498,7 @@ class DatabaseAgent:
         except sqlite3.Error:
             raise
 
-    async def log_activity(self, event_type: str, message: str, details: dict | None = None) -> None:
+    async def log_activity(self, event_type: str, message: str, details: dict[str, Any] | None = None) -> None:
         """Registra actividad en el log."""
         try:
             async with self._write_transaction() as conn:

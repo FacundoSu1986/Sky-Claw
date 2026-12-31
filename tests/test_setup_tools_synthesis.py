@@ -21,9 +21,8 @@ Propiedades del mecanismo, cada una con su ancla:
    persiste él mismo: si el guardado no ocurre, su resultado es ``success: False`` con el aviso de
    persistencia de sus hermanas.
 
-Limitación declarada (decisión del propietario): ``SynthesisPipelineService`` resuelve el CLI solo desde
-``SYNTHESIS_EXE``. El trabajo lo fija en la sesión viva y guarda ``synthesis_exe`` en la config, pero la
-siembra al arranque vive en ``app_context.py`` (zona D-01) y queda para un PR coordinado.
+El trabajo fija SYNTHESIS_EXE en la sesión viva. La prueba de recarga con la configuración guardada
+está en test_synthesis_reinicio.py.
 """
 
 from __future__ import annotations
@@ -89,7 +88,9 @@ async def gestor(avisos: AsyncMock) -> Any:
 @pytest.fixture(autouse=True)
 def _sin_synthesis_exe(monkeypatch: pytest.MonkeyPatch) -> None:
     """Cada test arranca sin ``SYNTHESIS_EXE``; monkeypatch restaura el valor original al terminar."""
-    monkeypatch.delenv("SYNTHESIS_EXE", raising=False)
+    # El instalador modifica os.environ incluso si la variable faltaba al entrar.
+    monkeypatch.setenv("SYNTHESIS_EXE", "")
+    monkeypatch.delenv("SYNTHESIS_EXE")
 
 
 @pytest.fixture(autouse=True)
@@ -245,16 +246,16 @@ async def test_fija_synthesis_exe_en_la_sesion_y_lo_guarda_en_la_config(
     trabajo = await _esperar_trabajo(gestor)
 
     exe = trabajo.resultado["exe_path"]
-    assert os.environ["SYNTHESIS_EXE"] == exe, "el servicio resuelve el CLI SOLO desde SYNTHESIS_EXE"
+    assert os.environ["SYNTHESIS_EXE"] == exe
     assert cfg.synthesis_exe == exe
-    # La limitación viaja en el resultado: el LLM puede decirle al operador qué pasa al reiniciar.
+    # La precedencia de la variable al reiniciar viaja en el resultado.
     assert "SYNTHESIS_EXE" in trabajo.resultado["aviso"]
 
 
 async def test_un_cli_ya_instalado_se_reporta_y_vuelve_a_fijar_la_sesion(
     tmp_path: pathlib.Path, gateway: NetworkGateway, sesion: Any, gestor: Any
 ) -> None:
-    """Tras reiniciar, correr de nuevo la tool es la vía declarada: idempotente, sin red."""
+    """Repetir la instalación es idempotente y no requiere red."""
     await _lanzar(tmp_path, _instalador(tmp_path, already_existed=True), _config(tmp_path), gateway, sesion, gestor)
     trabajo = await _esperar_trabajo(gestor)
 

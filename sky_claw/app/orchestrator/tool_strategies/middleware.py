@@ -29,6 +29,7 @@ import uuid
 from contextvars import ContextVar
 from typing import Any
 
+from sky_claw.app.ambito_de_pedido import pedido_actual
 from sky_claw.app.core.models import CircuitBreakerTrippedError
 from sky_claw.app.orchestrator.tool_strategies.base import (
     ApprovalPayloadDescriber,
@@ -207,8 +208,18 @@ class LoopGuardrailMiddleware:
             if isinstance(trabajos, TrabajosBridge) and trabajos.es_sondeo_activo(payload_dict):
                 return await next_call()
 
+        firma = payload_dict
+        if strategy.name == "execute_synthesis_pipeline":
+            # Cada turno conserva su propia identidad incluso al crear varias tareas.
+            # El modelo no elige el turno. No borrar el historial de otras herramientas
+            # ni modificar los argumentos que recibe la estrategia.
+            firma = {
+                "pedido": pedido_actual(),
+                "patcher_ids": payload_dict.get("patcher_ids"),
+                "create_snapshot": payload_dict.get("create_snapshot", True),
+            }
         try:
-            self._guardrail.register_and_check(strategy.name, payload_dict)
+            self._guardrail.register_and_check(strategy.name, firma)
         except CircuitBreakerTrippedError as exc:
             logger.critical(
                 "LoopGuardrailMiddleware: bucle detectado en '%s' (%d ocurrencias) — dispatch DENEGADO.",

@@ -438,6 +438,10 @@ async def _receta_synthesis_promovida(e: _Entorno) -> _Corrida:
     """El clon ya se promovió al perfil real cuando se confirma la transacción diferida."""
     clon = _synthesis_promocion._fake_clone(e.tmp_path)
     estrategia = _synthesis_promocion._strategy(e.journal, clon, promoted=True)
+    # Este escenario aísla el aviso del historial de una etapa cuya activación ya se verificó.
+    estrategia._inspeccionar_activacion = MagicMock(
+        return_value={"disponible": True, "perfil_listo": True, "cambios_requeridos": []}
+    )
     return lambda: estrategia.execute({"patcher_ids": ["a"]})
 
 

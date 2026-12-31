@@ -84,6 +84,13 @@ def mostrar_control(ventana: Ventana, activa: dict[str, Any], entrada: dict[str,
                     f"{activa['tx_loot']} · {activa['tx_calculo']} · {activa['tx_activacion']}",
                 )
                 _dato("Etapa 5 · LOOT", activa["etapa5"])
+                if activa["salidas"]:
+                    _dato("Salidas de etapas siguientes reconocidas", ", ".join(activa["salidas"]))
+                if activa["pendientes"]:
+                    ui.label(
+                        f"La lista de MO2 está desactualizada para {', '.join(activa['pendientes'])}. "
+                        "Pulsá F5 en MO2. Si aparece sin marcar, marcalo. Después volvé a comprobar."
+                    )
             if entrada:
                 _dato("Etapa 6 · Entrada de Synthesis", entrada.get("etapa6", "Sin verificar"))
                 if entrada.get("success") is True:

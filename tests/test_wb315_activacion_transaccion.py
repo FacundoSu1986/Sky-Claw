@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import hashlib
 import logging
 import os
 import shutil
@@ -35,6 +36,9 @@ from tests.test_wb315_panel_lectura import _entradas, _motor, _servicio
 from tests.test_wb315_vigencia_lectura import _ordenar, _ordenar_lectura
 from tests.test_wb315_vista_activa import simular
 from tests.test_wb315_vista_broker import conexion
+
+#: Lo único que MO2 2.5.2 anota en ``archives.txt`` con la copia de prueba. Lo hace en cada lectura.
+BSA_DE_MO2 = b"ccQDRSSE001-SurvivalMode.bsa\r\n"
 
 
 @asynccontextmanager
@@ -104,7 +108,7 @@ async def calculada(ingreso, tmp_path, estado_durable_real, monkeypatch):
                 inv = externo.inventario_perfil(mo, juego, perfil)
                 archivos, orden = inv.respuesta["archivos"], inv.respuesta["orden"]
                 org = simular(mo, juego, perfil, archivos, orden)
-                qt = organizar(mo, org, archivos, orden)
+                qt = organizar(mo, org, archivos, orden, bsa=BSA_DE_MO2)
                 d = SimpleNamespace(**locals(), trabajos=[], aprobaciones=[], consultas=[], primera_conexion=None)
                 d.servicio = _servicio(d, salida=raiz / "WB315/salida")
                 d.antes = _entradas(d)
@@ -204,6 +208,41 @@ async def test_doble_clic_cierra_una_sola_transaccion_y_el_mismo_sort(calculada)
     cinco = await _cinco(d)
     assert cinco.tx_id == d.sort and cinco.estado == _seis(d) == dag.StageReadinessState.COMMITTED_FRESH
     assert await asyncio.to_thread(d.invocar, "panel") == 0
+
+
+@pytest.mark.parametrize(
+    "previa", [None, b"", b"Viejo.bsa\r\n", BSA_DE_MO2], ids=["no existe", "vacía", "atrasada", "al día"]
+)
+async def test_mo2_rehace_su_lista_de_archivos_durante_la_activacion(calculada, previa):
+    """MO2 la vacía al lanzar LOOT. Si LOOT no cambia el orden, la completa recién al activar."""
+    d = calculada
+    archivos = d.carpeta / "archives.txt"
+    if previa is not None:
+        archivos.write_bytes(previa)
+    ficha = await _prever(d)
+
+    r = await d.activacion.responder(ficha, d.persona, True)
+
+    assert r["success"], r
+    assert archivos.read_bytes() == BSA_DE_MO2
+    recibo = d.a.leer_recibo(d.clave).wb315
+    indice = d.act.lab.read(d.raiz / "WB315/activaciones" / recibo.generacion / "antes.json")
+    assert indice["antes"][str(archivos)] == (None if previa is None else hashlib.sha256(previa).hexdigest())
+    assert _seis(d) == (await _cinco(d)).estado == dag.StageReadinessState.COMMITTED_FRESH
+
+
+@pytest.mark.parametrize("ajena", [b"", BSA_DE_MO2 + b"Ajeno.bsa\r\n", BSA_DE_MO2 * 2, b"cambio externo"])
+async def test_otra_lista_de_archivos_deja_la_activacion_pendiente(calculada, ajena):
+    d = calculada
+    ficha = await _prever(d)
+    d.qt.lista.bsa = ajena
+
+    r = await d.activacion.responder(ficha, d.persona, True)
+
+    assert not r["success"] and r["recuperacion_pendiente"], r
+    assert d.qt.pasos == [False, "activar", True]
+    assert d.a.leer_recibo(d.clave) is None and d.a.pendiente_wb315(d.clave).tx_activacion == r["tx_id"]
+    assert (await d.grupo.journal.get_transaction(r["tx_id"])).status is TransactionStatus.PENDING
 
 
 @pytest.mark.parametrize(
@@ -615,7 +654,7 @@ async def test_sustituir_solo_candado_de_mods_impide_publicar_o_revertir(calcula
     async def intercalar(fn, *args, **kwargs):
         resultado = await original(fn, *args, **kwargs)
         tras_copia = getattr(fn, "__func__", None) is d.act.copias.Alta.copiar
-        if kwargs == {"activado": True}:
+        if set(kwargs) == {"publicada"}:
             cotejos.append(fn)
         if (
             (tras_copia and punto in ("copia", "rollback"))

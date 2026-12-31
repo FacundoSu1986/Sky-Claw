@@ -89,6 +89,7 @@ __all__ = [
     "NZ_PISO_NUMERICO",
     "PONDERACION_DEL_PRODUCTO",
     "TOLERANCIA_RELATIVA",
+    "VERSION_DEL_INTEGRADOR",
     "AlturaIntegrada",
     "AlturaPlanaError",
     "Bordes",
@@ -105,6 +106,8 @@ __all__ = [
     "normalizar_altura",
 ]
 
+# Tanto el lote como las mediciones deben identificar la misma aritmética, incluso en las grillas impares.
+VERSION_DEL_INTEGRADOR = "pcg-rfft2-v1"
 ALGORITMO_PERIODICO = "normal_fft_periodic_v1"
 ALGORITMO_NEUMANN = "normal_fft_neumann_v1"
 ALGORITMO_PONDERADO_PERIODICO = "normal_wls_nz_periodic_v1"

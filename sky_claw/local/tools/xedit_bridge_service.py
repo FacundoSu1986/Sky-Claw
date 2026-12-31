@@ -584,7 +584,14 @@ class XEditBridgeService:
                 "no_admitido": False,
             }
         datos: dict[str, Any] = crudo if isinstance(crudo, dict) else {}
-        if not datos:
+        # Si no llegó a auditar, la 1.x no manda datos y la 2.x manda solo estos dos negativos.
+        sin_auditar = (
+            payload.get("ok") is False
+            and bool(_lista(payload.get("errors")))
+            and set(datos) <= {"clean", "check_complete"}
+            and all(valor is False for valor in datos.values())
+        )
+        if not datos or sin_auditar:
             # El bridge real informa las fallas en ``errors`` (lista); ``error`` se acepta por robustez.
             errores = [str(e) for e in _lista(payload.get("errors"))] or [str(payload.get("error") or "")]
             error = "; ".join(e for e in errores if e) or "el bridge no devolvió datos de auditoría"

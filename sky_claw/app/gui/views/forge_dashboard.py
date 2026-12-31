@@ -73,6 +73,7 @@ from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 
 from .sections import create_preflight_panel
 from .sections.acerca_de import crear_tarjeta_acerca_de
+from .sections.asistente_wb315 import entrada_asistente_wb315
 from .sections.cofre import crear_tarjeta_cofre
 from .sections.copia_wb import boton_copia_wb
 from .sections.crash_juego import crear_informe_de_crash
@@ -2211,6 +2212,13 @@ def _estado_operativo_de_tarjeta(
     return {"insignia": insignia, "bloqueada": en_curso is not None, "accion": propia}
 
 
+#: Lo que sólo tiene sentido en el Panel de una copia de WB315, en el orden en que se usa.
+_ACCIONES_DE_LA_COPIA_WB315 = (
+    ("on_abrir_mo2_wb315", "Abrir MO2 de esta copia"),
+    ("on_comprobar_wb315", "Comprobar parche y entrada a Synthesis"),
+)
+
+
 @ui.refreshable
 def _rituales(callbacks: dict[str, Callable]) -> None:
     ui.html(
@@ -2228,15 +2236,21 @@ def _rituales(callbacks: dict[str, Callable]) -> None:
     # re-renderizar la página (que resetearía el input del chat).
     en_curso = ritual_en_curso(get_store())
     accion = resolve_ritual_resume_action(get_store(), current_tab_id())
-    comprobar = callbacks.get("on_comprobar_wb315")
-    if callable(comprobar) and get_store().get(STORE_KEY_LECTOR_WB315) is True:
-        boton = ui.element("button").classes("sc-btn sc-btn--ghost").style("padding:9px 14px; font-size:12px;")
-        with boton:
-            ui.label("Comprobar parche y entrada a Synthesis")
-        if en_curso is not None:
-            boton.props("disabled")
-        else:
-            boton.on("click", comprobar)
+    de_la_copia = [(callbacks[clave], texto) for clave, texto in _ACCIONES_DE_LA_COPIA_WB315 if callbacks.get(clave)]
+    if de_la_copia and get_store().get(STORE_KEY_LECTOR_WB315) is True:
+        with ui.element("div").style("display:flex; flex-wrap:wrap; gap:12px; margin-bottom:16px;"):
+            for al_tocar, texto in de_la_copia:
+                boton = ui.element("button").classes("sc-btn sc-btn--ghost").style("padding:9px 14px; font-size:12px;")
+                with boton:
+                    ui.label(texto)
+                if en_curso is not None:
+                    boton.props("disabled")
+                else:
+                    boton.on("click", al_tocar)
+    asistente = _cb(callbacks, "on_asistente_wb315")
+    if asistente is not None:
+        trabajando = en_curso is not None and en_curso.get("tool_key") == "asistente_wb315"
+        entrada_asistente_wb315(asistente, _dialogo_fuera_de_paneles, trabajando=trabajando)
     _etapa9_estado_panel()
     modo = modo_de_interaccion_del_cliente()
     guia: dict[str, Any] | None = None
@@ -3165,6 +3179,11 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
             if hint:
                 ui.html(f'<span class="sc-ayuda" style="{_HINT}">{_e(hint)}</span>')
             inputs[key] = inp
+
+    if _cb(callbacks, "on_abrir_mo2_wb315") is not None:
+        ui.label(
+            "Este es el Panel de una copia. Lo que cambies acá vale hasta que cierres Sky-Claw. Las claves no se guardan."
+        ).style(f"{_HINT} margin-bottom:14px;")
 
     # El cambio de apariencia no envía ni reconstruye el formulario de credenciales.
     on_tema = _cb(callbacks, "on_tema")
