@@ -43,6 +43,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _perfil_ejecutado(service: SynthesisPipelineService) -> PerfilDeSynthesis | None:
+    seleccion = getattr(service, "perfil_ejecutado", None)
+    return seleccion if isinstance(seleccion, PerfilDeSynthesis) else None
+
+
 class _JournalQueRecuerdaLaTX:
     """Proxy del journal real que recuerda la última TX abierta (PR-2b3, ruta sin clon).
 
@@ -88,6 +93,8 @@ class ExecuteSynthesisPipelineStrategy:
         self._profile_getter = profile_getter
         self._game_path_provider = game_path_provider
         self._registrar_publicacion = registrar_publicacion
+        self._ultima_publicacion = 0
+        self._secuencia = 0
         #: PR-2b3: ``True`` ⇔ el servicio promueve la raíz administrada (misma función que el servicio).
         self.corre_sin_clon = dominio_de_visibilidad_del_backend(synthesis_backend) == "virtual_usvfs"
         # Referencias fuertes a las resoluciones de journal post-cancelación
@@ -108,11 +115,30 @@ class ExecuteSynthesisPipelineStrategy:
             # Desde 3.12, gather() de tareas ya terminadas no suspende: sin ceder, su discard no corre y esto gira siempre.
             await asyncio.sleep(0)
 
+    def _siguiente_turno(self) -> int:
+        # Ordenar al volver de la promoción, no al generar el clon: la aprobación puede demorarse.
+        self._secuencia += 1
+        return self._secuencia
+
+    def _recordar_publicacion(self, turno: int, perfil: PerfilDeSynthesis | None) -> None:
+        # Una resolución diferida puede volver después de otra publicación o del registro
+        # previo al commit cancelado. Nunca repetir ni desplazar la selección más nueva.
+        if turno <= self._ultima_publicacion:
+            return
+        self._ultima_publicacion = turno
+        if perfil is not None and self._registrar_publicacion is not None:
+            try:
+                self._registrar_publicacion(perfil)
+            except Exception:
+                logger.exception("No se pudo recordar la configuración publicada de Synthesis")
+
     async def _resolver_staged_tras_cancelacion(
         self,
         flow: SandboxPromotionFlow,
         staging_journal: Any,
         tx_id: int,
+        turno: int,
+        perfil: PerfilDeSynthesis | None,
     ) -> None:
         """Resuelve la TX diferida de un run cancelado según el desenlace real.
 
@@ -126,6 +152,7 @@ class ExecuteSynthesisPipelineStrategy:
         try:
             desenlace = await flow.desenlace_promocion()
             if desenlace == "aplicada":
+                self._recordar_publicacion(turno, perfil)
                 aviso_historial = await commitear_o_avisar(
                     self._real_journal_provider(),
                     tx_id,
@@ -192,16 +219,20 @@ class ExecuteSynthesisPipelineStrategy:
         staging_journal = StagingJournal(real_journal)
 
         captured: dict[str, SandboxClone] = {}
-        service: SynthesisPipelineService | None = None
+        perfil: PerfilDeSynthesis | None = None
+        turno = 0
 
         async def ritual(clone: SandboxClone) -> dict[str, Any]:
-            nonlocal service
+            nonlocal perfil
             # Servicio fresco por run, con la salida redirigida a la copia del
             # overwrite (T-27b: el servicio deshabilita su propio snapshot en
             # modo sandbox — el clon ES el rollback).
             captured["clone"] = clone
             service = self._service_factory(clone.overwrite_copy, staging_journal)
-            return await service.execute_pipeline(**filtered)
+            respuesta = await service.execute_pipeline(**filtered)
+            if isinstance(respuesta, dict) and respuesta.get("success") is True:
+                perfil = _perfil_ejecutado(service)
+            return respuesta
 
         try:
             result = await flow.run(ritual_name="synthesis", ritual=ritual)
@@ -212,6 +243,10 @@ class ExecuteSynthesisPipelineStrategy:
             sandbox_info = result.get("sandbox", {}) if isinstance(result, dict) else {}
             reason = result.get("reason") if isinstance(result, dict) else None
             promoted = bool(sandbox_info.get("promoted"))
+            publicado = promoted and isinstance(result, dict) and result.get("success") is True
+            if publicado:
+                turno = self._siguiente_turno()
+                self._recordar_publicacion(turno, perfil)
             if promoted and tx_id is not None:
                 # Los cambios ya están en el perfil real: un commit que falla no puede salir como
                 # excepción («falló») ni quedar callado (H-3). Va adentro del ``try`` para que
@@ -231,7 +266,11 @@ class ExecuteSynthesisPipelineStrategy:
             # señal propaga igual (contrato asyncio intacto).
             tx_id = staging_journal.staged_transaction_id
             if tx_id is not None:
-                resolucion = asyncio.ensure_future(self._resolver_staged_tras_cancelacion(flow, staging_journal, tx_id))
+                if not turno and perfil is not None:
+                    turno = self._siguiente_turno()
+                resolucion = asyncio.ensure_future(
+                    self._resolver_staged_tras_cancelacion(flow, staging_journal, tx_id, turno, perfil)
+                )
                 self._resoluciones_pendientes.add(resolucion)
                 resolucion.add_done_callback(self._resoluciones_pendientes.discard)
                 with contextlib.suppress(asyncio.CancelledError):
@@ -265,8 +304,8 @@ class ExecuteSynthesisPipelineStrategy:
             # tocó el real).
             await self._emit_flight_report(real_journal, tx_id=tx_id, clone=captured.get("clone") if promoted else None)
 
-        if promoted and isinstance(result, dict) and result.get("success") is True:
-            return await self._resultado_publicado(result, service, tx_id=tx_id)
+        if publicado:
+            return await self._resultado_publicado(result, perfil, tx_id=tx_id)
         return result
 
     async def _ejecutar_sin_clon(self, filtered: dict[str, Any]) -> dict[str, Any]:
@@ -279,13 +318,17 @@ class ExecuteSynthesisPipelineStrategy:
         journal = _JournalQueRecuerdaLaTX(real_journal)
         service = self._service_factory(None, journal)
         result = await service.execute_pipeline(**filtered)
+        publicado = isinstance(result, dict) and result.get("success") is True
+        perfil = _perfil_ejecutado(service) if publicado else None
+        if publicado:
+            self._recordar_publicacion(self._siguiente_turno(), perfil)
         await self._emit_flight_report(real_journal, tx_id=journal.ultima_tx, clone=None)
-        if isinstance(result, dict) and result.get("success") is True:
-            return await self._resultado_publicado(result, service, tx_id=journal.ultima_tx)
+        if publicado:
+            return await self._resultado_publicado(result, perfil, tx_id=journal.ultima_tx)
         return result
 
     async def _resultado_publicado(
-        self, result: dict[str, Any], service: SynthesisPipelineService | None, *, tx_id: int | None
+        self, result: dict[str, Any], configuracion: PerfilDeSynthesis | None, *, tx_id: int | None
     ) -> dict[str, Any]:
         """Luego de confirmar la TX, una activación pendiente jamás implica que se deshizo la salida."""
         from sky_claw.app.security.path_validator import PathViolationError
@@ -293,10 +336,6 @@ class ExecuteSynthesisPipelineStrategy:
         from sky_claw.local.tools.synthesis_runner import SynthesisValidationError
 
         try:
-            seleccion = getattr(service, "perfil_ejecutado", None)
-            configuracion = seleccion if isinstance(seleccion, PerfilDeSynthesis) else None
-            if configuracion is not None and self._registrar_publicacion is not None:
-                self._registrar_publicacion(configuracion)
             activacion = await asyncio.to_thread(self._inspeccionar_activacion, result, configuracion)
         except (OSError, ValueError, TypeError, RuntimeError, PathViolationError, SynthesisValidationError) as exc:
             logger.warning(

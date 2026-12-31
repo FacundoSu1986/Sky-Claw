@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -197,8 +199,8 @@ async def test_los_cambios_explicitos_del_entorno_se_verifican_en_la_sesion(tmp_
 
 
 @pytest.mark.parametrize("promovido", [True, False])
-async def test_standalone_solo_transfiere_los_ajustes_despues_de_promover(tmp_path, rutas, promovido):
-    from unittest.mock import AsyncMock, MagicMock
+@pytest.mark.parametrize("cancelar_informe", [True, False])
+async def test_standalone_solo_transfiere_los_ajustes_despues_de_promover(tmp_path, rutas, promovido, cancelar_informe):
 
     from sky_claw.local.tools.synthesis_configuracion import PerfilDeSynthesis
     from tests.test_execute_synthesis_flight_report import _fake_clone, _FlowFake
@@ -215,9 +217,28 @@ async def test_standalone_solo_transfiere_los_ajustes_despues_de_promover(tmp_pa
         registrar_publicacion=registrar,
         raices_mo2_provider=lambda: RaicesDeInstanciaMO2(rutas["mo2"], rutas["mo2"], rutas["mods"]),
     )
-    estrategia._emit_flight_report = AsyncMock()
-    await estrategia.execute({"patcher_ids": ["PatcherA"]})
+    estrategia._emit_flight_report = AsyncMock(side_effect=asyncio.CancelledError if cancelar_informe else None)
+    if cancelar_informe:
+        with pytest.raises(asyncio.CancelledError):
+            await estrategia.execute({"patcher_ids": ["PatcherA"]})
+    else:
+        await estrategia.execute({"patcher_ids": ["PatcherA"]})
     if promovido:
         registrar.assert_called_once_with(servicio.perfil_ejecutado)
     else:
         registrar.assert_not_called()
+
+
+async def test_cancelar_el_informe_conserva_la_configuracion_publicada(tmp_path, rutas, monkeypatch):
+    from sky_claw.app.orchestrator.tool_strategies.execute_synthesis import ExecuteSynthesisPipelineStrategy
+
+    sesion = _lods(rutas)
+    informe = AsyncMock(side_effect=asyncio.CancelledError)
+    monkeypatch.setattr(ExecuteSynthesisPipelineStrategy, "_emit_flight_report", informe)
+    with pytest.raises(asyncio.CancelledError):
+        await _publicar(tmp_path, rutas, lods=sesion, synthesis_settings_path=rutas["settings"])
+    informe.assert_awaited_once()
+    assert sesion.verificar_etapas_previas().estados["7"] is StageReadinessState.COMMITTED_FRESH
+    assert "7" in _lods(rutas).verificar_etapas_previas().dependencias_bloqueantes()
+    _cambiar_patcher(rutas["settings"])
+    assert "7" in sesion.verificar_etapas_previas().dependencias_bloqueantes()
