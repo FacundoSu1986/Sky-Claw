@@ -31,7 +31,7 @@ def _armar():
     servicio.preparar_generacion = AsyncMock(
         return_value=PlanDeGeneracion(("Tamriel", "Sovngarde"), "huella", ("Se conservará el INI.",))
     )
-    servicio.motivo_para_no_conmutar = AsyncMock(return_value=None)
+    servicio.preparar_conmutacion = AsyncMock(return_value=())
     for metodo in ("generate", "activar", "desactivar", "estado", "analyze_prerequisites"):
         setattr(servicio, metodo, AsyncMock(return_value={"success": True, "message": ""}))
     guard = AsyncMock()
@@ -75,7 +75,7 @@ async def test_toda_mutacion_se_prepara_y_requiere_decision_explicita(nombre, de
         assert "Tamriel" in pedido["detail"] and "Sovngarde" in pedido["detail"]
         assert "Se conservará el INI" in pedido["detail"]
     else:
-        servicio.motivo_para_no_conmutar.assert_awaited_once_with(activar=nombre == "activate_grass_cache")
+        servicio.preparar_conmutacion.assert_awaited_once_with(activar=nombre == "activate_grass_cache")
         if nombre == "activate_grass_cache":
             assert "GrassControl.ini" in pedido["detail"] and "overwrite" in pedido["detail"]
     if decision is Decision.APPROVED:
@@ -88,11 +88,45 @@ async def test_toda_mutacion_se_prepara_y_requiere_decision_explicita(nombre, de
     assert hitl_invocation_state() is None
 
 
+@pytest.mark.parametrize("nombre", sorted(CAMBIOS))
+@pytest.mark.parametrize("excepcion", [True, False])
+async def test_el_fallo_identifica_la_operacion_de_consumo_y_el_tipo_de_error(nombre, excepcion):
+    dispatcher, servicio, guard = _armar()
+    accion = getattr(servicio, CAMBIOS[nombre])
+    operacion = "Activation" if nombre == "activate_grass_cache" else "Deactivation"
+    if excepcion:
+        accion.side_effect = OSError("falló el acceso al perfil")
+        motivo = f"Grass{operacion}Failed"
+    else:
+        accion.return_value = None
+        motivo = f"InvalidGrass{operacion}Result"
+
+    resultado = await dispatcher.dispatch(nombre, {})
+    guard.request_approval.assert_awaited_once()
+    accion.assert_awaited_once_with()
+    assert resultado["status"] == "error"
+    assert resultado["reason"] == motivo
+
+
+async def test_el_pedido_de_activar_explica_lo_que_se_va_a_recuperar():
+    dispatcher, servicio, guard = _armar()
+    servicio.preparar_conmutacion.return_value = ("vuelve la versión anterior", "se borra la copia apartada")
+    assert (await dispatcher.dispatch("activate_grass_cache", {}))["success"]
+    detalle = guard.request_approval.await_args.kwargs["detail"]
+    assert "recuperar" in detalle and "GrassControl.ini" in detalle
+    assert "vuelve la versión anterior; se borra la copia apartada" in detalle
+
+    servicio.preparar_conmutacion.return_value = ()
+    assert (await dispatcher.dispatch("activate_grass_cache", {}))["success"]
+    assert "recuperar" not in guard.request_approval.await_args.kwargs["detail"]
+    assert hitl_invocation_state() is None
+
+
 @pytest.mark.parametrize("nombre", [GENERAR, *CAMBIOS])
 async def test_si_no_puede_arrancar_no_pregunta_ni_muta(nombre):
     dispatcher, servicio, guard = _armar()
     bloqueo = {"success": False, "message": "El perfil está ocupado."}
-    servicio.preparar_generacion.return_value = servicio.motivo_para_no_conmutar.return_value = bloqueo
+    servicio.preparar_generacion.return_value = servicio.preparar_conmutacion.return_value = bloqueo
     assert await dispatcher.dispatch(nombre, {}) == bloqueo
     guard.request_approval.assert_not_awaited()
     for accion in (servicio.generate, servicio.activar, servicio.desactivar):

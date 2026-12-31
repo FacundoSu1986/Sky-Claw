@@ -153,14 +153,30 @@ class ConsumoGrassStrategy:
             raise ValueError("La activación y la desactivación usan exclusivamente el perfil de la sesión.")
 
     async def prepare_for_approval(self, payload_dict: dict[str, Any]) -> None:
-        rechazo = await self.service.motivo_para_no_conmutar(activar=self._activar)
-        if rechazo is not None:
-            raise ResultadoAntesDeAprobarError(rechazo)
+        preparado = await self.service.preparar_conmutacion(activar=self._activar)
+        if isinstance(preparado, dict):
+            raise ResultadoAntesDeAprobarError(preparado)
+        estado = hitl_invocation_state()
+        if estado is None:
+            raise RuntimeError("Falta la solicitud de aprobación de la caché de pasto.")
+        estado[self.name] = preparado
+
+    def clear_approval_preparation(self, payload_dict: dict[str, Any]) -> None:
+        if (estado := hitl_invocation_state()) is not None:
+            estado.pop(self.name, None)
 
     def describe_for_approval(self, payload_dict: dict[str, Any]) -> str:
         if self._activar:
+            # Va antes que el resto: el detalle se corta por el final y esto cambia lo que hay ahora en disco.
+            pendientes: tuple[str, ...] = (hitl_invocation_state() or {}).get(self.name, ())
+            recuperar = (
+                f"Antes, intentar recuperar una operación que quedó a medias: {'; '.join(pendientes)}. "
+                "Si no se puede, no se activa. "
+                if pendientes
+                else ""
+            )
             return (
-                f"Publicar y activar la caché de pasto certificada de {self._perfil()}. Se apartarán sus archivos "
+                f"Publicar y activar la caché de pasto certificada de {self._perfil()}. {recuperar}Se apartarán sus archivos "
                 "de overwrite y se habilitarán el mod de caché y Grass Cache Helper NG en el perfil. "
                 "Si GrassControl.ini está en overwrite, pasará al mod que lo provee y se conservará su versión anterior."
             )

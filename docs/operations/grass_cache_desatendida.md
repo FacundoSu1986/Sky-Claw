@@ -88,6 +88,11 @@ aplicación. Al reabrir, el diagnóstico usa los archivos y el progreso recupera
   revisá de nuevo el perfil. Tener archivos `.cgid` por sí solo no acredita que se puedan publicar.
 - **Problema con el historial**. El aviso indica que el cambio pudo aplicarse aunque no haya
   quedado registrado. Comprobá el estado del perfil antes de repetirlo.
+- **Una publicación o activación quedó a medias**. Si Sky-Claw se cerró en el medio, revisá el perfil
+  y elegí **Publicar y activar**. El pedido de aprobación explica qué se va a recuperar antes y, si hay
+  una carpeta sin confirmar en `mods`, adónde se mueve entera. Sin tu aprobación no se toca nada. El botón
+  no aparece si la operación sigue en curso, si el registro está dañado o si es de otra PC. En esos casos
+  seguí lo que dice el detalle.
 - **Reserva, journal o incidente de integridad**. Conservá la evidencia y revisá el diagnóstico.
   Si aparece `load-order-cutover`, verificá primero qué operación retuvo la reserva. No borres
   el indicador de progreso, los respaldos ni los archivos de bloqueo para forzar otra corrida.

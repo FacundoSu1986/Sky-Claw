@@ -219,8 +219,8 @@ async def test_consumo_delega_la_instancia_sin_inyectar_otra_raiz(tmp_path, monk
     monkeypatch.setattr(gcs, "identidad_de_maquina", lambda: "prueba")
 
     assert (await servicio.estado())["success"]
-    assert await servicio.motivo_para_no_conmutar(activar=True) is None
-    assert await servicio.motivo_para_no_conmutar(activar=False) is None
+    assert await servicio.preparar_conmutacion(activar=True) == ()
+    assert await servicio.preparar_conmutacion(activar=False) == ()
     assert (await servicio.activar())["success"]
     assert (await servicio.desactivar())["success"]
 

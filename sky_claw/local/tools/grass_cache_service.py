@@ -2011,28 +2011,31 @@ class GrassCacheService:
             "mod_habilitado": informe.mod_habilitado,
             "gch_habilitado": informe.gch_habilitado,
             "detalles": [f"{d.estado.value}: {d.detalle}" for d in informe.diagnosticos],
-            "puede_activar": not informe.bloquea_la_activacion
+            "puede_activar": informe.admite_intentar_activar
             and not (activa and estado is grass_activacion.EstadoGrass.FRESCA),
             "puede_desactivar": informe.mod_habilitado or informe.gch_habilitado,
             "generar": {"disponible": not motivo, "motivo": motivo, "modos": list(modos)},
             "archivos_en_overwrite": inventario.cgid_count,
         }
 
-    async def motivo_para_no_conmutar(self, *, activar: bool) -> dict[str, Any] | None:
-        """Por qué activar o desactivar se rechazaría ahora; ``None`` si puede. Antes de preguntarle al operador."""
+    async def preparar_conmutacion(self, *, activar: bool) -> dict[str, Any] | tuple[str, ...]:
+        """Antes de preguntarle al operador: el rechazo, o qué se va a intentar recuperar antes (vacío: nada). No escribe.
+
+        Lo que dejó una corrida que terminó no es un rechazo: la activación lo recupera bajo sus locks y recién ahí
+        exige que no quede ningún bloqueo. Rechazarlo acá dejaba esa recuperación sin forma de alcanzarla."""
         inicio = time.monotonic()
         try:
             pm, mo2, _ = self._deps_de_consumo()
             await asyncio.to_thread(_exigir_procesos_cerrados, listar_procesos)
             if not activar:
-                return None
+                return ()
             informe = await grass_activacion.estado_grass(mo2=mo2, perfil_mo2=pm.source_profile)
         except Exception as exc:  # noqa: BLE001 — el contrato exige dict
             return self._error(str(exc), inicio)
-        if informe.bloquea_la_activacion:
+        if not informe.admite_intentar_activar:
             detalles = "; ".join(d.detalle for d in informe.diagnosticos if d.bloquea)
             return self._error(f"{EXPLICACION[informe.estado]} Detalle: {detalles}", inicio)
-        return None
+        return informe.por_recuperar
 
     async def activar(self) -> dict[str, Any]:
         """Publica la caché certificada como mod y hace que el juego la use. Exige MO2 y Skyrim cerrados."""

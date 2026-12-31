@@ -91,7 +91,7 @@ def describir_trabajo(trabajo: dict[str, Any] | None) -> str:
         lineas.append("Consumo desactivado en el perfil. Se conservan los archivos.")
     elif nombre == _ACTIVAR:
         lineas.append("Caché publicada y activada en el perfil.")
-    if avance := _avance(resultado or progreso):
+    if avance := _avance(resultado) or _avance(progreso):
         lineas.append(avance)
     for clave in ("motivos", "bloqueos", "verdict_razones", "avisos", "teardown_failures", "limpieza_errores"):
         lineas.extend(str(v) for v in resultado.get(clave, []))
@@ -223,7 +223,9 @@ def crear_panel_grass(
             ui.label("NGIO borrará la caché anterior de overwrite tras verificar el respaldo. Requiere aprobación.")
             with ui.row().classes("items-center gap-3"):
                 palabra = (
-                    ui.input("Escribí REBUILD para confirmar").props("outlined dark autocomplete=off").classes("w-64")
+                    ui.input("Escribí REBUILD para confirmar")
+                    .props("outlined dark autocomplete=off")
+                    .classes("sc-campo w-64")
                 )
                 palabra.on_value_change(lambda: pintar())
                 boton("rebuild", _MODOS["rebuild"])

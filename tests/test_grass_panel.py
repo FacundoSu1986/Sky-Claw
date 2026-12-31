@@ -152,6 +152,25 @@ def test_muestra_progreso_sin_inventar_porcentaje_y_no_confunde_publicable_con_a
     assert "Falta LOOT." in describir_trabajo(trabajo)
 
 
+@pytest.mark.parametrize("estado", ["fallido", "cancelado"])
+def test_la_forja_conserva_el_ultimo_avance_del_agente_si_el_cierre_solo_trae_un_mensaje(estado):
+    trabajo = {
+        "estado": estado,
+        "nombre": GENERAR,
+        "progreso": {"cgid_count": 19, "cache_size_mb": 5.5, "crash_count": 2, "elapsed_s": 3780},
+        "resultado": {"success": False, "message": "La corrida quedó incompleta."},
+    }
+    texto = describir_trabajo(trabajo)
+    assert "La corrida quedó incompleta." in texto
+    assert "19 archivos · 5.5 MB · 2 caídas · 1 h 3 min" in texto
+    assert "activada" not in texto
+
+    # Un recuento terminal de cero sí es evidencia y reemplaza a la lectura parcial.
+    trabajo["resultado"]["cgid_count"] = 0
+    texto = describir_trabajo(trabajo)
+    assert "0 archivos" in texto and "19 archivos" not in texto
+
+
 def test_los_bloqueos_del_analisis_llegan_al_panel_aunque_el_diagnostico_haya_terminado():
     trabajo = {
         "estado": "exitoso",

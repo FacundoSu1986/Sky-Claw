@@ -18,7 +18,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any
+from unittest.mock import AsyncMock
 
+import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 from tests.bdd.support.async_harness import run
 from tests.bdd.support.grass_cache_harness import sembrar_loot_completado
@@ -53,19 +55,37 @@ def loot_sin_flight_report(ctx: dict[str, Any]) -> None:
     assert ctx["journal"] is not None
 
 
+@given("que el observador de procesos detecta ModOrganizer.exe")
+def mo2_abierto(ctx: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("sky_claw.local.tools.grass_cache_service.listar_procesos", lambda: ["ModOrganizer.exe"])
+    for accion in ("activar", "desactivar"):
+        monkeypatch.setattr(ctx["service"], accion, AsyncMock())
+
+
 # ---------------------------------------------------------------------------
 # When
 # ---------------------------------------------------------------------------
 
 
-def _despachar(ctx: dict[str, Any], bdd_loop: asyncio.AbstractEventLoop, payload: dict[str, Any]) -> None:
+def _despachar(
+    ctx: dict[str, Any],
+    bdd_loop: asyncio.AbstractEventLoop,
+    payload: dict[str, Any],
+    tool_name: str = "generate_grass_cache",
+) -> None:
     """Despacha y guarda AMBAS vistas: la cruda y la normalizada."""
 
     async def _impl() -> None:
-        ctx["result_crudo"] = await ctx["dispatcher"].dispatch("generate_grass_cache", payload)
+        ctx["result_crudo"] = await ctx["dispatcher"].dispatch(tool_name, payload)
 
     run(bdd_loop, _impl())
     ctx["result"] = normalize_tool_result(ctx["result_crudo"])
+
+
+@when(parsers.parse('el dispatcher recibe la operación de consumo "{operacion}"'))
+def despacho_de_consumo(ctx: dict[str, Any], bdd_loop: asyncio.AbstractEventLoop, operacion: str) -> None:
+    assert operacion in {"activate_grass_cache", "deactivate_grass_cache"}
+    _despachar(ctx, bdd_loop, {}, operacion)
 
 
 @when(parsers.parse('el dispatcher despacha "{tool_name}" para el worldspace "{worldspace}"'))
@@ -155,6 +175,17 @@ def bypass_inerte_registrado(caplog: Any) -> None:
 @then("se rechaza antes de pedir aprobación HITL")
 def rechazo_previo_a_la_aprobacion(ctx: dict[str, Any]) -> None:
     ctx["colaboradores"]["hitl_guard"].request_approval.assert_not_awaited()
+
+
+@then("el mensaje identifica el proceso que bloquea el cambio")
+def proceso_bloqueante(ctx: dict[str, Any]) -> None:
+    assert "ModOrganizer.exe" in ctx["result"]["message"]
+
+
+@then("el servicio no intenta activar ni desactivar la caché")
+def sin_cambios_de_consumo(ctx: dict[str, Any]) -> None:
+    ctx["service"].activar.assert_not_called()
+    ctx["service"].desactivar.assert_not_called()
 
 
 @then(parsers.parse('se solicita aprobación HITL para "{tool_name}"'))

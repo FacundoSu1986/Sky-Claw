@@ -85,6 +85,7 @@ from sky_claw.local.tools.bodyslide_journal import (
     AlmacenDeJournal,
     InformeDeRecuperacion,
     JournalError,
+    SalidaDelPendiente,
     Veredicto,
     _escribir_y_sincronizar,
     _reemplazar_atomico,
@@ -1029,6 +1030,32 @@ def como_seguir_con(
     """Qué hacer con la publicación que quedó en disco. Solo lectura: el mismo diagnóstico que usa BodySlide."""
     diagnostico = generico.diagnosticar(perfil, ruta, almacen=almacen, maquina=maquina, mods_dir=mods_dir)
     return f"Para volver a publicar: {diagnostico.que_hacer}"
+
+
+def que_recuperaria(
+    perfil: generico.PerfilDePublicacion,
+    ruta: pathlib.Path,
+    almacen: AlmacenDeJournal,
+    maquina: str | None,
+    mods_dir: pathlib.Path,
+    *,
+    vivacidad: Callable[[int, float], OwnerLiveness] = _check_process_liveness,
+) -> str:
+    """Qué haría la recuperación con esta publicación; vacío si la dejaría en HOLD o no se pudo comprobar.
+
+    Sólo lectura y sólo para OFRECER el intento. ``diagnosticar`` no mira al dueño (sus salidas empiezan por cerrar
+    Sky-Claw), así que acá se exige además que haya terminado. No autoriza a escribir: :func:`generico.recuperar`
+    repite todas sus pruebas bajo los locks.
+    """
+    diagnostico = generico.diagnosticar(perfil, ruta, almacen=almacen, maquina=maquina, mods_dir=mods_dir)
+    if diagnostico.salida is not SalidaDelPendiente.REABRIR_PUBLICACION or diagnostico.sin_comprobar:
+        return ""
+    try:
+        documento = generico.leer(perfil, almacen, ruta)
+    except (JournalError, OSError):
+        return ""
+    termino = vivacidad(documento.duenio_pid, documento.duenio_creado) is OwnerLiveness.DEAD
+    return diagnostico.detalle if termino else ""
 
 
 async def _instalar_y_acreditar(tx: Any, lo_tx: Any, *, journal: EstadoDelJournal, **datos: Any) -> dict[str, Any]:

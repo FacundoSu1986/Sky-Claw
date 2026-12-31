@@ -222,6 +222,9 @@ class Diagnostico:
     detalle: str
     #: La transición lo corrige sola (sube el mod de caché a la prioridad máxima): no es motivo para no activar.
     lo_corrige_activar: bool = False
+    #: Qué haría la activación con lo que dejó una corrida que terminó, antes de exigir nada. SIGUE bloqueando: alcanza
+    #: para ofrecer el intento, nunca para escribir.
+    recuperacion: str = ""
 
     @property
     def bloquea(self) -> bool:
@@ -240,6 +243,18 @@ class InformeEstadoGrass:
     @property
     def bloquea_la_activacion(self) -> bool:
         return any(d.bloquea for d in self.diagnosticos)
+
+    @property
+    def admite_intentar_activar(self) -> bool:
+        """Si vale la pena pedir la activación: nada bloquea, o lo que bloquea lo intenta recuperar ella misma.
+
+        Es para el botón y para preguntarle al operador. Lo que autoriza a escribir es ``_preparar``, que después del
+        intento exige que no quede NINGÚN bloqueo."""
+        return all(d.recuperacion for d in self.diagnosticos if d.bloquea)
+
+    @property
+    def por_recuperar(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(d.recuperacion for d in self.diagnosticos if d.recuperacion))
 
     def como_dict(self) -> dict[str, Any]:
         sano = self.estado not in BLOQUEAN_LA_ACTIVACION | {EstadoGrass.CONSUMIDOR_SIN_CACHE}
@@ -446,23 +461,20 @@ def _diagnosticar(
 
     # Journals: el de la publicación del perfil y TODO apartado (``overwrite`` es compartido).
     try:
+        maquina = identidad_de_maquina()
         publicacion = gp.perfil_de_publicacion(perfil)
         for j in gp.journals_de_grass(almacen):
             if j.name.startswith(publicacion.prefijo_de_journal):
-                como_seguir = gp.como_seguir_con(publicacion, j, almacen, identidad_de_maquina(), mods_dir)
+                como_seguir = gp.como_seguir_con(publicacion, j, almacen, maquina, mods_dir)
                 diags.append(
                     Diagnostico(
                         EstadoGrass.BLOQUEADA_POR_JOURNAL,
                         f"publicación sin recuperar: '{j.name}'. {como_seguir}",
+                        recuperacion=gp.que_recuperaria(publicacion, j, almacen, maquina, mods_dir),
                     )
                 )
         diags.extend(
-            Diagnostico(
-                EstadoGrass.BLOQUEADA_POR_JOURNAL,
-                f"apartado de overwrite/Grass sin recuperar: '{j.name}'. Lo recupera Sky-Claw al volver a activar el "
-                "caché de pasto, o al abrirse",
-            )
-            for j in journals_de_apartado(data_root)
+            _diagnostico_de_apartado(j, data_root=data_root, maquina=maquina) for j in journals_de_apartado(data_root)
         )
     except OSError as exc:
         diags.append(Diagnostico(EstadoGrass.BLOQUEADA_POR_JOURNAL, f"no se pudieron leer los journals: {exc}"))
@@ -792,6 +804,10 @@ class Apartado:
     def grass_overwrite(self) -> pathlib.Path:
         return self.data_root / "overwrite" / str(self.documento["carpeta"])
 
+    @property
+    def confirmado(self) -> bool:
+        return bool(self.documento["estado"] == EstadoApartado.CONFIRMADO.value)
+
     def marcar_confirmado(self) -> None:
         """El ``modlist.txt`` quedó verificado: desde acá el arranque DESCARTA el apartado en vez de restaurarlo."""
         self.documento = {**self.documento, "estado": EstadoApartado.CONFIRMADO.value}
@@ -929,6 +945,64 @@ def apartar_overwrite_grass(
     return apartado
 
 
+def _revisar_apartado(
+    ruta: pathlib.Path,
+    *,
+    data_root: pathlib.Path,
+    maquina: str | None,
+    vivacidad: Callable[[int, float], OwnerLiveness] = _check_process_liveness,
+) -> Apartado | InformeDeRecuperacion:
+    """El apartado si se lo puede recuperar, o el informe de por qué no se lo toca. Sólo lectura.
+
+    La usan la recuperación y el estado que la ofrece: con las mismas pruebas, lo que se ofrece es lo que se intenta."""
+    try:
+        documento = _leer_journal(ruta)
+    except FileNotFoundError:
+        return InformeDeRecuperacion(Veredicto.SIN_JOURNAL, ruta)
+    except (OSError, ValueError, UnicodeDecodeError) as exc:
+        return InformeDeRecuperacion(Veredicto.HOLD_JOURNAL_CORRUPTO, ruta, str(exc))
+    if not maquina or documento["maquina"] != maquina:
+        return InformeDeRecuperacion(Veredicto.HOLD_IDENTIDAD, ruta, "máquina distinta o desconocida")
+    vida = vivacidad(int(documento["duenio_pid"]), float(documento["duenio_creado"]))
+    if vida is OwnerLiveness.ALIVE:
+        detalle = f"el dueño (pid {documento['duenio_pid']}) sigue vivo"
+        return InformeDeRecuperacion(Veredicto.HOLD_MUTACION_EN_VUELO, ruta, detalle)
+    if vida is not OwnerLiveness.DEAD:
+        detalle = "no se pudo determinar si el dueño terminó"
+        return InformeDeRecuperacion(Veredicto.HOLD_TERMINALITY_UNKNOWN, ruta, detalle)
+    apartado = Apartado(data_root=data_root, documento=documento)
+    try:
+        apartado._exigir_cadena_sin_enlaces(con_destino=not apartado.confirmado)
+    except _RutaNoConfiableError as exc:
+        return InformeDeRecuperacion(Veredicto.HOLD_RUTA_NO_CONFIABLE, ruta, str(exc))
+    except OSError as exc:
+        return InformeDeRecuperacion(Veredicto.RESTORE_FAILED, ruta, f"no se pudo comprobar la carpeta ({exc})")
+    return apartado
+
+
+def _diagnostico_de_apartado(ruta: pathlib.Path, *, data_root: pathlib.Path, maquina: str | None) -> Diagnostico:
+    texto = f"apartado de overwrite/Grass sin recuperar: '{ruta.name}'."
+    revision = _revisar_apartado(ruta, data_root=data_root, maquina=maquina)
+    if isinstance(revision, InformeDeRecuperacion):
+        motivo = revision.detalle or "el registro ya no está: volvé a revisar"
+        como_seguir = (
+            # El dueño suele ser este mismo Sky-Claw, con una activación que no se pudo deshacer.
+            " Si no hay otra operación en curso, cerrá Sky-Claw y volvé a abrirlo: al arrancar lo recupera."
+            if revision.veredicto in {Veredicto.HOLD_MUTACION_EN_VUELO, Veredicto.HOLD_TERMINALITY_UNKNOWN}
+            else ""
+        )
+        return Diagnostico(EstadoGrass.BLOQUEADA_POR_JOURNAL, f"{texto} Sky-Claw no lo toca: {motivo}.{como_seguir}")
+    return Diagnostico(
+        EstadoGrass.BLOQUEADA_POR_JOURNAL,
+        f"{texto} Lo recupera Sky-Claw al volver a activar el caché de pasto, o al abrirse",
+        recuperacion=(
+            "se borra la copia apartada de una activación que ya se había confirmado"
+            if revision.confirmado
+            else "vuelven a overwrite/Grass los archivos de caché que se habían apartado"
+        ),
+    )
+
+
 def _recuperar_uno(
     ruta: pathlib.Path,
     *,
@@ -940,22 +1014,13 @@ def _recuperar_uno(
         logger.warning("Grass Cache: apartado '%s' en %s: %s", ruta.name, veredicto.value, detalle)
         return InformeDeRecuperacion(veredicto, ruta, detalle)
 
+    apartado = _revisar_apartado(ruta, data_root=data_root, maquina=maquina, vivacidad=vivacidad)
+    if isinstance(apartado, InformeDeRecuperacion):
+        if apartado.veredicto is Veredicto.SIN_JOURNAL:
+            return apartado
+        return _hold(apartado.veredicto, apartado.detalle)
     try:
-        documento = _leer_journal(ruta)
-    except FileNotFoundError:
-        return InformeDeRecuperacion(Veredicto.SIN_JOURNAL, ruta)
-    except (OSError, ValueError, UnicodeDecodeError) as exc:
-        return _hold(Veredicto.HOLD_JOURNAL_CORRUPTO, str(exc))
-    if not maquina or documento["maquina"] != maquina:
-        return _hold(Veredicto.HOLD_IDENTIDAD, "máquina distinta o desconocida")
-    vida = vivacidad(int(documento["duenio_pid"]), float(documento["duenio_creado"]))
-    if vida is OwnerLiveness.ALIVE:
-        return _hold(Veredicto.HOLD_MUTACION_EN_VUELO, f"el dueño (pid {documento['duenio_pid']}) sigue vivo")
-    if vida is not OwnerLiveness.DEAD:
-        return _hold(Veredicto.HOLD_TERMINALITY_UNKNOWN, "no se pudo determinar si el dueño terminó")
-    apartado = Apartado(data_root=data_root, documento=documento)
-    try:
-        if documento["estado"] == EstadoApartado.CONFIRMADO.value:
+        if apartado.confirmado:
             apartado.descartar()
             return InformeDeRecuperacion(Veredicto.SIN_CAMBIOS, ruta, "activación confirmada; apartado descartado")
         apartado.restaurar()

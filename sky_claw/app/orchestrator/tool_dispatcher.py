@@ -374,7 +374,9 @@ def build_orchestration_dispatcher(
                 dependencies.grass_cache_service, dependencies.default_profile_getter, activar=activar
             ),
             middleware=_destructive_middleware(
-                error_reason="GrassActivationFailed", invalid_result_reason="InvalidGrassActivationResult", gate=gate
+                error_reason="GrassActivationFailed" if activar else "GrassDeactivationFailed",
+                invalid_result_reason="InvalidGrassActivationResult" if activar else "InvalidGrassDeactivationResult",
+                gate=gate,
             ),
         )
 

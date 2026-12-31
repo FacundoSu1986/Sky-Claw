@@ -1957,7 +1957,7 @@ async def run_grass(
     from sky_claw.app.agent.tools.grass_tools import ENTRADAS_GRASS, ESTADO
 
     if gestor is None or supervisor is None or not tab_id:
-        return {"success": False, "message": "Esperá a que Sky-Claw conecte esta pestaña con el supervisor."}
+        return {"success": False, "message": "Esperá a que Sky-Claw conecte esta ventana con el supervisor."}
     if nombre not in ENTRADAS_GRASS or (nombre == ESTADO and payload):
         return {"success": False, "message": "Pedido de caché de pasto inválido."}
 

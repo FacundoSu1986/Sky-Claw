@@ -21,6 +21,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import contextlib
+import functools
 import json
 import os
 import pathlib
@@ -29,19 +30,25 @@ import subprocess
 import sys
 import textwrap
 import threading
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
 from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
 from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
+from sky_claw.app.orchestrator.tool_dispatcher import build_orchestration_dispatcher
+from sky_claw.app.orchestrator.tool_strategies.middleware import HitlGateMiddleware
+from sky_claw.app.security.hitl import Decision
 from sky_claw.app.security.path_validator import PathValidator
 from sky_claw.config import SystemPaths
 from sky_claw.local.mo2 import grass_consumo
 from sky_claw.local.mo2.grass_consumo import GrassCacheHelperSinCacheError, PermisoDeActivacionGrass
 from sky_claw.local.mo2.vfs import MO2Controller
 from sky_claw.local.tools import grass_activacion as ga
+from sky_claw.local.tools import grass_cache_service as gcs
 from sky_claw.local.tools import grass_publicacion as gp
 from sky_claw.local.tools import publicacion_de_mod as generico
 from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal, IdentidadDeProceso, Veredicto
@@ -54,6 +61,7 @@ from sky_claw.local.tools.grass_ini import (
     renderizar_grasscontrol_ini,
 )
 from sky_claw.local.tools.rollback_reconciler import reconcile_grass_apartados
+from tests._orchestration_dispatcher_dependencies import crear_dependencias_dispatcher
 from tests._symlink_guard import symlink_guard
 
 RAIZ = pathlib.Path(__file__).resolve().parents[1]
@@ -2596,6 +2604,285 @@ async def test_activar_recupera_primero_lo_que_dejo_una_corrida_muerta(
     assert ga.journals_de_apartado(rig.raiz) == []
     assert rig.cgid_en_overwrite() == set()
     assert f"+{GCH}" in rig.lineas()
+
+
+def _reintento_en_dispatcher(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Any, AsyncMock]:
+    """Contrato real de consulta, aprobación y activación. Sólo se aísla el entorno de la máquina."""
+    monkeypatch.setattr(ga, "identidad_de_maquina", lambda: MAQUINA)
+    monkeypatch.setattr(gcs, "identidad_de_maquina", lambda: MAQUINA)
+    monkeypatch.setattr(gp, "almacen_de_grass", lambda: almacen)
+    monkeypatch.setattr(gcs, "listar_procesos", _ningun_proceso)
+    monkeypatch.setattr(
+        ga,
+        "activar_grass_cache",
+        functools.partial(ga.activar_grass_cache, process_lister=_ningun_proceso, endurecer=_sin_endurecer),
+    )
+    servicio = gcs.GrassCacheService(
+        lock_manager=lock_manager,
+        snapshot_manager=FileSnapshotManager(rig.tmp / "snaps"),
+        profile_manager=SimpleNamespace(source_profile=PERFIL, data_root=rig.raiz),
+        mo2=rig.mo2,
+        game_path=rig.tmp / "Skyrim",
+    )
+    guard = AsyncMock()
+    guard.request_approval.return_value = Decision.DENIED
+    return build_orchestration_dispatcher(
+        crear_dependencias_dispatcher(grass_cache_service=servicio), hitl_gate=HitlGateMiddleware(guard)
+    ), guard
+
+
+@pytest.mark.parametrize("tipo", ["apartado", "publicacion"])
+@pytest.mark.parametrize("caso", ["recuperable", "vivo", "corrupto", "otra_maquina", "reserva", "sin_cierre"])
+async def test_reintento_del_dispatcher_solo_recupera_tras_aprobar_y_vuelve_a_validar(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch, tipo: str, caso: str
+) -> None:
+    dispatcher, guard = _reintento_en_dispatcher(rig, almacen, lock_manager, monkeypatch)
+    duenio = None if caso == "vivo" else _duenio_muerto()
+    if tipo == "apartado":
+        ruta = _apartar(rig, duenio=duenio).ruta
+    else:
+        rig.certificar()
+        ruta = generico.abrir(
+            gp.perfil_de_publicacion(PERFIL),
+            almacen,
+            mods_dir=rig.mods,
+            run_id=RUN_ID,
+            maquina=MAQUINA,
+            duenio=duenio,
+            endurecer=_sin_endurecer,
+        ).ruta
+    if caso == "corrupto":
+        ruta.write_bytes(b"{}")
+    elif caso == "otra_maquina":
+        monkeypatch.setattr(ga, "identidad_de_maquina", lambda: "otra")
+        monkeypatch.setattr(gcs, "identidad_de_maquina", lambda: "otra")
+    elif caso == "reserva":
+        async with LoadOrderCoordination() as coordinacion:
+            await coordinacion._reservar("grass-publicacion", "f" * 32)
+    elif caso == "sin_cierre":
+        monkeypatch.setattr(ga, "_recuperar_corridas_muertas", lambda **_: None)
+
+    antes = _bytes_del_arbol(rig.raiz), ruta.read_bytes()
+    estado = await dispatcher.dispatch("grass_status", {})
+    assert estado["success"], estado
+    assert estado["estado"] == ga.EstadoGrass.BLOQUEADA_POR_JOURNAL.value
+    admite = caso in {"recuperable", "sin_cierre"}
+    assert estado["puede_activar"] is admite
+    rechazo = await dispatcher.dispatch("activate_grass_cache", {})
+    assert rechazo.get("success") is False or rechazo.get("reason") == "HITLApprovalDenied", rechazo
+    assert (_bytes_del_arbol(rig.raiz), ruta.read_bytes()) == antes
+    if not admite:
+        guard.request_approval.assert_not_awaited()
+        return
+
+    guard.request_approval.assert_awaited_once()
+    assert "recuperar" in guard.request_approval.await_args.kwargs["detail"]
+    guard.request_approval.return_value = Decision.APPROVED
+    resultado = await dispatcher.dispatch("activate_grass_cache", {})
+    assert guard.request_approval.await_count == 2
+    if caso == "sin_cierre":
+        assert resultado["success"] is False and resultado["estado"] == "BLOCKED"
+        assert (_bytes_del_arbol(rig.raiz), ruta.read_bytes()) == antes
+    else:
+        assert resultado["success"] is True, resultado
+        assert not ruta.exists() and f"+{GCH}" in rig.lineas()
+        assert rig.cgid_en_overwrite() == set()
+
+
+#: Veredictos con los que la recuperación cierra el journal. Con cualquier otro lo deja como está.
+_CIERRAN = {Veredicto.RESTAURADO, Veredicto.SIN_CAMBIOS}
+
+
+def _publicacion_pendiente(rig: Rig, almacen: AlmacenDeJournal, *, duenio: Any, previo: bool = False) -> Any:
+    rig.certificar()
+    if previo:
+        rig.mod.mkdir()
+        (rig.mod / "previo.cgid").write_bytes(b"previo")
+    return generico.abrir(
+        gp.perfil_de_publicacion(PERFIL),
+        almacen,
+        mods_dir=rig.mods,
+        run_id=RUN_ID,
+        maquina=MAQUINA,
+        duenio=duenio,
+        endurecer=_sin_endurecer,
+    )
+
+
+@pytest.mark.parametrize(
+    ("tipo", "situacion", "cierra"),
+    [
+        ("apartado", "muerto", True),
+        ("apartado", "confirmado", True),
+        ("apartado", "vivo", False),
+        ("apartado", "corrupto", False),
+        ("apartado", "otra_maquina", False),
+        ("apartado", "sin_maquina", False),
+        pytest.param("apartado", "enlace", False, marks=symlink_guard),
+        ("publicacion", "muerto", True),
+        ("publicacion", "sin_confirmar", True),
+        ("publicacion", "apartada", True),
+        ("publicacion", "publicada", True),
+        ("publicacion", "vivo", False),
+        ("publicacion", "corrupto", False),
+        ("publicacion", "otra_maquina", False),
+        ("publicacion", "sin_maquina", False),
+        ("publicacion", "cuarentena", False),
+        ("publicacion", "sin_mod_ni_backup", False),
+        ("publicacion", "publicada_sin_mod", False),
+        pytest.param("publicacion", "enlace", False, marks=symlink_guard),
+    ],
+)
+async def test_se_ofrece_recuperar_exactamente_lo_que_la_recuperacion_cierra(
+    rig: Rig,
+    almacen: AlmacenDeJournal,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    tipo: str,
+    situacion: str,
+    cierra: bool,
+) -> None:
+    """La oferta y la recuperación viven en funciones distintas: acá se las compara sobre el mismo disco."""
+    duenio = None if situacion == "vivo" else _duenio_muerto()
+    maquina = {"otra_maquina": "otra", "sin_maquina": None}.get(situacion, MAQUINA)
+    monkeypatch.setattr(ga, "identidad_de_maquina", lambda: maquina)
+    if tipo == "apartado":
+        apartado = _apartar(rig, duenio=duenio)
+        ruta, enlazable = apartado.ruta, rig.overwrite_grass
+        if situacion == "confirmado":
+            apartado.marcar_confirmado()
+    else:
+        pub = _publicacion_pendiente(
+            rig, almacen, duenio=duenio, previo=situacion in {"apartada", "sin_mod_ni_backup", "publicada"}
+        )
+        ruta, enlazable = pub.ruta, rig.mod
+        if situacion == "apartada":
+            rig.mod.rename(pub.backup)
+        elif situacion == "sin_mod_ni_backup":
+            rig.mod.rename(tmp_path / "perdido")
+        elif situacion in {"sin_confirmar", "enlace"}:
+            rig.mod.mkdir()
+            (rig.mod / "nuevo.cgid").write_bytes(b"nuevo")
+        elif situacion in {"publicada", "publicada_sin_mod"}:
+            pub.marcar_publicada()
+        elif situacion == "cuarentena":
+            monkeypatch.setattr(generico, "cuarentena_activa", lambda _almacen: True)
+    if situacion == "corrupto":
+        ruta.write_bytes(b"{}")
+    elif situacion == "enlace":
+        enlazable.rename(tmp_path / "afuera")
+        enlazable.symlink_to(tmp_path / "afuera", target_is_directory=True)
+
+    antes = ruta.read_bytes()
+    informe = await _estado(rig, almacen)
+    (del_journal,) = [d for d in informe.diagnosticos if d.estado is ga.EstadoGrass.BLOQUEADA_POR_JOURNAL]
+    assert ruta.read_bytes() == antes, "consultar no escribe"
+    assert del_journal.bloquea, "ofrecer el intento nunca levanta el bloqueo de escritura"
+    if tipo == "apartado":
+        (recuperado,) = ga.recuperar_apartados_grass(data_root=rig.raiz, maquina=maquina)
+    else:
+        (recuperado,) = gp.recuperar_publicaciones_grass(
+            almacen=almacen, mods_dir=rig.mods, profiles_dir=rig.perfiles, maquina=maquina
+        )
+
+    assert (recuperado.veredicto in _CIERRAN) is cierra, recuperado
+    assert bool(del_journal.recuperacion) is cierra, del_journal
+    assert informe.por_recuperar == ((del_journal.recuperacion,) if cierra else ())
+    assert ruta.exists() is not cierra
+
+
+async def test_con_el_duenio_vivo_el_detalle_dice_como_seguir(
+    rig: Rig, almacen: AlmacenDeJournal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sin botón y sin salida, el usuario quedaba trabado: el dueño suele ser el mismo Sky-Claw que tiene abierto."""
+    monkeypatch.setattr(ga, "identidad_de_maquina", lambda: MAQUINA)
+    _apartar(rig)
+    (pendiente,) = [
+        d for d in (await _estado(rig, almacen)).diagnosticos if d.estado is ga.EstadoGrass.BLOQUEADA_POR_JOURNAL
+    ]
+    assert "sigue vivo" in pendiente.detalle and "cerrá Sky-Claw y volvé a abrirlo" in pendiente.detalle
+
+
+async def test_un_disco_que_no_contesta_no_alcanza_para_ofrecer_la_recuperacion(
+    rig: Rig, almacen: AlmacenDeJournal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``diagnosticar`` contesta «reabrí» también cuando no pudo mirar: eso es una duda, no una prueba."""
+    monkeypatch.setattr(ga, "identidad_de_maquina", lambda: MAQUINA)
+    _publicacion_pendiente(rig, almacen, duenio=_duenio_muerto())
+    assert (await _estado(rig, almacen)).admite_intentar_activar is True
+
+    def _no_contesta(*_a: Any) -> None:
+        raise PermissionError("sin acceso")
+
+    monkeypatch.setattr(generico, "_mirar", _no_contesta)
+    informe = await _estado(rig, almacen)
+
+    assert informe.admite_intentar_activar is False and informe.por_recuperar == ()
+
+
+async def test_un_pendiente_recuperable_no_tapa_a_otro_que_no_lo_es(
+    rig: Rig, almacen: AlmacenDeJournal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ga, "identidad_de_maquina", lambda: MAQUINA)
+    apartado = _apartar(rig, duenio=_duenio_muerto())
+    assert (await _estado(rig, almacen)).admite_intentar_activar is True
+
+    apartado.ruta.with_name(f"{'0' * 32}.json").write_bytes(b"{}")
+    informe = await _estado(rig, almacen)
+
+    assert len(informe.por_recuperar) == 1
+    assert informe.admite_intentar_activar is False
+
+
+async def test_reactivar_recupera_una_publicacion_cortada_con_el_mod_apartado(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """El caso de alguien que ya usaba la caché: la caída dejó al perfil con el mod habilitado y sin su carpeta."""
+    dispatcher, guard = _reintento_en_dispatcher(rig, almacen, lock_manager, monkeypatch)
+    await _activado(rig, almacen, lock_manager)
+    pub = generico.abrir(
+        gp.perfil_de_publicacion(PERFIL),
+        almacen,
+        mods_dir=rig.mods,
+        run_id="e" * 32,
+        maquina=MAQUINA,
+        duenio=_duenio_muerto(),
+        endurecer=_sin_endurecer,
+    )
+    rig.mod.rename(pub.backup)
+
+    estado = await dispatcher.dispatch("grass_status", {})
+    assert estado["puede_activar"] is True, estado
+    guard.request_approval.return_value = Decision.APPROVED
+    resultado = await dispatcher.dispatch("activate_grass_cache", {})
+
+    assert "vuelve la versión anterior" in guard.request_approval.await_args.kwargs["detail"]
+    assert resultado["success"] is True, resultado
+    assert not pub.ruta.exists() and rig.mod.is_dir()
+    assert (await dispatcher.dispatch("grass_status", {}))["estado"] == ga.EstadoGrass.FRESCA.value
+
+
+async def test_el_pedido_dice_adonde_va_lo_que_no_se_llego_a_confirmar(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Recuperar mueve la carpeta que está hoy en ``mods``, quizá con cambios a mano: se sabe antes de aprobar."""
+    dispatcher, guard = _reintento_en_dispatcher(rig, almacen, lock_manager, monkeypatch)
+    _publicacion_pendiente(rig, almacen, duenio=_duenio_muerto())
+    rig.mod.mkdir()
+    (rig.mod / "a_mano.txt").write_bytes(b"cambio del usuario")
+
+    await dispatcher.dispatch("activate_grass_cache", {})
+    detalle = guard.request_approval.await_args.kwargs["detail"]
+    assert "cambiado a mano" in detalle and "deja de estar activo" in detalle
+    assert (rig.mod / "a_mano.txt").exists(), "sin aprobación no se mueve nada"
+
+    guard.request_approval.return_value = Decision.APPROVED
+    resultado = await dispatcher.dispatch("activate_grass_cache", {})
+    assert resultado["success"] is True, resultado
+    rescatados = [p for p in rig.raiz.rglob("a_mano.txt") if p.read_bytes() == b"cambio del usuario"]
+    assert len(rescatados) == 1 and not rescatados[0].is_relative_to(rig.mods)
 
 
 async def test_publicar_sin_inis_se_rechaza_si_el_perfil_ya_consume_la_cache(
