@@ -7,7 +7,9 @@ un archivo comprimido y exige que cada extractor pase por ``extraccion_acotada``
 from __future__ import annotations
 
 import ast
+import codecs
 import errno
+import json
 import os
 import pathlib
 import shutil
@@ -25,6 +27,8 @@ from unittest.mock import MagicMock
 import py7zr
 import pytest
 
+from sky_claw.app.agent.tools.system_tools import resolve_fomod
+from sky_claw.app.core.errors import FomodParserSecurityError
 from sky_claw.app.security.path_validator import PathValidator
 from sky_claw.local import espacio_extraccion
 from sky_claw.local.espacio_extraccion import RESERVA_LIBRE_BYTES, EspacioInsuficienteError, extraccion_acotada
@@ -570,3 +574,73 @@ async def test_un_xml_de_fomod_enorme_tampoco_se_instala(instalacion: Any, monke
 
     assert not resultado.installed and "demasiado grande" in resultado.errors[0]
     assert os.listdir(instalacion.mods) == []
+
+
+_LECTORES_FOMOD = {sufijo: crear for clave, (_, crear, sufijo) in CASOS.items() if clave.startswith("mods-")}
+
+
+def test_la_prueba_de_codificacion_cubre_todos_los_formatos_de_mods() -> None:
+    assert set(_LECTORES_FOMOD) == set(fomod_installer._EXTRACTORS) == {".zip", ".7z", ".rar"}
+
+
+@pytest.mark.parametrize("sufijo", sorted(_LECTORES_FOMOD))
+@pytest.mark.parametrize(
+    ("marca", "codificacion"),
+    [
+        (b"", "utf-8"),
+        (codecs.BOM_UTF8, "utf-8"),
+        (codecs.BOM_UTF16_LE, "utf-16-le"),
+        (codecs.BOM_UTF16_BE, "utf-16-be"),
+    ],
+)
+async def test_preview_agente_e_instalacion_leen_el_mismo_fomod(
+    instalacion: Any, monkeypatch: pytest.MonkeyPatch, sufijo: str, marca: bytes, codificacion: str
+) -> None:
+    """Un XML con BOM y comentario inicial es válido aun sin declaración de codificación."""
+    monkeypatch.setattr("rarfile.RarFile", _RarFalso)
+    xml = (
+        "<!-- configuración -->\n<config><moduleName>Magia del Ñire</moduleName>"
+        '<requiredInstallFiles><file source="luz.esp" destination="luz.esp"/></requiredInstallFiles></config>'
+    )
+    contenido = {"fomod/ModuleConfig.xml": marca + xml.encode(codificacion), "luz.esp": b"luz"}
+    archivo = _LECTORES_FOMOD[sufijo](instalacion.raiz / f"Magia{sufijo}", contenido)
+    herramienta = instalacion.instalador
+    previa = await herramienta.preview(archivo)
+    agente = json.loads(await resolve_fomod(herramienta, str(archivo)))
+    resultado = await herramienta.install(archivo, instalacion.mods)
+    assert resultado.installed and resultado.mod_name == "Magia del Ñire"
+    assert (instalacion.mods / resultado.mod_name / "luz.esp").read_bytes() == b"luz"
+    assert previa.has_fomod and previa.mod_name == resultado.mod_name
+    assert agente["success"] and agente["files_to_install"] == ["luz.esp"]
+    assert herramienta.read_fomod_xml(archivo) == xml
+
+
+@pytest.mark.parametrize("sufijo", sorted(_LECTORES_FOMOD))
+async def test_un_xml_utf16_truncado_no_se_decodifica_con_reemplazos(
+    instalacion: Any, monkeypatch: pytest.MonkeyPatch, sufijo: str
+) -> None:
+    monkeypatch.setattr("rarfile.RarFile", _RarFalso)
+    datos = codecs.BOM_UTF16_LE + "<config/>".encode("utf-16-le")[:-1]
+    archivo = _LECTORES_FOMOD[sufijo](instalacion.raiz / f"Truncado{sufijo}", {"fomod/ModuleConfig.xml": datos})
+    with pytest.raises(FomodParseError):
+        instalacion.instalador.read_fomod_xml(archivo)
+    with pytest.raises(FomodParseError):
+        await instalacion.instalador.preview(archivo)
+    assert not json.loads(await resolve_fomod(instalacion.instalador, str(archivo)))["success"]
+    assert not (await instalacion.instalador.install(archivo, instalacion.mods)).installed
+    assert not list(instalacion.mods.iterdir())
+
+
+@pytest.mark.parametrize("sufijo", sorted(_LECTORES_FOMOD))
+async def test_el_fomod_utf16_con_dtd_se_rechaza_tambien_en_la_vista_previa(
+    instalacion: Any, monkeypatch: pytest.MonkeyPatch, sufijo: str
+) -> None:
+    monkeypatch.setattr("rarfile.RarFile", _RarFalso)
+    datos = "<!DOCTYPE config><config/>".encode("utf-16")
+    archivo = _LECTORES_FOMOD[sufijo](instalacion.raiz / f"DTD{sufijo}", {"fomod/ModuleConfig.xml": datos})
+    with pytest.raises(FomodParserSecurityError):
+        await instalacion.instalador.preview(archivo)
+    assert not json.loads(await resolve_fomod(instalacion.instalador, str(archivo)))["success"]
+    with pytest.raises(FomodParserSecurityError):
+        await instalacion.instalador.install(archivo, instalacion.mods)
+    assert not list(instalacion.mods.iterdir())

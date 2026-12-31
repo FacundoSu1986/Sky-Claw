@@ -10,6 +10,7 @@ Extraction formats: ``.zip``, ``.7z``, ``.rar``.
 from __future__ import annotations
 
 import asyncio
+import codecs
 import contextlib
 import logging
 import os
@@ -148,6 +149,15 @@ def _serialize_dependency(dependency: CompositeDependency | None) -> dict[str, A
         "file_dependencies": [{"file": d.file, "state": d.state.value} for d in dependency.file_deps],
         "nested": [_serialize_dependency(n) for n in dependency.nested],
     }
+
+
+def _decodificar_xml_fomod(datos: bytes) -> str:
+    """Usa la marca de orden de bytes también al leer sin instalar (p. ej. Mysticism)."""
+    codificacion = "utf-16" if datos.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else "utf-8-sig"
+    try:
+        return datos.decode(codificacion)
+    except UnicodeDecodeError as exc:
+        raise FomodParseError(f"El texto de fomod/ModuleConfig.xml no es válido en {codificacion}.") from exc
 
 
 def _exigir_xml_razonable(tamano: int) -> None:
@@ -446,7 +456,7 @@ class FomodInstaller:
                         # Con nombres repetidos, al instalar queda la última entrada: se mide y se lee esa.
                         ultima = zf.getinfo(info.filename)
                         _exigir_xml_razonable(ultima.file_size)
-                        return zf.read(ultima).decode("utf-8", errors="replace")
+                        return _decodificar_xml_fomod(zf.read(ultima))
         except (zipfile.BadZipFile, KeyError, OSError):
             pass
         return None
@@ -481,7 +491,7 @@ class FomodInstaller:
                     # Fail-closed: no extraemos. Preview queda sin FOMOD.
                     return None
                 # py7zr no tiene stubs: filename es Any. Forzamos str para que
-                # Path / target sea Path y read_text() sea str (evita no-any-return).
+                # Path / target sea Path y read_bytes() devuelva bytes.
                 target = str(candidatos[0].filename)
                 _exigir_xml_razonable(candidatos[0].uncompressed)
                 with tempfile.TemporaryDirectory(prefix="skyclaw_preview_") as tmp:
@@ -490,8 +500,7 @@ class FomodInstaller:
                     # Contención post-extract: el path resuelto debe quedar dentro del tmp.
                     if not xml_path.resolve().is_relative_to(pathlib.Path(tmp).resolve()):
                         return None
-                    contenido: str = xml_path.read_text(encoding="utf-8", errors="replace")
-                    return contenido
+                    return _decodificar_xml_fomod(xml_path.read_bytes())
         except (OSError, KeyError, Bad7zFile, CrcError, PasswordRequired, UnsupportedCompressionMethodError):
             return None
         return None
@@ -512,7 +521,7 @@ class FomodInstaller:
                         _exigir_xml_razonable(rf.getinfo(info.filename).file_size)
                         # rarfile es import dinámico: bytes() estrecha Any a bytes.
                         data = bytes(rf.read(info.filename))
-                        return data.decode("utf-8", errors="replace")
+                        return _decodificar_xml_fomod(data)
         except (OSError, KeyError, rarfile.Error):
             # rarfile.Error cubre BadRarFile, RarCannotExec (sin binario
             # unrar), PasswordRequired y NeedFirstVolume — degradan a None.
