@@ -704,7 +704,7 @@ def save_settings(
             except Exception:
                 has_generic = False
             if not (provider == current_provider and has_generic):
-                return texto("ajustes.falta", provider=provider)
+                return f"Ingresá la API Key de {provider}: no hay una clave guardada para ese proveedor"
 
     # Secretos → keyring, solo si el usuario tipeó algo (vacío = conservar).
     secrets_map = {
