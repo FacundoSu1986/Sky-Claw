@@ -1144,3 +1144,26 @@ def test_gch_fisico_rechaza_capas_ambiguas(tmp_path: pathlib.Path) -> None:
     _cgid(tmp_path / "data" / "SKSE" / "Plugins", "GrassCacheHelperNG.dll")
     with pytest.raises(OSError, match="ambigua"):
         grass_overlay.capas_gch_fisicas(tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize("capa", ["Data", "overwrite"])
+def test_gch_rechaza_ancestro_redirigido_tras_admision(tmp_path: pathlib.Path, capa: str) -> None:
+    from sky_claw.app.security.path_validator import PathValidator
+    from sky_claw.local.mo2.vfs import MO2Controller
+
+    padre = tmp_path / "admitido"
+    juego = padre / "Skyrim" if capa == "Data" else tmp_path / "Skyrim"
+    instancia = padre / "MO2" if capa == "overwrite" else tmp_path / "MO2"
+    juego.mkdir(parents=True)
+    instancia.mkdir(parents=True)
+    mo2 = MO2Controller(instancia, path_validator=PathValidator(roots=[juego, instancia]), game_path=juego)
+    assert grass_overlay.capas_gch_fisicas(mo2.data_root, mo2.game_path) == ()
+    ajeno = padre.rename(tmp_path / "ajeno")
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(ajeno), str(padre))
+    else:
+        _enlazar(padre, ajeno)
+    with pytest.raises(OSError):
+        grass_overlay.capas_gch_fisicas(mo2.data_root, mo2.game_path)

@@ -1422,7 +1422,11 @@ async def test_gch_fisico_en_data_respeta_el_ini_ganador(
     _ini(plugins / ini, f"[Settings]\r\nSetGrassLoadCreate = {valor}\r\n".encode())
     if sombra:
         valor = 1 - valor
-        _ini(root / "overwrite" / "SKSE" / "Plugins" / ini, f"[Settings]\r\nSetGrassLoadCreate = {valor}\r\n".encode())
+        (root / "overwrite").rmdir()
+        _ini(
+            root / "OVERWRITE" / "SKSE" / "Plugins" / ini,
+            f"[Settings]\r\nSetGrassLoadCreate = {valor}\r\n".encode(),
+        )
     await pm.create_clone_profile()
     if not valor:
         with pytest.raises(GrassProfileError, match="SetGrassLoadCreate"):
@@ -1430,3 +1434,49 @@ async def test_gch_fisico_en_data_respeta_el_ini_ganador(
     else:
         evidencia = await pm.excluir_proveedores_de_grass(game_path=juego)
         assert (evidencia.gch_habilitado, evidencia.set_grass_load_create) == (True, 1)
+
+
+@pytest.mark.parametrize("primero", [0, 1])
+async def test_gch_rechaza_ini_ambiguo_en_cualquier_orden(
+    activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager], primero: int
+) -> None:
+    root, juego, pm = activado
+    await pm.create_clone_profile()
+    plugins = root / "overwrite" / "SKSE" / "Plugins"
+    for nombre, valor in (("GrassCacheHelperNG.ini", primero), ("GRASSCACHEHELPERNG.INI", 1 - primero)):
+        if (plugins / nombre).exists():
+            pytest.skip("El volumen no distingue mayúsculas")
+        _ini(plugins / nombre, f"[Settings]\nSetGrassLoadCreate = {valor}\n".encode())
+    with pytest.raises(GrassProfileError, match="ambigua"):
+        await pm.excluir_proveedores_de_grass(game_path=juego)
+
+
+@pytest.mark.parametrize("cambio", ["dll_0", "dll_1", "ini_0", "modlist"])
+async def test_autenticar_i2_revalida_gch_con_captura_final(
+    activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager], cambio: str
+) -> None:
+    root, juego, pm = activado
+    await pm.create_clone_profile()
+    modlist = root / "profiles" / "SkyClaw-GrassCache" / "modlist.txt"
+    apagado = f"-{_GCH}\n+{_NGIO}\n".encode()
+    if cambio.startswith("dll"):
+        modlist.write_bytes(apagado)
+    previa = await pm.excluir_proveedores_de_grass(game_path=juego)
+    plugins = juego / "Data" / "SKSE" / "Plugins"
+    if cambio.startswith("dll"):
+        _ini(plugins / "GrassCacheHelperNG.dll", b"MZ")
+        _ini(plugins / "GrassCacheHelperNG.ini", f"[Settings]\nSetGrassLoadCreate = {cambio[-1]}\n".encode())
+    elif cambio == "ini_0":
+        _ini(
+            root / "overwrite" / "SKSE" / "Plugins" / "GrassCacheHelperNG.ini", b"[Settings]\nSetGrassLoadCreate = 0\n"
+        )
+    else:
+        modlist.write_bytes(apagado)
+    if cambio.endswith("_0"):
+        with pytest.raises(GrassProfileError, match="SetGrassLoadCreate"):
+            await pm.autenticar_evidencia_i2(evidencia=previa, game_path=juego, broker_activo=True)
+    else:
+        final = await pm.autenticar_evidencia_i2(evidencia=previa, game_path=juego, broker_activo=True)
+        assert (final.gch_habilitado, final.set_grass_load_create) == (
+            (True, 1) if cambio == "dll_1" else (False, None)
+        )

@@ -333,7 +333,28 @@ async def test_install_mod_from_archive_de_gch_queda_instalado_e_inactivo(tmp_pa
     assert contiene_grass_cache_helper(mo2.mods_dir / "GCH desde archivo")
 
 
-async def test_install_de_gch_sobre_un_nombre_ya_habilitado_no_reporta_exito(tmp_path: pathlib.Path) -> None:
+def _dll_fisica(mo2: MO2Controller, tmp_path: pathlib.Path, capa: str) -> MO2Controller:
+    juego = tmp_path / "Skyrim"
+    base = juego if capa == "Data" else mo2.data_root
+    dll = (base / capa).joinpath(*REL_DLL)
+    dll.parent.mkdir(parents=True, exist_ok=True)
+    dll.write_bytes(b"MZ")
+    return MO2Controller(mo2.data_root, path_validator=PathValidator(roots=[tmp_path]), game_path=juego)
+
+
+@pytest.mark.parametrize("capa", ["Data", "overwrite"])
+async def test_escape_gch_solo_retira_el_mod_administrable(tmp_path: pathlib.Path, capa: str) -> None:
+    mo2, modlist = _mo2(tmp_path, f"+{NOMBRE_GCH}\n+Otro\n")
+    _mod_con_gch(mo2)
+    mo2 = _dll_fisica(mo2, tmp_path, capa)
+    await mo2.remove_mod_from_modlist(NOMBRE_GCH, PERFIL)
+    assert _lineas(modlist) == ["+Otro"]
+
+
+@pytest.mark.parametrize("capa", [None, "Data", "overwrite"])
+async def test_install_de_gch_sobre_un_nombre_ya_habilitado_no_reporta_exito(
+    tmp_path: pathlib.Path, capa: str | None
+) -> None:
     """Review #1109: la entrada ``+GCH desde archivo`` ya estaba (habilitada sin carpeta).
 
     Esta instalación es la que puso GCH en una carpeta que MO2 monta: el rechazo del registro
@@ -341,6 +362,8 @@ async def test_install_de_gch_sobre_un_nombre_ya_habilitado_no_reporta_exito(tmp
     siempre se permite), los archivos quedan en ``mods/`` y el reporte lo dice tal cual.
     """
     mo2, modlist = _mo2(tmp_path, "# Managed by Mod Organizer\n+GCH desde archivo\n")
+    if capa:
+        mo2 = _dll_fisica(mo2, tmp_path, capa)
     hitl = MagicMock()
     hitl.request_approval = AsyncMock(return_value=Decision.APPROVED)
 
@@ -529,7 +552,7 @@ async def _setup_tools_ngio(
 
     monkeypatch.setattr("sky_claw.local.local_config.guardar_config_bloqueante", _no_guarda)
     juego = tmp_path / "Skyrim"
-    juego.mkdir()
+    juego.mkdir(exist_ok=True)
     (juego / "SkyrimSE.exe").write_bytes(b"exe")
     instalador = MagicMock()
     instalador.ensure_ngio = AsyncMock(return_value=resultados)
@@ -856,17 +879,16 @@ def test_otros_destinos_no_son_la_dll_de_gch(destino: str) -> None:
     assert not _copio_la_dll_de_gch([destino])
 
 
+@pytest.mark.parametrize("capa", ["Data", "overwrite"])
 async def test_setup_tools_advierte_gch_fisico_sin_inventar_un_mod(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    capa: str, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mo2, _ = _mo2(tmp_path, "+Otro Mod\n")
-    dll = (mo2.data_root / "overwrite").joinpath(*REL_DLL)
-    dll.parent.mkdir(parents=True)
-    dll.write_bytes(b"MZ")
+    mo2 = _dll_fisica(mo2, tmp_path, capa)
     entrada = await _setup_tools_ngio(mo2, tmp_path, monkeypatch, _resultados_ae(mo2))
     assert entrada["gch"] == "habilitado_previamente"
     assert entrada["gch_mods"] == [NOMBRE_GCH]
-    assert any("overwrite" in aviso for aviso in entrada["advertencias"])
+    assert any(capa in aviso for aviso in entrada["advertencias"])
 
 
 def test_todos_los_consumidores_de_gch_fisico_estan_cubiertos() -> None:
@@ -901,3 +923,14 @@ def test_el_juego_de_gch_tambien_respeta_el_sandbox(tmp_path: pathlib.Path) -> N
     mo2.mkdir()
     with pytest.raises(PathViolationError):
         MO2Controller(mo2, path_validator=PathValidator(roots=[mo2]), game_path=tmp_path / "afuera")
+
+
+def test_lector_indirecto_de_gch_rompe_el_censo(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    nuevo = tmp_path / "lector.py"
+    nuevo.write_text(
+        "async def leer():\n    await asyncio.to_thread(capas_gch_fisicas, raiz, juego)\n", encoding="utf-8"
+    )
+    originales = _modulos_de_sky_claw()
+    monkeypatch.setitem(globals(), "_modulos_de_sky_claw", lambda: [*originales, nuevo])
+    with pytest.raises(AssertionError, match="lector"):
+        test_todos_los_consumidores_de_gch_fisico_estan_cubiertos()
