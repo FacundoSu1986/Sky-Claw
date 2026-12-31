@@ -154,7 +154,7 @@ LAMBDAS_QUE_IGNORAN_UN_PARAMETRO: dict[str, set[str]] = {}
 
 #: TODAS las tools que el registro del agente cablea con ``fn=lambda``, congeladas
 #: por igualdad literal. Las de xEdit 1.6 usan partial y su reenvío se prueba
-#: con el proceso de tests/test_xedit_bridge_16.py. Una lambda nueva rompe el ancla hasta
+#: con el proceso de tests/test_xedit_bridge_20.py. Una lambda nueva rompe el ancla hasta
 #: que alguien confirme que su lambda reenvía lo que declara.
 TOOLS_CON_LAMBDA_EN_EL_REGISTRY: set[str] = {
     # ADR 0018: xEdit Bridge (hermanas del dispatcher de la GUI; reenvían plugin y timeout).

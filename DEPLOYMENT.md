@@ -190,7 +190,7 @@ funcionando.
 
 | Clave keyring (`service="sky_claw"`) | Uso |
 |---|---|
-| `llm_api_key` | API key del proveedor LLM (genérica) |
+| `llm_api_key` | API key genérica: se usa solo para el proveedor guardado en `llm_provider`, si no tiene la suya |
 | `<provider>_api_key` (`anthropic_api_key`, `deepseek_api_key`) | API key específica por proveedor (tiene precedencia) |
 | `nexus_api_key` | API de Nexus Mods |
 | `telegram_bot_token` | Bot de Telegram |
@@ -198,10 +198,11 @@ funcionando.
 Cargá cada uno con el wizard (`first_run.py`) o `keyring.set_password("sky_claw", "<clave>", "<valor>")`.
 
 **Proveedores LLM soportados** (`agent/providers.py:create_provider`,
-`--provider`, el wizard y el ops-hub web): **`anthropic`, `deepseek`, `openai`,
-`ollama`**. El modelo es **provider-scoped**: cada provider tiene su campo
+`--provider`, los selectores gráficos y el ops-hub web): **`anthropic`, `deepseek`,
+`openai`, `ollama`**. El asistente de consola no ofrece `ollama` mientras siga abierto P6.
+El modelo es **provider-scoped**: cada provider tiene su campo
 `{provider}_model` en `config.toml` (`anthropic_model`, `deepseek_model`,
-`openai_model`, `ollama_model`), seteado por el wizard CLi; vacío → el
+`openai_model`, `ollama_model`), y el asistente de consola carga el del que elegís; vacío → el
 `DEFAULT_MODEL` del provider (p.ej. `gpt-6-sol` para OpenAI). Así cambiar de
 provider nunca arrastra un modelo incompatible. **`ollama` hoy no funciona**: el gateway
 de red bloquea `localhost` (pendiente P6 en [`docs/pending_ooda_status.md`](docs/pending_ooda_status.md)). El `llm_model` global es legacy
@@ -369,7 +370,7 @@ Honestidad operativa — esto sigue abierto y conviene saberlo antes de producci
   Authenticode. El workflow incluye `Cosign sign-blob`, pero no un paso de
   Authenticode ni `signtool`; esta tarea no inspeccionó la firma PE histórica.
   Los cambios actuales siguen en `[Unreleased]`.
-- **Frontera de tipos parcial** — el override de mypy con `ignore_errors=true` es una lista explícita de 77 módulos que todavía tienen errores (GUI, agente, db, runners de `local/tools/`, entre otros); el resto del árbol, y todo módulo nuevo, pasa por mypy con los flags estrictos. mypy (2.5.0) y ruff (0.15.11) están fijados en una versión exacta, igual en CI, `uv.lock` y pre-commit. Anclas: `tests/test_mypy_exencion_explicita.py` y `tests/test_gates_version_fijada.py`.
+- **Frontera de tipos parcial** — algunos módulos (GUI, agente, db, runners de `local/tools/`, entre otros; la lista es `DEUDA_DE_MYPY`) todavía tienen errores de mypy y callan, cada uno, solo los códigos de su bloque `disable_error_code`; ninguno sale entero sin type-check, y el resto del árbol, y todo módulo nuevo, pasa por mypy con los flags estrictos. mypy (2.5.0) y ruff (0.15.11) están fijados en una versión exacta, igual en CI, `uv.lock` y pre-commit. Anclas: `tests/test_mypy_exencion_explicita.py` y `tests/test_gates_version_fijada.py`.
 - **Estado vivo** — consultar `docs/pending_ooda_status.md` y reverificar cada
   ítem contra el árbol actual; un roadmap o auditoría fechada no sustituye esa
   comprobación.

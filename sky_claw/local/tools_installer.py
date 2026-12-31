@@ -175,7 +175,8 @@ async def _bajo_lock_de_instalacion(
         # manager que no sabe renovar no puede probar la lease y la salida falla cerrada. El
         # ``finally`` de abajo corre igual: limpia la cadena de reentrada y libera.
         async with sostener_lease(lock_manager, resource_id, _INSTALL_AGENT_ID, ttl=ttl, acquired_at=lease.acquired_at):
-            yield
+            # Sólo el dueño inicial recibe el token. La reentrada no concede otra adquisición.
+            yield lease
     finally:
         _cadena_de_locks.reset(token)
         try:
@@ -3203,6 +3204,7 @@ class ToolsInstaller:
         assets: list[dict[str, Any]] = data.get("assets", [])
         archives = [a for a in assets if str(a.get("name", "")).lower().endswith((".zip", ".7z"))]
 
+        chosen: dict[str, Any] | None
         if select is not None:
             chosen = select(archives)  # el selector lanza ToolInstallError si nada matchea
         else:

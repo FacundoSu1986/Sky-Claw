@@ -153,9 +153,12 @@ def test_censo_ast_de_puntos_de_entrada_y_guard_bajo_lock() -> None:
     ]
     assert len(locks) == 1
     llamadas = [n for n in ast.walk(locks[0]) if isinstance(n, ast.Call)]
-    guard = next(
-        n for n in llamadas if any(isinstance(a, ast.Attribute) and a.attr == "_readiness_etapa6" for a in ast.walk(n))
+    guard = next(n for n in llamadas if isinstance(n.func, ast.Attribute) and n.func.attr == "_entrada_bajo_bloqueo")
+    assert ast.unparse(guard.args[0]) == "tx_lock"
+    compartido = next(
+        n for n in ast.walk(arbol) if isinstance(n, ast.AsyncFunctionDef) and n.name == "_entrada_bajo_bloqueo"
     )
+    assert sum(isinstance(n, ast.Attribute) and n.attr == "_readiness_etapa6" for n in ast.walk(compartido)) == 1
     tx = next(n for n in llamadas if isinstance(n.func, ast.Attribute) and n.func.attr == "begin_transaction")
     assert guard.lineno < tx.lineno
     from sky_claw.app.agent.tools.synthesis_tools import TOOL_DEL_DISPATCHER
