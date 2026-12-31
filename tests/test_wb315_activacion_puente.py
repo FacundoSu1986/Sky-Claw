@@ -18,14 +18,14 @@ from tests.test_wb315_vista_activa import ID, PERFIL, RUTAS, simular
 from tests.test_wb315_vista_broker import instancia
 
 
-def organizar(mo, org, archivos, orden, modo="normal"):
-    """Doble determinista del comportamiento público de MO2 2.5.2."""
+def organizar(mo, org, archivos, orden, modo="normal", bsa=None):
+    """Doble determinista del comportamiento público de MO2 2.5.2. ``bsa`` es la lista que anota al releer."""
     from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import activar_wb315 as api
 
     eventos, avisos, pasos = [], [], []
     carpeta = mo / "profiles" / org.profileName()
     destino = mo / "mods" / api.MOD / BASHED_PATCH_NAME
-    lista = SimpleNamespace(conocido=False, activo=False)
+    lista = SimpleNamespace(conocido=False, activo=False, bsa=bsa)
 
     def activar(nombre, valor):
         assert nombre == api.MOD and valor is True
@@ -50,6 +50,8 @@ def organizar(mo, org, archivos, orden, modo="normal"):
             p.write_bytes(("-" + api.MOD + "\r\n").encode() + p.read_bytes())
         else:
             p.write_bytes(p.read_bytes().replace(("-" + api.MOD).encode(), ("+" + api.MOD).encode()))
+        if lista.bsa is not None:
+            (carpeta / "archives.txt").write_bytes(lista.bsa)
         avisos.append(eventos.pop())
 
     lista.allMods = lambda: [api.MOD] if lista.conocido else []
