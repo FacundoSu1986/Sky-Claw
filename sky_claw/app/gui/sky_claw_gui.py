@@ -1670,6 +1670,15 @@ def setup_app() -> None:
         (productor aguas arriba, que publica en el bus), después el bus (join de
         su hilo despachador) y recién entonces el drenado.
         """
+        # El segundo handler cierra AppContext después del drenado. Para entonces
+        # una Pandora en curso ya podría haber publicado un éxito durante el apagado.
+        try:
+            contexto = store.get(_APP_CONTEXT_KEY)
+            if contexto is not None:
+                contexto.avisar_cierre_de_sky_claw()
+        except Exception:
+            logger.exception("Apagado: falló el aviso de cierre al contexto, se continúa")
+
         client = agent_client
         if client is not None:
             try:

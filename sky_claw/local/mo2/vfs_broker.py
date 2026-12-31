@@ -465,6 +465,8 @@ class VfsExecutionBroker:
         self._pending: dict[str, asyncio.Future[VfsJobResult]] = {}
         self._pending_context: dict[str, tuple[VfsJob, VfsAttestationChallenge]] = {}
         self._worker_exit: dict[str, asyncio.Future[int | None]] = {}
+        self._apagado_anunciado = False
+        self._pandora_sin_cierre_mo2: set[str] = set()
         # Jobs que el broker mandó cerrar con su resultado YA recibido. Después del ``worker_exit`` solo quedan los que
         # terminaron por ese pedido (``_salida_causada_por_el_cierre_pedido``).
         self._cierres_tras_resultado: set[str] = set()
@@ -1485,6 +1487,10 @@ class VfsExecutionBroker:
             marcar_job_no_remitido(exc)
             raise
 
+    def avisar_cierre_de_sky_claw(self) -> None:
+        """M4. El drenado puede dejar que Pandora termine mientras se apaga la aplicación."""
+        self._apagado_anunciado = True
+
     def _precondiciones(self, job: VfsJob, challenge: VfsAttestationChallenge) -> asyncio.AbstractServer:
         """Validaciones comunes de ``submit``/``open_session`` (una sola copia)."""
         server = self._server
@@ -1495,6 +1501,8 @@ class VfsExecutionBroker:
             raise VfsBrokerError("el job apunta a otra instancia MO2")
         if job.profile != challenge.profile or job.expected_fingerprint != challenge.profile_fingerprint:
             raise VfsBrokerError("job y attestation no comparten perfil/fingerprint")
+        if job.tool_id == "pandora" and self._apagado_anunciado:
+            raise VfsBrokerError("Sky-Claw se está cerrando. No se inicia Pandora.")
         if job.tool_id == "ngio":
             raise VfsBrokerError(NGIO_BROKERED_UNAVAILABLE)
         return server
@@ -1604,6 +1612,7 @@ class VfsExecutionBroker:
         self._pending.pop(job_id, None)
         self._pending_context.pop(job_id, None)
         self._worker_exit.pop(job_id, None)
+        self._pandora_sin_cierre_mo2.discard(job_id)
         self._termination_tasks.pop(job_id, None)
         self._worker_cancel_tokens.pop(job_id, None)
         self._cooperative_cancellations.discard(job_id)
@@ -1977,6 +1986,7 @@ class VfsExecutionBroker:
         self._pending.pop(job_id, None)
         self._pending_context.pop(job_id, None)
         self._worker_exit.pop(job_id, None)
+        self._pandora_sin_cierre_mo2.discard(job_id)
         self._termination_tasks.pop(job_id, None)
         self._worker_cancel_tokens.pop(job_id, None)
         self._cooperative_cancellations.discard(job_id)
@@ -2078,6 +2088,14 @@ class VfsExecutionBroker:
         # Si lo cerró este broker con el resultado ya recibido, el código es el de ese cierre y no dice nada del worker.
         if result.success and worker_exit_code != 0 and job_id not in self._cierres_tras_resultado:
             raise VfsResultValidationError(f"resultado exitoso contradice salida real del worker: {worker_exit_code}")
+        # M4/M5. Un cierre invalida el éxito de Pandora, pero no sustituye a la prueba de
+        # terminalidad. Recién con el Job vacío se le puede devolver el control al rollback.
+        contexto = self._pending_context.get(job_id) if job_id is not None else None
+        if result.success and contexto is not None and contexto[0].tool_id == "pandora":
+            if self._apagado_anunciado or self._admissions_closed:
+                raise VfsResultValidationError("Se pidió cerrar Sky-Claw durante la ejecución de Pandora.")
+            if job_id not in self._pandora_sin_cierre_mo2:
+                raise VfsResultValidationError("No se pudo confirmar que MO2 siguiera abierto durante Pandora.")
         return result
 
     async def _esperar_resultado(
@@ -3152,6 +3170,15 @@ class VfsExecutionBroker:
                         )
                     else:
                         self._cierres_tras_resultado.discard(job_id)
+                    contexto = self._pending_context.get(job_id)
+                    # Solo cuenta el primer worker_exit válido del mismo Job. La ausencia
+                    # del observador o un dato mal tipado no acreditan una sesión intacta.
+                    if (
+                        contexto is not None
+                        and contexto[0].tool_id == "pandora"
+                        and message.get("mo2_close_requested") is False
+                    ):
+                        self._pandora_sin_cierre_mo2.add(job_id)
                     exit_future.set_result(parsed_exit_code)
                     if isinstance(job_id, str):
                         self._marcar_hito(job_id, "worker_exit")
