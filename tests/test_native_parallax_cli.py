@@ -1749,3 +1749,29 @@ def test_el_resumen_solo_sugiere_incluir_revision_si_el_flag_escribiria_algo(
     cli._resumen(_informe_solo_de_revisiones(*motivos_por_archivo), [], salida)
 
     assert ("Agregá --incluir-revision" in salida.getvalue()) is se_sugiere_el_flag
+
+
+@pytest.mark.parametrize("efecto", ["SOLTADA", "PRESERVADA"])
+def test_neutra_con_efecto_conocido_no_sugiere_un_dds_anterior(mundo: pathlib.Path, efecto: str) -> None:
+    assert _generar(mundo, "--incluir-revision")[0] == CODIGO_OK
+    ruta = mundo / "entrada" / _CARPETA / "muro01_n.dds"
+    imagen.new("RGB", (64, 64), (128, 128, 255)).save(ruta, format="PNG")
+    salida = mundo / "mods" / NOMBRE_DEL_MOD_DE_SALIDA / _CARPETA / "muro01_p.dds"
+    if efecto == "SOLTADA":
+        salida.unlink()
+    else:
+        salida.write_bytes(b"modificado por un tercero")
+
+    codigo, texto = _generar(mundo, "--incluir-revision")
+    informe = json.loads((mundo / "informe.json").read_bytes())
+    neutra, otra = informe["archivos"]
+    assert codigo == CODIGO_OK
+    assert neutra["motivos"] == ["SIN_CONTENIDO"] and "salida_anterior" not in neutra
+    assert otra["efecto"] == "OMITIDA"
+    if efecto == "SOLTADA":
+        assert not salida.exists()
+    else:
+        assert salida.read_bytes() == b"modificado por un tercero"
+    for mensaje in (neutra["detalle"], texto):
+        assert f"salida anterior: {efecto}" in mensaje
+        assert "puede seguir en uso" not in mensaje

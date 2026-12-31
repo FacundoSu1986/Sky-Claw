@@ -647,6 +647,7 @@ class _Parcial:
     efecto: EfectoDeSalida | None = None
     sha256_salida: str | None = None
     salida_anterior: ResultadoDeRuta | None = None
+    efecto_anterior_informado: bool = False
 
 
 def _exigir_entradas(normales: Sequence[NormalAProcesar]) -> None:
@@ -811,6 +812,7 @@ async def _fase_de_escritura(
         if parcial.fuente is None:
             # Una entrada retenida o fallida conserva SU estado y nunca reaparece en otras_rutas.
             # El efecto describe lo anterior, no una publicación de la textura que acabamos de medir.
+            parcial.efecto_anterior_informado = True
             if ruta.efecto is EfectoDeSalida.OMITIDA:
                 parcial.salida_anterior = ResultadoDeRuta(ruta.ruta, ruta.efecto, ruta.detalle, huella)
                 parcial.detalle += ". Se conservó la salida anterior, que puede seguir en uso."
@@ -921,7 +923,7 @@ async def procesar_lote(
         _borrar_trabajo(trabajo)
     # Sin escritura, incluso ante una interrupción, avisar del posible DDS viejo sin darlo por verificado.
     for parcial in parciales:
-        if MOTIVO_SIN_CONTENIDO in parcial.motivos and parcial.salida_anterior is None:
+        if MOTIVO_SIN_CONTENIDO in parcial.motivos and not parcial.efecto_anterior_informado:
             parcial.detalle += ". Si había una salida anterior, puede seguir en uso."
     archivos = tuple(
         ResultadoDeArchivo(
