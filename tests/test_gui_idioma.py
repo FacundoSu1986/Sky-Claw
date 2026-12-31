@@ -97,6 +97,16 @@ async def test_ajustes_de_la_pagina_sin_perder_borrador(tmp_path, monkeypatch, t
             elementos = list(cliente.elements.values())
             html = "".join(str(getattr(e, "content", "")) for e in elementos)
             assert f"<h1>{titulo}</h1>" in html and guardar in html
+            (engranaje,) = [e for e in elementos if "sc-ajustes" in e.classes]
+            assert engranaje.props["title"] == engranaje.props["aria-label"] == titulo
+            salir = "Cerrar Sky-Claw" if codigo == "es" else "Close Sky-Claw"
+            assert salir in html and any(e.props.get("aria-label") == salir for e in elementos)
+            legales = (
+                ("Licencia GPL versión 3", "Componentes de terceros")
+                if codigo == "es"
+                else ("GPL version 3", "Third-party components")
+            )
+            assert set(legales) <= {e.text for e in elementos if isinstance(e, ui.button)}
             for item in vista._NAV:
                 for prefijo in ("nav.", "titulo.", "bajada."):
                     assert prefijo + item["key"] in idioma.ES
@@ -145,3 +155,13 @@ def test_claves_estaticas_y_familias_de_controles():
             assert prefijo + valor in idioma.ES
     for _, etiqueta, ayuda in vista._SETTINGS_SECRET_FIELDS:
         assert {etiqueta, ayuda} <= idioma.ES.keys()
+
+
+def test_estilo_del_engranaje_independiente_del_titulo():
+    from sky_claw.app.gui.gui_helpers import CSS_PATH
+
+    css = CSS_PATH.read_text(encoding="utf-8")
+    assert ".sc-hielo .sc-shell header button.sc-ajustes" in css
+    assert css.count(".sc-enterprise .sc-cuenta .sc-ajustes") == 5
+    for titulo in ("Ajustes", "Settings"):
+        assert f'[title="{titulo}"]' not in css

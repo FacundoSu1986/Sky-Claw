@@ -2279,7 +2279,7 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
 .sc-hielo .sc-perfil span { max-width: 100%; }
 .sc-hielo .sc-perfil > :last-child { color: #d5ebff !important; }
 .sc-hielo .sc-buscador { background: #070d16 !important; border-color: #44586d !important; }
-.sc-hielo .sc-shell header button[title="Ajustes"] { background: #101d29 !important; border-color: #4e6275 !important; }
+.sc-hielo .sc-shell header button.sc-ajustes { background: #101d29 !important; border-color: #4e6275 !important; }
 .sc-hielo .sc-ayuda { color: #b7c7d7 !important; font-size: 14px !important; }
 .sc-hielo .sc-nav:hover, .sc-hielo .sc-row:hover { background: #579bd319; }
 .sc-hielo .sc-nav[aria-current="page"] {
@@ -2883,7 +2883,7 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
 }
 .sc-enterprise .sc-cuenta { gap: 16px !important; }
 .sc-enterprise .sc-cuenta > div:empty { display: none; }
-.sc-enterprise .sc-cambiar-modo, .sc-enterprise .sc-modo, .sc-enterprise .sc-cuenta [title="Ajustes"] {
+.sc-enterprise .sc-cambiar-modo, .sc-enterprise .sc-modo, .sc-enterprise .sc-cuenta .sc-ajustes {
     color: var(--texto-control) !important;
     background: var(--hoja) !important;
     border: 1px solid var(--borde) !important;
@@ -2916,12 +2916,12 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
     padding: 0;
 }
 .sc-enterprise .sc-cambiar-modo:disabled { opacity: .65; cursor: progress; }
-.sc-enterprise .sc-cambiar-modo, .sc-enterprise .sc-cuenta [title="Ajustes"] { border-color: transparent !important; }
-.sc-enterprise .sc-cambiar-modo:hover, .sc-enterprise .sc-cuenta [title="Ajustes"]:hover {
+.sc-enterprise .sc-cambiar-modo, .sc-enterprise .sc-cuenta .sc-ajustes { border-color: transparent !important; }
+.sc-enterprise .sc-cambiar-modo:hover, .sc-enterprise .sc-cuenta .sc-ajustes:hover {
     background: var(--azul-suave) !important;
     color: var(--azul) !important;
 }
-.sc-enterprise .sc-cuenta [title="Ajustes"] svg { stroke: currentColor; width: 21px; height: 21px; }
+.sc-enterprise .sc-cuenta .sc-ajustes svg { stroke: currentColor; width: 21px; height: 21px; }
 .sc-enterprise .sc-cuenta button:hover { border-color: #849cbf !important; }
 .sc-enterprise .sc-identity { border-color: var(--borde); gap: 12px; }
 .sc-enterprise .sc-identity-text { max-width: min(19vw, 260px); }
@@ -3585,7 +3585,7 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
     .sc-enterprise .sc-shell header { gap: 8px !important; }
     .sc-enterprise .sc-cuenta { gap: 4px !important; }
     .sc-enterprise .sc-cambiar-modo { width: 34px; }
-    .sc-enterprise .sc-cuenta [title="Ajustes"], .sc-enterprise .sc-modo kbd { display: none !important; }
+    .sc-enterprise .sc-cuenta .sc-ajustes, .sc-enterprise .sc-modo kbd { display: none !important; }
     .sc-enterprise .sc-modo { padding-inline: 9px !important; }
     .sc-enterprise .sc-buscador { padding-right: 5px !important; padding-left: 32px !important; }
     .sc-enterprise .sc-cabecera-buscador svg { left: 9px !important; width: 16px; }

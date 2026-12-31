@@ -2131,6 +2131,7 @@ def _header(
             # Ahora navega a la sección "Settings" vía el callback de navegación.
             gear = (
                 ui.element("button")
+                .classes("sc-ajustes")
                 .props(f'title="{ajustes}" aria-label="{ajustes}"')
                 .style(
                     "width:40px; height:40px; display:flex; align-items:center; justify-content:center;"

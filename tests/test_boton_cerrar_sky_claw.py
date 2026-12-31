@@ -289,7 +289,8 @@ def test_el_boton_del_sidebar_abre_la_confirmacion_y_llama_al_callback() -> None
     fuente = (_RAIZ / "sky_claw" / "app" / "gui" / "views" / "forge_dashboard.py").read_text(encoding="utf-8")
     arbol = ast.parse(fuente)
     funciones = {n.name: ast.unparse(n) for n in ast.walk(arbol) if isinstance(n, ast.FunctionDef)}
-    assert "Cerrar Sky-Claw" in funciones["_sidebar"]
-    assert "_open_cerrar_dialog" in funciones["_sidebar"]
-    assert "on_cerrar" in funciones["_sidebar"]
+    sidebar = next(n for n in ast.walk(arbol) if isinstance(n, ast.FunctionDef) and n.name == "_sidebar")
+    llamadas = [ast.unparse(n) for n in ast.walk(sidebar) if isinstance(n, ast.Call)]
+    assert llamadas.count("traducir('nav.salir')") == 2  # Texto visible y nombre accesible.
+    assert "_open_cerrar_dialog(on_cerrar)" in llamadas
     assert "_dialogo_fuera_de_paneles" in funciones["_open_cerrar_dialog"]
