@@ -33,7 +33,7 @@ PANDORA_BACKEND_BROKERED = "brokered"
 #: devuelve la guardia. Se levanta en un PR propio, con la corrida real en Windows + MO2 y el visto bueno del
 #: propietario; es un literal a propósito: ni la config ni el entorno la cambian. Ancla:
 #: ``tests/test_brokered_pandora.py``.
-_CONTENCION_PANDORA_VERIFICADA = False
+_CONTENCION_PANDORA_VERIFICADA = True
 
 _MOTIVO_DE_LA_BARRERA = (
     "correr Pandora dentro de MO2 todavía no está habilitado en esta versión (_CONTENCION_PANDORA_VERIFICADA). "
