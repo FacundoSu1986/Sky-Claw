@@ -50,6 +50,7 @@ from sky_claw.local.native_parallax.experiments.revision import Medicion, Parame
 from sky_claw.local.native_parallax.gates import VERSION_DE_METRICAS, MetricasDeCalidad
 from sky_claw.local.native_parallax.integrate import (
     PONDERACION_DEL_PRODUCTO,
+    VERSION_DEL_INTEGRADOR,
     AlturaPlanaError,
     Bordes,
     EntradaInvalidaError,
@@ -78,7 +79,7 @@ __all__ = [
     "medir_textura",
 ]
 
-VERSION_DE_LA_MEDICION = "np-x0b.v2"
+VERSION_DE_LA_MEDICION = "np-x0b.v3"
 """Definición de lo que se mide (métricas del gate y ``error_de_altura``); entra en la descripción del corpus medido.
 
 v2: la altura sale de la integración ponderada (``PONDERACION_DEL_PRODUCTO``), la misma que publica el lote."""
@@ -208,6 +209,7 @@ def _descripcion_del_corpus_medido(
     """JSON canónico de lo que se midió y cómo (incluye la versión de las métricas y la de la medición)."""
     contenido = {
         "version_de_la_medicion": VERSION_DE_LA_MEDICION,
+        "integrador": VERSION_DEL_INTEGRADOR,
         "version_de_metricas": VERSION_DE_METRICAS,
         "especificacion": huella_especificacion(ESPECIFICACION_V1),
         "grilla": [n_filas, n_cols],

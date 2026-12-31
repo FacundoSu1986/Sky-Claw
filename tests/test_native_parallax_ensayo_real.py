@@ -11,7 +11,7 @@ import pytest
 
 from sky_claw.local.native_parallax import gates
 from sky_claw.local.native_parallax.bench import matsynth
-from sky_claw.local.native_parallax.experiments import calibracion, medicion, revision
+from sky_claw.local.native_parallax.experiments import calibracion, revision
 from sky_claw.local.native_parallax.integrate import Bordes, FiltroDeIntegracion
 
 EVIDENCIA = Path(__file__).resolve().parents[1] / "docs/design/research/native-parallax/np-d0b-matsynth-2026-12-27.json"
@@ -23,7 +23,7 @@ def test_el_ensayo_se_puede_recontar_sin_aceptar_ningun_mapa_por_esa_razon():
     assert datos["sha256_ficha"] == matsynth.SHA256_FICHA
     assert datos["convencion"] == "opengl"
     assert datos["reduccion"] == matsynth.VERSION_REDUCCION
-    assert datos["medicion"] == medicion.VERSION_DE_LA_MEDICION
+    assert datos["medicion"] == "np-x0b.v2"  # El registro histórico precede al cambio del integrador.
     assert datos["version_de_metricas"] == gates.VERSION_DE_METRICAS
     filas = datos["registros"]
     assert len(filas) == 239
