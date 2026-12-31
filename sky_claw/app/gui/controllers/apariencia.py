@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+from sky_claw.app.gui.idioma import CLAVE_IDIOMA, IDIOMAS, texto
 from sky_claw.app.gui.state import ReactiveStore
 from sky_claw.local.local_config import persistir_campo_bloqueante
 
@@ -32,15 +33,21 @@ def modo_enterprise_vigente(valor: object) -> str:
     return valor if isinstance(valor, str) and valor in MODOS_ENTERPRISE else OSCURO
 
 
+async def guardar_idioma(ruta: Path, idioma: object, store: ReactiveStore) -> str | None:
+    if not isinstance(idioma, str) or idioma not in IDIOMAS:
+        return texto("idioma.invalido")
+    return await _guardar_preferencia(ruta, CLAVE_IDIOMA, idioma, store)
+
+
 async def guardar_tema(ruta: Path, tema: object, store: ReactiveStore) -> str | None:
     if not isinstance(tema, str) or tema not in TEMAS:
-        return "La apariencia elegida no es válida."
+        return texto("tema.invalido")
     return await _guardar_preferencia(ruta, CLAVE_TEMA, tema, store)
 
 
 async def guardar_modo_enterprise(ruta: Path, modo: object, store: ReactiveStore) -> str | None:
     if not isinstance(modo, str) or modo not in MODOS_ENTERPRISE:
-        return "El modo de Enterprise elegido no es válido."
+        return texto("modo.invalido")
     return await _guardar_preferencia(ruta, CLAVE_MODO_ENTERPRISE, modo, store)
 
 
@@ -48,11 +55,15 @@ async def _guardar_preferencia(ruta: Path, clave: str, valor: str, store: Reacti
     """Publica el cambio sólo después de persistirlo, sin recargar el resto de Ajustes."""
     # La GUI usa Config (TOML). El escritor de un .json legacy descartaría este campo.
     if ruta.suffix.lower() == ".json":
-        return "La apariencia necesita el perfil TOML de Sky-Claw."
+        if clave == CLAVE_IDIOMA:
+            return texto("idioma.error")
+        return texto("tema.toml")
     try:
         await persistir_campo_bloqueante(ruta, clave, valor)
     except Exception:
         logger.exception("No se pudo guardar la apariencia en %s", ruta)
-        return "No se pudo guardar la apariencia. Se conserva la selección anterior."
+        if clave == CLAVE_IDIOMA:
+            return texto("idioma.error")
+        return texto("tema.error")
     store.set(clave, valor)
     return None

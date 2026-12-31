@@ -1,0 +1,147 @@
+"""Idioma de presentación y reapertura de Sky-Claw."""
+
+import asyncio
+import tomllib
+from string import Formatter
+
+import pytest
+
+from sky_claw.app.gui import idioma
+from sky_claw.app.gui.controllers import apariencia
+from sky_claw.app.gui.state import ReactiveStore
+
+
+def test_catalogos_completos_y_parametros_equivalentes():
+    def campos(texto):
+        return sorted(nombre for _, nombre, _, _ in Formatter().parse(texto) if nombre is not None)
+
+    assert idioma.ES.keys() == idioma.EN.keys()
+    for clave, original in idioma.ES.items():
+        assert original.strip() and idioma.EN[clave].strip()
+        assert campos(original) == campos(idioma.EN[clave]), clave
+
+
+def test_fallback_espanol_y_nombre_literal(monkeypatch):
+    store = ReactiveStore({"idioma_activo": "en"})
+    monkeypatch.setattr(idioma, "get_store", lambda: store)
+    assert idioma.texto("nav.Settings") == "Settings"
+    assert "{Ana}" in idioma.texto("bajada.Dashboard", nombre="{Ana}")
+    monkeypatch.delitem(idioma.EN, "nav.Settings")
+    assert idioma.texto("nav.Settings") == "Ajustes"
+
+
+@pytest.mark.parametrize("valor", [None, False, [], "EN", "en-US", ""])
+async def test_invalido_no_escribe_y_arranca_en_espanol(tmp_path, valor):
+    ruta = tmp_path / "config.toml"
+    store = ReactiveStore()
+    assert idioma.iniciar(ruta, store) == "es"
+    assert await apariencia.guardar_idioma(ruta, valor, store)
+    assert not ruta.exists()
+    ruta.write_text('idioma_gui = ["en"]')
+    assert idioma.iniciar(ruta, store) == "es"
+
+
+async def test_guardar_y_reabrir_sin_pisar_preferencias(tmp_path, monkeypatch):
+    monkeypatch.setenv("SKYCLAW_ISOLATED", "1")
+    ruta = tmp_path / "config.toml"
+    ruta.write_text('user_role = "Arquera"\n')
+    store = ReactiveStore()
+    assert idioma.iniciar(ruta, store) == "es"
+    assert (
+        await asyncio.gather(
+            apariencia.guardar_idioma(ruta, "en", store),
+            apariencia.guardar_tema(ruta, "enterprise", store),
+            apariencia.guardar_modo_enterprise(ruta, "claro", store),
+        )
+        == [None] * 3
+    )
+    assert store.get("idioma_activo") == "es" and store.get("idioma_gui") == "en"
+    assert tomllib.loads(ruta.read_text()) == dict(
+        user_role="Arquera", tema_gui="enterprise", modo_enterprise="claro", idioma_gui="en"
+    )
+    nuevo = ReactiveStore()
+    assert idioma.iniciar(ruta, nuevo) == "en-US"
+    assert nuevo.get("idioma_activo") == "en"
+    ruta.write_text("valor = [")
+    assert await apariencia.guardar_idioma(ruta, "es", nuevo)
+    assert nuevo.get("idioma_gui") == "en"
+    assert idioma.iniciar(ruta, ReactiveStore()) == "es"
+
+
+@pytest.mark.parametrize("tema", list(apariencia.TEMAS))
+@pytest.mark.parametrize(
+    ("codigo", "titulo", "guardar"), [("es", "Ajustes", "Guardar Ajustes"), ("en", "Settings", "Save settings")]
+)
+async def test_ajustes_de_la_pagina_sin_perder_borrador(tmp_path, monkeypatch, tema, codigo, titulo, guardar):
+    from types import SimpleNamespace
+
+    from nicegui import Client, core, ui
+
+    from sky_claw.app.gui import sky_claw_gui as gui
+    from sky_claw.app.gui.state import reactive_store
+    from sky_claw.app.gui.views import forge_dashboard as vista
+
+    ruta = tmp_path / "config.toml"
+    ruta.write_text(f'first_run = false\ntema_gui = "{tema}"\nidioma_gui = "{codigo}"\n')
+    monkeypatch.setenv("SKYCLAW_ISOLATED", "1")
+    monkeypatch.setattr(reactive_store, "_store", None)
+    monkeypatch.setattr(gui, "_state", None)
+    monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+    gui.set_runtime_context(SimpleNamespace(mo2_profile="Default"), ruta)
+    store = gui.get_store()
+    idioma.iniciar(ruta, store)
+    store.set("active_section", "Settings")
+    with Client(ui.page("/idioma"), request=None) as cliente:
+        try:
+            gui.main_page()
+            elementos = list(cliente.elements.values())
+            html = "".join(str(getattr(e, "content", "")) for e in elementos)
+            assert f"<h1>{titulo}</h1>" in html and guardar in html
+            for item in vista._NAV:
+                for prefijo in ("nav.", "titulo.", "bajada."):
+                    assert prefijo + item["key"] in idioma.ES
+                assert idioma.texto("nav." + item["key"]) in html
+            assert "reabrir" in html and "reopen" in html
+            (selector,) = [e for e in elementos if isinstance(e, ui.toggle) and e.options == idioma.IDIOMAS]
+            campo = next(e for e in elementos if isinstance(e, ui.input) and "sc-campo" in e.classes)
+            campo.set_value("Borrador")
+            otro = "en" if codigo == "es" else "es"
+            selector.set_value(otro)
+            async with asyncio.timeout(3):
+                while store.get("idioma_gui") != otro:
+                    await asyncio.sleep(0.01)
+            assert store.get("idioma_activo") == codigo
+            assert not campo.is_deleted and campo.value == "Borrador"
+            assert "Borrador" not in ruta.read_text()
+        finally:
+            cliente.delete()
+
+
+def test_claves_estaticas_y_familias_de_controles():
+    import ast
+    from pathlib import Path
+
+    from sky_claw.app.gui.views import forge_dashboard as vista
+    from sky_claw.avisos_legales import DOCUMENTOS_VISIBLES
+
+    for ruta in Path(idioma.__file__).parent.rglob("*.py"):
+        arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+        for nodo in ast.walk(arbol):
+            if (
+                isinstance(nodo, ast.Call)
+                and isinstance(nodo.func, ast.Name)
+                and nodo.func.id in {"texto", "traducir"}
+                and nodo.args
+                and isinstance(nodo.args[0], ast.Constant)
+            ):
+                assert nodo.args[0].value in idioma.ES, ruta
+    for prefijo, grupo in (
+        ("tema.", apariencia.TEMAS),
+        ("modo.", apariencia.MODOS_ENTERPRISE),
+        ("modo.usar.", apariencia.MODOS_ENTERPRISE),
+        ("legal.", DOCUMENTOS_VISIBLES),
+    ):
+        for valor in grupo:
+            assert prefijo + valor in idioma.ES
+    for _, etiqueta, ayuda in vista._SETTINGS_SECRET_FIELDS:
+        assert {etiqueta, ayuda} <= idioma.ES.keys()

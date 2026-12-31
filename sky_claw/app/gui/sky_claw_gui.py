@@ -43,6 +43,7 @@ from sky_claw.app.gui.controllers import (
 from sky_claw.app.gui.controllers.apariencia import (
     CLAVE_MODO_ENTERPRISE,
     CLAVE_TEMA,
+    guardar_idioma,
     guardar_modo_enterprise,
     guardar_tema,
     modo_enterprise_vigente,
@@ -98,6 +99,7 @@ from sky_claw.app.gui.gui_event_adapter import (
     event_bus,
 )
 from sky_claw.app.gui.gui_helpers import _load_css
+from sky_claw.app.gui.idioma import texto
 from sky_claw.app.gui.models.app_state import AppState, enrich_conflicts, get_app_state
 from sky_claw.app.gui.setup_wizard import SetupWizardModal
 from sky_claw.app.gui.state import ReactiveStore, get_store
@@ -676,7 +678,7 @@ def save_settings(
             continue
         crudo = str(payload.get(clave) or "").strip().lower()
         if crudo not in _MODO_LOCAL_DEFECTO_VALORES:
-            return "Valor no válido para las preferencias de aprobación automática"
+            return texto("ajustes.invalido")
         preferencias[clave] = _MODO_LOCAL_DEFECTO_VALORES[crudo]
 
     # Cambiar a un provider cloud requiere su clave: la tipeada ahora o el slot
@@ -702,7 +704,7 @@ def save_settings(
             except Exception:
                 has_generic = False
             if not (provider == current_provider and has_generic):
-                return f"Ingresá la API Key de {provider}: no hay una clave guardada para ese proveedor"
+                return texto("ajustes.falta", provider=provider)
 
     # Secretos → keyring, solo si el usuario tipeó algo (vacío = conservar).
     secrets_map = {
@@ -750,11 +752,11 @@ def save_settings(
 
 def _llm_reload_feedback(ok: bool, provider: str) -> dict[str, str]:
     """Seam puro: texto/tipo del toast según el resultado del hot-reload del LLM."""
-    nombre = provider.capitalize() or "el proveedor"
+    nombre = provider.capitalize() or texto("ajustes.generico")
     if ok:
-        return {"text": f"Proveedor LLM cambiado a {nombre} en caliente.", "type": "positive"}
+        return {"text": texto("ajustes.cambiado", nombre=nombre), "type": "positive"}
     return {
-        "text": f"Ajustes guardados, pero no se pudo recargar {nombre} en caliente — aplicará al reiniciar Sky-Claw.",
+        "text": texto("ajustes.pendiente", nombre=nombre),
         "type": "warning",
     }
 
@@ -1386,15 +1388,16 @@ def main_page() -> None:
                 ok = await ctx.reload_llm_provider(provider, api_key)
                 get_store().set(STORE_KEY_RITUAL_FEEDBACK, _llm_reload_feedback(ok, provider))
 
-            ui.notify("Ajustes guardados — recargando el proveedor LLM…", type="positive")
+            ui.notify(texto("ajustes.recargando"), type="positive")
             create_tracked_task(_reload(), name="gui-llm-reload")
         else:
             ui.notify(
-                "Ajustes guardados — los cambios de proveedor/clave aplican al reiniciar Sky-Claw",
+                texto("ajustes.reinicio"),
                 type="positive",
             )
 
     callbacks["on_settings_save"] = _on_settings_save
+    callbacks["on_idioma"] = lambda codigo: guardar_idioma(runtime.config_path, codigo, get_store())
     callbacks["on_tema"] = lambda tema: guardar_tema(runtime.config_path, tema, get_store())
     callbacks["on_modo_enterprise"] = lambda modo: guardar_modo_enterprise(runtime.config_path, modo, get_store())
 

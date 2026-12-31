@@ -141,7 +141,7 @@ def test_ningun_aviso_redibuja_la_placa_en_linea() -> None:
 
 # ── Los campos ──────────────────────────────────────────────────────────────────
 #: Los dos campos que se dibujan solos: van sin borde de Quasar dentro de una caja propia.
-_CAMPOS_CON_CAJA_PROPIA = {("views/forge_dashboard.py", "Busca"), ("views/forge_dashboard.py", "Habla")}
+_CAMPOS_CON_CAJA_PROPIA = {("views/forge_dashboard.py", "nav.buscar_nombre"), ("views/forge_dashboard.py", "Habla")}
 
 
 def test_todo_campo_del_shell_se_lee_sobre_fondo_oscuro() -> None:
@@ -161,7 +161,7 @@ def test_todo_campo_del_shell_se_lee_sobre_fondo_oscuro() -> None:
             vistos += 1
             assert "dark" in textos.get("props", "").split(), f"{relativo}: {ast.unparse(nodo)[:90]}"
             if "sc-campo" not in textos.get("classes", "").split():
-                exentos.add((relativo, re.findall(r"placeholder='(\w+)", ast.unparse(nodo))[0]))
+                exentos.add((relativo, re.findall(r"placeholder=(?:traducir\()?'([\w.]+)", ast.unparse(nodo))[0]))
 
     assert vistos >= 12, "el censo no está mirando los campos"
     assert exentos == _CAMPOS_CON_CAJA_PROPIA

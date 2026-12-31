@@ -77,9 +77,11 @@ from sky_claw.app.gui.icons import (
     _ICON_UNLOCK,
     _icon_emblema,
 )
+from sky_claw.app.gui.idioma import CLAVE_IDIOMA, IDIOMAS
+from sky_claw.app.gui.idioma import texto as traducir
 from sky_claw.app.gui.ornaments import divisor_linea_html, emblema_html, filo_de_boton, medallon_html
 from sky_claw.app.gui.state import get_store
-from sky_claw.avisos_legales import DOCUMENTOS_VISIBLES, URL_CODIGO, leer_documento
+from sky_claw.avisos_legales import URL_CODIGO, leer_documento
 from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 
 from . import enterprise
@@ -197,20 +199,17 @@ LIVE_REFRESH_SECONDS = 2.5
 
 # ── Navigation (label, section key, lucide path, tone) ─────────────────────────
 _NAV: list[dict[str, str]] = [
-    {"label": "Panel", "key": "Dashboard", "d": "M3 9.5 12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"},
+    {"key": "Dashboard", "d": "M3 9.5 12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"},
     {
-        "label": "Mods",
         "key": "Mods",
         "d": "M21 16V8a2 2 0 0 0-1-1.7l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.7l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z",
     },
     {
-        "label": "Conflictos",
         "key": "Conflicts",
         "d": "M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01",
     },
-    {"label": "Descargas", "key": "Downloads", "d": "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"},
+    {"key": "Downloads", "d": "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"},
     {
-        "label": "Ajustes",
         "key": "Settings",
         "d": "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6",
     },
@@ -365,7 +364,7 @@ def _cb(callbacks: dict[str, Callable], name: str) -> Callable | None:
 def _fmt_pct(value: float | None) -> str:
     """Format a 0-100 metric as ``"NN%"``, or ``"N/D"`` when unknown (None)."""
     if value is None:
-        return "N/D"
+        return traducir("nav.nd")
     return f"{int(round(value))}%"
 
 
@@ -626,7 +625,9 @@ def render_forge_dashboard(
                 .style("flex:1; min-height:0; overflow-y:auto; padding:28px 32px 44px;")
             ):
                 if active_section not in ("Dashboard", "Panel"):
-                    rotulo = next((s["label"] for s in _NAV if s["key"] == active_section), active_section)
+                    rotulo = next(
+                        (traducir("nav." + s["key"]) for s in _NAV if s["key"] == active_section), active_section
+                    )
                     ui.html(f"<h1>{_e(rotulo)}</h1>").classes("sc-titulo-pagina")
                 if active_section in ("Dashboard", "Panel"):
                     _tablero(active, pending, conflicts, storage, mods, callbacks)
@@ -725,7 +726,7 @@ def _sidebar(
             f'<div class="sc-lateral-emblema">{_icon_emblema(tamano=100)}</div>'
             '<div style="min-width:0;">'
             '<div style="font-family:\'Cinzel\',serif; font-weight:800; font-size:20px; letter-spacing:.16em; color:#f1e6cf; line-height:1;">SKY<span style="color:#c8a86a;">·</span>CLAW</div>'
-            "<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:12.5px; color:#b3955c; margin-top:4px;\">Forja del Dovahkiin</div>"
+            f"<div style=\"font-family:'EB Garamond',serif; font-style:italic; font-size:12.5px; color:#b3955c; margin-top:4px;\">{_e(traducir('nav.marca'))}</div>"
             "</div></div>"
         )
         # Connection — driven by the real websocket state (Codex review on #208);
@@ -734,10 +735,10 @@ def _sidebar(
         # animación inline (contrato congelado en test_gui_theme_contracts.py).
         if connected:
             dot = 'class="sc-deco" style="width:9px; height:9px; border-radius:50%; background:#5f9c6b; box-shadow:0 0 9px #5f9c6b; animation:scPulse 2.6s ease-in-out infinite;"'
-            border, label, label_color = "rgba(95,156,107,.28)", "DAEMON CONECTADO", "#bfcfb6"
+            border, label, label_color = "rgba(95,156,107,.28)", traducir("nav.conectado"), "#bfcfb6"
         else:
             dot = 'style="width:9px; height:9px; border-radius:50%; background:#857c69;"'
-            border, label, label_color = "rgba(200,168,106,.18)", "DAEMON DESCONECTADO", "#a39a85"
+            border, label, label_color = "rgba(200,168,106,.18)", traducir("nav.desconectado"), "#a39a85"
         ui.html(
             f'<div class="sc-conexion" data-conectado="{int(connected)}" style="margin:14px 18px 4px; padding:9px 12px; display:flex; align-items:center; gap:10px; background:rgba(0,0,0,.28); border:1px solid {border}; border-radius:3px;">'
             f"<span {dot}></span>"
@@ -751,9 +752,9 @@ def _sidebar(
             ui.html(perfil_html).classes("sc-perfil-activo")
         ui.html('<div class="sc-trenza" aria-hidden="true"></div>')
         # Nav
-        with ui.element("nav").classes("sc-lateral-nav").props('aria-label="Navegación principal"'):
+        with ui.element("nav").classes("sc-lateral-nav").props(f'aria-label="{traducir("nav.principal")}"'):
             ui.html(
-                "<div style=\"font-family:'Cinzel',serif; font-size:10px; font-weight:600; letter-spacing:.28em; color:#a69d88; padding:6px 12px 12px;\">NAVEGACIÓN</div>"
+                f"<div style=\"font-family:'Cinzel',serif; font-size:10px; font-weight:600; letter-spacing:.28em; color:#a69d88; padding:6px 12px 12px;\">{_e(traducir('nav.titulo'))}</div>"
             )
             on_nav = _cb(callbacks, "on_navigate")
             for item in _NAV:
@@ -769,10 +770,10 @@ def _sidebar(
                     ui.element("button")
                     .classes("sc-btn sc-btn--ghost")
                     .style("width:100%; padding:8px 12px; font-size:11px; letter-spacing:.12em;")
-                    .props('aria-label="Cerrar Sky-Claw"')
+                    .props(f'aria-label="{traducir("nav.salir")}"')
                 )
                 with cerrar:
-                    ui.html(f"{enterprise.icono('salir')}<span>Cerrar Sky-Claw</span>")
+                    ui.html(f"{enterprise.icono('salir')}<span>{_e(traducir('nav.salir'))}</span>")
                 cerrar.on("click", lambda _=None: _open_cerrar_dialog(on_cerrar))
         # Vitality
         _vitals()
@@ -781,12 +782,14 @@ def _sidebar(
 def _open_cerrar_dialog(on_cerrar: Callable) -> None:
     """Confirmación de «Cerrar Sky-Claw» (P21): apaga limpio, salvo con un ritual en curso."""
     card = "width:min(460px, 92vw); max-width:none; padding:22px 24px; color:#e8e2d4;"
-    with _dialogo_fuera_de_paneles("Cerrar Sky-Claw") as dialog, ui.element("div").classes(_TARJETA_MODAL).style(card):
+    with (
+        _dialogo_fuera_de_paneles(traducir("nav.salir")) as dialog,
+        ui.element("div").classes(_TARJETA_MODAL).style(card),
+    ):
         ui.html(
-            "<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">CERRAR SKY-CLAW</div>"
+            f"<div style=\"font-family:'Cinzel',serif; font-weight:700; font-size:15px; letter-spacing:.1em; color:#f1e6cf; margin-bottom:6px;\">{_e(traducir('nav.cierre'))}</div>"
             "<div style=\"font-family:'EB Garamond',serif; font-size:13.5px; color:#c9c0aa; line-height:1.45; margin-bottom:14px;\">"
-            "Sky-Claw se cierra de forma ordenada: termina lo pendiente, libera MO2 y suelta sus archivos. "
-            "Si hay un ritual corriendo no se cierra: esperá a que termine.</div>"
+            f"{_e(traducir('nav.cierre_aviso'))}</div>"
         )
         with ui.element("div").style("display:flex; gap:11px; justify-content:flex-end;"):
             cancel = (
@@ -795,7 +798,7 @@ def _open_cerrar_dialog(on_cerrar: Callable) -> None:
                 .style("padding:9px 18px; font-size:12px; letter-spacing:.08em;")
             )
             with cancel:
-                ui.html("Cancelar")
+                ui.html(traducir("nav.cancelar"))
             cancel.on("click", lambda _=None: dialog.close())
             ok = (
                 ui.element("button")
@@ -803,7 +806,7 @@ def _open_cerrar_dialog(on_cerrar: Callable) -> None:
                 .style("padding:9px 18px; font-size:12px; letter-spacing:.08em;")
             )
             with ok:
-                ui.html("Cerrar")
+                ui.html(traducir("nav.cerrar"))
 
             def _confirm(_: Any = None) -> None:
                 dialog.close()
@@ -827,7 +830,7 @@ def _perfil_mo2_html(perfil: str | None) -> str:
         '<div class="sc-perfil" style="margin:8px 18px 0; padding:8px 12px; display:flex; align-items:baseline; gap:9px;'
         ' background:rgba(0,0,0,.28); border:1px solid rgba(200,168,106,.18); border-radius:4px;">'
         f"{enterprise.icono('perfil')}"
-        "<span style=\"flex-shrink:0; font-family:'Spline Sans Mono',monospace; font-size:9.5px; letter-spacing:.14em; color:#a69d88;\">PERFIL MO2</span>"
+        f"<span style=\"flex-shrink:0; font-family:'Spline Sans Mono',monospace; font-size:9.5px; letter-spacing:.14em; color:#a69d88;\">{_e(traducir('nav.perfil'))}</span>"
         f"<span style=\"flex:1; min-width:0; font-family:'Spline Sans Mono',monospace; font-size:11.5px; color:#e6dcc4;"
         f' overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="{_e(nombre)}">{_e(nombre)}</span></div>'
     )
@@ -872,7 +875,7 @@ def _nav_item(item: dict[str, str], is_active: bool, count: int | None, on_nav: 
             f'<span style="position:absolute; left:0; top:18%; bottom:18%; width:2.5px; border-radius:2px;'
             f' background:linear-gradient(180deg,#ffd27a,#ff8a24); opacity:{marker}; box-shadow:0 0 12px rgba(255,140,30,.7);"></span>'
             f'<svg viewBox="0 0 24 24" fill="none" stroke="{icon_color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" width="18" height="18" style="flex-shrink:0;"><path d="{item["d"]}"></path></svg>'
-            f'<span class="sc-destino" style="flex:1; min-width:0; font-family:\'Cinzel\',serif; font-size:14px; font-weight:500; letter-spacing:.06em; color:{label_color};">{_e(item["label"])}</span>'
+            f'<span class="sc-destino" style="flex:1; min-width:0; font-family:\'Cinzel\',serif; font-size:14px; font-weight:500; letter-spacing:.06em; color:{label_color};">{_e(traducir("nav." + item["key"]))}</span>'
             f"{count_html}"
         ).style(_FRAGMENTO)
 
@@ -888,14 +891,14 @@ def _vitals_html() -> str:
     """
     store = get_store()
     rows = [
-        ("Procesador", store.get(STORE_KEY_CPU), "#7bb888", "#2f5036"),
-        ("Gráficos", store.get(STORE_KEY_GPU), "#c8a86a", "#6a5026"),
-        ("Memoria", store.get(STORE_KEY_RAM), "#86b9d4", "#3a5a6a"),
+        (traducir("nav.cpu"), store.get(STORE_KEY_CPU), "#7bb888", "#2f5036"),
+        (traducir("nav.gpu"), store.get(STORE_KEY_GPU), "#c8a86a", "#6a5026"),
+        (traducir("nav.ram"), store.get(STORE_KEY_RAM), "#86b9d4", "#3a5a6a"),
     ]
     bars = "".join(
         f'<div class="sc-recurso" style="margin-bottom:11px;">'
         f'<div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:4px;">'
-        f"<span style=\"font-family:'EB Garamond',serif; font-size:12.5px; color:#b8b1a0;\">{lbl}</span>"
+        f"<span style=\"font-family:'EB Garamond',serif; font-size:12.5px; color:#b8b1a0;\">{_e(lbl)}</span>"
         f"<span style=\"font-family:'Spline Sans Mono',monospace; font-size:11px; color:{col};\">{_fmt_pct(val)}</span></div>"
         f'<div style="height:5px; border-radius:3px; background:rgba(255,255,255,.06); overflow:hidden; box-shadow:inset 0 1px 2px rgba(0,0,0,.5);">'
         f'<div style="height:100%; width:{_vital_bar_width(val)}%; border-radius:3px; background:linear-gradient(90deg,{dim},{col}); box-shadow:0 0 8px {col};"></div></div></div>'
@@ -903,7 +906,7 @@ def _vitals_html() -> str:
     )
     return (
         '<div class="sc-vitalidad" style="padding:16px 20px 18px; border-top:1px solid rgba(200,168,106,.16);">'
-        "<div style=\"font-family:'Cinzel',serif; font-size:10px; font-weight:600; letter-spacing:.22em; color:#a69d88; margin-bottom:12px;\">VITALIDAD DEL SISTEMA</div>"
+        f"<div style=\"font-family:'Cinzel',serif; font-size:10px; font-weight:600; letter-spacing:.22em; color:#a69d88; margin-bottom:12px;\">{_e(traducir('nav.sistema'))}</div>"
         f"{bars}"
         '<div style="margin-top:14px; display:flex; align-items:center; justify-content:space-between;">'
         "<span style=\"font-family:'Spline Sans Mono',monospace; font-size:10px; color:#a69d88;\">v2.0 · NORDIC</span>"
@@ -1225,18 +1228,18 @@ def _modo_local_panel() -> None:
     if on:
         icon, label, color, border, title = (
             _ICON_UNLOCK,
-            "Modo local",
+            traducir("nav.local"),
             "#9bbf8e",
             "rgba(95,156,107,.5)",
-            "Auto-aprobando acciones (estás en la PC). F8 para alternar.",
+            traducir("nav.auto"),
         )
     else:
         icon, label, color, border, title = (
             _ICON_LOCK,
-            "Confirmar",
+            traducir("nav.confirmar"),
             "#a39a85",
             "rgba(200,168,106,.28)",
-            "Pide confirmación antes de cada acción. F8 para alternar.",
+            traducir("nav.manual"),
         )
     btn = (
         ui.element("button")
@@ -2047,7 +2050,7 @@ def _atajo_modo_enterprise(on_modo: Callable[[str], Awaitable[str | None]]) -> N
 
     def actualizar() -> None:
         modo = destino()
-        boton.props["aria-label"] = boton.props["title"] = f"Usar modo {modo}"
+        boton.props["aria-label"] = boton.props["title"] = traducir("modo.usar." + modo)
         dibujo.content = enterprise.icono("sol" if modo == CLARO else "luna")
 
     async def alternar() -> None:
@@ -2075,19 +2078,15 @@ def _header(
     identity = identity or {}
     name = identity.get("name") or "Dovahkiin"
     role = identity.get("role") or "Maestro de la Forja"
-    titles = {
-        "Dashboard": ("PANEL DEL DRACONATO", f"Tu salón, {name} — todo en su sitio."),
-        "Mods": ("ARSENAL DE LA FORJA", "Cada mod, montando guardia."),
-        "Conflicts": ("DISPUTAS EN LA FORJA", "Juzga cada conflicto."),
-        "Downloads": ("PUERTA DE APROBACIÓN", "El guardián aguarda."),
-        "Settings": ("CÁMARA DE AJUSTES", "Afina la forja."),
-    }
-    title, sub = titles.get(section, titles["Dashboard"])
+    destino = section if any(item["key"] == section for item in _NAV) else "Dashboard"
+    title = traducir("titulo." + destino)
+    sub = traducir("bajada." + destino, nombre=name)
     hdr = (
         "position:sticky; top:0; z-index:20; height:74px; flex-shrink:0; display:flex; align-items:center; gap:16px; padding:0 22px;"
         "background:linear-gradient(180deg,#1a120c,#0b0e14); border-bottom:1px solid rgba(62,39,35,.9);"
         "box-shadow:0 8px 26px -14px rgba(0,0,0,.9);"
     )
+    ajustes = traducir("nav.Settings")
     with ui.element("header").style(hdr):
         ui.html(
             '<div class="sc-dintel" style="position:absolute; left:0; right:0; bottom:-1px; height:1px; background:linear-gradient(90deg,transparent,rgba(200,168,106,.45),transparent);"></div>'
@@ -2102,17 +2101,16 @@ def _header(
                 '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#7a7159" stroke-width="2" stroke-linecap="round" style="position:absolute; left:14px; top:50%; transform:translateY(-50%); z-index:1; pointer-events:none;"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>'
             )
             search = (
-                ui.input(placeholder="Busca mods por nombre…", value=initial_query)
+                ui.input(placeholder=traducir("nav.buscar_nombre"), value=initial_query)
                 .classes("sc-buscador")
-                .props(
-                    'borderless dense dark aria-label="Buscar mods" input-style="color:#e8e2d4; font-family:EB Garamond,serif"'
-                )
+                .props('borderless dense dark input-style="color:#e8e2d4; font-family:EB Garamond,serif"')
                 .style(
                     "width:100%; padding:0 14px 0 36px; background:rgba(62,39,35,.45);"
                     " border:1px solid rgba(200,168,106,.28); border-radius:5px;"
                     " box-shadow:inset 0 2px 6px rgba(0,0,0,.45);"
                 )
             )
+            search.props["aria-label"] = traducir("nav.buscar")
             on_search = _cb(callbacks, "on_search")
             if on_search:
                 search.on("keydown.enter", lambda _=None: on_search((search.value or "").strip()))
@@ -2133,7 +2131,7 @@ def _header(
             # Ahora navega a la sección "Settings" vía el callback de navegación.
             gear = (
                 ui.element("button")
-                .props('title="Ajustes" aria-label="Ajustes"')
+                .props(f'title="{ajustes}" aria-label="{ajustes}"')
                 .style(
                     "width:40px; height:40px; display:flex; align-items:center; justify-content:center;"
                     " background:rgba(62,39,35,.4); border:1px solid rgba(200,168,106,.22); border-radius:5px; cursor:pointer;"
@@ -2295,7 +2293,7 @@ def _hero(active: int, conflicts: int, callbacks: dict[str, Callable]) -> None:
             ).style(_FRAGMENTO)
         with ui.element("div").classes("sc-hero-texto"):
             if empresa:
-                ui.html("<h1>Panel de control</h1>")
+                ui.html(f"<h1>{_e(traducir('nav.panel'))}</h1>")
             else:
                 ui.html(
                     '<div class="sc-hero-cejilla" aria-hidden="true">ᛞᚱᚪᚷᚩᚾᛒᚩᚱᚾ</div>'
@@ -3215,10 +3213,10 @@ def _open_resolve_dialog(c: dict[str, Any], on_resolve: Callable) -> None:
 
 
 _SETTINGS_SECRET_FIELDS: list[tuple[str, str, str]] = [
-    ("llm_api_key", "CLAVE API DEL PROVEEDOR", "Dejar vacío para no cambiar"),
-    ("nexus_api_key", "NEXUS MODS API KEY", "Opcional — descargas automáticas"),
-    ("search_api_key", "BRAVE SEARCH API KEY", "Opcional — búsqueda por descripción"),
-    ("telegram_bot_token", "TELEGRAM BOT TOKEN", "Opcional — notificaciones HITL"),
+    ("llm_api_key", "ajustes.clave", "ajustes.vacio"),
+    ("nexus_api_key", "ajustes.nexus_key", "ajustes.nexus"),
+    ("search_api_key", "ajustes.brave_key", "ajustes.brave"),
+    ("telegram_bot_token", "ajustes.telegram_key", "ajustes.telegram"),
 ]
 
 _LBL = "font-family:'Cinzel',serif; font-size:11px; font-weight:600; letter-spacing:.18em; color:#b8a87e;"
@@ -3240,24 +3238,27 @@ def _entorno_secciones(snapshot: Any) -> list[tuple[str, list[tuple[str, str]]]]
     mo2 = getattr(snapshot, "mo2", None)
     filas_skyrim = (
         [
-            ("Edición", str(getattr(skyrim.edition, "value", skyrim.edition))),
-            ("Versión", str(skyrim.version) or "No detectada"),
-            ("Ruta", str(skyrim.path)),
+            (traducir("entorno.edicion"), str(getattr(skyrim.edition, "value", skyrim.edition))),
+            (traducir("entorno.version"), str(skyrim.version) or traducir("entorno.ausente")),
+            (traducir("entorno.ruta"), str(skyrim.path)),
         ]
         if skyrim is not None
-        else [("Estado", "No detectado")]
+        else [(traducir("entorno.estado"), traducir("entorno.faltante"))]
     )
     filas_mo2 = (
-        [("Ruta", str(mo2.path)), ("Perfiles", ", ".join(str(p) for p in mo2.profiles) or "Ninguno")]
+        [
+            (traducir("entorno.ruta"), str(mo2.path)),
+            (traducir("entorno.perfiles"), ", ".join(str(p) for p in mo2.profiles) or traducir("entorno.ninguno")),
+        ]
         if mo2 is not None
-        else [("Estado", "No detectado")]
+        else [(traducir("entorno.estado"), traducir("entorno.faltante"))]
     )
     filas_tools = [(str(t.name), str(t.exe_path)) for t in tools.values()]
-    filas_tools += [(str(m.name), "No detectada") for m in getattr(snapshot, "missing", None) or []]
+    filas_tools += [(str(m.name), traducir("entorno.ausente")) for m in getattr(snapshot, "missing", None) or []]
     return [
         ("SKYRIM", filas_skyrim),
         ("MOD ORGANIZER 2", filas_mo2),
-        ("HERRAMIENTAS", filas_tools or [("Estado", "Ninguna detectada")]),
+        (traducir("entorno.herramientas"), filas_tools or [(traducir("entorno.estado"), traducir("entorno.ninguna"))]),
     ]
 
 
@@ -3284,17 +3285,17 @@ def _open_documento_legal_dialog(documento: str) -> None:
     """Muestra un texto legal completo dentro de la app; si falta, dice dónde leerlo."""
     texto = leer_documento(documento)
     if texto is None:
-        ui.notify(f"No se pudo abrir el documento en esta instalación. Está en {URL_CODIGO}", type="negative")
+        ui.notify(traducir("legal.error", url=URL_CODIGO), type="negative")
         return
     card = (
         "width:min(860px,92vw); max-width:92vw; max-height:86vh; padding:22px 24px; color:#e8e2d4;"
         "display:flex; flex-direction:column; gap:14px;"
     )
     with (
-        _dialogo_fuera_de_paneles(DOCUMENTOS_VISIBLES[documento]) as dialog,
+        _dialogo_fuera_de_paneles(traducir("legal." + documento)) as dialog,
         ui.element("div").classes(_TARJETA_MODAL).style(card),
     ):
-        ui.label(DOCUMENTOS_VISIBLES[documento]).props("role=heading aria-level=2").style(
+        ui.label(traducir("legal." + documento)).props("role=heading aria-level=2").style(
             "font-family:'Cinzel',serif; font-weight:700; font-size:16px; color:#f1e6cf;"
         )
         # ``tabindex``: sin él, el texto no se puede recorrer con el teclado.
@@ -3309,7 +3310,7 @@ def _open_documento_legal_dialog(documento: str) -> None:
             .style("align-self:flex-end; flex:none; padding:9px 18px; font-size:12px; letter-spacing:.08em;")
         )
         with cerrar:
-            ui.html("Cerrar")
+            ui.html(traducir("nav.cerrar"))
         cerrar.on("click", lambda _=None: dialog.close())
     dialog.open()
 
@@ -3348,7 +3349,12 @@ def _selector_visual(
 def _selector_de_tema(on_tema: Callable[[str], Awaitable[str | None]]) -> None:
     """Sólo se repinta este control al cambiar la apariencia en otra ventana."""
     store = get_store()
-    _selector_visual("Apariencia", TEMAS, lambda: tema_vigente(store.get(CLAVE_TEMA)), on_tema)
+    _selector_visual(
+        traducir("ajustes.tema"),
+        {k: traducir("tema." + k) for k in TEMAS},
+        lambda: tema_vigente(store.get(CLAVE_TEMA)),
+        on_tema,
+    )
 
 
 def _selector_modo_enterprise(on_modo: Callable[[str], Awaitable[str | None]]) -> None:
@@ -3358,13 +3364,28 @@ def _selector_modo_enterprise(on_modo: Callable[[str], Awaitable[str | None]]) -
         return modo_enterprise_vigente(store.get(CLAVE_MODO_ENTERPRISE))
 
     with _BloqueConTema("div").classes("sc-color-enterprise") as bloque:
-        ui.label("Modo de Enterprise")
-        selector = _selector_visual("Modo de Enterprise", MODOS_ENTERPRISE, vigente, on_modo)
+        ui.label(traducir("ajustes.modo"))
+        selector = _selector_visual(
+            traducir("ajustes.modo"), {k: traducir("modo." + k) for k in MODOS_ENTERPRISE}, vigente, on_modo
+        )
 
     def sincronizar() -> None:
         selector.set_value(vigente())
 
     bloque.al_cambiar(CLAVE_MODO_ENTERPRISE, sincronizar)
+
+
+def _selector_idioma(guardar: Callable[[str], Awaitable[str | None]]) -> None:
+    store = get_store()
+
+    def vigente() -> str:
+        return str(store.get(CLAVE_IDIOMA, "es"))
+
+    with _BloqueConTema("div") as bloque:
+        ui.label(traducir("idioma.etiqueta"))
+        selector = _selector_visual(traducir("idioma.etiqueta"), IDIOMAS, vigente, guardar)
+        ui.html(f'<div class="sc-ayuda" style="{_HINT}">{_e(traducir("idioma.aviso"))}</div>')
+    bloque.al_cambiar(CLAVE_IDIOMA, lambda: selector.set_value(vigente()))
 
 
 def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -> None:
@@ -3385,10 +3406,12 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
             badge = ""
             if password:
                 configured = key_status.get(key, False)
-                color, txt = ("#7fc08c", "Configurada") if configured else ("#a39a85", "Sin clave")
+                color, txt = (
+                    ("#7fc08c", traducir("ajustes.configurada")) if configured else ("#a39a85", traducir("ajustes.sin"))
+                )
                 badge = (
                     f" <span style=\"font-family:'Spline Sans Mono',monospace; font-size:10px;"
-                    f' color:{color};">[{txt}]</span>'
+                    f' color:{color};">[{_e(txt)}]</span>'
                 )
             ui.html(f'<span style="{_LBL}">{_e(label)}{badge}</span>')
             inp = (
@@ -3405,29 +3428,36 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
     on_tema = _cb(callbacks, "on_tema")
     if on_tema is not None:
         with ui.element("section").classes("sc-placa sc-seccion"):
-            ui.html(_cabecera_de_seccion_html("community_shaders", "Apariencia"))
+            ui.html(_cabecera_de_seccion_html("community_shaders", traducir("ajustes.tema")))
             _selector_de_tema(on_tema)
             on_modo = _cb(callbacks, "on_modo_enterprise")
             if on_modo is not None:
                 _selector_modo_enterprise(on_modo)
-            ui.html(
-                f'<span class="sc-ayuda" style="{_HINT}">Forja es el tema predeterminado. '
-                "Los cambios de apariencia se guardan automáticamente.</span>"
-            )
+            ui.html(f'<span class="sc-ayuda" style="{_HINT}">{_e(traducir("tema.ayuda"))}</span>')
+            on_idioma = _cb(callbacks, "on_idioma")
+            if on_idioma is not None:
+                _selector_idioma(on_idioma)
 
     # ── Identidad (cierra A3: el header pinta estos valores) ──
     with ui.element("section").classes("sc-placa sc-seccion"):
-        ui.html(_cabecera_de_seccion_html("martillo", "Identidad del Dovahkiin", empresa="Perfil de usuario"))
+        ui.html(
+            _cabecera_de_seccion_html("martillo", traducir("ajustes.identidad"), empresa=traducir("ajustes.perfil"))
+        )
         # Misma semántica que los secretos: save_settings ignora los vacíos,
         # así que el hint lo hace explícito (review Copilot en #221).
         _text_field(
-            "user_display_name", "NOMBRE VISIBLE", str(identity.get("name") or ""), hint="Dejar vacío para no cambiar"
+            "user_display_name",
+            traducir("ajustes.nombre"),
+            str(identity.get("name") or ""),
+            hint=traducir("ajustes.vacio"),
         )
-        _text_field("user_role", "TÍTULO / ROL", str(identity.get("role") or ""), hint="Dejar vacío para no cambiar")
+        _text_field(
+            "user_role", traducir("ajustes.rol"), str(identity.get("role") or ""), hint=traducir("ajustes.vacio")
+        )
 
     # ── Proveedor IA + claves ──
     with ui.element("section").classes("sc-placa sc-seccion"):
-        ui.html(_cabecera_de_seccion_html("cuervo", "Proveedor de IA"))
+        ui.html(_cabecera_de_seccion_html("cuervo", traducir("ajustes.proveedor")))
         # Receta .sc-toggle (styles.css). toggle-color/toggle-text-color = sc-tema,
         # un nombre SIN clase en Quasar: con el default (primary) la opción activa
         # recibe .bg-primary/.text-white, que son !important en la capa
@@ -3443,45 +3473,39 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
             .style("align-self:flex-start;")
         )
         for key, label, hint in _SETTINGS_SECRET_FIELDS:
-            _text_field(key, label, hint=hint, password=True)
+            _text_field(key, traducir(label), hint=traducir(hint), password=True)
         # A diferencia de los secretos, el chat id se persiste tal cual (vaciar
         # el campo quita el destino de notificaciones).
         _text_field(
             "telegram_chat_id",
             "TELEGRAM CHAT ID",
             str(settings.get("telegram_chat_id") or ""),
-            hint="Vaciar para quitar el destino de notificaciones",
+            hint=traducir("ajustes.destino"),
         )
 
     # ── Aprobaciones (preferencia persistida de «Modo local») ──
     with ui.element("section").classes("sc-placa sc-seccion"):
-        ui.html(_cabecera_de_seccion_html("pending", "Aprobaciones"))
+        ui.html(_cabecera_de_seccion_html("pending", traducir("ajustes.aprobaciones")))
         aprobaciones_toggle = (
             ui.toggle(
-                {False: "Confirmar cada ritual", True: "Aprobar rituales automáticamente"},
+                {False: traducir("ajustes.ritual"), True: traducir("ajustes.auto_ritual")},
                 value=settings.get("modo_local_defecto") is True,
             )
             .classes("sc-toggle")
             .props("unelevated toggle-color=sc-tema toggle-text-color=sc-tema")
             .style("align-self:flex-start;")
         )
-        ui.html(
-            f'<span class="sc-ayuda" style="{_HINT}">Arranca cada sesión de esta PC en «Modo local» (F8 lo alterna al vuelo).</span>'
-        )
+        ui.html(f'<span class="sc-ayuda" style="{_HINT}">{_e(traducir("ajustes.aviso_local"))}</span>')
         descargas_toggle = (
             ui.toggle(
-                {False: "Confirmar cada descarga", True: "Aprobar descargas automáticamente"},
+                {False: traducir("ajustes.descarga"), True: traducir("ajustes.auto_descarga")},
                 value=settings.get("descargas_auto") is True,
             )
             .classes("sc-toggle")
             .props("unelevated toggle-color=sc-tema toggle-text-color=sc-tema")
             .style("align-self:flex-start;")
         )
-        ui.html(
-            f'<span class="sc-ayuda" style="{_HINT}">Con esto, «Instalar» descarga de internet sin preguntar. Vale sólo para lo que '
-            "iniciás vos desde esta pantalla: las descargas que pida el agente o Telegram siguen pidiendo "
-            "confirmación, igual que la promoción de un sandbox y las confirmaciones de DynDOLOD.</span>"
-        )
+        ui.html(f'<span class="sc-ayuda" style="{_HINT}">{_e(traducir("ajustes.aviso_descarga"))}</span>')
 
     # ── Guardar ──
     if on_save is not None:
@@ -3499,7 +3523,7 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
             .style("align-self:flex-start; padding:11px 24px; letter-spacing:.08em;")
         )
         with btn:
-            ui.html("Guardar Ajustes")
+            ui.html(traducir("ajustes.guardar"))
         btn.on("click", _collect_and_save)
 
     # ── Entorno detectado (sólo lectura) ──
@@ -3507,13 +3531,13 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
     if entorno:
         with ui.element("section").classes("sc-placa sc-seccion").style("margin-top:22px;"):
             ui.html(
-                f"{_cabecera_de_seccion_html('space', 'Entorno detectado')}"
-                f'<div style="{_HINT} margin-top:10px;">Sólo lectura: lo que encontró el escaneo de arranque.</div>'
+                f"{_cabecera_de_seccion_html('space', traducir('ajustes.entorno'))}"
+                f'<div style="{_HINT} margin-top:10px;">{_e(traducir("ajustes.lectura"))}</div>'
                 f"{entorno}"
             )
 
     with ui.element("section").classes("sc-placa sc-seccion"):
-        ui.html(_cabecera_de_seccion_html("mods", "Acerca de Sky-Claw"))
+        ui.html(_cabecera_de_seccion_html("mods", traducir("ajustes.acerca")))
         crear_tarjeta_acerca_de(_open_documento_legal_dialog)
 
 
