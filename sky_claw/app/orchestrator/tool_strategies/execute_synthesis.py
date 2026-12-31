@@ -55,12 +55,17 @@ class _JournalQueRecuerdaLaTX:
     que lo exponga. El resto de las llamadas se delegan tal cual al journal real.
     """
 
-    def __init__(self, real: Any) -> None:
+    def __init__(self, real: Any, siguiente_turno: Callable[[], int]) -> None:
         self._real = real
+        self._siguiente_turno = siguiente_turno
+        self.turno: int | None = None
         self.ultima_tx: int | None = None
 
     async def begin_transaction(self, *args: Any, **kwargs: Any) -> int:
         tx_id: int = await self._real.begin_transaction(*args, **kwargs)
+        # begin_transaction ocurre bajo el lock, después del preflight. Las limpiezas pueden
+        # terminar en otro orden, pero nunca deben desplazar el perfil de una TX posterior.
+        self.turno = self._siguiente_turno()
         self.ultima_tx = tx_id
         return tx_id
 
@@ -244,8 +249,15 @@ class ExecuteSynthesisPipelineStrategy:
             reason = result.get("reason") if isinstance(result, dict) else None
             promoted = bool(sandbox_info.get("promoted"))
             publicado = promoted and isinstance(result, dict) and result.get("success") is True
-            if publicado:
+            repeticion = (
+                not promoted
+                and reason != "SandboxRollbackFailed"
+                and sandbox_info.get("decision") == "empty_diff"
+                and result.get("success") is True
+            )
+            if repeticion or publicado:
                 turno = self._siguiente_turno()
+            if publicado:
                 self._recordar_publicacion(turno, perfil)
             if promoted and tx_id is not None:
                 # Los cambios ya están en el perfil real: un commit que falla no puede salir como
@@ -280,6 +292,15 @@ class ExecuteSynthesisPipelineStrategy:
         if not promoted:
             await staging_journal.rollback_staged()
 
+        if repeticion:
+            from sky_claw.app.orchestrator.sandbox_promotion import rewrite_clone_paths
+
+            # El clon ya se descartó. Un diff vacío sólo acredita igualdad con la copia inicial.
+            real = rewrite_clone_paths(result, captured["clone"])
+            verificado = await self._resultado_publicado(real, perfil, tx_id=tx_id)
+            if verificado["activacion"]["disponible"]:
+                self._recordar_publicacion(turno, perfil)
+            result = verificado
         if reason == "SandboxRollbackFailed":
             # promote() falló Y su rollback también (SandboxRollbackError): el
             # overwrite real puede quedar INCONSISTENTE y el clon se preserva como
@@ -299,7 +320,7 @@ class ExecuteSynthesisPipelineStrategy:
             # execute_pipeline reflejaría un estado pre-promoción stale (por eso
             # #309 dejó T-28 como follow-up de esta capa). Ahora la TX real ya
             # tiene su estado final (committed/rolled_back). Las rutas del clon →
-            # reales SOLO al promover (mismo criterio que rewrite_clone_paths en
+            # reales en el informe SOLO al promover (mismo criterio que rewrite_clone_paths en
             # _promote, que reescribe únicamente la rama promovida; un descarte no
             # tocó el real).
             await self._emit_flight_report(real_journal, tx_id=tx_id, clone=captured.get("clone") if promoted else None)
@@ -315,13 +336,22 @@ class ExecuteSynthesisPipelineStrategy:
         cierra la caja negra y, en éxito, se adjunta el diff de activación en solo lectura.
         """
         real_journal = self._real_journal_provider()
-        journal = _JournalQueRecuerdaLaTX(real_journal)
+        journal = _JournalQueRecuerdaLaTX(real_journal, self._siguiente_turno)
         service = self._service_factory(None, journal)
-        result = await service.execute_pipeline(**filtered)
+        try:
+            result = await service.execute_pipeline(**filtered)
+        except asyncio.CancelledError:
+            if (
+                journal.turno is not None
+                and journal.ultima_tx is not None
+                and getattr(service, "tx_publicada", None) == journal.ultima_tx
+            ):
+                self._recordar_publicacion(journal.turno, _perfil_ejecutado(service))
+            raise
         publicado = isinstance(result, dict) and result.get("success") is True
         perfil = _perfil_ejecutado(service) if publicado else None
         if publicado:
-            self._recordar_publicacion(self._siguiente_turno(), perfil)
+            self._recordar_publicacion(journal.turno or self._siguiente_turno(), perfil)
         await self._emit_flight_report(real_journal, tx_id=journal.ultima_tx, clone=None)
         if publicado:
             return await self._resultado_publicado(result, perfil, tx_id=journal.ultima_tx)
@@ -392,6 +422,28 @@ class ExecuteSynthesisPipelineStrategy:
                 "y los ESP publicados: " + ", ".join(sin_verificar)
             )
         diff = calcular_diff_de_captura(captura=captura, salidas=salidas, administrada=self.corre_sin_clon)
+        if result.get("sandbox", {}).get("decision") == "empty_diff":
+            from sky_claw.local.tools.synthesis_recibo import verificar_recibos_synthesis
+            from sky_claw.local.validators.synthesis_perfil import _ganadores
+
+            # Aunque falte activar, la configuración debe corresponder al lote real.
+            ganadores, _ = _ganadores(
+                mods=(), mods_dir=None, overwrite=raices.data_root / "overwrite", data=None, buscados=esperados
+            )
+            if configuracion is None or ganadores.keys() != esperados:
+                raise ValueError("El lote de Synthesis no coincide con los archivos de overwrite")
+            verificar_recibos_synthesis(
+                ganadores=ganadores,
+                salidas=salidas,
+                perfil=directorio,
+                captura=captura,
+                perfil_synthesis=configuracion.synthesis_profile,
+                settings=configuracion.settings_path,
+                raiz_administrada=None,
+                obligatorio=True,
+            )
+            if self._profile_getter() != perfil or capturar_perfil(directorio) != captura:
+                raise ValueError("El perfil activo cambió al comprobar la publicación anterior")
         if diff.cambios_requeridos:
             return {"disponible": True, "perfil_listo": False, **diff.to_dict()}
         verificar_synthesis_activa(

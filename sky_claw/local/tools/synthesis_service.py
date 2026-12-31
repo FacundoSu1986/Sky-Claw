@@ -286,6 +286,7 @@ class SynthesisPipelineService:
         self._lock_manager = lock_manager
         self._snapshot_manager = snapshot_manager
         self._journal = journal
+        self.tx_publicada: int | None = None
         self._path_resolver = path_resolver
         self._event_bus = event_bus
         # Preflight inyectable (tests) o construido perezosamente en el primer uso.
@@ -1289,6 +1290,7 @@ class SynthesisPipelineService:
         Returns:
             Diccionario con los campos de ``SynthesisResult``.
         """
+        self.tx_publicada = None
         t0 = time.monotonic()
 
         # T-27b: dentro del sandbox el snapshot+rollback del servicio es
@@ -1704,6 +1706,10 @@ class SynthesisPipelineService:
                 )
             if tx_id is not None:
                 aviso_historial = await commitear_o_avisar(self._journal, tx_id, herramienta="Synthesis")
+                # Marca de esta corrida para la cancelación durante la limpieza o el evento final.
+                # El commit diferido de un clon no acredita una publicación en el árbol real.
+                if promocion_administrada and result.success and aviso_historial is None:
+                    self.tx_publicada = tx_id
 
         except _ActionManifestError as exc:
             # La caja negra no se pudo emitir: ningún patcher corrió. __aexit__ ya

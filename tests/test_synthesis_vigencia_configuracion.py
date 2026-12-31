@@ -242,3 +242,172 @@ async def test_cancelar_el_informe_conserva_la_configuracion_publicada(tmp_path,
     assert "7" in _lods(rutas).verificar_etapas_previas().dependencias_bloqueantes()
     _cambiar_patcher(rutas["settings"])
     assert "7" in sesion.verificar_etapas_previas().dependencias_bloqueantes()
+
+
+async def test_cancelar_el_evento_final_conserva_la_publicacion_confirmada(tmp_path, rutas, monkeypatch):
+    sesion = _lods(rutas)
+    publicar = CoreEventBus.publish
+    inicio = asyncio.Event()
+
+    async def detener(bus, evento):
+        if evento.topic == "synthesis.pipeline.completed":
+            assert evento.payload["success"]
+            inicio.set()
+            await asyncio.Event().wait()
+        return await publicar(bus, evento)
+
+    monkeypatch.setattr(CoreEventBus, "publish", detener)
+    corrida = asyncio.create_task(_publicar(tmp_path, rutas, lods=sesion, synthesis_settings_path=rutas["settings"]))
+    try:
+        await asyncio.wait_for(inicio.wait(), 10)
+    finally:
+        corrida.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await corrida
+    assert sesion.verificar_etapas_previas().estados["7"] is StageReadinessState.COMMITTED_FRESH
+    _cambiar_patcher(rutas["settings"])
+    assert "7" in sesion.verificar_etapas_previas().dependencias_bloqueantes()
+
+
+@pytest.mark.parametrize(
+    "caso", ["activo", "pendiente", "deriva", "sin_recibo", "pendiente_sin_recibo", "informe_cancelado"]
+)
+async def test_repeticion_identica_verifica_la_salida_real_sin_activar(rutas, caso):
+    import hashlib
+
+    from sky_claw.app.orchestrator.sandbox_promotion import SandboxPromotionFlow
+    from sky_claw.local.mo2.profile_sandbox import ProfileSandbox
+    from sky_claw.local.tools.stage_readiness import capturar_perfil
+    from sky_claw.local.tools.synthesis_configuracion import PerfilDeSynthesis
+    from sky_claw.local.tools.synthesis_recibo import guardar_recibos_synthesis
+
+    mo2 = rutas["mo2"]
+    perfil = rutas["plugins"].parent
+    (perfil / "modlist.txt").write_bytes(b"+CanaryMod\n")
+    if caso in ("pendiente", "pendiente_sin_recibo"):
+        rutas["plugins"].write_bytes(rutas["plugins"].read_bytes().replace(b"*Synthesis.esp", b"Synthesis.esp"))
+    captura = capturar_perfil(perfil)
+    ajustes = PerfilDeSynthesis("Default", "Default", rutas["settings"])
+    real = mo2 / "overwrite"
+    real.mkdir(exist_ok=True)
+
+    def generar(destino):
+        esp = destino / "Synthesis.esp"
+        esp.write_bytes(_ESP_VALIDO)
+        guardar_recibos_synthesis(
+            (esp,),
+            perfil,
+            captura,
+            "Default",
+            hashlib.sha256(rutas["settings"].read_bytes()).hexdigest(),
+            ("Synthesis",),
+            rutas["settings"],
+        )
+        return esp
+
+    original = generar(real)
+    historial = AsyncMock()
+    historial.begin_transaction.return_value = 17
+
+    def fabrica(destino, journal):
+        async def repetir(**kwargs):
+            tx = await journal.begin_transaction(description="synthesis_pipeline")
+            esp = generar(destino)
+            await journal.commit_transaction(tx)
+            if caso == "deriva":
+                original.write_bytes(b"modificado")
+            if caso in ("sin_recibo", "pendiente_sin_recibo"):
+                next(real.glob("*.json.mohidden")).unlink()
+            return {"success": True, "output_esps": [str(esp)], "output_esp": str(esp)}
+
+        return MagicMock(perfil_ejecutado=ajustes, execute_pipeline=AsyncMock(side_effect=repetir))
+
+    sesion = _lods(rutas)
+    registrar = MagicMock(wraps=sesion.registrar_publicacion_synthesis)
+    estrategia = _strategy(
+        "standalone",
+        service_factory=fabrica,
+        real_journal_provider=lambda: historial,
+        registrar_publicacion=registrar,
+        flow_provider=lambda: SandboxPromotionFlow(sandbox=ProfileSandbox(mo2_root=mo2), hitl_guard=MagicMock()),
+        raices_mo2_provider=lambda: RaicesDeInstanciaMO2(mo2, mo2, rutas["mods"]),
+        game_path_provider=lambda: rutas["game"],
+    )
+    estrategia._emit_flight_report = AsyncMock()
+    if caso == "informe_cancelado":
+        estrategia._emit_flight_report = AsyncMock(side_effect=asyncio.CancelledError)
+        with pytest.raises(asyncio.CancelledError):
+            await estrategia.execute({})
+        registrar.assert_called_once_with(ajustes)
+        return
+    resultado = await estrategia.execute({})
+    historial.mark_transaction_rolled_back.assert_awaited_once_with(17)
+    historial.commit_transaction.assert_not_awaited()
+    assert resultado["sandbox"]["decision"] == "empty_diff"
+    assert resultado["sandbox"]["promoted"] is False
+    assert capturar_perfil(perfil) == captura
+    assert resultado["perfil_listo"] is (caso == "activo"), resultado
+    assert resultado["success"] is (caso == "activo")
+    if caso in ("deriva", "sin_recibo", "pendiente_sin_recibo"):
+        registrar.assert_not_called()
+    else:
+        registrar.assert_called_once_with(ajustes)
+        assert resultado["output_esps"] == [str(original)]
+    if caso == "activo":
+        assert sesion.verificar_etapas_previas().estados["7"] is StageReadinessState.COMMITTED_FRESH
+    else:
+        assert resultado["reason"] == "Stage7ActivacionPendiente"
+
+
+async def test_cancelar_antes_de_confirmar_el_historial_no_registra_el_perfil(tmp_path, rutas, monkeypatch):
+    sesion = _lods(rutas)
+    registrar = MagicMock(wraps=sesion.registrar_publicacion_synthesis)
+    monkeypatch.setattr(sesion, "registrar_publicacion_synthesis", registrar)
+    confirmar = AsyncMock(side_effect=asyncio.CancelledError)
+    monkeypatch.setattr("sky_claw.local.tools.synthesis_service.commitear_o_avisar", confirmar)
+    with pytest.raises(asyncio.CancelledError):
+        await _publicar(tmp_path, rutas, lods=sesion, synthesis_settings_path=rutas["settings"])
+    confirmar.assert_awaited_once()
+    registrar.assert_not_called()
+    assert "7" in sesion.verificar_etapas_previas().dependencias_bloqueantes()
+
+
+async def test_cancelacion_tardia_no_reemplaza_el_perfil_del_lote_posterior(tmp_path):
+    from sky_claw.local.tools.synthesis_configuracion import PerfilDeSynthesis
+
+    esperando = asyncio.Event()
+    anterior, nuevo = (PerfilDeSynthesis("Default", grupo, tmp_path / grupo) for grupo in ("Alpha", "Beta"))
+    perfiles = iter([anterior, nuevo])
+    journal = AsyncMock()
+    journal.begin_transaction.side_effect = [1, 2]
+    registrar = MagicMock()
+
+    def fabrica(_destino, historial):
+        servicio = MagicMock(perfil_ejecutado=next(perfiles))
+
+        async def ejecutar():
+            servicio.tx_publicada = await historial.begin_transaction()
+            if servicio.tx_publicada == 1:
+                esperando.set()
+                await asyncio.Event().wait()
+            return {"success": True}
+
+        servicio.execute_pipeline = ejecutar
+        return servicio
+
+    estrategia = _strategy(
+        "brokered", service_factory=fabrica, real_journal_provider=lambda: journal, registrar_publicacion=registrar
+    )
+    estrategia._emit_flight_report = AsyncMock()
+    estrategia._inspeccionar_activacion = MagicMock(
+        return_value={"disponible": True, "perfil_listo": True, "cambios_requeridos": []}
+    )
+    primera = asyncio.create_task(estrategia.execute({}))
+    try:
+        await asyncio.wait_for(esperando.wait(), 5)
+        await estrategia.execute({})
+    finally:
+        primera.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await primera
+    registrar.assert_called_once_with(nuevo)
