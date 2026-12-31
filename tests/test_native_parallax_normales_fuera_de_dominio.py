@@ -178,6 +178,8 @@ def test_neutra_uniforme_no_se_convierte_en_una_rampa_con_neumann(
     """Un cero cuantizado se lee como una pendiente pequeña. Estirarla a [0,1] inventaba un relieve entero."""
     import sys
 
+    from sky_claw.local.native_parallax import lote
+
     assert {"DXT5", "BC3"} == decode._FORMATOS_DXT5
     ruta = tmp_path / "sin_relieve.dds"
     # El modo 6 de esta fixture BC7 produce los valores impares 127 y 255.
@@ -195,8 +197,9 @@ def test_neutra_uniforme_no_se_convierte_en_una_rampa_con_neumann(
         _RECETAS[formato](ruta)
     for distribucion in canales:
         parametros = dataclasses.replace(_parametros(modo, Bordes.NEUMANN), dxt5=distribucion)
-        with pytest.raises(integrate.AlturaPlanaError, match="rango"):
-            _medir(ruta, parametros, decidir)
+        medida = _medir(ruta, parametros, decidir)
+        assert isinstance(medida, lote._NormalNeutra)
+        assert medida.huella_de_la_normal == lote._huella_acotada(ruta)
 
 
 @pytest.mark.parametrize("forma", [(7, 7), (31, 64), (33, 37), (30, 38)])
