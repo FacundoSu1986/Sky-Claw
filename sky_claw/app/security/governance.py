@@ -16,7 +16,7 @@ import os
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
@@ -211,7 +211,7 @@ class GovernanceManager:
                 raise RuntimeError(f"Integridad de whitelist comprometida: {e}") from e
         return set()
 
-    def save_whitelist(self):
+    def save_whitelist(self) -> None:
         """Persiste la lista blanca en disco con protección HMAC.
 
         M-04: Both whitelist and HMAC signature are written atomically.
@@ -328,7 +328,7 @@ class GovernanceManager:
             logger.error("Error consultando caché de escaneo: %s", e)
             return False
 
-    async def update_scan_result(self, file_path: str, results: list[dict], status: str) -> None:
+    async def update_scan_result(self, file_path: str, results: list[dict[str, Any]], status: str) -> None:
         """Actualiza el estado de escaneo en la base de datos.
 
         M-01 PR C: usa la conexión del DatabaseLifecycleManager inyectado vía
@@ -371,7 +371,7 @@ class GovernanceManager:
         except Exception as e:
             logger.error("Error actualizando caché: %s", e)
 
-    def approve_file(self, file_path: str):
+    def approve_file(self, file_path: str) -> None:
         """Añade un archivo a la lista blanca (HITL)."""
         file_hash = self.get_file_hash(file_path)
         if file_hash is not None:

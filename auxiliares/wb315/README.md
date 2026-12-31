@@ -19,7 +19,7 @@ py -3.11 -I -B -X utf8 .\wb315\compilar.py --descargar --pypi --destino .\wb315-
 if ($LASTEXITCODE -ne 0) { throw 'No uses el resultado parcial. Revisá el mensaje.' }
 ```
 
-El resultado está en `.\wb315-local\build\dist\SkyClawWB315LL\`. Conservá la carpeta completa. El EXE necesita `_internal\` y las fuentes de `sources\`. El script verifica el recurso de versión, la ejecución real de `--help` y los 324 archivos contra la referencia. La comprobación termina después de validar los archivos y la ayuda, sin abrir Skyrim o MO2 ni crear un parche. Si hay diferencias, conservá `build\build.log` y el informe si existe, y usá otro destino para el próximo intento. No sustituyas huellas del controlador.
+El resultado está en `.\wb315-local\build\dist\SkyClawWB315LL\`. Conservá la carpeta completa. El EXE necesita `_internal\` y las fuentes de `sources\`. El script verifica el recurso de versión, la ejecución real de `--help` y los 324 archivos, que tienen que coincidir con uno de los dos resultados admitidos. Si compila y sale otro, termina con el código 3. La comprobación termina después de validar los archivos y la ayuda, sin abrir Skyrim o MO2 ni crear un parche. Si hay diferencias, conservá `build\build.log` y el informe si existe, y usá otro destino para el próximo intento. No sustituyas huellas del controlador.
 
 ### Alternativas
 
@@ -34,8 +34,16 @@ El ZIP del commit y el ZIP reconstruido son archivos distintos. Para verificar e
 | Referencia | SHA-256 |
 |---|---|
 | `SkyClawWB315LL-315.0.61.2-gpl-sources.zip` | `e044b7a595f32bf6936c966bac633a1aa803fff57bcb17eb192e2113c343370d` |
-| `SkyClawWB315LL.exe` | `1f49fc4e29b1d618c88e3c47720b3b7f071d7f74088be4245d3771f979ef3ace` |
-| Inventario completo de `build/verification.json`, campo `inventory_sha256` | `f76520dc517eb89b2437fa7b7a9239680a14614d3b36ab97f6d4800086bf4904` |
+| Resultado A, `SkyClawWB315LL.exe` | `1f49fc4e29b1d618c88e3c47720b3b7f071d7f74088be4245d3771f979ef3ace` |
+| Resultado A, inventario completo de `build/verification.json`, campo `inventory_sha256` | `f76520dc517eb89b2437fa7b7a9239680a14614d3b36ab97f6d4800086bf4904` |
+| Resultado B, `SkyClawWB315LL.exe` | `e2120e3e808a480dc87275990b7405128185dfee9f92c604301edebb6f685f3c` |
+| Resultado B, inventario completo | `b96ae7290609d166482b81053c286b90f4f7a7e2ef7e64860128b45e3015b32f` |
+
+### Por qué hay dos resultados
+
+El resultado A salió de la PC de desarrollo. El B sale con el Python 3.11.9 de python.org y se obtuvo en Windows Server 2022. Las fuentes, las ruedas y la receta son las mismas. Todavía no se sabe qué archivos difieren. El B sólo tiene evidencia de compilación y de `--help`. Se admite el par completo de cada uno, nunca el EXE de uno con los archivos del otro.
+
+Al final de la compilación, PyInstaller le pide a Windows que agregue al EXE el icono, la versión y el manifiesto. Cada Windows puede ubicar esa sección en otro orden y anotar otra página de códigos. Desde el 30 de diciembre de 2026 la receta la escribe siempre de la misma manera, sin cambiar el código ni los recursos. Lo hace únicamente si con eso los 324 archivos coinciden con un resultado admitido, y vuelve a ejecutar `--help`. En ese caso `build/verification.json` conserva la huella anterior en `compiled_exe_sha256`.
 
 ## Qué falta para usarlo con MO2 original
 

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Sky-Claw, 26-12-2026. Selección explícita de la edición de lectura y su inventario.
+# Sky-Claw, 30-12-2026. Forma única del ejecutable para obtener el mismo resultado en cualquier Windows.
 """Reconstruye localmente la edición independiente de WB315. No instala herramientas ni abre el juego."""
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import stat
 import struct
 import subprocess
 import sys
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -23,29 +25,42 @@ COMMIT = "9b3e1c57a28f60580a6f15a7c0f5650a91781c89"
 URL = "https://codeload.github.com/wrye-bash/wrye-bash/zip/" + COMMIT
 META_SHA = "3ac1680a345520fa7ee9c50e2a752616e7058db360dccf553c51e2952ffa5862"
 ZIP_SHA = "e044b7a595f32bf6936c966bac633a1aa803fff57bcb17eb192e2113c343370d"
+# El primero salió de la PC de desarrollo. El otro sale con el Python de python.org en cualquier Windows, ver forma_unica.
 EXE_SHA = "1f49fc4e29b1d618c88e3c47720b3b7f071d7f74088be4245d3771f979ef3ace"
 ARBOL_SHA = "f76520dc517eb89b2437fa7b7a9239680a14614d3b36ab97f6d4800086bf4904"
+EXE_UNICO_SHA = "e2120e3e808a480dc87275990b7405128185dfee9f92c604301edebb6f685f3c"
+ARBOL_UNICO_SHA = "b96ae7290609d166482b81053c286b90f4f7a7e2ef7e64860128b45e3015b32f"
 PRODUCTO = "SkyClawWB315LL"
 ARCHIVOS_PRODUCTO = 324
 RAIZ = Path(__file__).absolute().parent
 LIMITE = 64 * 1024**2
 PARSER = "Mopy/bash/parsers.py"
+_EXE = PRODUCTO + ".exe"
+_RELLENO = b"PADDINGXXPADDING"
+_PAGINA = 1252
+
+
+class ResultadoAjenoError(ValueError):
+    """Se compiló, pero no es ninguno de los resultados admitidos."""
 
 
 class _Referencia(NamedTuple):
+    """Cada admitido es el par exacto del ejecutable y del directorio completo."""
+
     version: str
     fuentes: str
-    exe: str
-    arbol: str
     cantidad: int
+    admitidos: tuple[tuple[str, str], ...]
 
 
 def _referencia(lectura: bool) -> _Referencia:
     if not lectura:
-        return _Referencia(VERSION, ZIP_SHA, EXE_SHA, ARBOL_SHA, ARCHIVOS_PRODUCTO)
+        pares = ((EXE_SHA, ARBOL_SHA), (EXE_UNICO_SHA, ARBOL_UNICO_SHA))
+        return _Referencia(VERSION, ZIP_SHA, ARCHIVOS_PRODUCTO, pares)
     from auxiliares.wb315_lectura import edicion
 
-    return _Referencia(edicion.VERSION, edicion.ZIP_SHA, edicion.EXE_SHA, edicion.ARBOL_SHA, edicion.CANTIDAD)
+    pares = ((edicion.EXE_SHA, edicion.ARBOL_SHA), (edicion.EXE_UNICO_SHA, edicion.ARBOL_UNICO_SHA))
+    return _Referencia(edicion.VERSION, edicion.ZIP_SHA, edicion.CANTIDAD, pares)
 
 
 def _sha(datos: bytes) -> str:
@@ -207,29 +222,170 @@ def ruedas(tabla: dict[str, dict[str, str]], local: Path | None, salida: Path) -
         _nuevo(salida / nombre, datos)
 
 
+def _alinear(n: int, paso: int) -> int:
+    return -(-n // paso) * paso
+
+
+def _exigir(condicion: bool) -> None:
+    if not condicion:
+        raise ResultadoAjenoError("El ejecutable tiene otra estructura")
+
+
+def _recursos(seccion: bytes, rva: int, desde: int = 0, nivel: int = 0) -> Any:
+    """Tipo, número e idioma, y en el último nivel los datos. Esta edición no usa recursos con nombre."""
+    if nivel == 3:
+        lugar, largo = struct.unpack_from("<II", seccion, desde)
+        _exigir(rva <= lugar <= rva + len(seccion) - largo)
+        return seccion[lugar - rva :][:largo]
+    con_nombre, cantidad = struct.unpack_from("<HH", seccion, desde + 12)
+    _exigir(con_nombre == 0)
+    rama = {}
+    for i in range(cantidad):
+        clave, hija = struct.unpack_from("<II", seccion, desde + 16 + 8 * i)
+        _exigir((hija >> 31 == 1) == (nivel < 2))
+        rama[clave] = _recursos(seccion, rva, hija & 0x7FFFFFFF, nivel + 1)
+    return rama
+
+
+def _escribir_recursos(arbol: dict[int, dict[int, dict[int, bytes]]], rva: int) -> tuple[bytes, int]:
+    """Carpetas por nivel, fichas y datos. Devuelve la sección y su largo antes del relleno final."""
+    tipos = [arbol[k] for k in sorted(arbol)]
+    numeros = [t[k] for t in tipos for k in sorted(t)]
+    hojas = [n[k] for n in numeros for k in sorted(n)]
+    carpetas: list[dict[int, Any]] = [arbol, *tipos, *numeros]
+    lugares = [0]
+    for c in carpetas:
+        lugares.append(lugares[-1] + 16 + 8 * len(c))
+    fichas = lugares.pop()
+    inicio = fichas + 16 * len(hojas)
+    hijas = iter([*(1 << 31 | p for p in lugares[1:]), *range(fichas, inicio, 16)])
+    salida, datos = bytearray(), bytearray()
+    for c in carpetas:
+        salida += struct.pack("<IIHHHH", 0, 0, 4, 0, 0, len(c))
+        for clave in sorted(c):
+            salida += struct.pack("<II", clave, next(hijas))
+    for hoja in hojas:
+        salida += struct.pack("<IIII", rva + inicio + len(datos), len(hoja), _PAGINA, 0)
+        datos += hoja + _RELLENO[: -len(hoja) % 4]
+    salida += datos
+    largo = len(salida)
+    return bytes(salida + (_RELLENO * 32)[: -largo % 512]), largo
+
+
+def _reescribir(exe: bytes) -> bytes:
+    (nt,) = struct.unpack_from("<I", exe, 60)
+    cantidad, opcional = struct.unpack_from("<H12xH", exe, nt + 6)
+    _exigir(exe[:2] == b"MZ" and exe[nt : nt + 4] == b"PE\0\0" and exe[nt + 24 : nt + 26] == b"\x0b\x02")
+    # Nombre, largo en memoria, dirección, largo en disco, lugar en el archivo, campos sin uso y clase.
+    tabla, ficha = nt + 24 + opcional, struct.Struct("<8s4I12sI")
+    secciones = [ficha.unpack_from(exe, tabla + 40 * i) for i in range(cantidad)]
+    fijas, moviles = secciones[:-2], {s[0].rstrip(b"\0"): s for s in secciones[-2:]}
+    fin = max((s[4] + s[3] for s in secciones), default=0)
+    _exigir(len(fijas) > 0 and moviles.keys() == {b".rsrc", b".reloc"} and fin <= len(exe))
+    rsrc, reloc, ultima = moviles[b".rsrc"], moviles[b".reloc"], fijas[-1]
+    rva, lugar = _alinear(ultima[2] + ultima[1], 0x1000), ultima[4] + ultima[3]
+    recursos, largo = _escribir_recursos(_recursos(exe[rsrc[4] :][: rsrc[3]], rsrc[2]), rva)
+    rva_reloc = _alinear(rva + largo, 0x1000)
+    nuevas = [
+        *fijas,
+        (rsrc[0], largo, rva, len(recursos), lugar, bytes(12), 0x40000040),
+        (reloc[0], reloc[1], rva_reloc, reloc[3], lugar + len(recursos), bytes(12), 0x42000040),
+    ]
+    salida = bytearray(exe[:lugar] + recursos + exe[reloc[4] :][: reloc[3]] + exe[fin:])
+    for i, s in enumerate(nuevas):
+        ficha.pack_into(salida, tabla + 40 * i, *s)
+    # Largo de los datos, tamaño en memoria, ubicación de recursos y de reubicaciones, y suma de verificación.
+    struct.pack_into("<I", salida, nt + 32, sum(s[3] for s in nuevas if s[6] & 0x40))
+    struct.pack_into("<I", salida, nt + 80, _alinear(rva_reloc + reloc[1], 0x1000))
+    struct.pack_into("<II", salida, nt + 152, rva, largo)
+    struct.pack_into("<II", salida, nt + 176, rva_reloc, reloc[1])
+    struct.pack_into("<I", salida, nt + 88, 0)
+    suma = sum(memoryview(bytes(salida) + bytes(len(salida) % 2)).cast("H"))
+    while suma >> 16:
+        suma = (suma & 0xFFFF) + (suma >> 16)
+    struct.pack_into("<I", salida, nt + 88, suma + len(salida))
+    return bytes(salida)
+
+
+def forma_unica(exe: bytes) -> bytes:
+    """El mismo programa, igual en cualquier PC.
+
+    PyInstaller le pide a Windows que agregue el icono, la versión y el manifiesto. Windows decide dónde ubicar esa
+    sección y anota la página de códigos de la PC, así que el EXE cambia aunque el programa sea el mismo. Acá se
+    escribe como lo hacen Windows Server 2022 y 2025 en inglés. No cambian el código, los datos ni los recursos.
+    """
+    try:
+        return _reescribir(exe)
+    except struct.error as exc:
+        raise ResultadoAjenoError("El ejecutable tiene otra estructura") from exc
+
+
+def _inventariar(build: Path) -> dict[str, str]:
+    directorio = _local(build / "dist" / PRODUCTO)
+    return {
+        item.relative_to(directorio).as_posix(): _sha(_leer(item))
+        for item in directorio.rglob("*")
+        if not _local(item).is_dir()
+    }
+
+
+def _arbol(hashes: dict[str, str]) -> str:
+    return _sha(json.dumps(hashes, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode())
+
+
+def igualar(build: Path, entorno: dict[str, str], *, lectura: bool = False) -> None:
+    """Reescribe el ejecutable sólo si con eso el directorio completo pasa a ser uno de los admitidos."""
+    ref = _referencia(lectura)
+    hashes = _inventariar(build)
+    compilado = hashes.get(_EXE, "")
+    if (compilado, _arbol(hashes)) in ref.admitidos:
+        return
+    informe = json.loads(_leer(build / "verification.json"))
+    if informe.get("files") != hashes:
+        raise ValueError("El informe no coincide con los archivos")
+    exe = build / "dist" / PRODUCTO / _EXE
+    programa = forma_unica(_leer(exe))
+    hashes[_EXE] = _sha(programa)
+    if (hashes[_EXE], _arbol(hashes)) not in ref.admitidos:
+        raise ResultadoAjenoError("El ejecutable o sus archivos difieren de la referencia")
+    nuevo = build / (_EXE + ".nuevo")
+    _nuevo(nuevo, programa)
+    for intento in range(10):
+        try:
+            os.replace(nuevo, exe)
+            break
+        except PermissionError:
+            # El antivirus puede tener abierto un programa recién compilado.
+            if intento == 9:
+                raise
+            time.sleep(1)
+    ayuda = subprocess.run(
+        [exe, "--help"], cwd=build, env=entorno, stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=45
+    )
+    if b"--run-root" not in ayuda.stdout:
+        raise ValueError("El ejecutable no respondió")
+    informe.update(
+        files=hashes, exe_sha256=hashes[_EXE], inventory_sha256=_arbol(hashes), compiled_exe_sha256=compilado
+    )
+    (build / "verification.json").write_bytes(_json(informe))
+
+
 def verificar_resultado(build: Path, *, lectura: bool = False) -> dict[str, str]:
     """La coincidencia de la ayuda o del EXE aislado no acredita el directorio."""
     ref = _referencia(lectura)
-    directorio = _local(build / "dist" / PRODUCTO)
-    hashes = {}
-    for item in directorio.rglob("*"):
-        if _local(item).is_dir():
-            continue
-        hashes[item.relative_to(directorio).as_posix()] = _sha(_leer(item))
-    if len(hashes) != ref.cantidad or hashes.get(PRODUCTO + ".exe") != ref.exe:
-        raise ValueError("El ejecutable o el número de archivos difieren de la referencia")
-    _verificar(
-        json.dumps(hashes, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(),
-        ref.arbol,
-        "directorio completo",
-    )
+    hashes = _inventariar(build)
+    exe, arbol = hashes.get(_EXE, ""), _arbol(hashes)
+    if len(hashes) != ref.cantidad or exe not in {e for e, _ in ref.admitidos}:
+        raise ResultadoAjenoError("El ejecutable o el número de archivos difieren de la referencia")
+    if (exe, arbol) not in ref.admitidos:
+        raise ResultadoAjenoError("No coincide la huella de directorio completo")
     informe = json.loads(_leer(build / "verification.json"))
     if (
         informe.get("files") != hashes
         or informe.get("version") != ref.version
         or informe.get("smoke") != "--help"
-        or informe.get("inventory_sha256") != ref.arbol
-        or informe.get("exe_sha256") != ref.exe
+        or informe.get("inventory_sha256") != arbol
+        or informe.get("exe_sha256") != exe
         or any(
             informe.get(k) is not False
             for k in ("installed", "legal_certification", "public_distribution_satisfied", "engine_run")
@@ -327,6 +483,7 @@ def construir(destino: Path, paquete: Path, *, lectura: bool = False) -> None:
         src / "requirements-wb315.lock",
     )
     ejecutar(python, src / "rebuild_wb315.py", "--output", build)
+    igualar(build, env, lectura=lectura)
     verificar_resultado(build, lectura=lectura)
 
 
@@ -342,7 +499,8 @@ def _destino(p: Path) -> Path:
         or os.path.lexists(p)
     ):
         raise ValueError("Usá una carpeta nueva fuera del código de la receta")
-    return p
+    # Como figura en el disco. Con otras mayúsculas o el nombre corto, PyInstaller guarda en el EXE la ruta de la PC.
+    return Path(os.path.realpath(p.parent)) / p.name
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -403,6 +561,12 @@ def main(argv: list[str] | None = None) -> int:
             construir(destino, paquete, lectura=args.lectura)
             sys.stdout.write("Compilación local verificada. No se ejecutó ningún parche ni se instaló el auxiliar.\n")
         return 0
+    except ResultadoAjenoError as exc:
+        sys.stderr.write(
+            f"No se completó la entrega. No uses resultados parciales. {exc}. Lo más probable es que el Python 3.11.9 "
+            "de esta PC no sea el de python.org\n"
+        )
+        return 3
     except (OSError, ValueError, ImportError, zipfile.BadZipFile, subprocess.SubprocessError) as exc:
         sys.stderr.write(f"No se completó la entrega. No uses resultados parciales. {exc}\n")
         return 1

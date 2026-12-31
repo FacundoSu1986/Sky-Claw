@@ -1,6 +1,6 @@
 """Ancla: el runner y el contrato headless de BodySlide se tipan con mypy (auditoría P2-1).
 
-``sky_claw.local.tools.*`` está exento de mypy (``ignore_errors = true``). Sin un opt-in
+``sky_claw.local.tools.*`` estuvo exento de mypy (``ignore_errors = true``). Sin un opt-in
 explícito, el núcleo de seguridad de BodySlide (gate ``quiet_verified``, veredicto, argv y
 ``BuildSelection``) quedaba sin red de tipos: un cambio de tipo en la evidencia del veredicto
 pasaba el gate de CI. Este test congela el opt-in; el check de tipos en sí lo corre el job de

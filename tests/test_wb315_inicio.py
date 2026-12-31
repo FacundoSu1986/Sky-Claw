@@ -69,6 +69,7 @@ def ingreso(tmp_path, monkeypatch):
     (cache / "settings.toml").write_bytes(b"esto nunca se copia")
     monkeypatch.setattr(cli, "_windows", lambda: True)
     monkeypatch.setattr(inicio, "read_loot_binary_version", lambda p: _VERSION if p == loot else "0.0.0")
+    monkeypatch.setattr(inicio, "_LARGO_MAXIMO", 400)  # las carpetas de pytest son largas
     monkeypatch.setenv("SKYCLAW_ALLOW_DEV_WORKER", "1")
     monkeypatch.setenv("SKY_CLAW_GUI_NO_BROWSER", "1")
     monkeypatch.setenv("NEXUS_API_KEY", "no propagar")
@@ -291,12 +292,19 @@ def test_lectura_fallida_no_abre_mo2_ni_admite_preparacion_parcial(ingreso, monk
     assert not acciones and not (raiz / "WB315").exists()
 
 
+def test_la_guia_de_uso_no_pide_comandos():
+    """Quien usa el asistente no escribe nada en una consola. Los comandos tienen su propia página."""
+    guia = (Path(__file__).parents[1] / "docs/user/wb315.md").read_text(encoding="utf8")
+    assert "\x60\x60\x60" not in guia and "scripts.wb315_panel" not in guia
+    assert "](wb315_consola.md)" in guia
+
+
 def test_los_comandos_de_la_guia_usan_un_interprete_que_sobrevive_al_build():
     import re
 
     from scripts.wb315_panel import _opciones
 
-    texto = (Path(__file__).parents[1] / "docs/user/wb315.md").read_text(encoding="utf8")
+    texto = (Path(__file__).parents[1] / "docs/user/wb315_consola.md").read_text(encoding="utf8")
     bloques = "\n".join(re.findall(r"\x60{3}powershell\n(.*?)\x60{3}", texto, re.S))
     [temporal] = re.findall(r'--build-dir "([^"]+)"', bloques)
     [interprete] = re.findall(r'^\$py = "([^"]+)"', bloques, re.M)
