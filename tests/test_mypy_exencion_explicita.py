@@ -25,8 +25,9 @@ Un módulo podría volver a quedar sin type-check por cinco vías, y el ancla la
    lo aplica a todo el proyecto, y la deuda está medida con eso encendido. Los flags sueltos y
    ``disable_error_code`` sí son per-module.
 
-Origen de los datos (2026-12-30): mypy 2.5.0 con ``--platform win32`` y la config del repo sin
-los bloques de deuda da 427 errores en 70 módulos, igual en py3.11 y py3.12. Ojo al medir: si el
+Origen de los datos: mypy 2.5.0 con ``--platform win32`` y la config del repo sin los bloques de
+deuda. Al crear los bloques (2026-12-30) eran 427 errores en 70 módulos, igual en py3.11 y py3.12;
+los que quedan son los de ``DEUDA_DE_MYPY``. Ojo al medir: si el
 mismo módulo queda con dos valores para una misma opción, mypy rechaza el ``pyproject.toml``
 entero y corre con la config por defecto, así que da números falsos.
 """
@@ -53,7 +54,6 @@ DEUDA_DE_MYPY: dict[str, frozenset[str]] = {
     "sky_claw.app.agent.context_manager": frozenset({"assignment"}),
     "sky_claw.app.agent.executor": frozenset({"assignment", "no-untyped-call", "no-untyped-def"}),
     "sky_claw.app.agent.providers": frozenset({"no-untyped-def", "untyped-decorator"}),
-    "sky_claw.app.agent.purple_security_agent": frozenset({"no-untyped-def"}),
     "sky_claw.app.agent.router": frozenset({"arg-type", "no-untyped-call", "no-untyped-def", "type-arg", "union-attr"}),
     "sky_claw.app.agent.semantic_router": frozenset(
         {"arg-type", "call-arg", "no-untyped-call", "no-untyped-def", "var-annotated"}
@@ -73,7 +73,6 @@ DEUDA_DE_MYPY: dict[str, frozenset[str]] = {
     "sky_claw.app.core.bootstrap_lock": frozenset({"type-arg"}),
     "sky_claw.app.core.database": frozenset({"type-arg"}),
     "sky_claw.app.core.event_bus": frozenset({"no-untyped-def", "type-arg"}),
-    "sky_claw.app.core.validators.ssrf": frozenset({"no-untyped-def", "type-arg"}),
     "sky_claw.app.db.async_registry": frozenset(
         {"assignment", "no-any-return", "no-untyped-call", "no-untyped-def", "type-arg"}
     ),
@@ -110,13 +109,6 @@ DEUDA_DE_MYPY: dict[str, frozenset[str]] = {
     "sky_claw.app.scraper.nexus_downloader": frozenset({"no-untyped-def"}),
     "sky_claw.app.scraper.reddit_client": frozenset({"arg-type", "return-value"}),
     "sky_claw.app.scraper.scraper_agent": frozenset({"arg-type"}),
-    "sky_claw.app.security.auth_token_manager": frozenset({"type-arg"}),
-    "sky_claw.app.security.credential_vault": frozenset({"no-untyped-def"}),
-    "sky_claw.app.security.file_permissions": frozenset({"attr-defined", "call-overload"}),
-    "sky_claw.app.security.governance": frozenset({"no-untyped-call", "no-untyped-def", "type-arg"}),
-    "sky_claw.app.security.metacognitive_logic": frozenset({"no-untyped-call", "no-untyped-def"}),
-    "sky_claw.app.security.network_gateway": frozenset({"no-untyped-def", "override"}),
-    "sky_claw.app.security.purple_scanner": frozenset({"attr-defined"}),
     "sky_claw.app_context": frozenset(
         {
             "arg-type",
@@ -214,6 +206,20 @@ def _aflojan(overrides: list[dict[str, object]]) -> list[str]:
     ]
 
 
+def _opciones_globales_que_callan(config: dict[str, object]) -> list[str]:
+    """Opciones de ``[tool.mypy]`` que callan errores en todo el proyecto.
+
+    ``ignore_errors`` se admite ausente o ``false``, nada más: mypy convierte también los strings,
+    así que ``ignore_errors = "true"`` calla todo sin ser el booleano ``True``.
+    """
+    callan = []
+    if config.get("ignore_errors", False) is not False:
+        callan.append(f"ignore_errors = {config['ignore_errors']!r}")
+    if config.get("disable_error_code"):
+        callan.append(f"disable_error_code = {config['disable_error_code']!r}")
+    return callan
+
+
 def _archivos_chequeados() -> list[pathlib.Path]:
     return sorted(ruta for raiz in _RAICES_CHEQUEADAS for ruta in (_RAIZ / raiz).rglob("*.py"))
 
@@ -264,9 +270,8 @@ def _se_configura_solo(fuente: str) -> bool:
 
 def test_la_config_global_no_calla_errores() -> None:
     """Primera vía: en ``[tool.mypy]`` estas opciones aflojan TODO el proyecto de una vez."""
-    config = _config_mypy()
-    assert config.get("ignore_errors") is not True, "[tool.mypy] ignore_errors = true exime a todo el proyecto"
-    assert not config.get("disable_error_code"), "[tool.mypy] disable_error_code calla un código en todo el proyecto"
+    callan = _opciones_globales_que_callan(_config_mypy())
+    assert not callan, f"[tool.mypy] calla errores en todo el proyecto: {callan}"
 
 
 def test_ningun_override_afloja_el_chequeo_fuera_de_la_deuda() -> None:
@@ -331,9 +336,20 @@ def test_ningun_archivo_se_configura_con_un_comentario() -> None:
     assert not autoconfigurados, f"archivos que cambian su chequeo de mypy con un comentario: {autoconfigurados}"
 
 
+def test_el_detector_de_la_config_global_ve_cada_forma_de_callar() -> None:
+    """El detector de la primera vía no puede ser un no-op: se prueba contra casos sintéticos."""
+    assert _opciones_globales_que_callan({"ignore_errors": True})
+    assert _opciones_globales_que_callan({"ignore_errors": "true"})
+    assert _opciones_globales_que_callan({"disable_error_code": ["arg-type"]})
+    assert _opciones_globales_que_callan({"disable_error_code": "arg-type"})
+    assert not _opciones_globales_que_callan({})
+    assert not _opciones_globales_que_callan({"ignore_errors": False, "disable_error_code": []})
+
+
 def test_el_detector_de_overrides_ve_cada_forma_de_aflojar() -> None:
     """El detector de la segunda vía no puede ser un no-op: se prueba contra casos sintéticos."""
     assert _aflojan([{"module": ["a"], "ignore_errors": True}])
+    assert _aflojan([{"module": ["a"], "ignore_errors": "true"}])
     assert _aflojan([{"module": "a", "disallow_untyped_defs": False}])
     assert _aflojan([{"module": ["a"], "follow_imports": "skip"}])
     assert _aflojan([{"module": ["a"], "allow_untyped_globals": True}])

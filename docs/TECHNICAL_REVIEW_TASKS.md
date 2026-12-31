@@ -119,7 +119,7 @@ Optimización: dentro de cada oleada las tareas sin flecha entre sí son **paral
 - **Cambio:** arreglar los errores de un módulo y borrar esos códigos de su bloque `disable_error_code` en `pyproject.toml` y de `DEUDA_DE_MYPY` (`tests/test_mypy_exencion_explicita.py`).
 - **Orden sugerido:** empezar por los módulos que tocan Oleadas 1 y 4 (`loot_service.py`, `mo2/`, `conflict_analyzer.py`) para que el trabajo nuevo ya nazca tipado.
 - **Aceptación por iteración:** la deuda congelada en el ancla queda más corta y mypy sigue en verde.
-- **Dependencias:** ninguna; repetir hasta agotar (70 módulos al 2026-12-30 — no bloquea GA, es mantenimiento continuo).
+- **Dependencias:** ninguna; repetir hasta vaciar `DEUDA_DE_MYPY` (no bloquea GA, es mantenimiento continuo).
 
 ---
 

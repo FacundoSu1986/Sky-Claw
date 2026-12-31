@@ -55,10 +55,10 @@ class AuthTokenManager:
         self._token_dir.mkdir(parents=True, exist_ok=True)
         restrict_to_owner(self._token_dir)
         self._token_path = self._token_dir / "ws_auth_token"
-        self._rotation_task: asyncio.Task | None = None
+        self._rotation_task: asyncio.Task[None] | None = None
         # Handle del worker de generate() en vuelo. stop_rotation() lo espera para no
         # retornar (y dejar que revoke() borre) mientras un hilo aún escribe el token.
-        self._generate_task: asyncio.Task | None = None
+        self._generate_task: asyncio.Task[str] | None = None
         self._rotation_callbacks: list[Callable[[], Awaitable[None]]] = []
 
     # ── Server Side ──────────────────────────────────────────────────

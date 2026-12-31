@@ -1,7 +1,7 @@
 """Ornamentos de la Forja del Draconato: piezas HTML/SVG puras, sin ``ui.*``.
 
-Seams puros a propósito: el shell (``views/forge_dashboard.py``) está exento de mypy y este
-módulo no, así que lo que se arma acá se chequea; no toca el event loop ni el store. Todo ornamento es
+Seams puros a propósito: el shell (``views/forge_dashboard.py``) calla varios códigos de mypy y
+este módulo no, así que lo que se arma acá se chequea entero; no toca el event loop ni el store. Todo ornamento es
 decorativo: ``aria-hidden``, sin capturar clicks, sin ``id`` (el wizard es overlay sobre el
 dashboard y dos instancias convivirían en el mismo DOM) y sin animación (la familia de
 movimiento del tema está congelada en ``tests/test_gui_theme_contracts.py``).

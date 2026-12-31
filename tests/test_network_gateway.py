@@ -406,6 +406,24 @@ class TestSafeResolverSSRF:
         with pytest.raises(EgressViolationError, match="private/loopback"):
             await resolver.resolve("rebind.evil.example", 443, socket.AF_INET6)
 
+    async def test_resolver_rechaza_una_direccion_que_no_es_ip(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Un Python sin IPv6 entrega ``(familia, bytes)``: se rechaza aunque la política admita IPs privadas."""
+        import asyncio
+        import socket
+
+        from sky_claw.app.security.network_gateway import SafeResolver
+
+        resolver = SafeResolver(EgressPolicy(block_private_ips=False))
+
+        async def _fake_getaddrinfo(*_args, **_kwargs):
+            return [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", (10, b"\x01\xbb"))]
+
+        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", _fake_getaddrinfo)
+
+        with pytest.raises(EgressViolationError, match="not an IP address"):
+            await resolver.resolve("sin-ipv6.example", 443, socket.AF_INET6)
+        assert not resolver._pinned
+
 
 class TestSharedDNSPinCache:
     """El pin cache DNS compartido a nivel gateway cierra el gap de rebinding

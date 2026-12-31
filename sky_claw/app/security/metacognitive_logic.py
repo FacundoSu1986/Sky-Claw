@@ -87,7 +87,7 @@ class SecurityMetacognition:
         self.session_data["files_to_scan"] = sorted([str(f) for f in files])
         return True
 
-    async def _phase_resolve(self):
+    async def _phase_resolve(self) -> None:
         """Fase 2: Ejecuta los escáneres correspondientes."""
         self.session_data["status"] = "RESOLVING"
         all_findings = []
@@ -122,7 +122,7 @@ class SecurityMetacognition:
 
         self.session_data["findings"] = all_findings
 
-    async def _phase_verify(self):
+    async def _phase_verify(self) -> None:
         """Fase 3: Cruce de hallazgos con base de datos de amenazas y lógica de negocio."""
         self.session_data["status"] = "VERIFYING"
         # Aquí se ajusta la confianza basada en la severidad de los hallazgos
@@ -134,7 +134,7 @@ class SecurityMetacognition:
         self.session_data["confidence"] -= num_high * 0.15
         self.session_data["confidence"] = max(0.0, self.session_data["confidence"])
 
-    async def _phase_synthesize(self):
+    async def _phase_synthesize(self) -> None:
         """Fase 4: Agregación de resultados y generación de informe local."""
         self.session_data["status"] = "SYNTHESIZING"
         self.session_data["summary"] = {
@@ -143,7 +143,7 @@ class SecurityMetacognition:
             "is_safe": self.session_data["confidence"] >= 0.8,
         }
 
-    async def _phase_reflect(self):
+    async def _phase_reflect(self) -> None:
         """Fase 5: Decisión final y autorreflexión si la confianza es baja."""
         self.session_data["status"] = "REFLECTING"
         if self.session_data["confidence"] < 0.8:
