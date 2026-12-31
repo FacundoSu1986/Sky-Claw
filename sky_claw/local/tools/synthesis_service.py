@@ -58,7 +58,7 @@ from sky_claw.local.tools.output_targets import (
     synthesis_output_target,
 )
 from sky_claw.local.tools.patcher_pipeline import PatcherPipeline, PatcherPipelineError
-from sky_claw.local.tools.stage_guard_messages import ACCION_POR_ETAPA, registrar_denegacion
+from sky_claw.local.tools.stage_guard_messages import ACCION_POR_ETAPA, formatear_denegacion
 from sky_claw.local.tools.synthesis_configuracion import PerfilDeSynthesis as PerfilDeSynthesis
 from sky_claw.local.tools.synthesis_recibo import guardar_recibos_synthesis
 from sky_claw.local.tools.synthesis_runner import (
@@ -1523,14 +1523,11 @@ class SynthesisPipelineService:
                 captura_inicial = consulta.captura
                 if estado_etapa6 != "COMMITTED_FRESH" or captura_inicial is None:
                     raise SynthesisExecutionError(
-                        registrar_denegacion(
-                            logger,
+                        formatear_denegacion(
                             codigo="Stage 6 readiness",
                             estado=estado_etapa6,
                             detalle="la evidencia de Wrye Bash (etapa 6) no acredita frescura bajo el lock",
                             accion=ACCION_POR_ETAPA[6],
-                            pipeline_stage=self.PIPELINE_STAGE,
-                            tx_id=None,
                         )
                     )
 
@@ -1735,6 +1732,9 @@ class SynthesisPipelineService:
             )
 
         except (SynthesisExecutionError, SynthesisValidationError) as exc:
+            logger.error(
+                "Pipeline Synthesis falló: %s", exc, extra={"pipeline_stage": self.PIPELINE_STAGE, "tx_id": tx_id}
+            )
             rollback_vetoed, rolled_back, journal_recovery_proven = _evaluar_recuperacion_rollback(
                 exc,
                 tx_lock=tx_lock,
@@ -1754,9 +1754,6 @@ class SynthesisPipelineService:
                     tx_id,
                     extra={"pipeline_stage": self.PIPELINE_STAGE, "tx_id": tx_id},
                 )
-            logger.error(
-                "Pipeline Synthesis falló: %s", exc, extra={"pipeline_stage": self.PIPELINE_STAGE, "tx_id": tx_id}
-            )
             _rc = getattr(exc, "return_code", None)
             partial_outputs: tuple[pathlib.Path, ...] = ()
             if self._output_path is not None:
@@ -1789,6 +1786,12 @@ class SynthesisPipelineService:
             )
 
         except Exception as exc:
+            logger.error(
+                "Unexpected exception in synthesis pipeline: %s",
+                exc,
+                exc_info=True,
+                extra={"pipeline_stage": self.PIPELINE_STAGE, "tx_id": tx_id},
+            )
             # Unexpected exception (OSError, asyncio.TimeoutError, etc.)
             # Note: asyncio.CancelledError is BaseException, not Exception —
             # it intentionally propagates through here uncaught.
@@ -1819,12 +1822,6 @@ class SynthesisPipelineService:
                     tx_id,
                     extra={"pipeline_stage": self.PIPELINE_STAGE, "tx_id": tx_id},
                 )
-            logger.error(
-                "Unexpected exception in synthesis pipeline: %s",
-                exc,
-                exc_info=True,
-                extra={"pipeline_stage": self.PIPELINE_STAGE, "tx_id": tx_id},
-            )
             partial_outputs = ()
             if self._output_path is not None:
                 try:
