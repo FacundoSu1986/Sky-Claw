@@ -414,6 +414,9 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
     "FAMILY_C_NON_PRIORITY_IO": {
         # Respalda bytes y ausencias, sin interpretar prioridad ni reescribir modlist.
         "sky_claw/local/mo2/wb315_respaldo.py",
+        # Compara las filas del recibo con las vigentes y usa las habilitadas sólo como CONJUNTO. La prioridad la
+        # interpreta `wb315_salida` (familia A), que exige los mismos ganadores para todas las fuentes.
+        "sky_claw/local/mo2/wb315_posteriores.py",
         "sky_claw/local/fomod/plugin_state.py",
         "sky_claw/local/mo2/vfs.py",
         "sky_claw/local/mo2/vfs_attestation.py",

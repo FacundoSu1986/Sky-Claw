@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 
 _EXT_PLUGIN = (".esm", ".esp", ".esl")
 _EXT_STRINGS = (".strings", ".dlstrings", ".ilstrings")
+_EXT_BSA = (".bsa", ".ba2")
 _TES4_FLAG_LOCALIZED = 0x80
 _BSA_MAGIC = b"BSA\x00"
 _BSA_VERSIONS = (104, 105)
@@ -84,6 +85,8 @@ class ResultadoSeleccionWB315:
     ganadores: dict[str, Entrada]
     inventario_mods: dict[str, str]
     resumen: ResumenSeleccionWB315
+    #: Todos los que hay en la raíz de alguna capa, también los que Wrye Bash no necesita leer.
+    bsa_a_la_vista: frozenset[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +104,7 @@ class _CapaEscaneada:
     strings: dict[str, _Candidato]
     inis: dict[str, _Candidato]
     bsas: dict[str, _Candidato]
+    bsa_a_la_vista: set[str]
     archivos_escaneados: int = 0
     bytes_total: int = 0
 
@@ -269,7 +273,9 @@ def _escanear_capa(
     raiz_valida = _path(raiz)
     if not raiz_valida.is_dir():
         raise ValueError(f"carpeta de capa ausente o inválida: {raiz}")
-    capa = _CapaEscaneada(nombre=nombre, raiz=raiz_valida, plugins={}, strings={}, inis={}, bsas={})
+    capa = _CapaEscaneada(
+        nombre=nombre, raiz=raiz_valida, plugins={}, strings={}, inis={}, bsas={}, bsa_a_la_vista=set()
+    )
     vistas: set[str] = set()
     pila: list[tuple[Path, tuple[str, ...], bool]] = [(raiz_valida, (), False)]
     while pila:
@@ -311,6 +317,8 @@ def _escanear_capa(
             _, ext = os.path.splitext(entry.name)
             ext_low = ext.lower()
             if len(partes) == 1:
+                if ext_low in _EXT_BSA:
+                    capa.bsa_a_la_vista.add(clave)
                 if ext_low in _EXT_PLUGIN:
                     capa.plugins[clave] = _Candidato(ruta_fisica, rel, info.st_size)
                 elif ext_low == ".ini":
@@ -426,4 +434,9 @@ def seleccionar_recursos_wb315(
         bytes_origen_total=bytes_total,
         bytes_seleccionados=bytes_sel,
     )
-    return ResultadoSeleccionWB315(ganadores=ganadores, inventario_mods=inventario_mods, resumen=resumen)
+    return ResultadoSeleccionWB315(
+        ganadores=ganadores,
+        inventario_mods=inventario_mods,
+        resumen=resumen,
+        bsa_a_la_vista=frozenset().union(*(c.bsa_a_la_vista for c in (capa_data, *capas_mod))),
+    )
