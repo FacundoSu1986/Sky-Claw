@@ -70,18 +70,7 @@ DEUDA_DE_MYPY: dict[str, frozenset[str]] = {
     "sky_claw.app.comms.ws_daemon": frozenset(
         {"assignment", "attr-defined", "no-any-return", "no-untyped-call", "no-untyped-def", "type-arg"}
     ),
-    "sky_claw.app.core.bootstrap_lock": frozenset({"type-arg"}),
-    "sky_claw.app.core.database": frozenset({"type-arg"}),
     "sky_claw.app.core.event_bus": frozenset({"no-untyped-def", "type-arg"}),
-    "sky_claw.app.db.async_registry": frozenset(
-        {"assignment", "no-any-return", "no-untyped-call", "no-untyped-def", "type-arg"}
-    ),
-    "sky_claw.app.db.handoffs": frozenset({"arg-type", "call-overload", "no-any-return", "var-annotated"}),
-    "sky_claw.app.db.journal": frozenset({"arg-type", "misc", "no-any-return", "no-untyped-def", "override"}),
-    "sky_claw.app.db.load_order_coordination": frozenset({"override"}),
-    "sky_claw.app.db.locks": frozenset({"arg-type", "no-any-return", "no-redef", "no-untyped-def"}),
-    "sky_claw.app.db.registry": frozenset({"return-value"}),
-    "sky_claw.app.db.snapshot_manager": frozenset({"no-any-return"}),
     "sky_claw.app.gui._bootloader": frozenset({"arg-type", "attr-defined", "no-untyped-def", "union-attr"}),
     "sky_claw.app.gui.agent_communication": frozenset({"assignment", "no-untyped-def", "type-arg"}),
     "sky_claw.app.gui.controllers.chat_controller": frozenset({"type-arg"}),
@@ -102,7 +91,6 @@ DEUDA_DE_MYPY: dict[str, frozenset[str]] = {
     "sky_claw.app.modes.gui_mode": frozenset({"no-untyped-def"}),
     "sky_claw.app.modes.telegram_mode": frozenset({"arg-type"}),
     "sky_claw.app.modes.web_mode": frozenset({"no-untyped-def"}),
-    "sky_claw.app.orchestrator.rollback_factory": frozenset({"no-untyped-def"}),
     "sky_claw.app.orchestrator.supervisor": frozenset({"arg-type", "assignment", "no-untyped-call", "no-untyped-def"}),
     "sky_claw.app.orchestrator.telemetry_daemon": frozenset({"type-arg"}),
     "sky_claw.app.orchestrator.tool_strategies.middleware": frozenset({"union-attr"}),
@@ -127,7 +115,6 @@ DEUDA_DE_MYPY: dict[str, frozenset[str]] = {
     "sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.plugin": frozenset(
         {"arg-type", "misc", "no-untyped-def", "untyped-decorator"}
     ),
-    "sky_claw.local.tools._dir_rollback": frozenset({"no-any-return"}),
     "sky_claw.local.tools.bodyslide_config": frozenset({"no-any-return"}),
     "sky_claw.local.tools.dyndolod_runner": frozenset({"arg-type", "assignment", "return-value", "var-annotated"}),
     "sky_claw.local.tools.dyndolod_service": frozenset(

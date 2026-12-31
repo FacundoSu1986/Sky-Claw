@@ -17,7 +17,7 @@ import stat
 import sys
 import threading
 import time
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import asynccontextmanager
 
 __all__ = ["async_bootstrap_lock", "BootstrapLockError", "BootstrapLockResolutionError"]
@@ -123,7 +123,7 @@ def _ruta_lock(destino: pathlib.Path | str, *, identidad: tuple[str, str] | None
 
 _CERROJOS: dict[tuple[str, str], threading.Lock] = {}
 _GUARDA_CERROJOS = threading.Lock()
-_observador: Callable[[str, dict], None] | None = None
+_observador: Callable[[str, dict[str, object]], None] | None = None
 
 #: Fallos de observabilidad absorbidos (``(evento, excepción)``). Rastro
 #: diagnóstico: el observador no gobierna el mecanismo, pero su fallo no
@@ -131,7 +131,7 @@ _observador: Callable[[str, dict], None] | None = None
 _FALLOS_OBSERVADOR: list[tuple[str, BaseException]] = []
 
 
-def _notificar(nombre: str, meta: dict) -> None:
+def _notificar(nombre: str, meta: Mapping[str, object]) -> None:
     """Avisa al observador SIN permitir que su fallo gobierne el mecanismo.
 
     R2/F01: la observabilidad es DIAGNÓSTICO, no control. Un observador que
@@ -282,7 +282,7 @@ async def async_bootstrap_lock(
     destination: pathlib.Path | str,
     *,
     timeout: float,
-) -> AsyncGenerator[dict, None]:
+) -> AsyncGenerator[dict[str, str], None]:
     """Única interfaz pública: exclusión asíncrona por recurso canónico.
 
     El ``timeout`` es un presupuesto ÚNICO que gobierna la adquisición
