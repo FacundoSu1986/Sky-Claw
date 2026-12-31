@@ -89,7 +89,7 @@ var
   key: string;
   idx: Integer;
 begin
-  key := IntToHex(FormID(ltex), 8);
+  key := IntToHex(GetLoadOrderFormID(ltex), 8);
   idx := slLtexCache.IndexOfName(key);
   if idx >= 0 then begin
     Result := slLtexCache.ValueFromIndex[idx] = '1';
@@ -194,7 +194,7 @@ begin
   if Signature(e) = 'WRLD' then begin
     if not IsMaster(e) then
       Exit;
-    key := IntToHex(FormID(e), 8);
+    key := IntToHex(GetLoadOrderFormID(e), 8);
     if slNoGrassWorlds.IndexOfName(key) >= 0 then
       Exit;
     winWrld := WinningOverride(e);
@@ -214,7 +214,7 @@ begin
   if not Assigned(wrld) then
     Exit;
 
-  key := IntToHex(FormID(wrld), 8);
+  key := IntToHex(GetLoadOrderFormID(wrld), 8);
   { Short-circuit clave de perf: Tamriel queda confirmado tras pocos LAND y
     los ~30k restantes cortan aca sin escanear capas. }
   if (slWorlds.IndexOfName(key) >= 0) or (slNoGrassWorlds.IndexOfName(key) >= 0) then

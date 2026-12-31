@@ -244,9 +244,8 @@ var
   fid: string;
   recordSig: string;
 begin
-  // 'fid', no 'formId': la local ocultaria a la funcion FormID (Pascal no
-  // distingue mayusculas). FormID devuelve un Cardinal: se compara en hex.
-  fid := IntToHex(FormID(e), 8);
+  // El plan y los registros se comparan con el mismo orden de carga.
+  fid := IntToHex(GetLoadOrderFormID(e), 8);
   recordSig := Signature(e);
 
   // Check if this is one of the target FormIDs
@@ -332,7 +331,7 @@ var
 begin
   Result := 0;
   recordType := Signature(e);
-  fid := IntToHex(FormID(e), 8);
+  fid := IntToHex(GetLoadOrderFormID(e), 8);
 
   // Skip records que viven en el propio plugin de salida (caso re-run).
   if SameText(GetFileName(GetFile(e)), outputPluginName) then
@@ -431,7 +430,7 @@ var
   shouldProcess: Boolean;
 begin
   recordSig := Signature(e);
-  fid := IntToHex(FormID(e), 8);
+  fid := IntToHex(GetLoadOrderFormID(e), 8);
   shouldProcess := False;
 
   // Check record signatures to process
@@ -514,7 +513,7 @@ end.
             raise XEditScriptError(f"Invalid FormID format: {form_id}")
 
         script = ScriptGenerator.TEMPLATE_FORWARD_RECORD.format(
-            # El script compara contra IntToHex(FormID(e), 8): hex en mayúsculas, sin ':'.
+            # El script compara contra IntToHex(GetLoadOrderFormID(e), 8): hex en mayúsculas, sin ':'.
             form_id=ScriptGenerator._escape_pascal_string(clean_form_id.upper()),
             source_plugin=ScriptGenerator._escape_pascal_string(source),
             target_plugin=ScriptGenerator._escape_pascal_string(target),
