@@ -359,6 +359,7 @@ def test_los_argumentos_llegan_a_los_parametros_del_lote(mundo: pathlib.Path, mo
         "version_del_lote": "np-a0a.v1",
         "convencion": "opengl",
         "bordes": "neumann",
+        "neutro": "balance-por-eje-v1",
         "escala_x": 2.0,
         "escala_y": -1.0,
         "normalizacion": "percentiles",

@@ -1492,6 +1492,7 @@ def test_los_parametros_de_procedencia_estan_congelados_por_igualdad_literal() -
         "version_del_lote": "np-a0a.v1",
         "convencion": "opengl",
         "bordes": "neumann",
+        "neutro": "balance-por-eje-v1",
         "escala_x": 2.0,
         "escala_y": -0.5,
         "normalizacion": "percentiles",
