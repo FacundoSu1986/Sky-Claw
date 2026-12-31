@@ -15,6 +15,7 @@ import logging
 import pathlib
 from dataclasses import dataclass
 
+from sky_claw.app.core.db_lifecycle import DatabaseLifecycleManager
 from sky_claw.app.db.journal import OperationJournal
 from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.app.db.rollback_manager import RollbackManager
@@ -39,7 +40,7 @@ class RollbackComponents:
 def create_rollback_components(
     backup_dir: str | pathlib.Path,
     *,
-    lifecycle=None,  # DatabaseLifecycleManager | None — evita import circular en runtime
+    lifecycle: DatabaseLifecycleManager | None = None,
     snapshot_dir: str | pathlib.Path | None = None,
 ) -> RollbackComponents:
     """Factory que crea y retorna todos los componentes de rollback.
