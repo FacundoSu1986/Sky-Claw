@@ -286,15 +286,11 @@ async def test_una_finalizacion_fallida_deja_la_tx_pendiente(
     journal.mark_transaction_rolled_back.assert_not_awaited()
 
 
-async def test_una_cancelacion_durante_la_siembra_espera_al_hilo_antes_de_restaurar(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("mutacion", ["_sembrar_raiz_administrada", "guardar_recibos_synthesis"])
+async def test_cancelar_espera_la_mutacion_antes_de_restaurar(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, mutacion: str
 ) -> None:
-    """Cancelar un ``to_thread`` suelta al caller pero no detiene el hilo (review Codex P1, #1023).
-
-    Si la siembra sigue copiando mientras el move-aside restaura y el lock se libera, la copia tardía
-    escribe sobre la raíz restaurada (Codex reprodujo un ESP preservado truncado a 0 bytes). El caller
-    tiene que quedar retenido hasta que el hilo sea terminal; recién entonces se restaura.
-    """
+    """Ni la copia inicial ni un recibo tardío pueden escribir sobre la raíz restaurada (#1023)."""
     import asyncio
     import threading
 
@@ -304,28 +300,43 @@ async def test_una_cancelacion_durante_la_siembra_espera_al_hilo_antes_de_restau
     previos = _sembrar_raiz_previa(rutas)
     empezo = threading.Event()
     liberar = threading.Event()
-    sembrar_real = modulo._sembrar_raiz_administrada
+    orden: list[str] = []
+    original = getattr(modulo, mutacion)
+    cerrar = modulo.DirectoryRollback.__aexit__
 
-    def _siembra_lenta(*args: Any) -> None:
+    def _mutacion_lenta(*args: Any) -> None:
         empezo.set()
-        assert liberar.wait(10), "el test no liberó la siembra"
-        sembrar_real(*args)
+        assert liberar.wait(10), "el test no liberó la mutación"
+        original(*args)
+        orden.append("fin físico")
 
-    monkeypatch.setattr(modulo, "_sembrar_raiz_administrada", _siembra_lenta)
+    async def _cerrar(*args: Any) -> None:
+        orden.append("inicio del rollback")
+        await cerrar(*args)
+
+    monkeypatch.setattr(modulo, mutacion, _mutacion_lenta)
+    monkeypatch.setattr(modulo.DirectoryRollback, "__aexit__", _cerrar)
 
     async def _cli(_args: list[str], **_kw: Any) -> tuple[bytes, bytes, int]:
-        raise AssertionError("el CLI no debería correr: la corrida se canceló durante la siembra")
+        assert mutacion == "guardar_recibos_synthesis", "el CLI no debería correr al cancelar la siembra"
+        (rutas["output"] / "Synthesis.esp").write_bytes(_ESP_VALIDO)
+        return _SALIDA_OK, b"", 0
 
-    corrida = asyncio.ensure_future(_correr(tmp_path, rutas, _BrokerConCli(rutas, _cli)))
-    assert await asyncio.to_thread(empezo.wait, 10)
-    corrida.cancel()
-    await asyncio.sleep(0.2)
-    # Retenido: el hilo de la siembra todavía no terminó, así que nada se restauró ni se liberó.
-    assert not corrida.done()
-    liberar.set()
-    with pytest.raises(asyncio.CancelledError):
-        await corrida
+    corrida = asyncio.create_task(_correr(tmp_path, rutas, _BrokerConCli(rutas, _cli)))
+    try:
+        assert await asyncio.to_thread(empezo.wait, 10)
+        corrida.cancel()
+        await asyncio.sleep(0)
+        assert not corrida.done()
+        corrida.cancel()
+        await asyncio.sleep(0)
+        assert not corrida.done()
+    finally:
+        liberar.set()
+        with pytest.raises(asyncio.CancelledError):
+            await corrida
 
+    assert orden == ["fin físico", "inicio del rollback"]
     raiz = rutas["output"]
     assert {p.name: p.read_bytes() for p in raiz.iterdir()} == previos
     assert _residuos(raiz) == []

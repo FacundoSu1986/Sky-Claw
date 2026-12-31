@@ -56,7 +56,7 @@ punta a punta en el rig, con un solo mod de prueba y la evidencia fuera del repo
 
 ### Wrye Bash con MO2 original
 
-El modo asistido sigue disponible. Para probar la construcción desatendida de listas niveladas en una **copia independiente**, seguí la [guía de MO2, LOOT y WB315](docs/user/wb315.md). La [edición de lectura](auxiliares/wb315_lectura/README.md) se compila localmente. El Panel pide tu aprobación, construye el parche y permite verificarlo sin activarlo. El paquete de la aplicación no incluye el auxiliar, MO2 ni archivos del juego.
+El modo asistido sigue disponible. Para probar la construcción desatendida de listas niveladas en una **copia independiente**, elegí **Preparar parche automático** en el Panel del programa de Windows. El asistente revisa la copia, compila en tu PC la [edición de lectura](auxiliares/wb315_lectura/README.md) y abre el Panel de esa copia, sin comandos. Ahí aprobás la construcción y verificás el parche sin activarlo. La [guía de uso](docs/user/wb315.md) explica cada paso. El paquete de la aplicación no incluye el auxiliar, MO2 ni archivos del juego. El asistente se [recorrió entero en Windows](docs/validation/2026-12-30_asistente_wb315_windows.md) con MO2 y LOOT oficiales, un juego de prueba y un Sky-Claw compilado para admitir ese juego. Falta repetirlo con el programa publicado y un Skyrim real. Las pruebas que siguen prepararon la copia [por consola](docs/user/wb315_consola.md).
 
 **Pruebas en Windows.** En [cuatro construcciones desde el Panel](docs/validation/2026-12-27_wb315_mo2_loot.md), LOOT ordenó dos perfiles de **92 y 89 mods habilitados** (86 y 83 plugins activos). Las muestras incluían mods sintéticos. WB315 generó parches de 392 y 389 registros. Se verificaron sin activarlos ni iniciar el juego.
 

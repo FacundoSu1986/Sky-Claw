@@ -24,6 +24,7 @@ from sky_claw.local.validators.etapas_previas_lods import (
     descubrir_plugins_de_synthesis,
     verificar_etapas_previas_de_lods,
 )
+from tests._perfil_mo2_sintetico import sembrar_synthesis
 
 
 def _perfil(
@@ -41,6 +42,7 @@ def _perfil(
     (perfil / "modlist.txt").write_bytes(("\n".join(modlist or []) + "\n").encode("utf-8"))
     overwrite = raiz / "overwrite"
     overwrite.mkdir()
+    sembrar_synthesis(overwrite)
     if grass_en_overwrite:
         (overwrite / "Grass").mkdir()
         (overwrite / "Grass" / "Tamrielx0001y0002.cgid").write_bytes(b"cgid")

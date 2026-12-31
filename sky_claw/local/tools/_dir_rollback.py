@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import logging
 import pathlib
 import stat
@@ -154,7 +155,7 @@ def _track(task: asyncio.Task[Any]) -> asyncio.Task[Any]:
     return task
 
 
-async def _esperar_hasta_terminal(task: asyncio.Task[Any]) -> bool:
+async def _esperar_hasta_terminal(task: asyncio.Future[Any]) -> bool:
     """Espera ``task`` hasta terminal pese a cancelaciones repetidas del caller.
 
     Devuelve ``True`` si llegó alguna cancelación mientras esperaba. ``shield``
@@ -183,12 +184,14 @@ async def mutar_hasta_terminal(funcion: Callable[..., Any], /, *args: Any) -> An
     terminar su rollback y soltar la lease mientras la mutación todavía corre, y
     el dueño siguiente vería el disco cambiar bajo sus pies (review Codex P1,
     PR #993: un ``rmdir`` tardío borraba la carpeta vacía que la corrida siguiente
-    acababa de recrear). Mismo mecanismo que el move-aside de este módulo: la
-    task se ancla contra GC, se espera hasta terminal pese a cancelaciones
-    repetidas y recién entonces se propaga la cancelación. Sin cancelación, el
-    resultado y la excepción del hilo pasan tal cual.
+    acababa de recrear). Al cerrar, ``asyncio.run`` cancela directamente todas las
+    tareas, incluso una que envuelva ``to_thread`` bajo ``shield``. El Future del
+    executor no es una tarea: sólo se completa cuando termina el trabajo.
+    Se preserva el contexto de ``to_thread`` y se propaga la cancelación del
+    llamador después de drenar el hilo.
     """
-    tarea = _track(asyncio.ensure_future(asyncio.to_thread(funcion, *args)))
+    contexto = contextvars.copy_context()
+    tarea = asyncio.get_running_loop().run_in_executor(None, contexto.run, funcion, *args)
     cancelado = await _esperar_hasta_terminal(tarea)
     if cancelado:
         if not tarea.cancelled() and (falla := tarea.exception()) is not None:

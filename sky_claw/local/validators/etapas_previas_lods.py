@@ -12,14 +12,14 @@ etapas 6, 7 y 8 existen y están activos en el perfil MO2 que la etapa 9 va a
 leer:
 
 * etapa 6 — el artefacto ``BASHED_PATCH_NAME`` habilitado en el ``plugins.txt`` del perfil;
-* etapa 7 — ``Synthesis.esp`` habilitado en el mismo ``plugins.txt``;
+* etapa 7 — con el perfil real, ESP de Synthesis habilitados, ganadores y con masters disponibles;
 * etapa 8 — al menos un ``.cgid`` NORMAL real (no solo estacional) bajo ``grass/``,
   con cualquier grafía, en el ``overwrite`` de MO2 o en un mod habilitado del ``modlist.txt``
   (lector único: ``sky_claw.local.mo2.grass_overlay``).
 
-**No** prueba que se hayan regenerado DESPUÉS del último cambio de load order:
-eso exige un registro de corridas por etapa que el repo no tiene. Un artefacto
-viejo pasa el guard; un pipeline que nunca corrió esas etapas, no.
+Se cotejan los recibos del Bashed Patch y de cada grupo administrado de Synthesis.
+Una salida externa histórica sin recibo sólo acredita visibilidad, orden y masters.
+La antigüedad de la caché de pasto queda fuera de esta comprobación.
 
 **Fail-closed.** Sin perfil MO2 (standalone), con un ``plugins.txt`` ilegible o
 un ``modlist.txt`` malformado, la etapa se declara faltante: "no lo pude leer"
@@ -58,7 +58,11 @@ from sky_claw.local.tools.stage_readiness import (
     OUTPUTS_PLUGINS_POSTERIORES,
     StageReadinessState,
 )
+from sky_claw.local.tools.synthesis_activacion import DiffDeActivacionError, agrupar_salidas, calcular_diff_de_captura
+from sky_claw.local.tools.synthesis_configuracion import PerfilDeSynthesis
+from sky_claw.local.tools.synthesis_runner import SynthesisValidationError
 from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
+from sky_claw.local.validators.synthesis_perfil import verificar_synthesis_activa
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +90,7 @@ class CodigoDeMotivo(enum.StrEnum):
     BASHED_PATCH_NO_HABILITADO = "BASHED_PATCH_NO_HABILITADO"
     ETAPA6_SIN_FRESCURA = "ETAPA6_SIN_FRESCURA"
     SYNTHESIS_NO_HABILITADO = "SYNTHESIS_NO_HABILITADO"
+    SYNTHESIS_SALIDA_NO_VERIFICABLE = "SYNTHESIS_SALIDA_NO_VERIFICABLE"
     SYNTHESIS_V2_NO_VERIFICABLE = "SYNTHESIS_V2_NO_VERIFICABLE"
     SPLITS_NO_CONTIGUOS = "SPLITS_NO_CONTIGUOS"
     SPLITS_DESORDENADOS = "SPLITS_DESORDENADOS"
@@ -121,6 +126,7 @@ CLASIFICACION_DE_MOTIVOS: Mapping[CodigoDeMotivo, ClasificacionDeMotivo] = Mappi
         CodigoDeMotivo.BASHED_PATCH_NO_HABILITADO: _clase((DEPENDENCIA_ETAPA_6,), _MISSING, _STALE),
         CodigoDeMotivo.ETAPA6_SIN_FRESCURA: _clase((DEPENDENCIA_ETAPA_6,), _MISSING, _STALE),
         CodigoDeMotivo.SYNTHESIS_NO_HABILITADO: _clase((DEPENDENCIA_ETAPA_7,), _MISSING),
+        CodigoDeMotivo.SYNTHESIS_SALIDA_NO_VERIFICABLE: _clase((DEPENDENCIA_ETAPA_7,), _MISSING, _STALE),
         CodigoDeMotivo.SYNTHESIS_V2_NO_VERIFICABLE: _clase((DEPENDENCIA_ETAPA_7,), _STALE),
         CodigoDeMotivo.SPLITS_NO_CONTIGUOS: _clase((DEPENDENCIA_ETAPA_7,), _STALE),
         CodigoDeMotivo.SPLITS_DESORDENADOS: _clase((DEPENDENCIA_ETAPA_7,), _STALE),
@@ -321,6 +327,7 @@ def _plugins_habilitados(plugins_txt: pathlib.Path) -> set[str] | None:
 
 def descubrir_grupos_de_synthesis(
     *,
+    configuracion: PerfilDeSynthesis | None = None,
     settings_path: pathlib.Path | None = None,
     profile_identifier: str | None = None,
     usar_cwd: bool = True,
@@ -333,7 +340,7 @@ def descubrir_grupos_de_synthesis(
     ``SynthesisPipelineService._ensure_synthesis_runner``: ``SYNTHESIS_PIPELINE_SETTINGS`` y
     ``SYNTHESIS_PROFILE_IDENTIFIER`` mandan sobre el perfil de MO2.
     """
-    ruta_settings = settings_path
+    ruta_settings = configuracion.settings_path if configuracion else settings_path
     if ruta_settings is None:
         env_settings = os.environ.get("SYNTHESIS_PIPELINE_SETTINGS")
         if env_settings:
@@ -349,13 +356,13 @@ def descubrir_grupos_de_synthesis(
     if ruta_settings is None or not ruta_settings.is_file():
         return None
 
-    # Precedencia idéntica a SynthesisPipelineService._ensure_synthesis_runner:
-    # SYNTHESIS_PROFILE_IDENTIFIER tiene prioridad sobre el perfil MO2.
-    synthesis_profile_id = os.environ.get("SYNTHESIS_PROFILE_IDENTIFIER") or (
-        profile_identifier.strip() if isinstance(profile_identifier, str) and profile_identifier.strip() else None
-    )
-
-    resolved_profile_id = synthesis_profile_id
+    # Si ya se resolvió el par, usarlo también al descubrir los grupos de una corrida parcial.
+    resolved_profile_id: str | None
+    if configuracion is not None:
+        resolved_profile_id = configuracion.synthesis_profile
+    else:
+        identificador = os.environ.get("SYNTHESIS_PROFILE_IDENTIFIER", profile_identifier)
+        resolved_profile_id = identificador.strip() if isinstance(identificador, str) else None
     if resolved_profile_id is None:
         try:
             raw = json.loads(ruta_settings.read_text(encoding="utf-8-sig"))
@@ -386,6 +393,7 @@ def descubrir_grupos_de_synthesis(
 
 def descubrir_plugins_de_synthesis(
     *,
+    configuracion: PerfilDeSynthesis | None = None,
     settings_path: pathlib.Path | None = None,
     profile_identifier: str | None = None,
     carpetas_de_salida: Sequence[pathlib.Path] = (),
@@ -397,18 +405,17 @@ def descubrir_plugins_de_synthesis(
     Si además se generaron splits ``_2.._N`` (Mutagen MultiModFileSplitter) en
     alguna de las carpetas de salida (p. ej. overwrite/ o mods/Synthesis Output),
     también deben estar habilitados.
-    Si no hay settings en el sistema, retorna (PLUGIN_DE_SYNTHESIS,).
+    Sin settings, busca el grupo predeterminado Synthesis y sus splits.
     Si hay settings pero son inválidos o no se puede verificar el perfil, retorna ()
     para que el guard falle cerrado y no valide con un ESP ajeno.
     """
     grupos = descubrir_grupos_de_synthesis(
-        settings_path=settings_path, profile_identifier=profile_identifier, usar_cwd=usar_cwd
+        configuracion=configuracion,
+        settings_path=settings_path,
+        profile_identifier=profile_identifier,
+        usar_cwd=usar_cwd,
     )
-    # Si NO existe archivo de settings (entorno legacy/standalone sin V2),
-    # se conserva el default histórico estricto de un único Synthesis.esp.
-    if grupos is None:
-        return (PLUGIN_DE_SYNTHESIS,)
-    group_names = list(grupos)
+    group_names = [pathlib.Path(PLUGIN_DE_SYNTHESIS).stem] if grupos is None else list(grupos)
     if not group_names:
         return ()
 
@@ -416,6 +423,7 @@ def descubrir_plugins_de_synthesis(
     plugins_ordenados: list[str] = []
     for gname in group_names:
         plugins_ordenados.append(f"{gname}.esp")
+        patron = re.compile(rf"^{re.escape(gname)}_(?:[2-9]|[1-9][0-9]+)\.esp$", re.IGNORECASE)
         splits_del_grupo: list[tuple[int, str]] = []
         for carpeta in carpetas_de_salida:
             if not carpeta.is_dir():
@@ -428,7 +436,6 @@ def descubrir_plugins_de_synthesis(
                         fname = entrada.name
                         if not fname.lower().endswith(".esp"):
                             continue
-                        patron = re.compile(rf"^{re.escape(gname)}_(?:[2-9]|[1-9][0-9]+)\.esp$", re.IGNORECASE)
                         if patron.fullmatch(fname):
                             split_num = int(fname[len(gname) + 1 : -4])
                             splits_del_grupo.append((split_num, fname))
@@ -482,18 +489,15 @@ def _motivos_de_etapa7(
 
     # H-02: Validar contigüidad de splits y orden de grupos en plugins.txt
     posiciones_por_plugin = {p.casefold(): idx for idx, p in enumerate(lista_habilitados)}
-    mapa_grupos: dict[str, list[str]] = {}
-    for p in esperados_synthesis:
-        stem = pathlib.Path(p).stem
-        partes = stem.rsplit("_", 1)
-        g_base = partes[0] if len(partes) == 2 and partes[1].isdigit() and int(partes[1]) >= 2 else stem
-        mapa_grupos.setdefault(g_base, []).append(p)
+    try:
+        grupos = agrupar_salidas(esperados_synthesis)
+    except DiffDeActivacionError as exc:
+        agregar(CodigoDeMotivo.SYNTHESIS_SALIDA_NO_VERIFICABLE, _STALE, f"etapa 7 (Synthesis): {exc}")
+        return motivos
 
     ultimas_posiciones_grupos: list[tuple[str, int, int]] = []
-    for g_base, g_plugins in mapa_grupos.items():
-        activos_del_grupo = [p for p in g_plugins if p.casefold() in posiciones_por_plugin]
-        if not activos_del_grupo:
-            continue
+    for g_base, miembros in grupos.items():
+        activos_del_grupo = [p for _, p in sorted(miembros)]
         posiciones = [posiciones_por_plugin[p.casefold()] for p in activos_del_grupo]
 
         min_p = min(posiciones)
@@ -559,6 +563,7 @@ def verificar_etapas_previas_de_lods(
     mods_dir: pathlib.Path | None,
     overwrite_dir: pathlib.Path | None,
     plugins_de_synthesis: Sequence[str] | None = None,
+    configuracion_synthesis: PerfilDeSynthesis | None = None,
     perfil: pathlib.Path | None = None,
     game: pathlib.Path | None = None,
     mo2: pathlib.Path | None = None,
@@ -663,6 +668,30 @@ def verificar_etapas_previas_de_lods(
         else:
             bashed_habilitado = PLUGIN_DE_WRYE_BASH.casefold() in {p.casefold() for p in lista_habilitados}
             motivos7 = _motivos_de_etapa7(lista_habilitados, plugins_de_synthesis)
+            if captura is not None and perfil is not None and not motivos7:
+                try:
+                    salidas7 = plugins_de_synthesis or (PLUGIN_DE_SYNTHESIS,)
+                    # Hay perfiles históricos sin mod administrado. El ganador y el
+                    # recibo determinan si es obligatorio, el orden rige en todos.
+                    verificar_synthesis_activa(
+                        activacion=calcular_diff_de_captura(captura=captura, salidas=salidas7, administrada=False),
+                        configuracion=configuracion_synthesis,
+                        salidas=salidas7,
+                        perfil=perfil,
+                        captura=captura,
+                        mods_dir=mods_dir,
+                        overwrite=overwrite_dir,
+                        game=game if _es_directorio_utilizable(game) else None,
+                    )
+                except (OSError, ValueError, RuntimeError, SynthesisValidationError) as exc:
+                    motivos7.append(
+                        MotivoDeEtapaPrevia(
+                            codigo=CodigoDeMotivo.SYNTHESIS_SALIDA_NO_VERIFICABLE,
+                            dependencias=(DEPENDENCIA_ETAPA_7,),
+                            estado=_MISSING if isinstance(exc, FileNotFoundError) else _STALE,
+                            texto=f"etapa 7 (Synthesis): {exc}",
+                        )
+                    )
 
     # P1-C L5: con ``perfil`` (no legado) el recibo de la etapa 6 necesita las dos raíces; la que
     # falte se nombra en el motivo, en vez de degradar en silencio al chequeo legado.
@@ -717,12 +746,20 @@ def verificar_etapas_previas_de_lods(
         salidas_plugins = tuple(
             dict.fromkeys((*(plugins_de_synthesis or (PLUGIN_DE_SYNTHESIS,)), *OUTPUTS_PLUGINS_POSTERIORES))
         )
+        try:
+            grupos = tuple(
+                agrupar_salidas(plugins_de_synthesis if plugins_de_synthesis is not None else (PLUGIN_DE_SYNTHESIS,))
+            )
+        except DiffDeActivacionError:
+            # La etapa 7 ya informa el error. Ante la duda no excluir nombres de las entradas de Wrye Bash.
+            grupos = ()
         estado6 = stage_readiness.evaluar_etapa6(
             perfil=perfil,
             game=game,
             mo2=mo2,
             mods_dir=mods_dir,
             outputs_plugins=salidas_plugins,
+            grupos_synthesis=grupos,
             outputs_mods=OUTPUTS_MODS_POSTERIORES,
             almacen=almacen if almacen is not None else almacen_por_defecto(),
             captura=captura,

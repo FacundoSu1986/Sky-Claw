@@ -17,6 +17,8 @@
   dónde escriben las herramientas.
 - [Observabilidad](observability.md)
 - [Recuperación](recovery.md)
+- [Synthesis en la etapa 7](synthesis.md) — instalación, ejecución en segundo plano, estado
+  de activación en MO2 y verificación pendiente en Windows.
 - [Release](release.md)
 - [Validación en rig real](real_rig_validation.md)
 - [R0: re-certificación de la etapa 9 en rig real](r0_recertificacion_en_rig.md) — runbook de

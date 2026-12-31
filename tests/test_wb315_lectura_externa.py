@@ -344,13 +344,9 @@ def test_entorno_reutilizado_con_comtypes_generado_no_es_una_base_valida(tmp_pat
 
 
 def test_receta_y_diagnostico_exigen_el_mismo_binario_y_el_arbol_completo():
-    from auxiliares.wb315_lectura import edicion
+    from auxiliares.wb315 import compilar as c
 
     from sky_claw.local.mo2 import wb315_externo as x
 
-    assert (x.VERSION, x._IMAGEN, x._ARBOL, x._CANTIDAD) == (
-        edicion.VERSION,
-        edicion.EXE_SHA,
-        edicion.ARBOL_SHA,
-        edicion.CANTIDAD,
-    )
+    receta = c._referencia(True)
+    assert (receta.version, receta.cantidad, receta.admitidos) == (x.VERSION, x._CANTIDAD, x._ADMITIDOS)

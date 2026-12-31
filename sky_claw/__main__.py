@@ -538,6 +538,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "bodyslide-recovery",
             "load-order-cutover",
             "stage6",
+            "wb315-copia",
         ],
         default=modo_por_defecto,
         help="Operation mode (default: %(default)s)",
@@ -554,6 +555,12 @@ def _build_parser() -> argparse.ArgumentParser:
         nargs=2,
         metavar=("AUXILIAR", "SALIDA"),
         help="GUI experimental aislada. Carpetas del auxiliar WB315 y de salida privada sin activar.",
+    )
+    parser.add_argument(
+        "--wb315-resultado",
+        type=pathlib.Path,
+        metavar="ARCHIVO",
+        help="Solo wb315-copia: archivo privado de la copia donde se contesta al asistente",
     )
     parser.add_argument(
         "--stage6-audit-case",
@@ -725,14 +732,16 @@ def _nombres_de_modo(parser: argparse.ArgumentParser) -> frozenset[str]:
 #: Modos cuyo despacho en ``_main`` consume el posicional ``command``: ``oneshot`` lo ejecuta y ``security`` se lo
 #: pasa a ``_run_security`` (``--mode security "scan <ruta>"``). En cualquier otro modo el posicional se ignoraba en
 #: silencio y la invocación caía al REPL. ``tests/test_main.py`` congela la clasificación contra los ``choices``.
-_MODOS_CON_COMANDO = frozenset({"oneshot", "security", "stage6"})
+_MODOS_CON_COMANDO = frozenset({"oneshot", "security", "stage6", "wb315-copia"})
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = _build_parser()
     args = parser.parse_args(argv)
-    if args.wb315_lectura is not None and args.mode != "gui":
-        parser.error("--wb315-lectura requiere --mode gui")
+    if args.wb315_lectura is not None and args.mode not in {"gui", "wb315-copia"}:
+        parser.error("--wb315-lectura requiere --mode gui o --mode wb315-copia")
+    if args.wb315_resultado is not None and args.mode != "wb315-copia":
+        parser.error("--wb315-resultado requiere --mode wb315-copia")
     if args.mode not in _MODOS_CON_COMANDO and args.command is not None:
         # Solo se sugiere ``--mode <valor>`` si el valor ES un modo; un comando corriente va con ``--mode oneshot``.
         sugerencia = (
@@ -741,8 +750,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             else "¿quisiste ejecutarlo con `--mode oneshot`?"
         )
         parser.error(
-            f"el argumento posicional {args.command!r} solo se admite con `--mode oneshot`, `--mode security` o `--mode stage6` "
-            f"({sugerencia})"
+            f"el argumento posicional {args.command!r} solo se admite con `--mode oneshot`, `--mode security`, "
+            f"`--mode stage6` o `--mode wb315-copia` ({sugerencia})"
         )
     return args
 
@@ -1284,6 +1293,15 @@ def main(argv: list[str] | None = None) -> None:
         # NiceGUI/uvicorn install their own handlers once running; this covers
         # the startup window plus the non-GUI asyncio.run loop.
         _install_sigterm_handler()
+
+        if args.mode == "wb315-copia":
+            from sky_claw.app.modes.wb315_copia_mode import run_copia  # lazy: sólo lo pide el asistente
+
+            sesion_gui = run_copia(args)
+            if sesion_gui is None:
+                return
+            args = _parse_args(sesion_gui)
+            modo = args.mode
 
         if args.mode == "gui":
             from sky_claw.app.modes.gui_mode import run_gui_mode  # lazy: pulls NiceGUI

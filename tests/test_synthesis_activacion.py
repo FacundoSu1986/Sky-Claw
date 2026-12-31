@@ -48,6 +48,22 @@ def test_perfil_ya_activado_y_contiguo_no_requiere_cambios(tmp_path: pathlib.Pat
     assert diff.aplicado is False
 
 
+def test_informa_un_split_retirado_sin_mover_plugins_ajenos(tmp_path: pathlib.Path) -> None:
+    perfil = _perfil(tmp_path, modlist=_MODLIST_OK, plugins=_PLUGINS_OK + "*Otro_2.esp\n*Synthesis_02.esp\n")
+    diff = calcular_diff_de_activacion(perfil=perfil, salidas=["Synthesis.esp"])
+    assert any("Synthesis_2.esp" in c for c in diff.cambios_requeridos)
+    assert diff.splits_obsoletos == ("Synthesis_2.esp",)
+
+
+def test_el_orden_de_grupos_es_el_del_pipeline_y_no_el_alfabetico(tmp_path: pathlib.Path) -> None:
+    perfil = _perfil(tmp_path, modlist=_MODLIST_OK, plugins="*Alturas.esp\n*Zonas.esp\n*Zonas_2.esp\n")
+    salidas = ["Zonas.esp", "Zonas_2.esp", "Alturas.esp"]
+    diff = calcular_diff_de_activacion(perfil=perfil, salidas=salidas)
+    assert diff.cambios_requeridos and diff.orden_de_grupos_incorrecto
+    (perfil / "plugins.txt").write_bytes(b"*Zonas.esp\n*Zonas_2.esp\n*Alturas.esp\n")
+    assert not calcular_diff_de_activacion(perfil=perfil, salidas=salidas).cambios_requeridos
+
+
 @pytest.mark.parametrize(
     ("linea", "estado"),
     [
@@ -60,7 +76,7 @@ def test_perfil_ya_activado_y_contiguo_no_requiere_cambios(tmp_path: pathlib.Pat
 def test_estado_del_mod_administrado(tmp_path: pathlib.Path, linea: str, estado: str) -> None:
     perfil = _perfil(tmp_path, modlist=linea, plugins=_PLUGINS_OK)
 
-    diff = calcular_diff_de_activacion(perfil=perfil, salidas=["Synthesis.esp"])
+    diff = calcular_diff_de_activacion(perfil=perfil, salidas=["Synthesis.esp", "Synthesis_2.esp"])
 
     assert diff.estado_del_mod == estado
     assert (diff.cambios_requeridos == ()) is (estado == "habilitado")
@@ -74,6 +90,14 @@ def test_plugins_ausentes_e_inactivos_se_informan_por_separado(tmp_path: pathlib
     assert diff.plugins_inactivos == ("Synthesis.esp",)
     assert diff.plugins_ausentes == ("Synthesis_2.esp",)
     assert len(diff.cambios_requeridos) == 2
+
+
+def test_el_primer_uso_informa_el_orden_de_los_grupos_antes_de_lod(tmp_path: pathlib.Path) -> None:
+    perfil = _perfil(tmp_path, modlist=_MODLIST_OK, plugins="*Skyrim.esm\n*DynDOLOD.esp\n")
+    salidas = ["Zonas.esp", "Zonas_2.esp", "Alturas.esp"]
+    datos = calcular_diff_de_activacion(perfil=perfil, salidas=salidas).to_dict()
+    assert datos["plugins_ausentes"] == datos["orden_esperado"] == salidas
+    assert "antes de" in datos["cambios_requeridos"][0]
 
 
 def test_splits_separados_o_desordenados_no_son_contiguos(tmp_path: pathlib.Path) -> None:
