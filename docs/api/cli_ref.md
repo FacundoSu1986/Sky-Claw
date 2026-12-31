@@ -24,7 +24,7 @@ ancla `tests/test_cli_help_defaults.py`.
 
 | Opción | Valores o default | Uso |
 |---|---|---|
-| `--mode` | `cli`, `telegram`, `oneshot`, `gui`, `security`, `install-vfs-bridge`, `vfs-health`, `vfs-quarantine`, `bodyslide-recovery`, `load-order-cutover`, `stage6` | Selecciona el modo |
+| `--mode` | `cli`, `telegram`, `oneshot`, `gui`, `security`, `install-vfs-bridge`, `vfs-health`, `vfs-quarantine`, `bodyslide-recovery`, `load-order-cutover`, `stage6`, `wb315-copia` | Selecciona el modo |
 | `--provider` | `anthropic`, `deepseek`, `openai`, `ollama` (hoy no funciona: pendiente P6); default: config o `deepseek` | Proveedor LLM |
 | `--mo2-root` | config o `C:\MO2Portable` | Instancia portable |
 | `--skyrim-path` | config o vacío | Instalación; obligatoria para `vfs-health` |
@@ -39,6 +39,8 @@ ancla `tests/test_cli_help_defaults.py`.
 | `--cutover-action` | `status` (default), `provision`, `reservation-status` o `reservation-release` | Solo `load-order-cutover`: informar o habilitar el orden de carga de este usuario, o ver y recuperar una reserva pendiente |
 | `--reservation-token` | vacío | Solo `load-order-cutover reservation-release`: el token que muestra `reservation-status` |
 | `--cutover-evidence` | vacío | Solo `load-order-cutover provision`: qué verificaste; es obligatoria y queda en el log como `CRITICAL` |
+| `--wb315-lectura` | dos carpetas: auxiliar y salida | Solo `gui` y `wb315-copia`: sesión aislada de WB315 |
+| `--wb315-resultado` | archivo | Solo `wb315-copia`: dónde contesta al asistente |
 | `--db-path` | `mod_registry.db` | Registry principal |
 | `--loot-exe` | config o `loot.exe` | LOOT CLI |
 | `--webhook-host` | `127.0.0.1` | Parámetro conservado para modo Telegram |
@@ -73,8 +75,9 @@ sólo cuenta los sockets de NiceGUI (rig MVP 2026-12-07, P7 y P8).
 Sin la variable, `--mode gui` abre su propia ventana: Edge o Chrome sin pestañas, con un perfil aparte en
 `~/.sky_claw/ventana`. Si no encuentra ninguno de los dos, o si la ventana no pide la página en 30 s
 (`SKY_CLAW_GUI_WINDOW_CONNECT_SECONDS`, a lo sumo la mitad de `SKY_CLAW_GUI_EXIT_FIRST_CONNECT_SECONDS`), abre el
-navegador por defecto. El `.exe` se cierra solo al cerrar la ventana (`SKY_CLAW_GUI_EXIT_GRACE_SECONDS`) o si nadie se
-conecta (`SKY_CLAW_GUI_EXIT_FIRST_CONNECT_SECONDS`).
+navegador por defecto. Con `SKYCLAW_ISOLATED=1`, en Windows, no abre ventana propia: le pide la página al Explorador,
+que usa el navegador por defecto con las carpetas reales del usuario. El `.exe` se cierra solo al cerrar la ventana
+(`SKY_CLAW_GUI_EXIT_GRACE_SECONDS`) o si nadie se conecta (`SKY_CLAW_GUI_EXIT_FIRST_CONNECT_SECONDS`).
 
 ## Ordenar con las listas locales de LOOT
 
@@ -180,3 +183,12 @@ Esta opción no lanza el juego, no instala ni activa el ESP y no completa las et
 ## `--mode stage6` (experimental, solo VM de laboratorio)
 
 `SkyClawApp.exe --mode stage6 [preparar|verificar]` ejecuta la etapa 6 (Wrye Bash 315 headless) por la misma receta que la GUI, sobre una instancia **preparada** de una raíz de laboratorio admitida (`wb315-rc-*`, sin variante instrumentada). Exige rutas explícitas (`--mo2-root`, `--profile WB315RC`, `--skyrim-path`, `--db-path`, `--staging-dir`, `--install-dir`), `cwd` y `HOME/APPDATA/LOCALAPPDATA/TEMP` dentro de `<raíz>/controller`, y el opt-in del operador en `[stage6]` del `config.toml` para el modo headless. `--stage6-audit-case` (`build` por defecto) inyecta un fallo controlado de la campaña. Sin opt-in responde `ESPERANDO_OPERADOR`. Nunca activa el Bashed Patch. Ver ADR 0020.
+
+## `--mode wb315-copia` (interno, lo usa el asistente de WB315)
+
+`SkyClawApp.exe --mode wb315-copia [panel|reconciliar]` lo lanza el [asistente](../user/wb315.md) de Sky-Claw para abrir una copia ya preparada. Lo atiende el mismo ejecutable que la preparó, guardado en la carpeta de trabajo, así que actualizar Sky-Claw no invalida las copias. No está pensado para escribirlo a mano: exige el entorno y la carpeta privados de esa copia, y sin ellos termina sin abrir nada.
+
+- `panel` repone la configuración privada si cambió, comprueba la copia entera, contesta y sigue en el mismo proceso como `--mode gui --wb315-lectura …`. Espera a que termine el proceso de `--wait-pid` antes de usar sus puertos.
+- `reconciliar` también la repone, completa el registro de una activación que MO2 ya había confirmado y termina. No activa, restaura ni construye.
+
+La respuesta queda en el archivo de `--wb315-resultado`, que sólo puede estar en `WB315/control/temp` de la copia: `version`, `success`, `message` (vacío en éxito) y `reconciliable`. Ese archivo, los argumentos y el entorno son un contrato entre versiones, congelado en `tests/test_wb315_copia_mode.py`: cambiarlo deja sin abrir las copias preparadas antes.
