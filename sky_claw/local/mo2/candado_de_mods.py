@@ -21,7 +21,7 @@ import pathlib
 from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING
 
-from sky_claw.app.db.locks import DEFAULT_LOCK_TTL_SECONDS, LockAcquisitionError
+from sky_claw.app.db.locks import DEFAULT_LOCK_TTL_SECONDS, LockAcquisitionError, LockInfo, LockLeaseLostError
 
 if TYPE_CHECKING:
     from sky_claw.app.db.locks import DistributedLockManager
@@ -46,7 +46,7 @@ class CandadoDeModsError(LockAcquisitionError):
 @contextlib.asynccontextmanager
 async def candado_de_mods(
     lock_manager: DistributedLockManager | None, mods_dir: pathlib.Path
-) -> AsyncGenerator[None, None]:
+) -> AsyncGenerator[LockInfo | None, None]:
     """Mientras corre el bloque, nadie más cambia los mods de ``mods_dir`` ni LOOT los ordena.
 
     Reentrante dentro de la misma tarea. Sin gestor falla cerrado: correr sin candado dejaría a un
@@ -59,7 +59,27 @@ async def candado_de_mods(
         raise CandadoDeModsError(recurso, "", SIN_CANDADO)
     async with contextlib.AsyncExitStack() as pila:
         try:
-            await pila.enter_async_context(bajo_lock_de_instalacion(lock_manager, recurso, _TTL_SEGUNDOS))
+            lease = await pila.enter_async_context(bajo_lock_de_instalacion(lock_manager, recurso, _TTL_SEGUNDOS))
         except LockAcquisitionError as exc:
             raise CandadoDeModsError(recurso, exc.agent_id, MODS_OCUPADOS) from exc
-        yield
+        yield lease
+
+
+async def exigir_candado_propio(
+    lock_manager: DistributedLockManager, mods_dir: pathlib.Path, lease: LockInfo | None
+) -> None:
+    """Comprueba la adquisición original antes de publicar, revertir o dar visibilidad a una salida."""
+    from sky_claw.local.tools_installer import install_lock_resource_id
+
+    recurso = install_lock_resource_id(mods_dir)
+    actual = await lock_manager.get_lock_info(recurso)
+    if (
+        lease is None
+        or lease.resource_id != recurso
+        or actual is None
+        or actual.resource_id != recurso
+        or actual.agent_id != lease.agent_id
+        or actual.acquired_at != lease.acquired_at
+        or actual.is_expired
+    ):
+        raise LockLeaseLostError("No se conserva el candado original de los mods.")

@@ -1,5 +1,7 @@
 # ADR 0016 — Etapa 6 (Wrye Bash) como etapa ASISTIDA de dos fases
 
+> Enmienda experimental del 28 de diciembre de 2026. El recorrido asistido sigue siendo el predeterminado. La [activación separada en el Panel portable](0020-etapa-6-desatendida-headless.md#activación-en-la-copia-portable) usa un recibo de la misma etapa con generación propia. Nunca representa una construcción manual ni satisface la fase asistida mediante un testigo inventado.
+
 **Fecha:** 2026-10-30
 **Estado:** Aceptada el 2026-10-30 por el operador en sesión («si dale con carril 1 etapa 6 asistida»),
 sobre `origin/main` `70c5c5c`. Adopta la opción *(a) asistida* descartando el retiro del dispatcher.

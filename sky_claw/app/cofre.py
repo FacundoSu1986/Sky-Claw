@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import os
+import threading
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
@@ -443,9 +445,27 @@ class ControladorCofre:
         self._guardar_configuracion = configurar
         self._configuracion_lock = asyncio.Lock()
         self._comprobaciones = _EjecutorDaemonUnico(thread_name="skyclaw-cofre")
+        self._cupos_lectura = threading.BoundedSemaphore(8)
         self._revision: _Revision | None = None
         self._revisando = False
         self._comprobando = False
+
+    async def _leer(self, trabajo: Callable[[], _T]) -> _T:
+        """Una lectura por hilo descartable, sin cola detrás de un disco trabado."""
+        ejecutor = _EjecutorDaemonUnico(thread_name="skyclaw-cofre-lectura")
+        contexto = contextvars.copy_context()
+        # La tarjeta se refresca sola. Acotar incluso los hilos cuya espera ya se canceló.
+        if not self._cupos_lectura.acquire(blocking=False):
+            raise OSError("Demasiadas lecturas del cofre pendientes.")
+        try:
+            futuro = ejecutor.submit(lambda: contexto.run(trabajo))
+        except BaseException:
+            self._cupos_lectura.release()
+            raise
+        finally:
+            ejecutor.shutdown(wait=False)
+        futuro.add_done_callback(lambda _: self._cupos_lectura.release())
+        return await asyncio.wrap_future(futuro)
 
     async def _comprobar(self, trabajo: Callable[[], _T]) -> _T:
         """Corre una lectura de varios minutos sin que cerrar Sky-Claw tenga que esperarla."""
@@ -466,7 +486,7 @@ class ControladorCofre:
         try:
             while True:
                 revision = self._revision
-                estado = await asyncio.to_thread(_estado_en_disco, objetivo, self._preparacion(), revision)
+                estado = await self._leer(partial(_estado_en_disco, objetivo, self._preparacion(), revision))
                 if self._revision is revision:
                     break  # Si una revisión terminó durante la lectura, lo leído ya no vale.
         except (FrozenRuntimeError, OSError):
@@ -515,8 +535,10 @@ class ControladorCofre:
             if self._objetivo() is not None or self._guardar_configuracion is None:
                 return "El cofre ya está configurado. Actualizá su estado."
             try:
-                opciones = await asyncio.to_thread(
-                    _opciones_del_cofre, copia_skyrim, carpeta_cofre, carpeta_arranque, carpeta_steam, instancia_mo2
+                opciones = await self._leer(
+                    partial(
+                        _opciones_del_cofre, copia_skyrim, carpeta_cofre, carpeta_arranque, carpeta_steam, instancia_mo2
+                    )
                 )
                 await self._guardar_configuracion(opciones)
             except ConfiguracionCofreError as exc:
@@ -558,7 +580,7 @@ class ControladorCofre:
         try:
             if accion == "preparar":
                 preparacion = self._preparacion()
-                paso = await asyncio.to_thread(preparacion.siguiente_paso) if preparacion else None
+                paso = await self._leer(preparacion.siguiente_paso) if preparacion else None
                 if paso is None or preparacion is None:
                     return "La preparación cambió. Actualizá el estado del cofre."
 

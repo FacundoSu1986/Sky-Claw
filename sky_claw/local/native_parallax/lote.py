@@ -68,6 +68,7 @@ from sky_claw.local.native_parallax.export import ExportError
 from sky_claw.local.native_parallax.gates import Decision, GateError, MetricasDeCalidad, Veredicto, decidir, decidir_con
 from sky_claw.local.native_parallax.integrate import (
     PONDERACION_DEL_PRODUCTO,
+    AlturaPlanaError,
     Bordes,
     Centrado,
     FiltroDeIntegracion,
@@ -306,8 +307,8 @@ class ParametrosDelLote:
             if not isinstance(getattr(self, nombre), bool):
                 raise ParametrosDelLoteInvalidosError(f"{nombre} debe ser un booleano: {getattr(self, nombre)!r}")
         try:
-            _exigir_escala("escala_x", self.escala_x)
-            _exigir_escala("escala_y", self.escala_y)
+            _exigir_escala("escala_x", self.escala_x, ponderacion=PONDERACION_DEL_PRODUCTO)
+            _exigir_escala("escala_y", self.escala_y, ponderacion=PONDERACION_DEL_PRODUCTO)
             if self.normalizacion is ModoNormalizacion.PERCENTILES:
                 _exigir_percentiles(self.percentil_bajo, self.percentil_alto)
             elif self.percentil_bajo is not None or self.percentil_alto is not None:
@@ -535,6 +536,9 @@ def _medir(ruta: pathlib.Path, parametros: ParametrosDelLote, decisor: Decisor) 
     decodificada = decodificador.decode(ruta)
     if _huella_acotada(ruta) != antes:
         raise OrigenInvalidoError("el origen cambió mientras se procesaba: no se sabe qué bytes se decodificaron")
+    if decodificada.neutra_uniforme:
+        # Con Neumann hasta el medio código de cuantización se integraría como una rampa de rango completo.
+        raise AlturaPlanaError("la normal es neutra y uniforme, sin rango de altura para normalizar")
     normal = decodificada.normal
     es_dxt5 = decodificada.dds_pixel_format in {"DXT5", "BC3"}
     del decodificada  # La confianza por píxel no participa en la integración ni en las métricas.
@@ -601,6 +605,8 @@ def _entorno() -> tuple[tuple[str, str], ...]:
     """Las versiones que condicionan los bytes (ordenadas por nombre, como exige la procedencia)."""
     try:
         pares = {
+            # Mismo sistema y tolerancia, otro orden de redondeo. No reutilizar bytes del cálculo espacial.
+            "integrador": "pcg-rfft2-v1",
             "numpy": importlib.metadata.version("numpy"),
             "pillow": importlib.metadata.version("pillow"),
             "plataforma": sys.platform,

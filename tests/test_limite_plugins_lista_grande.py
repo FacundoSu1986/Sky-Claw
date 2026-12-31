@@ -86,7 +86,7 @@ async def _segun_preview(perfil: PerfilSintetico) -> bool:
         xedit_runner=MagicMock(),
         conflict_analyzer=ConflictAnalyzer(),
     )
-    orden = await servicio._read_plugin_order(perfil.dir_perfil / "plugins.txt")
+    _, orden = await servicio._read_plugin_order(perfil.dir_perfil / "plugins.txt")
     return await servicio._plugin_limit_warnings(orden, modlist_file=perfil.dir_perfil / "modlist.txt") == []
 
 

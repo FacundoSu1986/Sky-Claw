@@ -112,7 +112,7 @@ def _local_appdata() -> pathlib.Path | None:
 # ---------------------------------------------------------------------------
 
 try:
-    import winreg  # type: ignore[import-not-found]
+    import winreg
 
     _HAS_WINREG = True
 except ImportError:
