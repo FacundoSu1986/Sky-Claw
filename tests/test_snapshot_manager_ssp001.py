@@ -82,12 +82,18 @@ class TestSnapshotChecksumSidecar:
         assert target.exists()
         assert target.read_text(encoding="utf-8") == "intact content"
 
-    @pytest.mark.parametrize("sidecar", ["{", "[]", '"texto"', '{"checksum": null}', '{"checksum": 5}'])
+    @pytest.mark.parametrize(
+        "sidecar", ["{", "[]", '"texto"', '{"checksum": null}', '{"checksum": 5}', '{"checksum": "abc"}']
+    )
     @pytest.mark.asyncio
     async def test_un_sidecar_malformado_no_impide_restaurar(
-        self, manager: FileSnapshotManager, tmp_path: pathlib.Path, sidecar: str
+        self,
+        manager: FileSnapshotManager,
+        tmp_path: pathlib.Path,
+        caplog: pytest.LogCaptureFixture,
+        sidecar: str,
     ):
-        """Cualquier sidecar ilegible vale "sin checksum": un JSON válido pero con otra forma cortaba el rollback."""
+        """Cualquier sidecar ilegible vale "sin checksum" y deja aviso: con otra forma, cortaba el rollback."""
         original = tmp_path / "original.txt"
         original.write_text("contenido previo", encoding="utf-8")
         snapshot_path = pathlib.Path((await manager.create_snapshot(original)).snapshot_path)
@@ -98,3 +104,4 @@ class TestSnapshotChecksumSidecar:
 
         assert original.read_text(encoding="utf-8") == "contenido previo"
         assert not list(tmp_path.glob("*.restore_backup"))
+        assert "Failed to read snapshot meta" in caplog.text
