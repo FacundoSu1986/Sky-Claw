@@ -93,8 +93,13 @@ aplicación. Al reabrir, el diagnóstico usa los archivos y el progreso recupera
   una carpeta sin confirmar en `mods`, adónde se mueve entera. Sin tu aprobación no se toca nada. El botón
   no aparece si la operación sigue en curso, si el registro está dañado o si es de otra PC. En esos casos
   seguí lo que dice el detalle.
+- **Una generación anterior quedó sin cierre demostrado**. Pasa si Sky-Claw se cortó mientras generaba.
+  Cerrá Skyrim y MO2, y comprobá en el Administrador de tareas que no quede ningún `SkyrimSE.exe` ni un
+  lanzamiento de esa corrida. Recién entonces mové a otra carpeta los archivos `fence_….json` que nombra
+  el aviso, todos juntos, y guardalos como evidencia. Sky-Claw no los retira solo: que el proceso
+  anotado ya no exista no prueba que la corrida haya terminado.
 - **Reserva, journal o incidente de integridad**. Conservá la evidencia y revisá el diagnóstico.
-  Si aparece `load-order-cutover`, verificá primero qué operación retuvo la reserva. No borres
-  el indicador de progreso, los respaldos ni los archivos de bloqueo para forzar otra corrida.
+  Si aparece `load-order-cutover`, verificá primero qué operación retuvo la reserva. No borres el
+  indicador de progreso, los respaldos ni otros archivos de bloqueo para forzar otra corrida.
 
 [Resultados de la validación en R0](../validation/2026-12-31_grass_cache_desatendida.md).
