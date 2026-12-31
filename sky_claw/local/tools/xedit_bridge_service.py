@@ -33,6 +33,7 @@ from sky_claw.local.tools.xedit_bridge_client import (
     MARGEN_TIMEOUT_S,
     BridgeError,
     InstalacionBridge,
+    ReciboAdmisionIlegibleError,
     RespuestaAuditoria,
     admitir_plugin,
     admitir_snapshot,
@@ -359,6 +360,15 @@ def _plazo(args: dict[str, Any], *, parche: bool = False) -> float:
     return float((args.get("timeout", 300) + MARGEN_TIMEOUT_S) * (3 if parche else 1))
 
 
+def _recibo_ilegible() -> dict[str, Any]:
+    return {
+        "success": False,
+        "message": "El recibo no es UTF-8 válido. La copia pudo haberse realizado. Antes de auditar, verificá el laboratorio.",
+        "admission_id": None,
+        "estado_admision": "ambigua",
+    }
+
+
 class XEditBridgeService:
     """Auditoría nativa (lectura) y admisión (copia al laboratorio del bridge) de un plugin."""
 
@@ -530,6 +540,8 @@ class XEditBridgeService:
                 if previo:
                     _validar_vista(datos, args)
             return {"success": True, "message": "", "untrusted_data": _externo(datos)}
+        except ReciboAdmisionIlegibleError:
+            return _recibo_ilegible()
         except (BootstrapLockError, BridgeError, ValueError, OSError, RecursionError) as exc:
             return {
                 "success": False,
@@ -787,6 +799,8 @@ class XEditBridgeService:
             }
         try:
             datos = await admitir_plugin(self._instalacion(), mo2, vigente.perfil, plugin)
+        except ReciboAdmisionIlegibleError:
+            return {**base, **_recibo_ilegible()}
         except (BridgeError, ValueError) as exc:
             logger.warning("Admisión de %r no realizada: %s", plugin, exc)
             return {**base, "success": False, "message": _texto_una_linea(exc)}
