@@ -215,7 +215,9 @@ class InstalacionBridge:
 
     def comando(self, script: str, *args: str) -> list[str]:
         # -I -S -B: el mismo arranque aislado y sin bytecode que documenta el bridge.
-        return [str(self.python), "-I", "-S", "-B", str(self.raiz / script), str(self.config), *args]
+        # Incluso un run_admit antiguo que use print sin escapar Unicode debe emitir UTF-8 por el pipe.
+        modo = ["-X", "utf8"] if script == "run_admit.py" else []
+        return [str(self.python), "-I", "-S", "-B", *modo, str(self.raiz / script), str(self.config), *args]
 
 
 @dataclass(frozen=True)
@@ -252,17 +254,12 @@ def _version(texto: Any) -> tuple[int, int, int]:
 
 
 def _decodificar(salida: bytes, *, utf8_estricto: bool = False) -> str:
-    """Decodifica la salida del bridge.
-
-    ``run_mcp.py`` fija UTF-8 en su protocolo: con ``utf8_estricto`` un byte inválido es un bridge roto
-    (``BridgeError``), nunca un texto «arreglado» con reemplazos. ``run_admit.py`` imprime con la
-    codificación de la consola (cp1252) cuando su salida es un pipe, así que ahí se admite el respaldo.
-    """
+    """MCP y admisión exigen UTF-8. Solo stderr y la consola de bridge.py admiten cp1252."""
     try:
         return salida.decode("utf-8")
     except UnicodeDecodeError as exc:
         if utf8_estricto:
-            raise BridgeError("la salida del protocolo MCP del xEdit Bridge no es UTF-8 válido") from exc
+            raise BridgeError("la salida del xEdit Bridge no es UTF-8 válido") from exc
         return salida.decode("cp1252", errors="replace")
 
 
@@ -593,6 +590,7 @@ async def _admitir(
         instalacion,
         instalacion.comando("run_admit.py", "--mo2", str(mo2), "--profile", perfil, *opciones),
         timeout=timeout_s,
+        utf8_estricto=True,
     )
     lineas = [linea for linea in stdout.splitlines() if linea.strip()]
     try:
@@ -614,12 +612,13 @@ async def ejecutar_consola(instalacion: InstalacionBridge, args: list[str]) -> i
             raise BridgeError("mcp usa la instalación configurada, sin argumentos adicionales")
         os.chdir(instalacion.raiz)
         os.execve(instalacion.python, instalacion.comando("run_mcp.py"), _construir_entorno(instalacion.entorno))
-    if args[0] == "admit":
+    es_admision = args[0] == "admit"
+    if es_admision:
         comando = instalacion.comando("run_admit.py", *args[1:])
     else:
         comando = [str(instalacion.python), "-I", "-S", "-B", str(instalacion.raiz / "bridge.py"), *args]
-    # argparse imprime la ayuda antes de que el bridge fije UTF-8. En Windows puede ser cp1252.
-    salida, errores, codigo = await _ejecutar(instalacion, comando, timeout=6000)
+    # La ayuda de bridge.py puede venir en cp1252. run_admit.py arranca en modo UTF-8.
+    salida, errores, codigo = await _ejecutar(instalacion, comando, timeout=6000, utf8_estricto=es_admision)
     if salida:
         print(salida.replace("\r\n", "\n"), end="")
     if errores:
