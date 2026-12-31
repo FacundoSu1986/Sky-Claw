@@ -104,7 +104,7 @@ Documentación de los modos de fallo conocidos y reglas operativas específicas.
 
 ### 3.3 Wrye Bash
 - **Error "FILE NOT FOUND":** Un archivo maestro fue movido o eliminado entre ejecuciones. **Solución:** Re-ejecutar LOOT para refrescar la lista de maestros, luego reconstruir el parche.
-- **CTD / "Unrecognized version" en Skyrim ≥ 1.6.1130:** Wrye Bash no puede procesar nativamente plugins con Header 1.71. **Solución:** Inyectar el mod **BEES** (Backported Extended ESL Support) antes de reconstruir.
+- **Si Wrye Bash rechaza un plugin con cabecera 1.71**, anotá el nombre del plugin, su cabecera y la versión de Wrye Bash. Revisá el registro antes de reconstruir. El [lector de Skyrim SE de Wrye Bash](https://github.com/wrye-bash/wrye-bash/blob/dev/Mopy/bash/game/skyrimse/__init__.py) contempla la cabecera 1.71. Skyrim SE incorpora el rango ampliado de ESL desde 1.6.1130. [BEES](https://github.com/Nukem9/skyrimse-backported-esl-support/blob/master/README.md) adapta ese soporte a versiones anteriores compatibles del juego y no modifica el lector de Wrye Bash.
 
 ### 3.4 Synthesis
 - **Entorno:** Debe instalarse en un directorio virgen fuera de MO2 y del juego (ej. `C:\Tools\Synthesis`). Requiere el **.NET SDK** (x64), no solo el Runtime.
@@ -131,4 +131,4 @@ Documentación de los modos de fallo conocidos y reglas operativas específicas.
 | Crash de Skyrim por >254 maestros | Synthesis excedió el límite | Habilitar Auto-Split en Synthesis |
 | LOOT no detecta mods | VFS usa symlinks | Reconfigurar VFS sin symlinks |
 | Synthesis no detecta .NET SDK | Conflicto con dotnet x86 | Desinstalar x86, instalar SDK x64 |
-| CTD en Wrye Bash (Header 1.71) | Incompatibilidad nativa | Instalar mod BEES antes de correr Wrye Bash |
+| Wrye Bash rechaza un plugin con cabecera 1.71 | La cabecera por sí sola no identifica la causa | Revisar la versión de Wrye Bash y el registro del plugin antes de reconstruir (§3.3) |
