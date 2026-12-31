@@ -672,9 +672,6 @@ def _cierre_global_con_reemplazo(tmp: pathlib.Path, estado: pathlib.Path, fase: 
 
     def _observar() -> None:
         try:
-            # Si se libera antes, registrar las bases ya cerradas. La prueba de orden
-            # se hace también en el caller, con el reemplazo aún detenido por la barrera.
-            salio.wait(0.5)
             for db in (tmp / "locks.db", LoadOrderCoordination().db_path):
                 with contextlib.closing(sqlite3.connect(db)) as con:
                     observacion.append(list(con.execute("SELECT resource_id FROM resource_locks")))
@@ -694,17 +691,28 @@ def _cierre_global_con_reemplazo(tmp: pathlib.Path, estado: pathlib.Path, fase: 
 
     observador = threading.Thread(target=_observar)
 
-    async def _principal() -> None:
+    async def _testigo_del_cierre() -> None:
+        try:
+            await asyncio.Future()
+        except asyncio.CancelledError:
+            # asyncio.run ya pidió cancelar todas las tareas, con el reemplazo detenido.
+            observador.start()
+            raise
+
+    async def _principal() -> asyncio.Task[None]:
         await gestor.initialize()
         tarea = asyncio.create_task(_ejecutar())
+        testigo = asyncio.create_task(_testigo_del_cierre())
         assert await asyncio.to_thread(entrar.wait, 10), tarea
-        observador.start()
+        assert not continuar.is_set()
         # El retorno dispara la cancelación global de asyncio.run.
+        return testigo
 
     with pytest.MonkeyPatch.context() as parche:
         parche.setattr(os, "replace", _reemplazar)
         parche.setattr(ga, "_verificar_activacion", _fallar)
-        asyncio.run(_principal())
+        testigo = asyncio.run(_principal())
+        assert testigo.cancelled()
     observador.join()
     assert observacion == [[("grass-cache",)], [("load-order",)], [(ga.AGENT_ID,)]], observacion
     assert salio.is_set() and salida == escrituras
@@ -2001,3 +2009,45 @@ async def test_un_lockerror_sin_lease_marcada_tambien_veta_la_reversion(
     assert rig.cgid_en_overwrite() == set()
     assert len(ga.journals_de_apartado(rig.raiz)) == 1
     assert rig.modlist.read_bytes() == antes
+
+
+@pytest.mark.parametrize("perder_lease", [False, True])
+async def test_cancelar_reversion_con_apartado_pendiente(
+    rig: Rig,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    perder_lease: bool,
+) -> None:
+    from sky_claw.app.db.locks import SnapshotTransactionLock
+
+    rig.certificar()
+    transicion = rig.mo2.aplicar_transicion_grass
+    intentos: list[bool] = []
+
+    def _fallar(*args: Any, **kwargs: Any) -> None:
+        raise ga.ActivacionNoVerificadaError("fallo tras activar")
+
+    async def _cancelar(**opciones: Any) -> list[str]:
+        if opciones["activar"]:
+            return await transicion(**opciones)
+        if perder_lease:
+            monkeypatch.setattr(SnapshotTransactionLock, "lease_lost", property(lambda self: True))
+        raise asyncio.CancelledError("reversión cancelada")
+
+    def _restaurar(self: ga.Apartado) -> None:
+        intentos.append(True)
+        raise OSError("fallo de restauración simulado")
+
+    monkeypatch.setattr(ga, "_verificar_activacion", _fallar)
+    monkeypatch.setattr(rig.mo2, "aplicar_transicion_grass", _cancelar)
+    monkeypatch.setattr(ga.Apartado, "restaurar", _restaurar)
+    with pytest.raises(asyncio.CancelledError, match="reversión cancelada"):
+        await _activar(rig, almacen, lock_manager)
+
+    assert intentos == ([] if perder_lease else [True])
+    assert len(ga.journals_de_apartado(rig.raiz)) == 1
+    assert _reserva_load_order() == [(ga.AGENT_ID,)]
+    assert rig.cgid_en_overwrite() == set()
+    assert ("sin lease" if perder_lease else "fallo de restauración simulado") in caplog.text

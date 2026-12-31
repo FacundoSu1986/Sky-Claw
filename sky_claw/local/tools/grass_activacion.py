@@ -1397,12 +1397,15 @@ async def _revertir(
     if apartado is not None:
         if _sin_lease():
             if cancelacion is not None:
+                logger.warning("Grass Cache: reversión cancelada sin lease; el apartado queda para el arranque.")
                 raise cancelacion
             return _sin_exclusividad()
         try:
             await mutar_hasta_terminal(apartado.restaurar)
             pendientes.apartado_abierto = False
         except OSError as exc:
+            if cancelacion is not None:
+                logger.exception("Grass Cache: reversión cancelada; el arranque recuperará overwrite/Grass.")
             problemas.append(f"overwrite/Grass no se restauró (lo restaura el arranque): {exc}")
     if cancelacion is not None:
         raise cancelacion
