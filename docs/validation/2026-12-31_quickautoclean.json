@@ -1,0 +1,100 @@
+{
+  "fecha": "2026-12-31",
+  "fuente": "42a00598ac96cd12a873313513c07cd8512c2dd7",
+  "sseedit": "4.1.5f",
+  "sha256_ejecutable": "ccb7ca9e6d826868b186b0b9a0fc012affb3fdc9688250583353e6d84e6a2545",
+  "permisos": "Integridad baja",
+  "rechazo": {
+    "procesos": 0,
+    "transacciones": 0,
+    "cambios": 0
+  },
+  "aceptado": {
+    "procesos": 5,
+    "activos_al_final": 0,
+    "transaccion": 1,
+    "estado": "committed",
+    "muestras_sin_cambios": 572,
+    "archivos_perfil_muestreados": 6,
+    "originales_intactos": 12,
+    "respaldos_independientes": 12,
+    "respaldos_nativos": 5,
+    "cambios_de_masters": 4,
+    "referencias_eliminadas_pendientes": {
+      "Dawnguard.esm": 8
+    },
+    "nav_pendientes_por_master": {
+      "Update.esm": 3,
+      "Dawnguard.esm": 59,
+      "HearthFires.esm": 5,
+      "Dragonborn.esm": 1
+    },
+    "celdas_manuales_dawnguard": [
+      "00016BCF",
+      "0001FA4C",
+      "0006C3B6"
+    ],
+    "pasadas": [
+      {
+        "orden": 1,
+        "master": "Update.esm",
+        "segundos": 186.44,
+        "codigo": 0,
+        "avisos": 8,
+        "entrada": "E6BA88BB",
+        "salida": "A14EED01",
+        "nav": 3,
+        "sha256_salida": "5f2985b205ea57428164b47e1a5df57f9b5a1ac0399d4c8b5cf30fc0a60fb008",
+        "sha256_log": "7661e46c666d8102f57cad87f74d7b0add9462b9b424ab54d0aa67eab9336d5c"
+      },
+      {
+        "orden": 2,
+        "master": "Dawnguard.esm",
+        "segundos": 42.19,
+        "codigo": 0,
+        "avisos": 9,
+        "entrada": "D399544A",
+        "salida": "A5AB2927",
+        "nav": 59,
+        "sha256_salida": "1208e5153e35366e0ada1a887720d6d636e2d8592d007fe142b37a57e46b476e",
+        "sha256_log": "fb1b7f5514f0e3a92f00fd349ba6c77f223d8723239c7d196c16f8875cafe7af"
+      },
+      {
+        "orden": 3,
+        "master": "Dawnguard.esm",
+        "segundos": 24.53,
+        "codigo": 0,
+        "avisos": 9,
+        "entrada": "A5AB2927",
+        "salida": "A5AB2927",
+        "nav": 59,
+        "sha256_salida": "1208e5153e35366e0ada1a887720d6d636e2d8592d007fe142b37a57e46b476e",
+        "sha256_log": "4f05b9d19488033df508f9f3f31bb04b43214fb78269b09bb38e26cdb2b29c5e"
+      },
+      {
+        "orden": 4,
+        "master": "HearthFires.esm",
+        "segundos": 20.8,
+        "codigo": 0,
+        "avisos": 8,
+        "entrada": "A1EC149B",
+        "salida": "2913D707",
+        "nav": 5,
+        "sha256_salida": "70e0d5d6dc42224349d33e8c7bca73da447463f671cacc9c15fc0273c93e0008",
+        "sha256_log": "a787d30585041ff264e5e250786d97b00bcdb6d1396e15047c496d1edf76364e"
+      },
+      {
+        "orden": 5,
+        "master": "Dragonborn.esm",
+        "segundos": 18.22,
+        "codigo": 0,
+        "avisos": 9,
+        "entrada": "1120165C",
+        "salida": "077954E6",
+        "nav": 1,
+        "sha256_salida": "3b8bf5ead27337f829fa4d474f0363324124a9696d33fe1aee7b01262eff5bd1",
+        "sha256_log": "8f558acb82777c9b5c73bf91c7ee650dba33badabfdffb18048624a600f2e25b"
+      }
+    ]
+  }
+}

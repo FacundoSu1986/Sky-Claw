@@ -15,6 +15,7 @@ import asyncio
 import dataclasses
 import logging
 import pathlib
+import re
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -810,6 +811,8 @@ class XEditPipelineService:
             )
 
         cleaned: list[str] = []
+        mallas_pendientes: dict[str, int] = {}
+        referencias_pendientes: dict[str, int] = {}
         tx_id: int | None = None
         aviso_historial: str | None = None
         tx_lock: SnapshotTransactionLock | None = None
@@ -841,10 +844,20 @@ class XEditPipelineService:
                         result = await runner.quick_auto_clean(path.name)
                         if not result.success:
                             # Lanzar DENTRO del context activa el rollback automático.
+                            detalle = f" {result.errors[0]}" if result.errors else ""
                             raise PatchingError(
                                 f"QuickAutoClean falló para {path.name} "
-                                f"(pasada {n_pasada + 1}/{total_pasadas}, exit {result.exit_code})."
+                                f"(pasada {n_pasada + 1}/{total_pasadas}, exit {result.exit_code}).{detalle}"
                             )
+                    if result.navmeshes_pendientes:
+                        mallas_pendientes[path.name] = result.navmeshes_pendientes
+                    # SSEEdit repite el aviso por filtro. Solo interesa el total de la última pasada.
+                    for aviso in result.warnings:
+                        hallazgo = re.fullmatch(
+                            r"Plugin contains ([0-9]{1,10}) deleted references which can not be undeleted>?", aviso
+                        )
+                        if hallazgo and int(hallazgo[1]):
+                            referencias_pendientes[path.name] = int(hallazgo[1])
                     cleaned.append(path.name)
             # Éxito: cerrar la caja negra (la limpieza ya ocurrió). El commit y el
             # informe van SEPARADOS: si el commit falla dos veces, el resultado lo
@@ -953,6 +966,20 @@ class XEditPipelineService:
                 "Queda PENDIENTE la limpieza MANUAL de las celdas "
                 f"{', '.join(CELDAS_MANUALES_DAWNGUARD)} (SOP local/AGENTS.md §2.1)."
             )
+        if mallas_pendientes:
+            exito["navmeshes_pendientes"] = mallas_pendientes
+            avisos = [
+                f"{nombre} requiere revisar {total} NavMeshes eliminadas."
+                for nombre, total in mallas_pendientes.items()
+            ]
+            exito["logs"] = "\n".join(filter(None, [exito.get("logs"), *avisos]))
+        if referencias_pendientes:
+            exito["referencias_eliminadas_pendientes"] = referencias_pendientes
+            avisos = [
+                f"{nombre} requiere revisar {total} referencias eliminadas que SSEEdit no pudo restaurar."
+                for nombre, total in referencias_pendientes.items()
+            ]
+            exito["logs"] = "\n".join(filter(None, [exito.get("logs"), *avisos]))
         return _attach_preflight(exito, preflight_report)
 
     # ------------------------------------------------------------------
