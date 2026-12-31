@@ -160,6 +160,26 @@ class Vigente:
     pendientes: tuple[str, ...]
 
 
+def _que_cambio(post: Foto, resto: Foto) -> str:
+    """Si alcanza con devolver un solo plugin a su lugar, dice cuál es y dónde va.
+
+    Al sumar un maestro, MO2 2.5.2 a veces pasa el primer plugin común al tercer lugar.
+    """
+    listas = [(filas(post, a), filas(resto, a)) for a in ("loadorder.txt", "plugins.txt")]
+    if all(sorted(antes) == sorted(ahora) for antes, ahora in listas):
+        antes, ahora = ([_plugin(f) for f in lista] for lista in listas[0])
+        # En la primera diferencia falta el que se fue o sobra el que llegó. No hay otro candidato.
+        for nombre in next(((a, b) for a, b in zip(antes, ahora, strict=True) if a != b), ()):
+            if all([f for f in a if _plugin(f) != nombre] == [f for f in b if _plugin(f) != nombre] for a, b in listas):
+                i = antes.index(nombre)
+                destino = f"arriba de «{antes[i + 1]}»" if i + 1 < len(antes) else f"debajo de «{antes[i - 1]}»"
+                return (
+                    f"«{nombre}» cambió de lugar y el parche depende de ese orden. En el MO2 de la copia, arrastralo "
+                    f"{destino}, pulsá F5 y probá de nuevo."
+                )
+    return "Cambió el orden o la activación de los plugins usados por el parche."
+
+
 def ordenar(
     post: Foto,
     actual: Foto,
@@ -179,7 +199,7 @@ def ordenar(
             raise SalidaPosteriorError(f"«{nombre}» no pertenece a una salida reconocida.")
     resto = restar(actual, plugins=nuevos)
     if any(filas(resto, a) != filas(post, a) for a in ("plugins.txt", "loadorder.txt")):
-        raise SalidaPosteriorError("Cambió el orden o la activación de los plugins usados por el parche.")
+        raise SalidaPosteriorError(_que_cambio(post, resto))
     sin_parche = restar(actual, plugins=(ESP,))
     lista = wb315_primarios.SeleccionExterna(
         sin_parche["loadorder.txt"] or b"", sin_parche["plugins.txt"] or b"", contenido

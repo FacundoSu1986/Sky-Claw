@@ -11,7 +11,7 @@ import pytest
 
 from sky_claw.local.mo2 import wb315_salida as salida
 from sky_claw.local.mo2.wb315_externo import DiagnosticoIncompletoError
-from sky_claw.local.mo2.wb315_posteriores import PLUGINS_POR_SALIDA
+from sky_claw.local.mo2.wb315_posteriores import PLUGINS_POR_SALIDA, SalidaPosteriorError
 from sky_claw.local.tools import stage_readiness as dag
 from sky_claw.local.tools.dyndolod_guia import PLUGINS_DE_SALIDA_DE_DYNDOLOD
 from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME as BP
@@ -54,6 +54,15 @@ def _listar(d, nombre, *, activo=True, antes_de=None, archivos=("plugins.txt", "
         prefijo = "*" if activo and archivo == "plugins.txt" else ""
         filas.insert(nombres.index(antes_de) if antes_de else len(filas), f"{prefijo}{nombre}\r\n".encode())
         ruta.write_bytes(b"".join(filas))
+
+
+def _mover(d, nombre, *, antes_de):
+    """Arrastrar un plugin en MO2. La fila conserva su activación."""
+    for archivo in ("plugins.txt", "loadorder.txt"):
+        ruta = d.carpeta / archivo
+        filas = {f.strip().lstrip(b"*").decode(): f for f in ruta.read_bytes().splitlines(keepends=True)}
+        fila = filas.pop(nombre)
+        ruta.write_bytes(b"".join(fila + f if n == antes_de else f for n, f in filas.items()))
 
 
 def _instalar(d, mod, plugins=(), *, signo="+", primer_comun=NOR):
@@ -297,6 +306,48 @@ def test_una_salida_que_no_se_puede_acreditar_mantiene_el_rechazo(d, tmp_path, c
     with pytest.raises((ValueError, OSError, RuntimeError)):
         _vista(d)
     assert d.a.ruta.read_bytes() == recibo
+
+
+def _acomodar(d, *orden):
+    for nombre in orden:
+        _mover(d, nombre, antes_de="DynDOLOD.esp")
+
+
+@pytest.mark.parametrize(
+    ("orden", "movido", "lugar", "antes_de"),
+    [
+        ((SUR, "Testigo.esp", NOR, BP), NOR, f"arriba de «{SUR}»", SUR),
+        (("Testigo.esp", NOR, SUR, BP), "Testigo.esp", f"arriba de «{BP}»", BP),
+        ((SUR, NOR, "Testigo.esp", BP), NOR, f"arriba de «{SUR}»", SUR),
+        ((NOR, BP, SUR, "Testigo.esp"), BP, "debajo de «Testigo.esp»", "DynDOLOD.esp"),
+    ],
+)
+def test_si_un_solo_plugin_cambio_de_lugar_el_aviso_dice_cual_y_adonde_va(d, orden, movido, lugar, antes_de):
+    """MO2 2.5.2 dejó la primera de estas filas al sumar ``DynDOLOD.esm``, sin que nadie moviera nada."""
+    _instalar(d, LODS, DYNDOLOD)
+    _acomodar(d, *orden)
+    assert _en_disco(d) == {STALE}
+    with pytest.raises(SalidaPosteriorError) as aviso:
+        _vista(d)
+    assert str(aviso.value) == (
+        f"«{movido}» cambió de lugar y el parche depende de ese orden. En el MO2 de la copia, arrastralo {lugar}, "
+        "pulsá F5 y probá de nuevo."
+    )
+
+    _mover(d, movido, antes_de=antes_de)
+    assert _en_disco(d) == {FRESCO}
+
+
+@pytest.mark.parametrize("caso", ["varios movidos", "movido y apagado", "sólo apagado"])
+def test_el_aviso_no_promete_un_arreglo_que_no_alcanza(d, caso):
+    _instalar(d, LODS, DYNDOLOD)
+    if caso != "sólo apagado":
+        _acomodar(d, *(("Testigo.esp", SUR, NOR, BP) if caso == "varios movidos" else (SUR, "Testigo.esp", NOR, BP)))
+    if caso != "varios movidos":
+        _editar(d, "plugins.txt", lambda b: b.replace(b"*Norte.esp", b"Norte.esp"))
+    with pytest.raises(SalidaPosteriorError) as aviso:
+        _vista(d)
+    assert str(aviso.value) == "Cambió el orden o la activación de los plugins usados por el parche."
 
 
 def test_mo2_agrupa_los_maestros_por_su_marca_y_no_por_la_extension(tmp_path, monkeypatch):
