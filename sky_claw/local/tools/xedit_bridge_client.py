@@ -119,6 +119,10 @@ class BridgeError(RuntimeError):
     """Falla del bridge o del protocolo. Nunca es un veredicto sobre el plugin auditado."""
 
 
+class ReciboAdmisionIlegibleError(BridgeError):
+    """El proceso de admisión ya terminó, pero su stdout no es UTF-8 válido."""
+
+
 def _es_interprete_python(comando: PurePath, *, windows: bool) -> bool:
     """``comando`` es un intérprete Python absoluto: ``python*.exe`` en Windows, ``python*`` en POSIX."""
     patron = _INTERPRETE_WINDOWS if windows else _INTERPRETE_POSIX
@@ -215,7 +219,9 @@ class InstalacionBridge:
 
     def comando(self, script: str, *args: str) -> list[str]:
         # -I -S -B: el mismo arranque aislado y sin bytecode que documenta el bridge.
-        return [str(self.python), "-I", "-S", "-B", str(self.raiz / script), str(self.config), *args]
+        # Incluso un run_admit antiguo que use print sin escapar Unicode debe emitir UTF-8 por el pipe.
+        modo = ["-X", "utf8"] if script == "run_admit.py" else []
+        return [str(self.python), "-I", "-S", "-B", *modo, str(self.raiz / script), str(self.config), *args]
 
 
 @dataclass(frozen=True)
@@ -252,17 +258,12 @@ def _version(texto: Any) -> tuple[int, int, int]:
 
 
 def _decodificar(salida: bytes, *, utf8_estricto: bool = False) -> str:
-    """Decodifica la salida del bridge.
-
-    ``run_mcp.py`` fija UTF-8 en su protocolo: con ``utf8_estricto`` un byte inválido es un bridge roto
-    (``BridgeError``), nunca un texto «arreglado» con reemplazos. ``run_admit.py`` imprime con la
-    codificación de la consola (cp1252) cuando su salida es un pipe, así que ahí se admite el respaldo.
-    """
+    """MCP y admisión exigen UTF-8. Solo stderr y la consola de bridge.py admiten cp1252."""
     try:
         return salida.decode("utf-8")
     except UnicodeDecodeError as exc:
         if utf8_estricto:
-            raise BridgeError("la salida del protocolo MCP del xEdit Bridge no es UTF-8 válido") from exc
+            raise BridgeError("la salida del xEdit Bridge no es UTF-8 válido") from exc
         return salida.decode("cp1252", errors="replace")
 
 
@@ -291,9 +292,8 @@ async def _ejecutar(
     *,
     timeout: float,
     entrada: bytes | None = None,
-    utf8_estricto: bool = False,
     responder: Callable[[bytes], bytes | None] | None = None,
-) -> tuple[str, str, int]:
+) -> tuple[bytes, str, int]:
     entorno = _construir_entorno(instalacion.entorno)
     try:
         stdout, stderr, codigo = await run_capture(
@@ -316,7 +316,7 @@ async def _ejecutar(
         raise BridgeError(f"respuesta de xEdit Bridge demasiado grande: {exc}") from exc
     except OSError as exc:  # ejecutable ausente, acceso denegado, estado indeterminado de run_capture
         raise BridgeError(f"no se pudo lanzar el xEdit Bridge: {exc}") from exc
-    return _decodificar(stdout, utf8_estricto=utf8_estricto), _decodificar(stderr), codigo
+    return stdout, _decodificar(stderr), codigo
 
 
 async def auditar_plugin(
@@ -440,14 +440,14 @@ async def llamar_mcp(
         final = entrega
         return None
 
-    _, stderr, codigo = await _ejecutar(
+    stdout, stderr, codigo = await _ejecutar(
         instalacion,
         instalacion.comando("run_mcp.py"),
         timeout=plazo,
         entrada=inicio,
-        utf8_estricto=True,
         responder=responder,
     )
+    _decodificar(stdout, utf8_estricto=True)
     if codigo != 0:
         raise BridgeError(f"el xEdit Bridge terminó con código {codigo}: {stderr.strip()[-300:]}")
     if final is None:
@@ -589,18 +589,22 @@ async def _admitir(
 ) -> dict[str, Any]:
     perfil = _validar_componente("perfil", perfil)
     instalacion.validar()
-    stdout, stderr, codigo = await _ejecutar(
+    stdout, _, codigo = await _ejecutar(
         instalacion,
         instalacion.comando("run_admit.py", "--mo2", str(mo2), "--profile", perfil, *opciones),
         timeout=timeout_s,
     )
-    lineas = [linea for linea in stdout.splitlines() if linea.strip()]
+    try:
+        texto = stdout.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ReciboAdmisionIlegibleError("el recibo de admisión no es UTF-8 válido") from exc
+    lineas = [linea for linea in texto.splitlines() if linea.strip()]
     try:
         datos = json.loads(lineas[-1]) if lineas else None
     except json.JSONDecodeError:
         datos = None
     if not isinstance(datos, dict) or not isinstance(datos.get("ok"), bool):
-        raise BridgeError(f"run_admit.py no devolvió JSON (código {codigo}): {(stdout + stderr).strip()[-300:]}")
+        raise BridgeError(f"run_admit.py no devolvió JSON (código {codigo}): {texto.strip()[-300:]}")
     if datos["ok"] and codigo != 0:
         raise BridgeError(f"run_admit.py informó ok con código {codigo}")
     return datos
@@ -614,16 +618,22 @@ async def ejecutar_consola(instalacion: InstalacionBridge, args: list[str]) -> i
             raise BridgeError("mcp usa la instalación configurada, sin argumentos adicionales")
         os.chdir(instalacion.raiz)
         os.execve(instalacion.python, instalacion.comando("run_mcp.py"), _construir_entorno(instalacion.entorno))
-    if args[0] == "admit":
+    es_admision = args[0] == "admit"
+    if es_admision:
         comando = instalacion.comando("run_admit.py", *args[1:])
     else:
         comando = [str(instalacion.python), "-I", "-S", "-B", str(instalacion.raiz / "bridge.py"), *args]
-    # argparse imprime la ayuda antes de que el bridge fije UTF-8. En Windows puede ser cp1252.
-    salida, errores, codigo = await _ejecutar(instalacion, comando, timeout=6000)
-    if salida:
-        print(salida.replace("\r\n", "\n"), end="")
+    # La ayuda de bridge.py puede venir en cp1252. run_admit.py arranca en modo UTF-8.
+    stdout, errores, codigo = await _ejecutar(instalacion, comando, timeout=6000)
     if errores:
         print(errores.replace("\r\n", "\n"), file=sys.stderr, end="")
+    try:
+        salida = _decodificar(stdout, utf8_estricto=es_admision)
+    except BridgeError as exc:
+        print(exc, file=sys.stderr)
+        return codigo or 1
+    if salida:
+        print(salida.replace("\r\n", "\n"), end="")
     return codigo
 
 
@@ -632,6 +642,7 @@ __all__ = [
     "LARGO_MAXIMO_NOMBRE_VISIBLE",
     "PATRON_PLUGIN",
     "BridgeError",
+    "ReciboAdmisionIlegibleError",
     "InstalacionBridge",
     "RespuestaAuditoria",
     "admitir_plugin",
