@@ -111,6 +111,47 @@ async def test_auditar_no_admitido_sugiere_admitir(tmp_path: Path) -> None:
     _cumple_contrato(resultado)
 
 
+def _falla_previa(error: str, **datos: object) -> RespuestaAuditoria:
+    """Capturado del bridge 2.0.0 real: si no llegó a auditar, ``untrusted_data`` trae solo dos negativos."""
+    return RespuestaAuditoria(
+        {
+            "ok": False,
+            "untrusted_data": {"clean": False, "check_complete": False, **datos},
+            "errors": [error],
+            "error_code": "OPERATION_FAILED",
+            "status": "failed",
+        },
+        "2.0.0",
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "no_admitido", "esperado"),
+    [
+        ("Mod.esp not admitted. Run run_admit.py first.", True, "admitir_plugin_nativo"),
+        ("Profile must name the requested admission", False, "Profile must name"),
+    ],
+)
+def test_una_falla_previa_a_la_auditoria_conserva_su_motivo(
+    tmp_path: Path, error: str, no_admitido: bool, esperado: str
+) -> None:
+    servicio, _ = _servicio(tmp_path, "limpio")
+    resultado = servicio._veredicto("Mod.esp", _falla_previa(error))
+    assert (resultado["success"], resultado["aprobado"]) == (False, False)
+    assert resultado["no_admitido"] is no_admitido
+    assert esperado in resultado["message"] and "esquema" not in resultado["message"]
+    _cumple_contrato(resultado)
+
+
+@pytest.mark.parametrize("datos", [{"clean": True}, {"check_complete": True}, {"run_id": "a" * 16}, {"clean": 0}])
+def test_un_veredicto_a_medias_sigue_siendo_esquema_invalido(tmp_path: Path, datos: dict) -> None:
+    """Con cualquier otro dato ya no es una falla previa: no se toma su mensaje como motivo."""
+    servicio, _ = _servicio(tmp_path, "limpio")
+    resultado = servicio._veredicto("Mod.esp", _falla_previa("Mod.esp not admitted", **datos))
+    assert (resultado["success"], resultado["aprobado"], resultado["no_admitido"]) == (False, False, False)
+    assert "esquema inválido" in resultado["message"]
+
+
 async def test_auditar_texto_del_plugin_se_sanea_y_acota(tmp_path: Path) -> None:
     servicio, _ = _servicio(tmp_path, "inyeccion")
     resultado = await servicio.auditar("Mod.esp")

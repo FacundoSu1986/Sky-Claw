@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Auditar un plugin sin admitir vuelve a decir qué hacer.** Con xEdit Bridge 2.0 el aviso era «esquema inválido»; ahora pide admitirlo, y cualquier otra falla previa a la auditoría muestra su motivo. Nunca se aprobó nada por esto. Ancla: `tests/test_xedit_bridge_service.py`.
 - **Los números de Orden de carga se leen mejor en «Hielo y fuego».** El gris que usaban no llegaba al contraste recomendado; tampoco lo usan ya las notas de resultados. Ancla: `tests/test_gui_pantallas_de_la_forja.py`.
 - **En una ventana baja el menú lateral ya no esconde secciones.** Con 800 px de alto no se veía «Ajustes» y con 640 no quedaba ninguna. Ahora el emblema se achica y, si hace falta, scrollea el lateral entero.
 - **Se lee lo que escribís en «Resolver», «Liberar cuarentena», «Habilitar orden de carga» y «Recuperar orden de carga».** El texto salía negro sobre fondo oscuro, y esas ventanas se estiraban a casi todo el ancho.
