@@ -1590,6 +1590,9 @@ class TestAnclaConstructoresManualesDeMods:
         ("sky_claw/local/mo2/wb315_preparacion.py", "_seleccion"): 3,
         ("sky_claw/local/mo2/wb315_preparacion.py", "_validar_copia"): 1,
         ("sky_claw/local/mo2/wb315_sesion.py", "entorno_sesion_aislada"): 1,
+        # Destino del puente autónomo de MO2 original. Sólo copia portable admitida
+        # tras validar base_directory y mod_directory en exigir_ini_instancia. No hay fallback.
+        ("sky_claw/local/mo2/plugin_bundle/skyclaw_bridge/activar_wb315.py", "carpeta_salida"): 1,
         # sOblivionMods apunta al directorio privado vacío del motor, no a los mods de una instancia.
         ("sky_claw/local/mo2/wb315_copia.py", "configuracion_motor"): 1,
         ("sky_claw/local/mo2/wb315_candidate_lab.py", "execute"): 2,

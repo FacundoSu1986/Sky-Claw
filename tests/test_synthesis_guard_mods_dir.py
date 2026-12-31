@@ -144,15 +144,28 @@ def test_execute_pipeline_pasa_mods_dir_esperado_al_guard() -> None:
         for n in ast.walk(arbol)
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "execute_pipeline"
     )
-    # ``_readiness_etapa6`` viaja como callable a ``asyncio.to_thread``; el
-    # ancla debe mirar la LLAMADA a to_thread, no un Call directo al método.
+    (llamada,) = [
+        n for n in ast.walk(ejecutar) if isinstance(n, ast.Call) and ast.unparse(n.func) == "self._entrada_bajo_bloqueo"
+    ]
+    assert {k.arg: ast.unparse(k.value) for k in llamada.keywords} == {
+        "mods_dir_esperado": "self._mods_dir_esperado",
+        "resolver": "self._resolver_mods_dir_para_destino",
+    }
+    ejecutar = next(
+        n for n in ast.walk(arbol) if isinstance(n, ast.AsyncFunctionDef) and n.name == "_entrada_bajo_bloqueo"
+    )
+    # La misma llamada compartida lleva la resolución original a to_thread.
     referencias = [n for n in ast.walk(ejecutar) if isinstance(n, ast.Attribute) and n.attr == "_readiness_etapa6"]
     assert len(referencias) == 1
     contenedores = [
         n for n in ast.walk(ejecutar) if isinstance(n, ast.Call) and any(arg is referencias[0] for arg in n.args)
     ]
     assert len(contenedores) == 1
-    assert any(kw.arg == "mods_dir_esperado" for kw in contenedores[0].keywords)
+    assert ast.unparse(contenedores[0].func) == "asyncio.to_thread"
+    assert any(
+        kw.arg == "mods_dir_esperado" and ast.unparse(kw.value) == "mods_dir_esperado"
+        for kw in contenedores[0].keywords
+    )
 
 
 # ---------------------------------------------------------------------------

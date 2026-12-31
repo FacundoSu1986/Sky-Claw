@@ -108,6 +108,9 @@ el próximo arranque. En este escenario:
 
 ### Procedimiento del operador
 
+Para prevenir locks huérfanos y elegir entre la GUI y la CLI, consultá
+[Operar Sky-Claw en un rig](../../AGENTS.md#operar-sky-claw-en-un-rig).
+
 Si se detecta `VfsInstanceQuarantinedError`:
 
 1. **Inspeccionar árbol de procesos:**

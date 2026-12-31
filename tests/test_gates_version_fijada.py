@@ -43,6 +43,11 @@ HOOKS_DE_GATES = {
 }
 
 
+# Librerías cuyos tipos necesita el hook de mypy. pre-commit lo corre en un entorno propio donde solo está
+# lo que se declara: lo que falta se resuelve como ``Any`` y, con los flags estrictos, da errores que CI no da.
+DEPENDENCIAS_DEL_HOOK_DE_MYPY = {"aiohttp", "aiosqlite", "keyring", "nicegui", "numpy", "pydantic"}
+
+
 def _version_exacta(requisito: Requirement) -> str | None:
     """Versión de un requisito ``nombre==X``; ``None`` si admite más de una versión."""
     especificadores = list(requisito.specifier)
@@ -106,6 +111,22 @@ def test_los_tres_instaladores_fijan_la_misma_version(herramienta: str) -> None:
     assert len(set(versiones.values())) == 1, (
         f"{herramienta} no es la misma versión en todos los instaladores: {versiones}"
     )
+
+
+def test_el_hook_de_mypy_ve_los_mismos_tipos_que_ci() -> None:
+    """Sin estas librerías, el hook daba 35 errores falsos en 16 archivos con el árbol en verde en CI."""
+    with (REPO_ROOT / "pyproject.toml").open("rb") as archivo:
+        proyecto = tomllib.load(archivo)["project"]
+    declarados = {Requirement(d) for d in (*proyecto["dependencies"], *proyecto["optional-dependencies"]["dev"])}
+    hooks = [
+        hook for r in _config_pre_commit()["repos"] if r.get("repo") == HOOKS_DE_GATES["mypy"] for hook in r["hooks"]
+    ]
+    assert len(hooks) == 1, f"se esperaba exactamente un hook de mypy, hay {len(hooks)}"
+    del_hook = {Requirement(d) for d in hooks[0]["additional_dependencies"]}
+
+    assert {r.name for r in del_hook} == DEPENDENCIAS_DEL_HOOK_DE_MYPY
+    distintos = sorted(str(r) for r in del_hook - declarados)
+    assert not distintos, f"rangos del hook que no coinciden con pyproject.toml: {distintos}"
 
 
 def test_el_detector_de_version_exacta_rechaza_rangos() -> None:

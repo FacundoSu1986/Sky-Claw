@@ -516,22 +516,35 @@ class SynthesisRunner:
 
     def inspect_settings(self, patcher_ids: list[str] | None = None) -> SynthesisSettingsProfile:
         """Valida el archivo V2, el perfil y el load order MO2 antes de mutar."""
-        settings_path = self._config.pipeline_settings_path
+        return self.inspeccionar_perfil(
+            self._config.pipeline_settings_path,
+            self._config.profile,
+            self._config.data_folder_path,
+            self._config.load_order_file_path,
+            patcher_ids,
+        )
+
+    @staticmethod
+    def inspeccionar_perfil(
+        settings_path: pathlib.Path | None,
+        profile: str,
+        data_folder: pathlib.Path | None,
+        load_order: pathlib.Path | None,
+        patcher_ids: list[str] | None = None,
+    ) -> SynthesisSettingsProfile:
         if settings_path is None or not settings_path.is_file():
             raise SynthesisExecutionError(
                 f"Synthesis PipelineSettings.json not found: {settings_path}",
                 stderr="Set SYNTHESIS_PIPELINE_SETTINGS or place PipelineSettings.json in the current working directory.",
             )
-        data_folder = self._config.data_folder_path
         if data_folder is None or not data_folder.is_dir():
             raise SynthesisExecutionError(f"Skyrim Data folder not found: {data_folder}")
-        load_order = self._config.load_order_file_path
         if load_order is None or load_order.is_symlink() or not load_order.is_file():
             raise SynthesisExecutionError(
                 "The active MO2 profile has no readable regular plugins.txt; refusing to use the global plugin list."
             )
         try:
-            return PatcherPipeline.inspect_synthesis_settings(settings_path, self._config.profile, patcher_ids)
+            return PatcherPipeline.inspect_synthesis_settings(settings_path, profile, patcher_ids)
         except PatcherPipelineError as exc:
             raise SynthesisExecutionError(f"Invalid Synthesis pipeline settings: {exc}", stderr=str(exc)) from exc
 
@@ -620,7 +633,11 @@ class SynthesisRunner:
         return self._discover_output_files_for_groups(profile.group_names)
 
     def _discover_output_files_for_groups(self, group_names: tuple[str, ...]) -> list[pathlib.Path]:
-        output_dir = self._config.output_path
+        return self.archivos_de_grupos(self._config.output_path, group_names)
+
+    @staticmethod
+    def archivos_de_grupos(output_dir: pathlib.Path, group_names: tuple[str, ...]) -> list[pathlib.Path]:
+        """Misma enumeración para la ejecución y para inspeccionar la entrada sin CLI."""
         if output_dir.is_symlink():
             raise SynthesisValidationError(f"Synthesis output path is not a regular directory: {output_dir}")
         if not output_dir.exists():

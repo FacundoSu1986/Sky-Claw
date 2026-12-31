@@ -43,6 +43,7 @@ def _opciones(argv: Sequence[str] | None) -> argparse.Namespace:
     for accion, ayuda in (
         ("preparar", "Crear la sesión privada e instalar el puente sólo en la copia nueva."),
         ("panel", "Abrir el Panel de la sesión preparada."),
+        ("reconciliar", "Completar sólo el recibo de una activación ya confirmada, con el Panel y MO2 cerrados."),
         ("mo2", "Abrir la copia de MO2 después del Panel."),
     ):
         p = sub.add_parser(accion, help=ayuda, allow_abbrev=False)
@@ -63,6 +64,53 @@ def _opciones(argv: Sequence[str] | None) -> argparse.Namespace:
         if accion == "panel":
             p.add_argument("--navegador-manual", action="store_true", help="Abrir el navegador por separado.")
     return parser.parse_args(argv)
+
+
+def _reconciliar(solicitud: inicio.Solicitud) -> int:
+    import asyncio
+
+    from sky_claw.config import SystemPaths
+    from sky_claw.local.mo2 import wb315_inicio as inicio
+    from sky_claw.local.mo2.wb315_recuperacion import reconciliar
+
+    try:
+        plan = inicio.comprobar_sesion(solicitud, reconciliar=True)
+        d = plan.datos
+        from sky_claw.local.mo2 import wb315_salida as salida
+
+        clave = salida.clave_de(d.mo2_root / "profiles" / d.perfil, d.skyrim_path)
+        if salida.almacen_copia(d.mo2_root).disponible_wb315(clave):
+            raise ValueError("No hay una activación en esta copia.")
+        if SystemPaths.runtime_state_dir() != d.controller / "home/.sky_claw/state":
+            if os.environ.get("WB315_RECONCILIAR") == "1":
+                raise ValueError("Carpeta privada incorrecta.")
+            hijo = plan.lanzamiento(
+                sys.executable,
+                "-B",
+                "-P",
+                "-m",
+                "scripts.wb315_panel",
+                "reconciliar",
+                "--copia",
+                str(d.raiz),
+                "--perfil",
+                d.perfil,
+                "--sky-claw",
+                str(d.exe),
+                "--auxiliar",
+                str(plan.auxiliar),
+            )
+            hijo.entorno.update(PYTHONPATH=str(Path(__file__).resolve().parents[1]), WB315_RECONCILIAR="1")
+            return _ejecutar(hijo)
+        corrida = asyncio.run(reconciliar(solicitud))
+    except Exception as exc:
+        print(
+            f"Recuperación pendiente ({type(exc).__name__}). Conservá la copia, las reservas y el respaldo.",
+            file=sys.stderr,
+        )
+        return 2
+    print("Recibo confirmado sin reconstruir ni cambiar el perfil", corrida)
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -88,6 +136,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("Copia preparada. Abrí primero el Panel y después MO2 con los mismos argumentos.")
             print("Salida privada", Path(args.copia) / "WB315/salida")
             return 0
+        if args.accion == "reconciliar":
+            return _reconciliar(solicitud)
         return _ejecutar(inicio.abrir(solicitud, args.accion, manual=getattr(args, "navegador_manual", False)))
     except (
         OSError,

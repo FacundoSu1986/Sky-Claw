@@ -394,6 +394,14 @@ class GrassCacheRunResult:
     evidencia: dict[str, Any] = field(default_factory=dict)
 
 
+class _CancelacionAntesDeAbrirNgioError(OSError):
+    """El operador canceló durante el escaneo final, antes de remitir el job NGIO."""
+
+
+class _PlazoGlobalNgioError(TimeoutError):
+    """El escaneo final consumió el plazo global antes de remitir el job NGIO."""
+
+
 class _AperturaNgioVencidaError(Exception):
     """La apertura NGIO superó su plazo de arranque y se canceló.
 
@@ -992,6 +1000,12 @@ class GrassCacheRunner:
                     if self._vfs_broker is None and spawn_no_creado(exc):
                         self._spawn_solicitado[intento] = False
                     raise
+                except _CancelacionAntesDeAbrirNgioError as exc:
+                    await self._cerrar_y_verificar(None, cancel)
+                    return self._resultado("cancelled", str(exc), crash_count, await self._snapshot_cache())
+                except _PlazoGlobalNgioError as exc:
+                    await self._cerrar_y_verificar(None, cancel)
+                    return self._resultado("timeout", str(exc), crash_count, await self._snapshot_cache())
                 except (GameLaunchTimeoutError, OSError):
                     # PermissionError/OSError del spawn = mismo trato que un
                     # no-spawn: outcome estructurado, no excepción cruda
@@ -1393,7 +1407,7 @@ class GrassCacheRunner:
             except GrassCacheSafetyError as exc:
                 self._apertura_ngio_cerrada = True
                 raise OSError(str(exc)) from exc
-        # Último chequeo, DESPUÉS de toda la preparación (lectura de plugins.txt
+        # Chequeo tras la preparación (lectura de plugins.txt
         # y verificación del respaldo): cualquiera de esas esperas puede
         # coincidir con una cancelación o consumir el presupuesto restante.
         if self._cancel_evento is not None and self._cancel_evento.is_set():
@@ -1413,6 +1427,13 @@ class GrassCacheRunner:
             if challenge_final != challenge:
                 self._apertura_ngio_cerrada = True
                 raise OSError("MO2 modificó el perfil NGIO antes de abrir la sesión NGIO")
+            if self._cancel_evento is not None and self._cancel_evento.is_set():
+                self._apertura_ngio_cerrada = True
+                raise _CancelacionAntesDeAbrirNgioError("Cancelado antes de abrir la sesión NGIO.")
+            restante = self._config.max_runtime_s - (time.monotonic() - self._start_mono)
+            if restante <= 0:
+                self._apertura_ngio_cerrada = True
+                raise _PlazoGlobalNgioError("Se agotó el plazo global antes del lanzamiento NGIO.")
         # El job y la espera del arranque usan el presupuesto VIGENTE al admitir,
         # no el calculado antes de la preparación: la apertura nunca excede el
         # deadline global (el teardown confirmado se espera igual).

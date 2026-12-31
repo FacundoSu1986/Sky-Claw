@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterator
 import mobase
 from PyQt6.QtCore import QCoreApplication, QObject, Qt, pyqtSignal, pyqtSlot, qInfo, qWarning
 
-from . import orden_loot, vista_activa, vista_stock
+from . import activar_wb315, orden_loot, vista_activa, vista_stock
 from .kernel_launch import (
     NativeJobListLauncher,
     NativeLaunchError,
@@ -223,6 +223,14 @@ class _BridgeClient:
             if not readable:
                 continue
             message = recv_authenticated_message(connection, secret)
+            if message.get("type") in (activar_wb315.PREVER, activar_wb315.ACTIVAR):
+                # Sólo en memoria, después de recibirlo. No reutilizar callbacks
+                # de la conexión anterior si Qt se quedó esperando un refresco.
+                def vigente() -> bool:
+                    with self._connection_lock:
+                        return self._connection is connection and not self._stop.is_set()
+
+                message = {**message, "_vigente_qt": vigente}
             self._inbox.deliver(message, jobs_root=jobs_root)
 
 
@@ -409,7 +417,10 @@ class SkyClawBridgePlugin(mobase.IPlugin):
             except queue.Empty:
                 return
             jobs_root = pathlib.Path(str(message.pop("_jobs_root", "")))
-            if message.get("type") in ("health", "asentar_orden_loot") and "wb315" in message:
+            if (
+                message.get("type") in ("health", "asentar_orden_loot", activar_wb315.PREVER, activar_wb315.ACTIVAR)
+                and "wb315" in message
+            ):
                 # Qt ya tiene que reconocer el juego y el perfil. Una consulta
                 # health nunca pasa por la recarga posterior a LOOT.
                 disponible = (
@@ -419,6 +430,20 @@ class SkyClawBridgePlugin(mobase.IPlugin):
                     and self._startup_gate is not None
                     and self._startup_gate.is_ready
                 )
+                if message.get("type") in (activar_wb315.PREVER, activar_wb315.ACTIVAR):
+                    vigente = message.pop("_vigente_qt", None)
+                    if self._dispatcher is None or not callable(vigente):
+                        continue
+                    activar_wb315.atender(
+                        message,
+                        pathlib.Path(__file__).resolve().parents[2],
+                        self._organizer if disponible else None,
+                        self._controller.admitir_wb315 if self._controller is not None else None,
+                        vigente,
+                        self._outgoing.put,
+                        self._dispatcher.listas_actualizadas.emit,
+                    )
+                    continue
                 if message.get("type") == "asentar_orden_loot":
                     if self._dispatcher is None:
                         continue

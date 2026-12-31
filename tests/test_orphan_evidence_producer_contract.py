@@ -122,6 +122,7 @@ _PRODUCTORES_CONGELADOS: dict[str, list[str]] = {
     ],
     # WB315 mantiene ambas emisiones dentro del préstamo del broker y de las dos reservas.
     # El ancla inferior comprueba el único punto de despacho y las revalidaciones.
+    "local/mo2/wb315_activacion.py": ["_Operacion.ejecutar"],
     "local/mo2/wrye_bash_binding.py": [
         "PreparedWryeBackend._bajo_reserva",
         "PreparedWryeBackend._bajo_reserva.finish",
@@ -200,6 +201,48 @@ def test_wb315_emite_solo_bajo_ambas_autoridades_y_el_prestamo() -> None:
         (indice,) = [i for i, sentencia in enumerate(funcion.body) if llamada in ast.walk(sentencia)]
         esperas = [n for sentencia in funcion.body[:indice] for n in ast.walk(sentencia) if isinstance(n, ast.Await)]
         assert ast.unparse(esperas[-1]) == "await assert_owned()"
+
+
+def test_activacion_solo_emite_con_autoridad_y_cierra_antes_del_recibo() -> None:
+    ruta = _RAIZ_SKY_CLAW / "local/mo2/wb315_activacion.py"
+    arbol = ast.parse(ruta.read_text(encoding="utf-8"))
+    funciones = {n.name: n for n in ast.walk(arbol) if isinstance(n, ast.AsyncFunctionDef)}
+    reservas, prestamo = [n for n in ast.walk(funciones["_bajo_reserva"]) if isinstance(n, ast.AsyncWith)]
+    assert [ast.unparse(i.context_expr.func) for i in reservas.items] == [
+        "candado_de_mods",
+        "_lease_orden",
+        "LoadOrderCoordination",
+        "coord.transaccion",
+    ]
+    assert [ast.unparse(i.context_expr.func) for i in prestamo.items] == [
+        "backend.broker.prestamo_etapa6",
+        "backend.broker.hold_instance_ownership",
+    ]
+    assert any(isinstance(n, ast.Yield) and ast.unparse(n.value) == "custodia" for n in ast.walk(prestamo))
+    (despacho,) = [
+        n for n in ast.walk(arbol) if isinstance(n, ast.Call) and ast.unparse(n.func) == "operacion.ejecutar"
+    ]
+    (bloque,) = [
+        n for n in ast.walk(funciones["responder"]) if isinstance(n, ast.AsyncWith) and despacho in ast.walk(n)
+    ]
+    assert ast.unparse(bloque.items[0]) == "_bajo_reserva(self._backend, permiso.calculo) as custodia"
+    assert sum(isinstance(n, ast.Call) and ast.unparse(n.func) == "_Operacion" for n in ast.walk(arbol)) == 1
+    assert any(
+        isinstance(n, ast.Assign) and ast.unparse(n) == "operacion = _Operacion(custodia, permiso)"
+        for n in ast.walk(bloque)
+    )
+    llamadas = sorted((n for n in ast.walk(funciones["ejecutar"]) if isinstance(n, ast.Await)), key=lambda n: n.lineno)
+    secuencia = [ast.unparse(n.value.func) for n in llamadas]
+    for metodo in (*_METODOS_DE_EMISION, "commit_transaction"):
+        assert secuencia.count("journal." + metodo) == 1
+        assert secuencia[secuencia.index("journal." + metodo) - 1] == "c.comprobar"
+    assert (
+        secuencia.index("journal.persist_action_manifest")
+        < secuencia.index("journal.persist_flight_report")
+        < secuencia.index("journal.commit_transaction")
+    )
+    (ultimo,) = [n for n in llamadas if ast.unparse(n).startswith("await tx.fenced_io(a.confirmar_wb315,")]
+    assert secuencia.index("journal.commit_transaction") < secuencia.index("exigir_commit") < llamadas.index(ultimo)
 
 
 def test_inventario_de_productores_congelado_por_igualdad_literal() -> None:

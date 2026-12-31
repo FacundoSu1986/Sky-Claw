@@ -251,14 +251,19 @@ class InventarioPerfil:
         }
 
 
-def inventario_perfil(mo: Path, juego: Path, perfil: str) -> InventarioPerfil:
+def validar_instancia(mo: Path, juego: Path, perfil: str) -> Path:
     mo, juego = _path(mo), _path(juego)
     if mo.is_relative_to(juego) or juego.is_relative_to(mo) or not _path(mo / "portable.txt").is_file():
         raise DiagnosticoIncompletoError("Se requieren una instancia portable y una carpeta de juego separada.")
     for archivo, esperado in puente.ORIGINALES.items():
         if lab.digest(_path(mo / archivo)) != esperado:
             raise DiagnosticoIncompletoError("Los componentes de MO2 no coinciden con la versión original admitida.")
-    mods_dir = lab.exigir_ini_instancia(mo, juego, perfil, desde_perfil=True)
+    return lab.exigir_ini_instancia(mo, juego, perfil, desde_perfil=True)
+
+
+def inventario_perfil(mo: Path, juego: Path, perfil: str) -> InventarioPerfil:
+    mo, juego = _path(mo), _path(juego)
+    mods_dir = validar_instancia(mo, juego, perfil)
     carpeta = perfiles.carpeta(mo, perfil)
     lista = _path(carpeta / "modlist.txt")
     if lista.stat().st_size > 1024**2:

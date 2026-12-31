@@ -1,5 +1,15 @@
 # ADR 0020 — Etapa 6 desatendida: evaluación de A (UIA) y B (headless); **no implementar todavía**
 
+## Activación en la copia portable
+
+**Decisión experimental del 28 de diciembre de 2026.** Para la sesión preparada por [el Panel de WB315](../user/wb315.md) en #1318 se admite una primera activación de listas niveladas. El resto de este ADR documenta las opciones y restricciones históricas. [ADR 0016](0016-etapa-6-wrye-bash-asistida.md) conserva la vía predeterminada.
+
+- Construir y verificar terminan en `Stage6ActivacionPendiente`. Sólo la ventana que verificó esa corrida puede confirmar su publicación. El permiso de tres minutos se consume una vez y exige el mismo cliente, pestaña, documento y conexión. Se sueltan los bloqueos antes de preguntar. El modo local, el agente, el supervisor y la API de herramientas no obtienen una autorización de activación.
+- Tras revalidar la sesión, las fuentes, el sort y el cálculo, se abre otra transacción con respaldo y manifiesto. El almacén de `etapa6_testigos.py` reserva una generación libre antes de crear el mod. El puente usa la API de MO2 original sobre el hilo de Qt. MO2 persiste las listas. Sky-Claw compara el disco y la vista viva, los maestros, el orden, los límites y el SHA-256 del proveedor ganador.
+- Se registra la validación posterior y se confirma la transacción antes de convertir la reserva en recibo. Sólo entonces puede acreditarse la etapa. El recibo vincula generación, corrida, captura posterior, entradas, informe, respaldo y las tres transacciones. Para contrastar LOOT se proyectan en memoria únicamente las filas de esa publicación acreditada. Se conserva la evidencia del sort. Una carpeta homónima, un cambio de prioridad o un nuevo sort invalidan la comprobación.
+- Antes del envío a MO2 se deshace sólo un alta atribuible y se verifica la restauración. Después de un envío incierto se conserva la reserva y se bloquea el avance. `reconciliar` sólo puede completar un recibo de un commit comprobado, con el orden libre y la misma evidencia. Ni la preparación ni otro cálculo admiten el parche como entrada. La reapertura y la consulta idempotente exigen el original y su copia efectiva.
+- La consulta de Synthesis comparte la resolución de perfil, grupos, rutas, bloqueo y control de etapa 6 con `execute_pipeline`. Informa la disponibilidad del ejecutable por separado. No lanza el motor ni habilita pasos posteriores. Los casos se cubren en `tests/test_wb315_activacion_*.py`.
+
 > Checkpoint experimental RC5, 2026-11-12: la rama aislada incorpora selección
 > opt-in y binding de Stage6 al perfil sintético previamente preparado, usando el
 > servicio compartido por GUI/supervisor/LLM. Los controles del checkout no

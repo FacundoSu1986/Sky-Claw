@@ -1,7 +1,8 @@
 # AGENTS.md — MO2, perfiles y USVFS
 
 Aplican [`../AGENTS.md`](../AGENTS.md), que es el SOP canónico, y las reglas
-raíz.
+raíz. Para el cierre y la recuperación, seguí
+[Operar Sky-Claw en un rig](../../../AGENTS.md#operar-sky-claw-en-un-rig).
 
 ## Fuentes obligatorias
 

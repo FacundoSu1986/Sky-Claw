@@ -19,6 +19,8 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from sky_claw.app.comms.frontend_bridge import VALID_PROVIDERS
+
 # first_run.py lives under local_scripts/scripts (not an importable package),
 # so load it by path the same way the wizard bootstraps itself.
 # NOTE: the script mutates sys.path at import time (first_run.py:6). Snapshot
@@ -59,7 +61,7 @@ def test_mask_secret_never_returns_full_secret() -> None:
     assert "SUPERSECRET" not in masked
 
 
-@pytest.mark.parametrize("provider", ["openai", "deepseek", "anthropic", "ollama"])
+@pytest.mark.parametrize("provider", sorted(VALID_PROVIDERS - {"ollama"}))
 @pytest.mark.parametrize("replace", [False, True], ids=["conservar", "reemplazar"])
 async def test_el_asistente_oculta_los_secretos_y_guarda_los_valores_elegidos(
     provider: str, replace: bool, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
@@ -78,7 +80,6 @@ async def test_el_asistente_oculta_los_secretos_y_guarda_los_valores_elegidos(
         openai_model="",
         deepseek_model="",
         anthropic_model="",
-        ollama_model="",
         mo2_root=str(tmp_path),
         skyrim_path=str(tmp_path),
         telegram_chat_id="",
@@ -98,9 +99,7 @@ async def test_el_asistente_oculta_los_secretos_y_guarda_los_valores_elegidos(
             return ""
         return next(visibles)
 
-    claves_pedidas = ["nexus_api_key", "telegram_bot_token"]
-    if provider != "ollama":
-        claves_pedidas.insert(0, f"{provider}_api_key")
+    claves_pedidas = [f"{provider}_api_key", "nexus_api_key", "telegram_bot_token"]
     nuevos = {clave: f"canario-nuevo-{clave}" for clave in claves_pedidas}
     respuestas = iter(f" {nuevos[clave]} " if replace else "" for clave in claves_pedidas)
     preguntas_ocultas = []
@@ -118,14 +117,32 @@ async def test_el_asistente_oculta_los_secretos_y_guarda_los_valores_elegidos(
     consola = capsys.readouterr()
     assert all(secreto not in consola.out + consola.err for secreto in (*secretos.values(), *nuevos.values()))
     assert len(preguntas_visibles) == 5
+    assert all(nombre in preguntas_visibles[0] for nombre in VALID_PROVIDERS - {"ollama"})
+    assert "ollama" not in preguntas_visibles[0].lower()
     assert len(preguntas_ocultas) == len(claves_pedidas)
     for clave, pregunta in zip(claves_pedidas, preguntas_ocultas, strict=True):
         assert _mask_secret(secretos[clave]) in pregunta
         assert config._data[clave] == (nuevos[clave] if replace else secretos[clave])
+    assert config._data["llm_provider"] == provider
     assert config._data[f"{provider}_model"] == "modelo-elegido"
     assert config._data["telegram_chat_id"] == "12345"
     assert config._data["first_run"] is False
     config.save.assert_called_once_with()
+
+
+async def test_el_asistente_no_pide_claves_hasta_aceptar_un_proveedor(monkeypatch: pytest.MonkeyPatch) -> None:
+    config = SimpleNamespace(llm_provider="antropic", anthropic_api_key="", save=Mock())
+    monkeypatch.setattr(_first_run, "Config", lambda: config)
+    leer = Mock(side_effect=["", "ollama", "otro", EOFError])
+    monkeypatch.setattr("builtins.input", leer)
+    leer_clave = Mock(side_effect=AssertionError("Todavía no hay proveedor"))
+    monkeypatch.setattr(getpass, "getpass", leer_clave)
+
+    with pytest.raises(EOFError):
+        await _first_run.first_run_wizard()
+
+    assert all(llamada.args[0].startswith("Proveedor") for llamada in leer.call_args_list)
+    config.save.assert_not_called()
 
 
 def test_el_prompt_se_detiene_si_getpass_no_puede_evitar_el_eco(monkeypatch: pytest.MonkeyPatch) -> None:

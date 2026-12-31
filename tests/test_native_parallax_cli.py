@@ -401,6 +401,30 @@ def test_el_parser_acepta_solo_los_centrados_conocidos() -> None:
     assert salida.value.code == 2
 
 
+@pytest.mark.parametrize("bordes", ["periodicos", "neumann"])
+def test_una_unica_neutra_conserva_el_dds_anterior_y_advierte_en_consola_e_informe(
+    tmp_path: pathlib.Path, bordes: str
+) -> None:
+    from sky_claw.local.parallax_unattended import VeredictoDelLote, dictar
+
+    ruta = tmp_path / "entrada" / _CARPETA / "muro_n.dds"
+    _escribir_normal(ruta)
+    (tmp_path / "mods").mkdir()
+    assert _generar(tmp_path, "--incluir-revision")[0] == CODIGO_OK
+    salida = tmp_path / "mods" / NOMBRE_DEL_MOD_DE_SALIDA / _CARPETA / "muro_p.dds"
+    anterior = salida.read_bytes()
+    imagen.new("RGB", (64, 64), (128, 128, 255)).save(ruta, format="PNG")
+    codigo, texto = _generar(tmp_path, "--bordes", bordes, "--incluir-revision")
+    informe = json.loads((tmp_path / "informe.json").read_bytes())
+    assert codigo == CODIGO_OK
+    assert dictar(informe).veredicto is VeredictoDelLote.REVIEW
+    assert salida.read_bytes() == anterior
+    assert "muro_p.dds" in texto and "1 sin contenido" in texto
+    assert "puede seguir en uso" in texto and "puede seguir en uso" in informe["archivos"][0]["detalle"]
+    assert informe["archivos"][0]["motivos"] == ["SIN_CONTENIDO"]
+    assert "salida_anterior" not in informe["archivos"][0]
+
+
 def test_una_textura_que_falla_da_codigo_1_y_las_demas_se_escriben(mundo: pathlib.Path) -> None:
     (mundo / "entrada" / _CARPETA / "muro02_n.dds").write_bytes(b"roto")
 
@@ -491,8 +515,9 @@ def test_escribir_revisiones_y_retirar_exigen_la_opcion_completa(abreviada: str)
     assert salida.value.code == CODIGO_DE_USO
 
 
+@pytest.mark.parametrize("neutra", [False, True])
 def test_no_se_publica_lo_medido_sobre_una_normal_que_cambio_y_volvio(
-    mundo: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    mundo: pathlib.Path, monkeypatch: pytest.MonkeyPatch, neutra: bool
 ) -> None:
     from sky_claw.local.native_parallax import lote
 
@@ -504,7 +529,10 @@ def test_no_se_publica_lo_medido_sobre_una_normal_que_cambio_y_volvio(
         if ruta != objetivo:
             return medir(ruta, *args)
         try:
-            _escribir_normal(ruta, fase=0.75)
+            if neutra:
+                imagen.new("RGB", (64, 64), (128, 128, 255)).save(ruta, format="PNG")
+            else:
+                _escribir_normal(ruta, fase=0.75)
             return medir(ruta, *args)
         finally:
             ruta.write_bytes(original)
@@ -1722,3 +1750,29 @@ def test_el_resumen_solo_sugiere_incluir_revision_si_el_flag_escribiria_algo(
     cli._resumen(_informe_solo_de_revisiones(*motivos_por_archivo), [], salida)
 
     assert ("Agregá --incluir-revision" in salida.getvalue()) is se_sugiere_el_flag
+
+
+@pytest.mark.parametrize("efecto", ["SOLTADA", "PRESERVADA"])
+def test_neutra_con_efecto_conocido_no_sugiere_un_dds_anterior(mundo: pathlib.Path, efecto: str) -> None:
+    assert _generar(mundo, "--incluir-revision")[0] == CODIGO_OK
+    ruta = mundo / "entrada" / _CARPETA / "muro01_n.dds"
+    imagen.new("RGB", (64, 64), (128, 128, 255)).save(ruta, format="PNG")
+    salida = mundo / "mods" / NOMBRE_DEL_MOD_DE_SALIDA / _CARPETA / "muro01_p.dds"
+    if efecto == "SOLTADA":
+        salida.unlink()
+    else:
+        salida.write_bytes(b"modificado por un tercero")
+
+    codigo, texto = _generar(mundo, "--incluir-revision")
+    informe = json.loads((mundo / "informe.json").read_bytes())
+    neutra, otra = informe["archivos"]
+    assert codigo == CODIGO_OK
+    assert neutra["motivos"] == ["SIN_CONTENIDO"] and "salida_anterior" not in neutra
+    assert otra["efecto"] == "OMITIDA"
+    if efecto == "SOLTADA":
+        assert not salida.exists()
+    else:
+        assert salida.read_bytes() == b"modificado por un tercero"
+    for mensaje in (neutra["detalle"], texto):
+        assert f"salida anterior: {efecto}" in mensaje
+        assert "puede seguir en uso" not in mensaje
