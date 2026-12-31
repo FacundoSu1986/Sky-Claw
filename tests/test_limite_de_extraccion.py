@@ -644,3 +644,50 @@ async def test_el_fomod_utf16_con_dtd_se_rechaza_tambien_en_la_vista_previa(
     with pytest.raises(FomodParserSecurityError):
         await instalacion.instalador.install(archivo, instalacion.mods)
     assert not list(instalacion.mods.iterdir())
+
+
+@pytest.mark.parametrize("sufijo", sorted(_LECTORES_FOMOD))
+async def test_destino_fomod_vacio_es_la_raiz_y_omitido_conserva_la_ruta(
+    instalacion: Any, monkeypatch: pytest.MonkeyPatch, sufijo: str
+) -> None:
+    """Como en MO2, el vacío y la ausencia del atributo no son equivalentes."""
+    monkeypatch.setattr("rarfile.RarFile", _RarFalso)
+    xml = r"""<config><moduleName>Magia</moduleName><requiredInstallFiles>
+        <folder source="main" destination=""/>
+        <folder source="scripts"/>
+        <folder source="opcional" destination="meshes"/>
+        <file source="extra\runas.esl" destination=""/>
+        <file source="docs\guia.txt"/>
+        <file source="extra\aviso.txt" destination="docs\"/>
+        <file source="extra\cambio.txt" destination="nuevo.txt"/>
+        <file source="extra\fuera.txt" destination="../"/>
+        </requiredInstallFiles></config>"""
+    contenido = {
+        "fomod/ModuleConfig.xml": xml.encode("utf-16"),
+        "main/base.esp": b"mod",
+        "main/textures/runa.dds": b"color",
+        "scripts/luz.pex": b"luz",
+        "opcional/runa.nif": b"modelo",
+        "extra/runas.esl": b"runas",
+        "docs/guia.txt": b"guia",
+        "extra/aviso.txt": b"aviso",
+        "extra/cambio.txt": b"cambio",
+        "extra/fuera.txt": b"fuera",
+    }
+    archivo = _LECTORES_FOMOD[sufijo](instalacion.raiz / f"Magia{sufijo}", contenido)
+    resultado = await instalacion.instalador.install(archivo, instalacion.mods)
+    assert resultado.installed
+    esperado = {
+        "base.esp": b"mod",
+        "textures/runa.dds": b"color",
+        "scripts/luz.pex": b"luz",
+        "meshes/runa.nif": b"modelo",
+        "runas.esl": b"runas",
+        "docs/guia.txt": b"guia",
+        "docs/aviso.txt": b"aviso",
+        "nuevo.txt": b"cambio",
+    }
+    raiz = instalacion.mods / resultado.mod_name
+    assert {p.relative_to(raiz).as_posix(): p.read_bytes() for p in raiz.rglob("*") if p.is_file()} == esperado
+    assert sorted(resultado.files_copied) == sorted(esperado)
+    assert not (instalacion.mods / "fuera.txt").exists()

@@ -670,14 +670,17 @@ class FomodInstaller:
         copied: list[str] = []
 
         for file_install in files:
-            dest_rel = file_install.destination or file_install.source
-
             # --- sandbox source ---
             try:
                 src = safe_join(content_root, file_install.source)
             except PathViolationError as exc:
                 logger.critical("FOMOD source path escapes content root — skipping entry: %s", exc)
                 continue
+
+            # El destino de un archivo puede nombrar solo la carpeta, incluida la raíz.
+            dest_rel = file_install.destination
+            if (not dest_rel or dest_rel.endswith("/")) and src.is_file():
+                dest_rel += src.name
 
             # --- sandbox destination ---
             try:
