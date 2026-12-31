@@ -829,12 +829,12 @@ async def mcp_invalida(ctx: Contexto) -> None:
     for nombre, texto in salidas_mcp_invalidas().items():
         llamadas = {"n": 0}
 
-        async def falso(*_a: Any, _t: str = texto, _c: dict[str, int] = llamadas, **_k: Any) -> tuple[str, str, int]:
+        async def falso(*_a: Any, _t: str = texto, _c: dict[str, int] = llamadas, **_k: Any) -> tuple[bytes, str, int]:
             _c["n"] += 1
             # Como ``run_capture``: el cliente juzga cada línea a medida que llega.
             for linea in _t.splitlines(keepends=True):
                 _k["responder"](linea.encode("utf-8"))
-            return _t, "", 0
+            return _t.encode("utf-8"), "", 0
 
         async def caso(parcial: dict[str, Any], _c: dict[str, int] = llamadas) -> dict[str, Any]:
             try:
