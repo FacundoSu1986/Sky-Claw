@@ -62,8 +62,8 @@ def test_cambiar_la_tabla_obliga_a_fijar_el_commit_que_la_publica():
     """El asistente baja de ese commit. Una tabla nueva con el commit viejo dejaría a todos sin poder compilar."""
     tabla = _sha(json.dumps(receta.ARCHIVOS, sort_keys=True).encode())
     assert (receta.COMMIT, tabla) == (
-        "56195d07d0b0c51633d853de2f886856c214b810",
-        "abbae0671044a5d526706348d2ba14d37149b134c36b637582fb6f735868f5a1",
+        "8fbca8d2218c776766ed6088772763ca1c74e1e8",
+        "7337aad93575ee888e11350a275ab5ff67099d98e880bc4e1f9beeff6e8afa08",
     )
 
 

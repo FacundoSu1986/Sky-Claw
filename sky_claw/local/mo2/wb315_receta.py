@@ -15,7 +15,7 @@ from sky_claw.local.mo2.wb315_transaction import inventory
 
 #: Para cambiarla, publicar primero el commit que la modifica y fijarlo en el siguiente junto con la tabla.
 #: GitHub conserva ese commit en la referencia del PR aunque después se integre con squash.
-COMMIT = "56195d07d0b0c51633d853de2f886856c214b810"
+COMMIT = "8fbca8d2218c776766ed6088772763ca1c74e1e8"
 _ORIGEN = f"https://raw.githubusercontent.com/FacundoSu1986/Sky-Claw/{COMMIT}/"
 COMPILADOR = "auxiliares/wb315/compilar.py"
 ARCHIVOS: dict[str, str] = {
@@ -42,7 +42,7 @@ ARCHIVOS: dict[str, str] = {
     "auxiliares/wb315/compilar.py": "5cfdca703f408113c77a351f991b255ea1491db6dd1cae1785fe5b433bc93ad0",
     "auxiliares/wb315/procedencia.json": "3ac1680a345520fa7ee9c50e2a752616e7058db360dccf553c51e2952ffa5862",
     "auxiliares/wb315_lectura/.gitattributes": "a79691a93b46e49ce460c26ef22afcc03d6eca1e63bf2edbc20e96159510f6c9",
-    "auxiliares/wb315_lectura/README.md": "fb14e534ba2ce853e0c03e4b4eef33910140e96343552c62c68bb3d459a8e87c",
+    "auxiliares/wb315_lectura/README.md": "61d4440177668d4e22bce4f29aee708176a6b6cb578f5a6511dfef6ffc8cf4bb",
     "auxiliares/wb315_lectura/edicion.py": "8b099e0e84525c1fa2b7323f54979753ae15993128318906b66ad35ae6e33b25",
     "auxiliares/wb315_lectura/motor.py": "ae3d14976c96784f1b188bf8b6141e674f50b9328f81b4f03e82464c363db68f",
     "auxiliares/wb315_lectura/recursos.py": "1a58ee4a2e31baf6142dd8abd31c0ecc844e71255417f942fa71540e0863482c",
