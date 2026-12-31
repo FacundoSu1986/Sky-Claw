@@ -416,7 +416,8 @@ def test_la_huella_es_la_misma_en_cualquier_grilla_y_la_descripcion_distingue_lo
 # ``VERSION_DE_LA_MEDICION``.
 def _descripcion_de_referencia() -> dict[str, object]:
     return {
-        "version_de_la_medicion": "np-x0b.v2",
+        "version_de_la_medicion": "np-x0b.v3",
+        "integrador": "pcg-rfft2-v1",
         "version_de_metricas": VERSION_DE_METRICAS,
         "especificacion": huella_especificacion(ESPECIFICACION_V1),
         "grilla": [N, N],
@@ -429,6 +430,33 @@ def _descripcion_de_referencia() -> dict[str, object]:
 def test_la_descripcion_del_corpus_medido_tiene_un_valor_de_referencia_congelado(corpus: CorpusMedido) -> None:
     assert json.loads(corpus.descripcion) == _descripcion_de_referencia()
     assert VERSION_DE_METRICAS == "np-q0a.v1"  # si sube, esta referencia sube con ella (a propósito)
+
+
+@pytest.mark.parametrize("filtro", list(FiltroDeIntegracion))
+def test_una_grilla_impar_identifica_el_mismo_calculo_que_el_lote(filtro: FiltroDeIntegracion) -> None:
+    from sky_claw.local.native_parallax import lote
+
+    escenarios = escenarios_de_la_especificacion()
+    descripcion = json.loads(_descripcion_del_corpus_medido(131, 129, Bordes.PERIODICOS, escenarios, filtro=filtro))
+    assert descripcion["version_de_la_medicion"] == "np-x0b.v3"
+    assert descripcion["integrador"] == dict(lote._entorno())["integrador"] == "pcg-rfft2-v1"
+    # Con el cálculo espacial el redondeo en estas dimensiones inventaba un relieve en los seis casos.
+    caso = "S01_flat"
+    verdad = generar_altura(caso, 131, 129)
+    normal = normal_desde_altura(verdad)
+    cuantizados = [e for e in escenarios if e.nombre.startswith("cuantizacion_")]
+    assert len(cuantizados) == 6
+    for e in cuantizados:
+        m = medir_textura(
+            e.degradar(normal, caso),
+            caso=caso,
+            escenario=e.nombre,
+            es_control_negativo=False,
+            altura_verdadera=verdad,
+            bordes=Bordes.PERIODICOS,
+            filtro=filtro,
+        )
+        assert m.error_de_altura == 0.0, e.nombre
 
 
 def test_la_descripcion_es_json_canonico_para_poder_compararla_como_texto(corpus: CorpusMedido) -> None:

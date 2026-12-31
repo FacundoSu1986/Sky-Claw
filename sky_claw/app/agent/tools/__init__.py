@@ -82,6 +82,7 @@ from .schemas import (
     SearchModParams,
     SearchNexusParams,
     SetupToolsParams,
+    SynthesisStatusParams,
     ToggleModParams,
     UninstallModParams,
     XEditAnalysisParams,
@@ -924,8 +925,8 @@ class AsyncToolRegistry:
         self._tools["run_synthesis"] = ToolDescriptor(
             name="run_synthesis",
             description=(
-                "Run the Synthesis patcher pipeline as a background job and return immediately with a job id; "
-                "the operator is notified on their channel when it finishes (in standalone mode they also "
+                "Run the Synthesis patcher pipeline as a background job and return immediately with a job id. "
+                "The operator is notified on their channel when it finishes (in standalone mode they also "
                 "approve the result before it is applied). Check the state and the result with synthesis_status."
             ),
             params_model=RunSynthesisParams,
@@ -937,10 +938,15 @@ class AsyncToolRegistry:
             name="synthesis_status",
             description=(
                 "Report the state of the current or last Synthesis background job and, once it ended, its "
-                "result (read-only)."
+                "result (read-only). For a pipeline run, require perfil_listo=true to proceed. When the state is "
+                "pendiente_activacion, show all required MO2 changes and stop before generating LODs. "
+                "While siguiente_cambio is not null, repeat with the same trabajo_id, desde_cambio=siguiente_cambio "
+                "and, if present, desde_caracter=siguiente_caracter. Join fragmento_cambio parts in order."
             ),
-            params_model=None,
-            fn=lambda: synthesis_status(self._synthesis_jobs),
+            params_model=SynthesisStatusParams,
+            fn=lambda trabajo_id=None, desde_cambio=0, desde_caracter=0: synthesis_status(
+                self._synthesis_jobs, trabajo_id=trabajo_id, desde_cambio=desde_cambio, desde_caracter=desde_caracter
+            ),
         )
         # PR-4b3 (ADR 0019 §2.6): fijar el SynthesisPreset del perfil activo. Tercer tipo de trabajo del
         # MISMO gestor (git ls-remote + HITL superan el round de 120 s). Solo el agente fija presets.

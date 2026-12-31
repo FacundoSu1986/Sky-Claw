@@ -245,7 +245,7 @@ esta verificación no prueba autoría. Revisá de nuevo los ganadores en MO2 ant
 |---|---|---|
 | Relieve **invertido** (lo alto se ve hundido) | `--escala-x -1 --escala-y -1` | invertir los dos ejes a la vez da exactamente la altura al revés (invertir uno solo cambia la forma) |
 | Detalle raro en texturas que vienen de otro programa | `--convencion opengl` | algunos programas exportan el canal verde al revés; Skyrim usa DirectX. La herramienta no lo adivina: lo fija el origen del archivo |
-| Costura visible al repetir la textura | `--bordes neumann` | otra hipótesis de borde (más lenta) |
+| Costura visible al repetir la textura | Compará los bordes periódicos con `--bordes neumann` en una copia | Neumann deja libres los bordes y puede conservar una inclinación real. Comprobá la unión de dos copias y revisá el [redondeo de la normal](native_parallax_beta.md#cuándo-usar-bordes-de-neumann) |
 | Relieve muy plano o con puntos extremos | `--normalizacion percentiles --percentil-bajo 2 --percentil-alto 98` | recorta los extremos antes de normalizar |
 | Prueba A/B de la altura (**experimental**) | `--centrado media` | lleva la **media** de la altura exportada a 0,5 (hoy queda donde caiga) sin recortar nada; la amplitud baja entre 0,5 y 1 veces. Apagado (por defecto) la salida no cambia ni un byte. Evidencia: en la celda de prueba el operador prefirió el centrado en 2 de 3 pares (2026-11-06) y en el juego real (2026-11-08) el relieve se notó en 2 de 6 lugares, uno con una textura centrada; es una persona y no es una regla (ver [native_parallax_beta.md](native_parallax_beta.md)). Compará contra la salida sin centrar, en el mismo lugar y con la misma luz |
 

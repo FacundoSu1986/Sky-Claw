@@ -236,7 +236,7 @@ trabajo.
 | **Wrye Bash** | `<juego>/Data/Bashed Patch, 0.esp` — sin ruta en el comando, `cwd` = juego |
 | **Pandora** | `<juego resuelto>/Pandora_Output` — ruta absoluta explícita mediante `--output` |
 | **BodySlide** | `<padre de mods>/.skyclaw/bodyslide/<run_id>/out` mediante `-t` (carpeta de la corrida); si el resultado está completo se publica en `<mods>/Sky-Claw BodySlide Output`, con la carpeta de mods que tenga configurada la instancia |
-| **Synthesis** | Ruta explícita (caso (b)): el `overwrite` de MO2 si existe, si no `<mo2>/mods/Synthesis Output` |
+| **[Synthesis](synthesis.md)** | En `standalone` usa `overwrite` si existe o `<mods>/Synthesis Output`. En `brokered` publica en `<mods>/Sky-Claw Synthesis Output`. Verificá la activación antes de avanzar. |
 | **DynDOLOD / TexGen** | Subroots EXCLUSIVOS por herramienta bajo el `external_work_root` (`<external>/DynDOLOD/TexGen` y `<external>/DynDOLOD/DynDOLOD`) mediante `-o:`; DynDOLOD usa `DynDOLOD_Output` (o su root con `DynDOLOD.esp`) y TexGen usa `textures`; los mods empaquetados van a `<mo2>/mods/`. Cada subroot pertenece a una sola herramienta y la familia nunca se empaqueta entera: el born-empty + ownership dan la atribución física |
 | **LOOT** | No produce artefacto nuevo: reordena el `plugins.txt` / `loadorder.txt` del perfil |
 | **xEdit (QuickAutoClean)** | Reescribe el plugin **in-place**, sobre su propia ruta de entrada |
