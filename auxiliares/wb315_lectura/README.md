@@ -65,7 +65,7 @@ En Windows, el 26 de diciembre de 2026 se comprobó el motor con 86 plugins acti
 
 El 27 de diciembre de 2026, dos ejecuciones con el controlador de desarrollo, el Panel y MO2 original en Windows completaron el orden de LOOT, la construcción y la verificación privada. Las selecciones de 92 y 90 mods incluían 60 mods sintéticos cada una y 86 y 85 plugins activos respectivamente. Tenían 43 fuentes contribuyentes en común. Los parches fueron equivalentes y quedaron inactivos. Son muestras de laboratorio de una versión concreta. No acreditan combinadores adicionales, perfiles arbitrarios, otros idiomas ni el uso del ESP dentro del juego. Todas usaron el resultado A.
 
-El 30 de diciembre de 2026, en el Windows de GitHub, el resultado B se compiló con los pasos del asistente y construyó un parche de ejemplo igual al previsto. Ahí MO2 y LOOT son dobles de prueba. Falta usarlo con MO2 real.
+El 30 de diciembre de 2026, en el Windows de GitHub, el resultado B se compiló con los pasos del asistente y construyó un parche de ejemplo igual al previsto. Ahí MO2 y LOOT son dobles de prueba. Después se [usó con MO2 2.5.2 y LOOT 0.29.2 oficiales](https://github.com/FacundoSu1986/Sky-Claw/actions/runs/52870916526), con un juego de prueba. Falta usarlo con un Skyrim real.
 
 El protocolo `wb315-ll-read/1` y la edición `wb315-lectura-v1` son independientes de la vía anterior. No sustituyas el EXE de una instalación previa ni cambies sus huellas.
 
