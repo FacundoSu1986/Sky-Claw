@@ -249,7 +249,9 @@ class SynthesisSettingsProfile:
     """Vista validada del perfil V2 que consume ``Synthesis.CLI``.
 
     ``patcher_ids`` incluye solo patchers habilitados en grupos habilitados y
-    ``group_names`` solo grupos que efectivamente ejecutarán al menos uno. El
+    ``group_names`` solo grupos que efectivamente ejecutarán al menos uno.
+    ``profile_group_names`` conserva los grupos habilitados antes de seleccionar
+    patchers para distinguir las entradas de las salidas de todo el perfil. El
     conteo de masters del load order no equivale al fan-in real de un patcher;
     ``split_if_max_masters_exceeded`` conserva el bit efectivo del perfil. Si
     falta, se aplica el default upstream 0.36.6 (``True``); solo un valor
@@ -260,6 +262,7 @@ class SynthesisSettingsProfile:
     patcher_ids: tuple[str, ...]
     group_names: tuple[str, ...]
     split_if_max_masters_exceeded: bool | None
+    profile_group_names: tuple[str, ...]
     patcher_nicknames: tuple[str, ...] = ()
 
 
@@ -626,6 +629,7 @@ class PatcherPipeline:
             patcher_ids=selected_patcher_ids,
             group_names=group_names,
             split_if_max_masters_exceeded=split_enabled,
+            profile_group_names=tuple(name for _, _, name, _ in active_groups),
             patcher_nicknames=selected_nicknames,
         )
 
@@ -720,6 +724,7 @@ class PatcherPipeline:
             patcher_ids=tuple(entry[2] for entry in selected_entries),
             group_names=tuple(name for index, _, name, _ in active_groups if index in selected_group_indices),
             split_if_max_masters_exceeded=effective_split,
+            profile_group_names=tuple(name for _, _, name, _ in active_groups),
             patcher_nicknames=selected_nicknames,
         )
 

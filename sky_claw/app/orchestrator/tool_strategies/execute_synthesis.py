@@ -26,12 +26,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import pathlib
 from typing import TYPE_CHECKING, Any
 
 from sky_claw.local.tools.cierre_historial import commitear_o_avisar
+from sky_claw.local.tools.synthesis_configuracion import PerfilDeSynthesis, perfil_para_verificar
 
 if TYPE_CHECKING:
-    import pathlib
     from collections.abc import Callable
 
     from sky_claw.app.core.path_resolver import RaicesDeInstanciaMO2
@@ -42,6 +43,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _perfil_ejecutado(service: SynthesisPipelineService) -> PerfilDeSynthesis | None:
+    seleccion = getattr(service, "perfil_ejecutado", None)
+    return seleccion if isinstance(seleccion, PerfilDeSynthesis) else None
+
+
 class _JournalQueRecuerdaLaTX:
     """Proxy del journal real que recuerda la última TX abierta (PR-2b3, ruta sin clon).
 
@@ -49,12 +55,17 @@ class _JournalQueRecuerdaLaTX:
     que lo exponga. El resto de las llamadas se delegan tal cual al journal real.
     """
 
-    def __init__(self, real: Any) -> None:
+    def __init__(self, real: Any, siguiente_turno: Callable[[], int]) -> None:
         self._real = real
+        self._siguiente_turno = siguiente_turno
+        self.turno: int | None = None
         self.ultima_tx: int | None = None
 
     async def begin_transaction(self, *args: Any, **kwargs: Any) -> int:
         tx_id: int = await self._real.begin_transaction(*args, **kwargs)
+        # begin_transaction ocurre bajo el lock, después del preflight. Las limpiezas pueden
+        # terminar en otro orden, pero nunca deben desplazar el perfil de una TX posterior.
+        self.turno = self._siguiente_turno()
         self.ultima_tx = tx_id
         return tx_id
 
@@ -74,6 +85,8 @@ class ExecuteSynthesisPipelineStrategy:
         synthesis_backend: str = "standalone",
         raices_mo2_provider: Callable[[], RaicesDeInstanciaMO2] | None = None,
         profile_getter: Callable[[], str] | None = None,
+        game_path_provider: Callable[[], pathlib.Path | None] | None = None,
+        registrar_publicacion: Callable[[PerfilDeSynthesis], None] | None = None,
     ) -> None:
         from sky_claw.local.mo2.brokered_synthesis import dominio_de_visibilidad_del_backend
 
@@ -83,6 +96,10 @@ class ExecuteSynthesisPipelineStrategy:
         self._synthesis_backend = synthesis_backend
         self._raices_mo2_provider = raices_mo2_provider
         self._profile_getter = profile_getter
+        self._game_path_provider = game_path_provider
+        self._registrar_publicacion = registrar_publicacion
+        self._ultima_publicacion = 0
+        self._secuencia = 0
         #: PR-2b3: ``True`` ⇔ el servicio promueve la raíz administrada (misma función que el servicio).
         self.corre_sin_clon = dominio_de_visibilidad_del_backend(synthesis_backend) == "virtual_usvfs"
         # Referencias fuertes a las resoluciones de journal post-cancelación
@@ -103,11 +120,30 @@ class ExecuteSynthesisPipelineStrategy:
             # Desde 3.12, gather() de tareas ya terminadas no suspende: sin ceder, su discard no corre y esto gira siempre.
             await asyncio.sleep(0)
 
+    def _siguiente_turno(self) -> int:
+        # Ordenar al volver de la promoción, no al generar el clon: la aprobación puede demorarse.
+        self._secuencia += 1
+        return self._secuencia
+
+    def _recordar_publicacion(self, turno: int, perfil: PerfilDeSynthesis | None) -> None:
+        # Una resolución diferida puede volver después de otra publicación o del registro
+        # previo al commit cancelado. Nunca repetir ni desplazar la selección más nueva.
+        if turno <= self._ultima_publicacion:
+            return
+        self._ultima_publicacion = turno
+        if perfil is not None and self._registrar_publicacion is not None:
+            try:
+                self._registrar_publicacion(perfil)
+            except Exception:
+                logger.exception("No se pudo recordar la configuración publicada de Synthesis")
+
     async def _resolver_staged_tras_cancelacion(
         self,
         flow: SandboxPromotionFlow,
         staging_journal: Any,
         tx_id: int,
+        turno: int,
+        perfil: PerfilDeSynthesis | None,
     ) -> None:
         """Resuelve la TX diferida de un run cancelado según el desenlace real.
 
@@ -121,6 +157,7 @@ class ExecuteSynthesisPipelineStrategy:
         try:
             desenlace = await flow.desenlace_promocion()
             if desenlace == "aplicada":
+                self._recordar_publicacion(turno, perfil)
                 aviso_historial = await commitear_o_avisar(
                     self._real_journal_provider(),
                     tx_id,
@@ -187,14 +224,20 @@ class ExecuteSynthesisPipelineStrategy:
         staging_journal = StagingJournal(real_journal)
 
         captured: dict[str, SandboxClone] = {}
+        perfil: PerfilDeSynthesis | None = None
+        turno = 0
 
         async def ritual(clone: SandboxClone) -> dict[str, Any]:
+            nonlocal perfil
             # Servicio fresco por run, con la salida redirigida a la copia del
             # overwrite (T-27b: el servicio deshabilita su propio snapshot en
             # modo sandbox — el clon ES el rollback).
             captured["clone"] = clone
             service = self._service_factory(clone.overwrite_copy, staging_journal)
-            return await service.execute_pipeline(**filtered)
+            respuesta = await service.execute_pipeline(**filtered)
+            if isinstance(respuesta, dict) and respuesta.get("success") is True:
+                perfil = _perfil_ejecutado(service)
+            return respuesta
 
         try:
             result = await flow.run(ritual_name="synthesis", ritual=ritual)
@@ -205,6 +248,17 @@ class ExecuteSynthesisPipelineStrategy:
             sandbox_info = result.get("sandbox", {}) if isinstance(result, dict) else {}
             reason = result.get("reason") if isinstance(result, dict) else None
             promoted = bool(sandbox_info.get("promoted"))
+            publicado = promoted and isinstance(result, dict) and result.get("success") is True
+            repeticion = (
+                not promoted
+                and reason != "SandboxRollbackFailed"
+                and sandbox_info.get("decision") == "empty_diff"
+                and result.get("success") is True
+            )
+            if repeticion or publicado:
+                turno = self._siguiente_turno()
+            if publicado:
+                self._recordar_publicacion(turno, perfil)
             if promoted and tx_id is not None:
                 # Los cambios ya están en el perfil real: un commit que falla no puede salir como
                 # excepción («falló») ni quedar callado (H-3). Va adentro del ``try`` para que
@@ -224,7 +278,11 @@ class ExecuteSynthesisPipelineStrategy:
             # señal propaga igual (contrato asyncio intacto).
             tx_id = staging_journal.staged_transaction_id
             if tx_id is not None:
-                resolucion = asyncio.ensure_future(self._resolver_staged_tras_cancelacion(flow, staging_journal, tx_id))
+                if not turno and perfil is not None:
+                    turno = self._siguiente_turno()
+                resolucion = asyncio.ensure_future(
+                    self._resolver_staged_tras_cancelacion(flow, staging_journal, tx_id, turno, perfil)
+                )
                 self._resoluciones_pendientes.add(resolucion)
                 resolucion.add_done_callback(self._resoluciones_pendientes.discard)
                 with contextlib.suppress(asyncio.CancelledError):
@@ -234,6 +292,15 @@ class ExecuteSynthesisPipelineStrategy:
         if not promoted:
             await staging_journal.rollback_staged()
 
+        if repeticion:
+            from sky_claw.app.orchestrator.sandbox_promotion import rewrite_clone_paths
+
+            # El clon ya se descartó. Un diff vacío sólo acredita igualdad con la copia inicial.
+            real = rewrite_clone_paths(result, captured["clone"])
+            verificado = await self._resultado_publicado(real, perfil, tx_id=tx_id)
+            if verificado["activacion"]["disponible"]:
+                self._recordar_publicacion(turno, perfil)
+            result = verificado
         if reason == "SandboxRollbackFailed":
             # promote() falló Y su rollback también (SandboxRollbackError): el
             # overwrite real puede quedar INCONSISTENTE y el clon se preserva como
@@ -253,11 +320,13 @@ class ExecuteSynthesisPipelineStrategy:
             # execute_pipeline reflejaría un estado pre-promoción stale (por eso
             # #309 dejó T-28 como follow-up de esta capa). Ahora la TX real ya
             # tiene su estado final (committed/rolled_back). Las rutas del clon →
-            # reales SOLO al promover (mismo criterio que rewrite_clone_paths en
+            # reales en el informe SOLO al promover (mismo criterio que rewrite_clone_paths en
             # _promote, que reescribe únicamente la rama promovida; un descarte no
             # tocó el real).
             await self._emit_flight_report(real_journal, tx_id=tx_id, clone=captured.get("clone") if promoted else None)
 
+        if publicado:
+            return await self._resultado_publicado(result, perfil, tx_id=tx_id)
         return result
 
     async def _ejecutar_sin_clon(self, filtered: dict[str, Any]) -> dict[str, Any]:
@@ -267,41 +336,130 @@ class ExecuteSynthesisPipelineStrategy:
         cierra la caja negra y, en éxito, se adjunta el diff de activación en solo lectura.
         """
         real_journal = self._real_journal_provider()
-        journal = _JournalQueRecuerdaLaTX(real_journal)
+        journal = _JournalQueRecuerdaLaTX(real_journal, self._siguiente_turno)
         service = self._service_factory(None, journal)
-        result = await service.execute_pipeline(**filtered)
+        try:
+            result = await service.execute_pipeline(**filtered)
+        except asyncio.CancelledError:
+            if (
+                journal.turno is not None
+                and journal.ultima_tx is not None
+                and getattr(service, "tx_publicada", None) == journal.ultima_tx
+            ):
+                self._recordar_publicacion(journal.turno, _perfil_ejecutado(service))
+            raise
+        publicado = isinstance(result, dict) and result.get("success") is True
+        perfil = _perfil_ejecutado(service) if publicado else None
+        if publicado:
+            self._recordar_publicacion(journal.turno or self._siguiente_turno(), perfil)
         await self._emit_flight_report(real_journal, tx_id=journal.ultima_tx, clone=None)
-        if isinstance(result, dict) and result.get("success"):
-            result["activacion"] = await self._diff_de_activacion(result, tx_id=journal.ultima_tx)
+        if publicado:
+            return await self._resultado_publicado(result, perfil, tx_id=journal.ultima_tx)
         return result
 
-    async def _diff_de_activacion(self, result: dict[str, Any], *, tx_id: int | None) -> dict[str, Any]:
-        """Diff de ``modlist.txt``/``plugins.txt`` del perfil, sin mutarlos (ADR 0019 §2.3).
-
-        Es informativo: un perfil ilegible o inseguro se reporta como ``disponible=False`` y nunca
-        convierte en fallo una corrida que ya confirmó su salida.
-        """
-        from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
-        from sky_claw.local.tools.synthesis_activacion import calcular_diff_de_activacion
+    async def _resultado_publicado(
+        self, result: dict[str, Any], configuracion: PerfilDeSynthesis | None, *, tx_id: int | None
+    ) -> dict[str, Any]:
+        """Luego de confirmar la TX, una activación pendiente jamás implica que se deshizo la salida."""
+        from sky_claw.app.security.path_validator import PathViolationError
+        from sky_claw.local.tools.synthesis_activacion import resultado_de_publicacion
+        from sky_claw.local.tools.synthesis_runner import SynthesisValidationError
 
         try:
-            if self._raices_mo2_provider is None:
-                raise ValueError("la strategy no tiene cableado el proveedor de raíces de MO2")
-            if self._profile_getter is None:
-                raise ValueError("la strategy no tiene cableado el proveedor del perfil")
-            perfil = self._profile_getter()
-            assert_safe_component(perfil, field="profile")
-            directorio = self._raices_mo2_provider().data_root / "profiles" / perfil
-            salidas = [str(s) for s in result.get("output_esps") or ()]
-            diff = await asyncio.to_thread(calcular_diff_de_activacion, perfil=directorio, salidas=salidas)
-        except (OSError, UnicodeDecodeError, ValueError, PathViolationError, RuntimeError) as exc:
+            activacion = await asyncio.to_thread(self._inspeccionar_activacion, result, configuracion)
+        except (OSError, ValueError, TypeError, RuntimeError, PathViolationError, SynthesisValidationError) as exc:
             logger.warning(
                 "Diff de activación de Synthesis no disponible: %s",
                 exc,
                 extra={"pipeline_stage": 7, "tx_id": tx_id},
             )
-            return {"disponible": False, "motivo": str(exc), "aplicado": False}
-        return {"disponible": True, **diff.to_dict()}
+            activacion = {"disponible": False, "perfil_listo": False, "motivo": str(exc), "aplicado": False}
+        return resultado_de_publicacion(result, activacion)
+
+    def _inspeccionar_activacion(
+        self, result: dict[str, Any], configuracion: PerfilDeSynthesis | None
+    ) -> dict[str, Any]:
+        from sky_claw.app.security.path_validator import assert_safe_component
+        from sky_claw.local.tools.output_targets import carpetas_de_salida_de_synthesis
+        from sky_claw.local.tools.stage_readiness import capturar_perfil
+        from sky_claw.local.tools.synthesis_activacion import calcular_diff_de_captura
+        from sky_claw.local.validators.etapas_previas_lods import descubrir_plugins_de_synthesis
+        from sky_claw.local.validators.synthesis_perfil import verificar_synthesis_activa
+
+        if self._raices_mo2_provider is None:
+            raise ValueError("la strategy no tiene cableado el proveedor de raíces de MO2")
+        if self._profile_getter is None:
+            raise ValueError("la strategy no tiene cableado el proveedor del perfil")
+        perfil = assert_safe_component(self._profile_getter(), field="profile")
+        if configuracion is not None and configuracion.mo2_profile != perfil:
+            raise ValueError("El perfil activo cambió desde que se generó el parche de Synthesis")
+        configuracion = configuracion or perfil_para_verificar(perfil)
+        raices = self._raices_mo2_provider()
+        directorio = raices.data_root / "profiles" / perfil
+        try:
+            captura = capturar_perfil(directorio)
+        except OSError as exc:
+            raise ValueError(f"No se pudieron comprobar modlist.txt y plugins.txt del perfil: {exc}") from exc
+        archivos = result.get("output_esps") or ([result["output_esp"]] if result.get("output_esp") else [])
+        if not archivos:
+            raise ValueError("El resultado de Synthesis no identifica los archivos publicados")
+        # Un trabajo puede abarcar sólo parte del pipeline. El perfil completo
+        # exige las mismas salidas, en el mismo orden, que el guard de DynDOLOD.
+        mods_dir = getattr(raices, "mods_dir", None)
+        salidas = descubrir_plugins_de_synthesis(
+            configuracion=configuracion,
+            profile_identifier=perfil,
+            carpetas_de_salida=carpetas_de_salida_de_synthesis(data_root=raices.data_root, mods_dir=mods_dir),
+            usar_cwd=False,
+        )
+        esperados = {nombre.lower() for nombre in salidas}
+        sin_verificar = [
+            pathlib.PurePath(r).name for r in archivos if pathlib.PurePath(r).name.lower() not in esperados
+        ]
+        if sin_verificar:
+            raise ValueError(
+                "No se pudieron verificar las salidas en el perfil configurado. Revisá SYNTHESIS_PIPELINE_SETTINGS "
+                "y los ESP publicados: " + ", ".join(sin_verificar)
+            )
+        diff = calcular_diff_de_captura(captura=captura, salidas=salidas, administrada=self.corre_sin_clon)
+        if result.get("sandbox", {}).get("decision") == "empty_diff":
+            from sky_claw.local.tools.synthesis_recibo import verificar_recibos_synthesis
+            from sky_claw.local.validators.synthesis_perfil import _ganadores
+
+            # Aunque falte activar, la configuración debe corresponder al lote real.
+            ganadores, _ = _ganadores(
+                mods=(), mods_dir=None, overwrite=raices.data_root / "overwrite", data=None, buscados=esperados
+            )
+            if configuracion is None or ganadores.keys() != esperados:
+                raise ValueError("El lote de Synthesis no coincide con los archivos de overwrite")
+            verificar_recibos_synthesis(
+                ganadores=ganadores,
+                salidas=salidas,
+                perfil=directorio,
+                captura=captura,
+                perfil_synthesis=configuracion.synthesis_profile,
+                settings=configuracion.settings_path,
+                raiz_administrada=None,
+                obligatorio=True,
+            )
+            if self._profile_getter() != perfil or capturar_perfil(directorio) != captura:
+                raise ValueError("El perfil activo cambió al comprobar la publicación anterior")
+        if diff.cambios_requeridos:
+            return {"disponible": True, "perfil_listo": False, **diff.to_dict()}
+        verificar_synthesis_activa(
+            activacion=diff,
+            configuracion=configuracion,
+            salidas=salidas,
+            perfil=directorio,
+            captura=captura,
+            mods_dir=mods_dir,
+            overwrite=raices.data_root / "overwrite",
+            game=self._game_path_provider() if self._game_path_provider is not None else None,
+            exigir_recibo=True,
+        )
+        if self._profile_getter() != perfil or capturar_perfil(directorio) != captura:
+            raise ValueError("El perfil activo cambió al confirmar Synthesis")
+        return {"disponible": True, "perfil_listo": True, **diff.to_dict()}
 
     async def _emit_flight_report(self, journal: Any, *, tx_id: int | None, clone: SandboxClone | None) -> None:
         """Compone y persiste el FlightReport de la TX ya resuelta (T-28, best-effort).

@@ -623,11 +623,13 @@ class PathResolutionService:
         *,
         mo2_install_dir: pathlib.Path | None = None,
         skyrim_install_dir: pathlib.Path | None = None,
+        synthesis_exe: pathlib.Path | None = None,
     ) -> None:
         self._path_validator = path_validator
         self._profile_name = profile_name
         self._mo2_install_dir = mo2_install_dir
         self._skyrim_install_dir = skyrim_install_dir
+        self._synthesis_exe = synthesis_exe
 
     def validate_env_path(self, path_str: str, var_name: str) -> pathlib.Path | None:
         """Valida un path de variable de entorno con PathValidator.
@@ -1560,8 +1562,19 @@ class PathResolutionService:
         return resuelta
 
     def get_synthesis_exe(self) -> pathlib.Path | None:
-        """Resuelve SYNTHESIS_EXE desde entorno validado."""
-        return self.validate_env_path(os.environ.get("SYNTHESIS_EXE", ""), "SYNTHESIS_EXE")
+        """El entorno explícito tiene prioridad sobre el CLI verificado durante el arranque."""
+        entorno = os.environ.get("SYNTHESIS_EXE", "").strip()
+        if entorno:
+            return self.validate_env_path(entorno, "SYNTHESIS_EXE")
+        guardado = self._synthesis_exe
+        if guardado is None:
+            return None
+        validado = self.validate_env_path(str(guardado), "SYNTHESIS_EXE")
+        try:
+            return validado if validado is not None and validado == guardado and validado.is_file() else None
+        except OSError as exc:
+            security_logger.warning("No se pudo volver a comprobar el CLI guardado de Synthesis: %s", exc)
+            return None
 
     def get_xedit_path(self) -> pathlib.Path | None:
         """Resuelve XEDIT_PATH desde entorno validado."""

@@ -24,10 +24,13 @@ import pathlib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from sky_claw.app.security.links import link_kind_or_raise, reject_unclassified_reparse_point
+from sky_claw.app.security.path_validator import PathViolationError
 from sky_claw.config import SystemPaths
 from sky_claw.local.mo2.brokered_synthesis import dominio_de_visibilidad_del_backend
 
 if TYPE_CHECKING:
+    from sky_claw.app.core.contracts import PathValidatorProtocol
     from sky_claw.app.security.hitl import HITLGuard
     from sky_claw.local.mo2.brokered_synthesis import VfsBrokerProtocol
     from sky_claw.local.tools.synthesis_fase1 import PreparadorFase1Protocol
@@ -38,6 +41,47 @@ logger = logging.getLogger(__name__)
 _SUBCARPETA_DE_CACHE = "synthesis_cache"
 #: Subcarpeta de los ``SynthesisPreset`` por ``(settings, perfil)`` (PR-4b3).
 _SUBCARPETA_DE_PRESETS = "synthesis_presets"
+SUBCARPETA_DEL_CLI_DE_SYNTHESIS = "SynthesisCLI"
+
+
+def resolver_cli_guardado(
+    valor: object, install_dir: pathlib.Path | None, validator: PathValidatorProtocol
+) -> pathlib.Path | None:
+    """Sólo reanudar el CLI instalado en la carpeta administrada, sin agregar raíces al sandbox."""
+    if not isinstance(valor, str) or not valor.strip() or install_dir is None:
+        return None
+    from sky_claw.local.tools.synthesis_prebuild import es_ejecutable_de_consola
+    from sky_claw.local.tools_installer import SYNTHESIS_CLI_EXE
+
+    exe = pathlib.Path(valor)
+    raiz = pathlib.Path(install_dir) / SUBCARPETA_DEL_CLI_DE_SYNTHESIS
+    if (
+        not exe.is_absolute()
+        or not raiz.is_absolute()
+        or not exe.is_relative_to(raiz)
+        or ".." in exe.parts
+        or exe.name.lower() != SYNTHESIS_CLI_EXE.lower()
+    ):
+        return None
+    try:
+        # El instalador también acepta el CLI en una subcarpeta de SynthesisCLI.
+        # No seguir enlaces, ni siquiera hacia otra raíz admitida por PathValidator.
+        for componente in (exe, *exe.parents):
+            if link_kind_or_raise(componente) is not None:
+                return None
+            reject_unclassified_reparse_point(componente, componente.lstat())
+            if componente == raiz:
+                break
+        validado = validator.validate(exe)
+        if validado == exe and validado.is_file() and es_ejecutable_de_consola(validado):
+            return validado
+    except (OSError, ValueError, RuntimeError, PathViolationError) as exc:
+        logger.warning(
+            "No se pudo verificar el CLI guardado de Synthesis: %s",
+            exc,
+            extra={"pipeline_stage": 7, "tx_id": None},
+        )
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,6 +93,7 @@ class CableadoDeSynthesis:
     instance_id: str | None
     preparador_fase1: PreparadorFase1Protocol | None
     motivo: str | None
+    cli_guardado: pathlib.Path | None = None
 
     def como_kwargs_del_servicio(self) -> dict[str, Any]:
         """Los cuatro kwargs del backend que exige el censo de constructores del servicio."""
@@ -142,12 +187,18 @@ def resolver_cableado_de_synthesis(
     git: object,
     cache_raiz: pathlib.Path,
     hitl: HITLGuard | None,
+    cli_guardado: pathlib.Path | None = None,
 ) -> CableadoDeSynthesis:
     """Resuelve el cableado del arranque sin lanzar nunca (ver las reglas del módulo)."""
     selector = backend if isinstance(backend, str) else repr(backend)
     if dominio_de_visibilidad_del_backend(selector) == "physical":
         return CableadoDeSynthesis(
-            backend=selector, vfs_broker=None, instance_id=None, preparador_fase1=None, motivo=None
+            backend=selector,
+            vfs_broker=None,
+            instance_id=None,
+            preparador_fase1=None,
+            motivo=None,
+            cli_guardado=cli_guardado,
         )
     preparador, motivo = _preparador(dotnet=dotnet, git=git, cache_raiz=cache_raiz, hitl=hitl)
     if motivo is not None:
@@ -163,13 +214,16 @@ def resolver_cableado_de_synthesis(
         instance_id=instance_id,
         preparador_fase1=preparador,
         motivo=motivo,
+        cli_guardado=cli_guardado,
     )
 
 
 __all__ = [
     "CableadoDeSynthesis",
+    "SUBCARPETA_DEL_CLI_DE_SYNTHESIS",
     "raiz_de_cache_de_synthesis",
     "raiz_de_presets_de_synthesis",
     "resolver_cableado_de_synthesis",
+    "resolver_cli_guardado",
     "validar_rutas_de_synthesis",
 ]

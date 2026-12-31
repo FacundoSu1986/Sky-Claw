@@ -96,11 +96,20 @@ def test_censo_de_mutaciones_que_esperan_al_hilo() -> None:
         for nodo in nodos:
             if isinstance(nodo, ast.ImportFrom):
                 nombres.update(a.asname for a in nodo.names if a.name in nombres and a.asname)
-        cantidad = sum(
-            isinstance(n, ast.Call) and getattr(n.func, "id", getattr(n.func, "attr", None)) in nombres for n in nodos
-        )
-        if cantidad:
-            llamadas[modulo.relative_to(raiz).as_posix()] = cantidad
+        usos = [
+            n
+            for n in nodos
+            if isinstance(n, ast.Call) and getattr(n.func, "id", getattr(n.func, "attr", None)) in nombres
+        ]
+        ruta = modulo.relative_to(raiz).as_posix()
+        if usos:
+            llamadas[ruta] = len(usos)
+        if ruta == "local/tools/synthesis_service.py":
+            # Ambas escrituras deben terminar antes de restaurar, incluso al cancelar dos veces.
+            assert {ast.unparse(uso.args[0]) for uso in usos} == {
+                "_sembrar_raiz_administrada",
+                "guardar_recibos_synthesis",
+            }
     assert llamadas == {
         "local/mo2/vfs.py": 1,
         "local/tools/bodyslide_runner.py": 7,
@@ -112,7 +121,7 @@ def test_censo_de_mutaciones_que_esperan_al_hilo() -> None:
         "local/tools/pandora_runner.py": 1,
         "local/tools/pandora_service.py": 1,
         "local/tools/rollback_reconciler.py": 6,
-        "local/tools/synthesis_service.py": 1,
+        "local/tools/synthesis_service.py": 2,
     }
 
 
