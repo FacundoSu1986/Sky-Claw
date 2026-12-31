@@ -35,4 +35,4 @@ runner.
 - [Pandora U-04 — smoke real P0–P6a en sandbox — 2026-12-17](2026-12-17_pandora_smoke_rig/RESULTADOS.md) — **Cerrado con salvedades**: H5/H6 en P4 + P6a; Pandora 5.0.0-beta, H1 adaptada y contrato #1215; P5/P6b no ejecutadas; hallazgo de cierre normal para triage
 - [MO2, LOOT y WB315 con 92 y 89 mods — 2026-12-27](2026-12-27_wb315_mo2_loot.md) — cuatro construcciones con el parche inactivo.
 - [Nexus, LOOT y WB315 — 2026-12-29](2026-12-29_nexus_loot_wb315.md) — descargas verificadas, activación aprobada y entrada de Synthesis tras reabrir.
-- [Asistente de WB315 en el Windows de GitHub — 2026-12-30](2026-12-30_asistente_wb315_windows.md) — recorrido completo dos veces con MO2 y LOOT oficiales y un juego de prueba. **Parcial**: falta un Skyrim real.
+- [Asistente de WB315 en el Windows de GitHub — 2026-12-30](2026-12-30_asistente_wb315_windows.md) — recorrido completo dos veces con MO2 y LOOT oficiales, un juego de prueba y un Sky-Claw con tres huellas cambiadas para admitirlo. **Parcial**: falta el programa sin ese cambio con un Skyrim real.

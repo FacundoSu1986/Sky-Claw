@@ -138,12 +138,16 @@ def _resultado(revisado: Revisado | None) -> None:
 def _selector(a: Asistente, elegir: Callable[[str], None]) -> tuple[ui.element, Callable[[str], Awaitable[None]]]:
     """Recorre carpetas de esta PC. No hay forma de abrir el explorador de Windows desde la página."""
     actual: Carpeta | None = None
+    pedido = 0
 
     async def entrar(ruta: str) -> bool:
-        nonlocal actual
+        """``False`` si no se pudo abrir. Vale la última que se pidió, aunque otra tarde más en responder."""
+        nonlocal actual, pedido
+        pedido += 1
+        este = pedido
         carpeta, motivo = await a.carpetas(ruta)
-        if caja.is_deleted:
-            return False
+        if caja.is_deleted or este != pedido:
+            return True
         aviso.set_text(motivo)
         if carpeta is None:
             return False

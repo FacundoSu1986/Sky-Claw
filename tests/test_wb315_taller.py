@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import ast
+import contextlib
+import importlib
 import os
 import sys
 import threading
@@ -181,6 +184,65 @@ def test_en_windows_el_programa_no_corre_si_no_se_lo_puede_contener(taller, monk
     with pytest.raises(PasoError, match="Windows"):
         _correr(taller, "import time; time.sleep(60)")
     assert len(pedidos) == 1 and pedidos[0][1] is True and cerrados == [None]
+
+
+def _lanzar_y_esperar(donde, carpeta, taller):
+    """Lanza un programa que no termina solo. Devuelve el proceso que recibió quien lo pidió, si recibió uno."""
+    from sky_claw.local.mo2 import wb315_compilacion, wb315_sesion
+
+    if donde == "wb315_taller":
+        _correr(taller, "import time; time.sleep(60)")
+    elif donde == "wb315_compilacion":
+        assert wb315_compilacion._sondear(Path(sys.executable)) is None
+        raise OSError("no restauró")
+    else:
+        comando = [sys.executable, "-I", "-c", "import time; time.sleep(60)"]
+        opciones = {"directorio": carpeta, "entorno": dict(os.environ), "registro": carpeta / "registro.log"}
+        return wb315_sesion.lanzar_desacoplado(comando, **opciones)
+
+
+@pytest.mark.parametrize("donde", ["wb315_taller", "wb315_compilacion", "wb315_sesion"])
+def test_un_programa_que_arranco_nunca_queda_sin_dueno(taller, tmp_path, monkeypatch, donde):
+    """Windows puede negar que se restauren las bibliotecas de Sky-Claw cuando el programa ya está corriendo."""
+    modulo = importlib.import_module(f"sky_claw.local.mo2.{donde}")
+    vistos, original = [], modulo.subprocess.Popen
+
+    @contextlib.contextmanager
+    def no_restaura():
+        yield
+        raise OSError("SetDllDirectoryW restore falló")
+
+    def observar(*a, **k):
+        vistos.append(original(*a, **k))
+        return vistos[-1]
+
+    monkeypatch.setattr(modulo, "external_dll_search", no_restaura)
+    monkeypatch.setattr(modulo.subprocess, "Popen", observar)
+    try:
+        if donde == "wb315_sesion":
+            # Sigue abierto a propósito. Quien lo pidió decide si lo corta.
+            assert _lanzar_y_esperar(donde, tmp_path, taller) is vistos[0] and vistos[0].poll() is None
+        else:
+            with pytest.raises(OSError, match="restaur|restore"):
+                _lanzar_y_esperar(donde, tmp_path, taller)
+            assert len(vistos) == 1 and vistos[0].returncode is not None
+    finally:
+        for proceso in vistos:
+            proceso.kill()
+            proceso.wait(10)
+
+
+def test_los_que_lanzan_programas_ajenos_estan_contados():
+    """Uno nuevo tiene que sumarse a la prueba anterior o tener la suya."""
+    paquete = Path(__file__).resolve().parents[1] / "sky_claw"
+    usan = {
+        ruta.stem
+        for ruta in paquete.rglob("*.py")
+        for nodo in ast.walk(ast.parse(ruta.read_text(encoding="utf8")))
+        if isinstance(nodo, ast.Call) and ast.unparse(nodo.func).rpartition(".")[2] == "external_dll_search"
+    }
+    anteriores = {"wb315_candidate_lab", "wb315_job", "wb315_stock"}
+    assert usan - anteriores == {"wb315_taller", "wb315_compilacion", "wb315_sesion"}
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Usa el Job de Windows")

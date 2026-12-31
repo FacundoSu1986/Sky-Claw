@@ -143,18 +143,19 @@ class Taller:
 
         En Windows todo el árbol vive en un Job. Cancelar, vencer el plazo o cerrar Sky-Claw lo termina entero.
         """
-        with registro.open("xb") as salida, external_dll_search():
-            proceso = subprocess.Popen(
-                list(comando),
-                cwd=directorio,
-                env=dict(entorno),
-                stdin=subprocess.DEVNULL,
-                stdout=salida,
-                stderr=subprocess.STDOUT,
-                creationflags=creationflags_sin_consola(_SUSPENDIDO),
-            )
+        proceso: subprocess.Popen[bytes] | None = None
         job: int | None = None
         try:
+            with registro.open("xb") as salida, external_dll_search():
+                proceso = subprocess.Popen(
+                    list(comando),
+                    cwd=directorio,
+                    env=dict(entorno),
+                    stdin=subprocess.DEVNULL,
+                    stdout=salida,
+                    stderr=subprocess.STDOUT,
+                    creationflags=creationflags_sin_consola(_SUSPENDIDO),
+                )
             job = assign_kill_on_close_job(proceso.pid, reanudar=True)
             if _WINDOWS and job is None:
                 raise PasoError("Windows no permitió iniciar el programa de forma controlada. Volvé a intentar.")
@@ -165,8 +166,9 @@ class Taller:
                 latido()
             return codigo
         finally:
-            if proceso.poll() is None:
-                proceso.kill()
-            close_job(job)
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                proceso.wait(timeout=30)
+            if proceso is not None:
+                if proceso.poll() is None:
+                    proceso.kill()
+                close_job(job)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proceso.wait(timeout=30)

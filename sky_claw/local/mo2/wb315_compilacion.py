@@ -55,6 +55,7 @@ def _entorno(hogar: Path) -> dict[str, str]:
 
 def _sondear(python: Path) -> list[Any] | None:
     """Pregunta a un intérprete qué es. Ejecutarlo es más fiable que creerle al registro."""
+    proceso: subprocess.Popen[bytes] | None = None
     try:
         with external_dll_search():
             proceso = subprocess.Popen(
@@ -65,15 +66,14 @@ def _sondear(python: Path) -> list[Any] | None:
                 stderr=subprocess.DEVNULL,
                 creationflags=creationflags_sin_consola(),
             )
-        try:
-            salida, _ = proceso.communicate(timeout=30)
-        except subprocess.TimeoutExpired:
-            proceso.kill()
-            proceso.communicate()
-            return None
+        salida, _ = proceso.communicate(timeout=30)
         respuesta = json.loads(salida)
-    except (OSError, ValueError):
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
+    finally:
+        if proceso is not None:
+            with proceso:  # cierra su salida y espera a que termine
+                proceso.kill()
     return respuesta if isinstance(respuesta, list) and len(respuesta) == 5 else None
 
 

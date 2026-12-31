@@ -200,6 +200,18 @@ def test_la_carpeta_de_trabajo_no_puede_estar_en_la_copia(entorno):
     assert not Path(adentro).exists()
 
 
+def test_lo_revisado_incluye_la_carpeta_de_trabajo(entorno, tmp_path):
+    """Con otra carpeta es otra autorización, aunque la copia y el equipo se vean iguales."""
+    e = entorno
+    otra = tmp_path / "Otra"
+    otra.mkdir()
+    una = asistente.revisar(str(e.raiz), str(e.trabajo), [])
+    assert una.lista and una == asistente.revisar(str(e.raiz), str(e.trabajo), [])
+    assert una != asistente.revisar(str(e.raiz), str(otra), [])
+    e.preparar()
+    assert asistente.revisar(str(e.raiz), str(e.trabajo), []) != asistente.revisar(str(e.raiz), str(otra), [])
+
+
 def _modo(e, modo):
     (e.trabajo / "modo.txt").write_text(modo)
 
@@ -251,6 +263,29 @@ def test_si_falla_un_paso_se_puede_repetir_hasta_terminar(entorno, monkeypatch, 
     assert (resultado.apartado is not None) is (paso in ("listas", "privado", "puente"))
     # Los que sólo escribieron en la carpeta de trabajo no dejan restos.
     assert all(len(_carpetas(e.trabajo, p)) == 1 for p in ("fuentes", "auxiliar", "programa"))
+
+
+@pytest.mark.parametrize("escrito", [0, 40])
+def test_un_corte_al_escribir_el_comprobante_no_deja_la_copia_inservible(entorno, monkeypatch, escrito):
+    """Disco lleno o un apagón justo al final. Antes quedaba un comprobante roto y la copia no se podía retomar."""
+    e = entorno
+    real = inicio._nuevo
+
+    def se_corta(ruta, datos):
+        if not ruta.name.startswith("sesion.json"):
+            return real(ruta, datos)
+        ruta.write_bytes(datos[:escrito])
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as m:
+        m.setattr(inicio, "_nuevo", se_corta)
+        with pytest.raises(OSError):
+            e.preparar()
+    assert inicio.preparada(str(e.raiz)) is None
+    assert inicio.revisar(str(e.raiz)).situacion == "incompleta"
+    assert e.preparar().apartado is not None
+    assert inicio.preparada(str(e.raiz)) is not None
+    assert [p.name for p in (e.raiz / "WB315").glob("sesion.json*")] == ["sesion.json"]
 
 
 @pytest.mark.parametrize("paso", ["fuentes", "compilacion", "listas", "puente"])

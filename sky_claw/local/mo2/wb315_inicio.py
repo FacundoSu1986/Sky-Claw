@@ -588,6 +588,18 @@ def _recibo(plan: _Plan) -> bytes:
     ).encode()
 
 
+def _publicar_comprobante(ruta: Path, datos: bytes) -> None:
+    """Aparece entero o no aparece. Uno a medio escribir impediría retomar la preparación."""
+    from sky_claw.local.tools._dir_rollback import _fs_op_with_retry_sync
+
+    nuevo = ruta.with_name(ruta.name + ".nuevo")
+    _nuevo(nuevo, datos)
+    with nuevo.open("r+b") as archivo:
+        os.fsync(archivo.fileno())
+    # El antivirus puede tener abierto lo recién escrito. En Windows ``rename`` no reemplaza.
+    _fs_op_with_retry_sync(os.rename, nuevo, _path(ruta))
+
+
 def preparar(
     solicitud: Solicitud,
     *,
@@ -631,7 +643,7 @@ def preparar(
     _puente(plan)
     if recibo != _recibo(plan):
         raise ValueError("La sesión cambió durante la instalación.")
-    _nuevo(plan.privado / "sesion.json", recibo)
+    _publicar_comprobante(plan.privado / "sesion.json", recibo)
 
 
 def comprobar_sesion(solicitud: Solicitud, *, reconciliar: bool = False) -> _Plan:

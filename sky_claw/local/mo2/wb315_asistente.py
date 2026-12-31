@@ -66,6 +66,8 @@ class Revisado:
     copia: inicio.Revision | None
     problema: str = ""
     requisitos: tuple[Requisito, ...] = ()
+    #: Se autoriza junto con lo demás. Otra carpeta de trabajo es otra revisión.
+    trabajo: str = ""
 
     @property
     def lista(self) -> bool:
@@ -146,13 +148,13 @@ def revisar(copia: str, trabajo: str, instaladas: Iterable[Path | None]) -> Revi
         logger.warning("La copia de WB315 no se admitió (%s)", type(exc).__name__, exc_info=True)
         problema = explicar(exc)
     if revision is not None and revision.situacion == "preparada":
-        return Revisado(revision)
+        return Revisado(revision, trabajo=trabajo)
     try:
         requisitos = comprobar_equipo(Taller.ubicar(trabajo, fuera_de=raiz)).requisitos
     except Exception as exc:
         logger.warning("No se pudo revisar el equipo para WB315 (%s)", type(exc).__name__, exc_info=True)
         requisitos = (Requisito("Carpeta de trabajo", False, explicar(exc)),)
-    return Revisado(revision, problema, requisitos)
+    return Revisado(revision, problema, requisitos, trabajo)
 
 
 # ── Preparar ──────────────────────────────────────────────────────────────────

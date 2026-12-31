@@ -9,6 +9,7 @@ import ast
 import asyncio
 import contextlib
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -261,6 +262,35 @@ async def test_el_selector_empieza_por_las_unidades_y_explica_una_carpeta_cerrad
         await p.tocar(unidad)
         await p.hasta(lambda: "no se puede abrir" in p.texto())
         assert unidad.text in p.texto(), "Conserva la lista para elegir otra"
+
+
+async def test_el_selector_muestra_la_ultima_carpeta_pedida_aunque_otra_tarde_mas(caso, abrir, monkeypatch, tmp_path):
+    lenta = tmp_path / "Medio" / "Lenta"
+    lenta.mkdir(parents=True)
+    listar, seguir, termino = ctl.listar, threading.Event(), threading.Event()
+
+    def con_demora(ruta):
+        if Path(ruta) != lenta:
+            return listar(ruta)
+        seguir.wait(10)
+        termino.set()
+        raise PasoError("No se puede abrir.")
+
+    monkeypatch.setattr(ctl, "listar", con_demora)
+    async with abrir() as p:
+        p.campo("Carpeta de la copia").set_value(str(lenta.parent))
+        await p.tocar("Examinar…")
+        await p.hasta(lambda: p.boton("▸ Lenta") is not None)
+        await p.tocar("▸ Lenta")
+        await p.tocar("Subir un nivel")
+        await p.hasta(lambda: p.boton("▸ Medio") is not None)
+        seguir.set()
+        await _hasta(termino)
+        for _ in range(20):
+            await asyncio.sleep(0.01)
+        assert p.boton("▸ Medio") is not None and "No se puede abrir" not in p.texto()
+        await p.tocar("Usar esta carpeta")
+        assert caso.a.copia == str(tmp_path)
 
 
 async def test_usar_la_carpeta_que_se_esta_mirando(caso, abrir, tmp_path):
