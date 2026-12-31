@@ -621,6 +621,14 @@ def _registro_qac(args: list[str]) -> Path:
         "ambiguo",
         "sin_archivo",
         "sin_crc",
+        "crc_final_truncado",
+        "sin_estado",
+        "entrada_incompleta",
+        "sin_nav_dirty",
+        "nav_ilegible",
+        "nav_ambiguo",
+        "itm_pendiente",
+        "udr_pendiente",
         "solo_stdout",
     ],
 )
@@ -648,6 +656,14 @@ async def test_qac_no_acepta_exit_cero_sin_prueba_de_esa_pasada(
                 "fatal": informe + "[00:01] Fatal: no se pudo guardar\n",
                 "ambiguo": informe + _informe_qac("Otro.esm", b"TES4"),
                 "sin_crc": informe.replace("crc:", "ausente:"),
+                "crc_final_truncado": informe.replace("[00:00]", "      - crc: 0x1234\n[00:00]"),
+                "sin_estado": informe.replace("clean:", "nota:"),
+                "entrada_incompleta": informe.replace("[00:00]", "      - <<: *reqManualFix\n[00:00]"),
+                "sin_nav_dirty": informe.replace("clean:", "dirty:"),
+                "nav_ilegible": _informe_qac(nombre, b"TES4", nav=4).replace("nav: 4", "nav: ?"),
+                "nav_ambiguo": _informe_qac(nombre, b"TES4", nav=4).replace("nav: 4", "nav: 0\n        nav: 4"),
+                "itm_pendiente": _informe_qac(nombre, b"TES4", nav=4).replace("nav: 4", "itm: 7\n        nav: 4"),
+                "udr_pendiente": _informe_qac(nombre, b"TES4", nav=4).replace("nav: 4", "udr: 8\n        nav: 4"),
                 "sin_archivo": informe,
             }[caso]
             registro.write_text(texto, encoding="utf-8")
@@ -725,7 +741,11 @@ async def test_qac_expone_las_mallas_pendientes_junto_a_las_celdas_de_dawnguard(
 
     async def lanzar(args: list[str], **kwargs: object) -> tuple[bytes, bytes, int]:
         (nombre,) = [a for a in args[1:] if not a.startswith("-")]
-        texto = _informe_qac(nombre, b"TES4", nav=3 if nombre == "Update.esm" else 0)
+        texto = _informe_qac(nombre, b"TES4", nav=3 if nombre == "Update.esm" else 59)
+        if nombre == "Dawnguard.esm":
+            aviso = "<Warning: Plugin contains 8 deleted references which can not be undeleted>\n"
+            previo = "      - <<: *reqManualFix\n        crc: 0x11223344\n        itm: 7\n        nav: 59\n"
+            texto = aviso * 2 + texto.replace("    dirty:\n", "    dirty:\n" + previo)
         _registro_qac(args).write_text(texto, encoding="utf-8")
         return b"", b"", 0
 
@@ -733,5 +753,8 @@ async def test_qac_expone_las_mallas_pendientes_junto_a_las_celdas_de_dawnguard(
     servicio = _make_service(lock_manager, snapshot_manager, game, XEditRunner(exe, game))
     r = await servicio.quick_auto_clean()
     assert r["success"] and r["message"] == ""
+    assert r["navmeshes_pendientes"] == {"Update.esm": 3, "Dawnguard.esm": 59}
+    assert r["referencias_eliminadas_pendientes"] == {"Dawnguard.esm": 8}
+    assert r["logs"].count("8 referencias eliminadas") == 1
     assert "Update.esm" in r["logs"] and "3 NavMeshes" in r["logs"]
     assert "00016BCF" in r["logs"] and r["manual_pending"][0]["master"] == "Dawnguard.esm"

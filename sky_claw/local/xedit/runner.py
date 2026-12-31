@@ -718,21 +718,44 @@ def _validar_informe_qac(texto: str, archivo: pathlib.Path) -> int:
     nombres = re.findall(r"(?m)^[ \t]*- name: '([^'\r\n]+)'[ \t]*$", informe)
     if len(nombres) != 1 or nombres[0].casefold() != archivo.name.casefold():
         raise XEditError(f"el informe de QuickAutoClean no corresponde a {archivo.name}")
-    entradas = list(re.finditer(r"(?im)^[ \t]*(?:- )?crc: 0x([0-9a-f]{8})[ \t]*$", informe))
-    if not entradas:
-        raise XEditError("falta el CRC final en el informe de QuickAutoClean")
-    final = entradas[-1]
+    crc_esperado, nav = _ultimo_estado_qac(informe)
     try:
         crc = 0
         with archivo.open("rb") as f:
             while bloque := f.read(1024 * 1024):
                 crc = zlib.crc32(bloque, crc)
-            if f.tell() == 0 or crc != int(final[1], 16):
+            if f.tell() == 0 or crc != crc_esperado:
                 raise XEditError(f"el CRC de {archivo.name} no coincide con el informe de QuickAutoClean")
     except OSError as exc:
         raise XEditError(f"no se pudo comprobar {archivo.name} contra el informe de QuickAutoClean") from exc
-    nav = re.search(r"(?m)^[ \t]+nav: ([0-9]+)[ \t]*$", informe[final.end() :])
-    return int(nav[1]) if nav else 0
+    return nav
+
+
+def _ultimo_estado_qac(informe: str) -> tuple[int, int]:
+    """Lee la última entrada, sin retroceder a un CRC anterior si esa entrada está rota."""
+    secciones = re.split(r"(?m)^[ \t]*(dirty|clean):[ \t]*$", informe)
+    if len(secciones) < 3:
+        raise XEditError("falta el estado final en el informe de QuickAutoClean")
+    entradas = re.split(r"(?m)^[ \t]*-[ \t]+", secciones[-1])
+    if len(entradas) < 2:
+        raise XEditError("falta la entrada final en el informe de QuickAutoClean")
+    campos: dict[str, str] = {}
+    for linea in entradas[-1].splitlines():
+        clave, _, valor = linea.strip().partition(":")
+        clave = clave.strip().lower()
+        if clave not in {"crc", "nav", "itm", "udr"}:
+            continue
+        if clave in campos:
+            raise XEditError(f"campo {clave} duplicado en el informe de QuickAutoClean")
+        campos[clave] = valor.strip()
+    if not re.fullmatch(r"0x[0-9a-fA-F]{8}", campos.get("crc", "")):
+        raise XEditError("CRC final ausente o inválido en el informe de QuickAutoClean")
+    if any(campos.get(k, "0") != "0" for k in ("itm", "udr")):
+        raise XEditError("el informe de QuickAutoClean deja ITM o UDR pendientes")
+    mallas = campos.get("nav", "0")
+    if not re.fullmatch(r"[0-9]{1,10}", mallas) or (secciones[-2] == "dirty") != (int(mallas) > 0):
+        raise XEditError("estado de NavMeshes inconsistente en el informe de QuickAutoClean")
+    return int(campos["crc"], 16), int(mallas)
 
 
 class XEditRunner:
