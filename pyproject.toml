@@ -301,8 +301,8 @@ exclude = [
 # OJO: `strict = true` en un override NO es per-module: mypy lo aplica a TODO el proyecto
 # (mypy/config_parser.py, rama `key == "strict"` → set_strict_flags() global). Los flags sueltos
 # y `disable_error_code` SÍ son per-module.
-# Medido el 2026-12-30 con mypy 2.5.0, --platform win32 y esta config sin los bloques de deuda:
-# 427 errores en 70 módulos, igual en py3.11 y py3.12. La deuda solo se achica: arreglá los errores
+# Al crear los bloques (2026-12-30) eran 427 errores en 70 módulos, con mypy 2.5.0, --platform win32
+# y esta config sin ellos, igual en py3.11 y py3.12. La deuda solo se achica: arreglá los errores
 # de un código y sacalo del bloque y de tests/test_mypy_exencion_explicita.py (T-12). Para ver qué
 # le falta a un módulo, borrá su bloque y corré `mypy sky_claw/ scripts/ --platform win32`.
 [[tool.mypy.overrides]]
@@ -316,10 +316,6 @@ disable_error_code = ["assignment", "no-untyped-call", "no-untyped-def"]
 [[tool.mypy.overrides]]
 module = ["sky_claw.app.agent.providers"]
 disable_error_code = ["no-untyped-def", "untyped-decorator"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app.agent.purple_security_agent"]
-disable_error_code = ["no-untyped-def"]
 
 [[tool.mypy.overrides]]
 module = ["sky_claw.app.agent.router"]
@@ -371,10 +367,6 @@ disable_error_code = ["type-arg"]
 
 [[tool.mypy.overrides]]
 module = ["sky_claw.app.core.event_bus"]
-disable_error_code = ["no-untyped-def", "type-arg"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app.core.validators.ssrf"]
 disable_error_code = ["no-untyped-def", "type-arg"]
 
 [[tool.mypy.overrides]]
@@ -496,34 +488,6 @@ disable_error_code = ["arg-type", "return-value"]
 [[tool.mypy.overrides]]
 module = ["sky_claw.app.scraper.scraper_agent"]
 disable_error_code = ["arg-type"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app.security.auth_token_manager"]
-disable_error_code = ["type-arg"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app.security.credential_vault"]
-disable_error_code = ["no-untyped-def"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app.security.file_permissions"]
-disable_error_code = ["attr-defined", "call-overload"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app.security.governance"]
-disable_error_code = ["no-untyped-call", "no-untyped-def", "type-arg"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app.security.metacognitive_logic"]
-disable_error_code = ["no-untyped-call", "no-untyped-def"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app.security.network_gateway"]
-disable_error_code = ["no-untyped-def", "override"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app.security.purple_scanner"]
-disable_error_code = ["attr-defined"]
 
 [[tool.mypy.overrides]]
 module = ["sky_claw.app_context"]
