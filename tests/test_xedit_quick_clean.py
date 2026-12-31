@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import re
+import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock
@@ -136,7 +137,10 @@ async def test_runner_quick_auto_clean_builds_quickclean_command(
 
     async def fake_run_capture(args: list[str], timeout: float | None = None, cwd: str | None = None):
         captured["args"] = args
-        return (b"Cleaning Update.esm... Processed 5 records", b"", 0)
+        (game / "Data").mkdir()
+        (game / "Data/Update.esm").write_bytes(b"TES4")
+        _registro_qac(args).write_text(_informe_qac("Update.esm", b"TES4"), encoding="utf-8")
+        return (b"", b"", 0)
 
     monkeypatch.setattr("sky_claw.local.xedit.runner.run_capture", fake_run_capture)
 
@@ -581,3 +585,153 @@ async def test_preflight_builds_permissions_over_data_and_no_loot_version(
     assert "loot_version" not in names  # xEdit no mide la versión de LOOT
     # Data de tmp es escribible → el sensor de permisos no bloquea.
     assert report.blocks_mutations is False
+
+
+def _informe_qac(nombre: str, datos: bytes, *, nav: int = 0) -> str:
+    """Estructura de los dos informes observados en SSEEdit 4.1.5f con -R."""
+    crc = f"{zlib.crc32(datos):08X}"
+    fila = (
+        f"    dirty:\n      - <<: *reqManualFix\n        crc: 0x{crc}\n        nav: {nav}"
+        if nav
+        else f"    clean:\n      - crc: 0x{crc}"
+    )
+    return (
+        "SSEEdit 4.1.5f (Quick Auto Clean) [Auto Load] [Auto Exit]\n"
+        f"[00:02] Background Loader: [{nombre}] File loaded (CRC32:{crc})\n"
+        f"LOOT Masterlist Entries\n\n  - name: '{nombre}'\n{fila}\n"
+        "[00:00] Quick Clean mode finished.\n[01:23] Background Loader: finished\n"
+    )
+
+
+def _registro_qac(args: list[str]) -> Path:
+    (ruta,) = [Path(a[3:]) for a in args if a.startswith("-R:")]
+    return ruta
+
+
+@pytest.mark.parametrize("nombre", _OFFICIAL_DIRTY_MASTERS)
+@pytest.mark.parametrize(
+    "caso",
+    [
+        "ausente",
+        "vacio",
+        "truncado",
+        "otro",
+        "otra_salida",
+        "fatal",
+        "ambiguo",
+        "sin_archivo",
+        "sin_crc",
+        "solo_stdout",
+    ],
+)
+async def test_qac_no_acepta_exit_cero_sin_prueba_de_esa_pasada(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    nombre: str,
+    caso: str,
+) -> None:
+    game = _game_with_masters(tmp_path, () if caso == "sin_archivo" else (nombre,))
+    exe = tmp_path / "SSEEdit.exe"
+    exe.touch()
+    informe = _informe_qac(nombre, b"TES4")
+
+    async def lanzar(args: list[str], **kwargs: object) -> tuple[bytes, bytes, int]:
+        registro = _registro_qac(args)
+        if caso == "solo_stdout":
+            return informe.encode(), b"", 0
+        if caso != "ausente":
+            texto = {
+                "vacio": "   \n",
+                "truncado": informe.split("Quick Clean mode finished.")[0],
+                "otro": _informe_qac("Otro.esm", b"TES4"),
+                "otra_salida": _informe_qac(nombre, b"otra version"),
+                "fatal": informe + "[00:01] Fatal: no se pudo guardar\n",
+                "ambiguo": informe + _informe_qac("Otro.esm", b"TES4"),
+                "sin_crc": informe.replace("crc:", "ausente:"),
+                "sin_archivo": informe,
+            }[caso]
+            registro.write_text(texto, encoding="utf-8")
+        return b"", b"", 0
+
+    monkeypatch.setattr("sky_claw.local.xedit.runner.run_capture", lanzar)
+    resultado = await XEditRunner(exe, game).quick_auto_clean(nombre)
+    assert resultado.exit_code == 0
+    assert not resultado.success and resultado.errors
+
+
+@pytest.mark.parametrize("aislado", [False, True])
+@pytest.mark.parametrize("timeout", [None, 17, 120])
+async def test_qac_da_tiempo_a_la_limpieza_y_respeta_el_limite_explicito(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, aislado: bool, timeout: int | None
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SKYCLAW_ISOLATED", "1" if aislado else "0")
+    game = _game_with_masters(tmp_path, ("Update.esm",))
+    exe = tmp_path / "SSEEdit.exe"
+    exe.touch()
+    opciones = {} if timeout is None else {"timeout": timeout}
+    runner = XEditRunner(exe, game, output_dir=Path("salida"), **opciones)
+    assert runner._timeout == (120 if timeout is None else timeout)
+
+    async def lanzar(args: list[str], **kwargs: object) -> tuple[bytes, bytes, int]:
+        assert kwargs["timeout"] == (900 if timeout is None else timeout)
+        assert _registro_qac(args).is_absolute()
+        rutas = [a for a in args if a.startswith(("-P:", "-M:", "-I:", "-G:"))]
+        if aislado:
+            assert {a[:3] for a in rutas} == {"-P:", "-M:", "-I:", "-G:"}
+            assert all(Path(a[3:]).is_relative_to(tmp_path / "salida" / "perfil_qac") for a in rutas)
+        else:
+            assert rutas == []
+        _registro_qac(args).write_text(_informe_qac("Update.esm", b"TES4"), encoding="utf-8")
+        return b"", b"", 0
+
+    monkeypatch.setattr("sky_claw.local.xedit.runner.run_capture", lanzar)
+    assert (await runner.quick_auto_clean("Update.esm")).success
+
+
+async def test_qac_sin_log_tras_reescritura_aborta_y_restaura_el_master(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lock_manager: DistributedLockManager,
+    snapshot_manager: FileSnapshotManager,
+) -> None:
+    game = _game_with_masters(tmp_path, ("Update.esm",))
+    master = game / "Data/Update.esm"
+    exe = tmp_path / "SSEEdit.exe"
+    exe.touch()
+
+    async def lanzar(args: list[str], **kwargs: object) -> tuple[bytes, bytes, int]:
+        master.write_bytes(b"incompleto")
+        return b"", b"", 0
+
+    monkeypatch.setattr("sky_claw.local.xedit.runner.run_capture", lanzar)
+    svc = _make_service(lock_manager, snapshot_manager, game, XEditRunner(exe, game))
+    r = await svc.quick_auto_clean()
+    assert not r["success"] and r["rolled_back"] and r["cleaned"] == []
+    assert "Update.esm" in r["message"] and "informe" in r["message"].lower()
+    assert master.read_bytes() == b"TES4"
+    assert await lock_manager.get_lock_info(XEDIT_CLEAN_RESOURCE_ID) is None
+
+
+async def test_qac_expone_las_mallas_pendientes_junto_a_las_celdas_de_dawnguard(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lock_manager: DistributedLockManager,
+    snapshot_manager: FileSnapshotManager,
+) -> None:
+    game = _game_with_masters(tmp_path, ("Update.esm", "Dawnguard.esm"))
+    exe = tmp_path / "SSEEdit.exe"
+    exe.touch()
+
+    async def lanzar(args: list[str], **kwargs: object) -> tuple[bytes, bytes, int]:
+        (nombre,) = [a for a in args[1:] if not a.startswith("-")]
+        texto = _informe_qac(nombre, b"TES4", nav=3 if nombre == "Update.esm" else 0)
+        _registro_qac(args).write_text(texto, encoding="utf-8")
+        return b"", b"", 0
+
+    monkeypatch.setattr("sky_claw.local.xedit.runner.run_capture", lanzar)
+    servicio = _make_service(lock_manager, snapshot_manager, game, XEditRunner(exe, game))
+    r = await servicio.quick_auto_clean()
+    assert r["success"] and r["message"] == ""
+    assert "Update.esm" in r["logs"] and "3 NavMeshes" in r["logs"]
+    assert "00016BCF" in r["logs"] and r["manual_pending"][0]["master"] == "Dawnguard.esm"
