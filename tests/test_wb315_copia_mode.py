@@ -31,13 +31,15 @@ from tests.test_wb315_activacion_transaccion import calculada as calculada
 from tests.test_wb315_asistente import entorno as entorno
 from tests.test_wb315_inicio import ingreso as ingreso
 
-_PYTHON = sys.executable  # la fixture ``entorno`` lo reemplaza por el de un ejecutable de prueba
+# Guardarlo antes de que la fixture entorno reemplace sys.executable. En Windows el lanzador
+# del venv crea otro proceso. La ventana y el Popen que la prueba espera y cierra deben ser el mismo.
+_PYTHON = getattr(sys, "_base_executable", sys.executable) if os.name == "nt" else sys.executable
 _REPO = Path(__file__).resolve().parents[1]
 _HIJO = """
 import json, os, pathlib, sys, time
 
 datos = json.loads(sys.argv[1])
-sys.path.insert(0, datos["repo"])
+sys.path[:] = datos["rutas"]
 from sky_claw import __main__ as app
 from sky_claw.app.modes import gui_mode
 from sky_claw.config import SystemPaths
@@ -80,14 +82,15 @@ def copia(entorno, tmp_path, monkeypatch):
 
     def lanzar_real(comando, **opciones):
         datos = {
-            "repo": str(_REPO),
+            # El intérprete directo necesita las dependencias del venv que corre pytest.
+            "rutas": [str(_REPO), *(p for p in sys.path if os.path.isabs(p))],
             "programa": comando[0],
             "originales": vista_stock.ORIGINALES,
             "bsa": wb315_copia.RECURSOS["sha256"],
             "cantidad": wb315_externo._CANTIDAD,
             "admitidos": wb315_externo._ADMITIDOS,
         }
-        e.procesos.append(lanzar([_PYTHON, str(hijo), json.dumps(datos), *comando[1:]], **opciones))
+        e.procesos.append(lanzar([_PYTHON, "-I", "-B", str(hijo), json.dumps(datos), *comando[1:]], **opciones))
         return e.procesos[-1]
 
     monkeypatch.setattr(apertura.sesion, "lanzar_desacoplado", lanzar_real)
