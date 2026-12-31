@@ -44,13 +44,14 @@ from sky_claw.app.security.links import (
     link_kind_or_raise_with_retry,
 )
 from sky_claw.app.security.path_validator import assert_safe_component
-from sky_claw.local.mo2.grass_consumo import contiene_grass_cache_helper, mods_habilitados_con_gch
+from sky_claw.local.mo2.grass_consumo import mods_habilitados_con_gch
 from sky_claw.local.mo2.grass_overlay import (
     _SIN_MODLIST as _SIN_MODLIST_OVERLAY,
 )
 from sky_claw.local.mo2.grass_overlay import (
     ProveedorClasificado,
     VeredictoI2,
+    capas_gch_fisicas,
     clasificar_proveedores_de_grass,
     ganador_del_overlay,
 )
@@ -532,10 +533,8 @@ class GrassProfileManager:
             captura = modlist_bytes if modlist_bytes is not None else capturar_modlist_bytes_seguro(modlist_clon)
             activos_clon = parsear_modlist_bytes(captura)
             lineas_activas = [f"+{nombre}" for nombre in activos_clon]
-            # MO2 también monta el overwrite: un GrassCacheHelperNG.dll suelto ahí participa igual.
-            if not mods_habilitados_con_gch(lineas_activas, self._mods_dir) and not contiene_grass_cache_helper(
-                self._data_root / "overwrite"
-            ):
+            fisicas = capas_gch_fisicas(self._data_root, game_path)
+            if not mods_habilitados_con_gch(lineas_activas, self._mods_dir) and not fisicas:
                 return False, None
             ini = ganador_del_overlay(
                 GCH_INI_REL,

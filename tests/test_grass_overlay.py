@@ -1108,3 +1108,39 @@ def test_ganador_del_overlay_usa_modlist_bytes_sin_releer_disco(tmp_path: pathli
         modlist_bytes=bytes_autenticados,
     )
     assert ganador == ini_a
+
+
+@pytest.mark.parametrize("capa", ["Data", "overwrite"])
+def test_gch_fisico_no_atraviesa_enlaces(tmp_path: pathlib.Path, capa: str) -> None:
+    externo = tmp_path / "externo"
+    _cgid(externo / "Plugins", "GrassCacheHelperNG.dll")
+    enlace = tmp_path / capa / "SKSE"
+    enlace.parent.mkdir()
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(externo), str(enlace))
+    else:
+        enlace.symlink_to(externo, target_is_directory=True)
+    with pytest.raises(OSError, match="enlace"):
+        grass_overlay.capas_gch_fisicas(tmp_path, tmp_path)
+
+
+def test_gch_fisico_enumera_ambas_capas_y_descarta_mohidden(tmp_path: pathlib.Path) -> None:
+    juego = tmp_path / "Skyrim"
+    for base in (tmp_path / "OVERWRITE", juego / "dAta"):
+        carpeta = base / "SKSE" / "Plugins"
+        _cgid(carpeta, "GrassCacheHelperNG.dll.mohidden")
+    assert grass_overlay.capas_gch_fisicas(tmp_path, juego) == ()
+    for base in (tmp_path / "OVERWRITE", juego / "dAta"):
+        _cgid(base / "SKSE" / "Plugins", "GrassCacheHelperNG.DLL")
+    assert grass_overlay.capas_gch_fisicas(tmp_path, juego) == ("overwrite", "Data")
+
+
+def test_gch_fisico_rechaza_capas_ambiguas(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "Data").mkdir()
+    if (tmp_path / "data").exists():
+        pytest.skip("El volumen no distingue mayúsculas")
+    _cgid(tmp_path / "data" / "SKSE" / "Plugins", "GrassCacheHelperNG.dll")
+    with pytest.raises(OSError, match="ambigua"):
+        grass_overlay.capas_gch_fisicas(tmp_path, tmp_path)

@@ -35,7 +35,7 @@ from types import MappingProxyType
 from typing import Final
 
 from sky_claw.app.security.links import reparse_tag_or_zero
-from sky_claw.local.mo2.grass_consumo import resolver_carpeta_de_mod
+from sky_claw.local.mo2.grass_consumo import GCH_DLL_REL, resolver_carpeta_de_mod
 from sky_claw.local.tools.grass_cache_safety import EXTENSIONES_CACHE
 
 __all__ = [
@@ -51,6 +51,7 @@ __all__ = [
     "clasificar",
     "clasificar_proveedores_de_grass",
     "ganador_del_overlay",
+    "capas_gch_fisicas",
     "hay_cache_de_pasto_visible",
     "inventariar",
     "proveedores_de_grass",
@@ -434,17 +435,23 @@ def _es_enlace(info: os.stat_result) -> bool:
     return stat.S_ISLNK(info.st_mode) or bool(reparse_tag_or_zero(info))
 
 
-def _entrada_sin_mayusculas(base: pathlib.Path, nombre: str) -> os.DirEntry[str] | None:
+def _entrada_sin_mayusculas(base: pathlib.Path, nombre: str, *, unica: bool = False) -> os.DirEntry[str] | None:
     """La entrada ``nombre`` de ``base`` sin distinguir mayúsculas. «No existe» es ``None``; otro error lanza."""
     buscado = nombre.lower()
+    encontrada = None
     try:
         with os.scandir(base) as entradas:
             for entrada in entradas:
-                if entrada.name.lower() == buscado:
+                if entrada.name.lower() != buscado:
+                    continue
+                if not unica:
                     return entrada
+                if encontrada is not None:
+                    raise OSError(f"Ruta ambigua en '{base}': hay dos entradas para '{nombre}'")
+                encontrada = entrada
     except (FileNotFoundError, NotADirectoryError):
         return None
-    return None
+    return encontrada
 
 
 def _lo_borra_ngio(nombre: str) -> bool:
@@ -754,7 +761,7 @@ def clasificar_proveedores_de_grass(
     return tuple(proveedores)
 
 
-def _resolver_sin_enlaces(base: pathlib.Path, partes: tuple[str, ...]) -> pathlib.Path | None:
+def _resolver_sin_enlaces(base: pathlib.Path, partes: tuple[str, ...], *, unica: bool = False) -> pathlib.Path | None:
     """``base/partes`` sin distinguir mayúsculas; ``None`` si falta un tramo. Un enlace en la cadena LANZA.
 
     La cadena incluye la propia ``base`` (raíz de la capa: overwrite, carpeta del mod o ``Data``): un
@@ -767,7 +774,7 @@ def _resolver_sin_enlaces(base: pathlib.Path, partes: tuple[str, ...]) -> pathli
         return None
     actual = base
     for indice, parte in enumerate(partes):
-        entrada = _entrada_sin_mayusculas(actual, parte)
+        entrada = _entrada_sin_mayusculas(actual, parte, unica=unica)
         if entrada is None:
             return None
         info = entrada.stat(follow_symlinks=False)
@@ -778,6 +785,23 @@ def _resolver_sin_enlaces(base: pathlib.Path, partes: tuple[str, ...]) -> pathli
             return None
         actual = pathlib.Path(entrada.path)
     return actual
+
+
+def capas_gch_fisicas(data_root: pathlib.Path, game_path: pathlib.Path | None) -> tuple[str, ...]:
+    """Capas con DLL que ningún toggle apaga, incluso si hoy un mod tapa la de Data.
+
+    La raíz de MO2 es la de la instancia, independiente de mods_dir. Sin juego
+    configurado (controlador portable) solo se conoce overwrite.
+    """
+    capas = []
+    for base, capa in ((data_root, "overwrite"), (game_path, "Data")):
+        if base is None:
+            continue
+        if not base.is_absolute() or ".." in base.parts:
+            raise OSError(f"Raíz de {capa} ambigua: {base}")
+        if _resolver_sin_enlaces(base, (capa, *GCH_DLL_REL), unica=True) is not None:
+            capas.append(capa)
+    return tuple(capas)
 
 
 def ganador_del_overlay(

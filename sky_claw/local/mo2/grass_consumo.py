@@ -311,6 +311,8 @@ def exigir_transicion_permitida(
     *,
     antes: Iterable[str],
     despues: Iterable[str],
+    data_root: pathlib.Path,
+    game_path: pathlib.Path | None,
     mods_dir: pathlib.Path,
     perfil: str,
     permiso: PermisoDeActivacionGrass | None = None,
@@ -320,6 +322,16 @@ def exigir_transicion_permitida(
     Raises:
         GrassCacheHelperSinCacheError: con el nombre del mod y el motivo en español.
     """
+    from sky_claw.local.mo2.grass_overlay import capas_gch_fisicas
+
+    try:
+        fisicas = capas_gch_fisicas(data_root, game_path)
+    except OSError as exc:
+        raise GrassCacheHelperSinCacheError(
+            f"No pude verificar Grass Cache Helper NG en Data y overwrite: {exc}"
+        ) from exc
+    if fisicas and _permiso_vale(permiso, perfil):
+        raise GrassCacheHelperSinCacheError(f"No activé Grass Cache Helper NG: DLL física en {', '.join(fisicas)}.")
     antes = list(antes)
     despues = list(despues)
     habilitados_antes = mods_habilitados(antes)
@@ -342,7 +354,7 @@ def exigir_transicion_permitida(
             gch_nuevos.append(nombre)
 
     gch_despues = [n for n in mods_habilitados(despues).values() if es_gch_o_no_inspeccionable(mods_dir, n)]
-    if not gch_despues:
+    if not gch_despues and not fisicas:
         return  # regla 2: sin GCH habilitado no hay nada que exigir (deshabilitarlo siempre pasa)
     fallas = fallas_estructurales(despues, mods_dir=mods_dir, perfil=perfil)
     if not fallas:
@@ -359,6 +371,11 @@ def exigir_transicion_permitida(
         antes, mods_dir, perfil
     ) == _lineas_criticas(despues, mods_dir, perfil):
         return
+    if fisicas:
+        raise GrassCacheHelperSinCacheError(
+            f"No cambié el perfil '{perfil}': Grass Cache Helper NG sigue activo en {', '.join(fisicas)} "
+            f"y perdería su caché ({'; '.join(fallas)}). El modlist no apaga esa DLL."
+        )
     raise GrassCacheHelperSinCacheError(
         f"No cambié el perfil '{perfil}': Grass Cache Helper NG sigue habilitado y esta escritura dejaría al "
         f"juego sin su caché de pasto ({'; '.join(fallas)}). Deshabilitá Grass Cache Helper NG primero: eso "

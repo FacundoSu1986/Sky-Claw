@@ -867,3 +867,37 @@ async def test_setup_tools_advierte_gch_fisico_sin_inventar_un_mod(
     assert entrada["gch"] == "habilitado_previamente"
     assert entrada["gch_mods"] == [NOMBRE_GCH]
     assert any("overwrite" in aviso for aviso in entrada["advertencias"])
+
+
+def test_todos_los_consumidores_de_gch_fisico_estan_cubiertos() -> None:
+    """Un nuevo lector de la DLL o guard del modlist exige revisar su fuente de raíces."""
+    consumidores = set()
+    for py in _modulos_de_sky_claw():
+        fuente = py.read_text(encoding="utf-8")
+        if "capas_gch_fisicas" not in fuente:
+            continue
+        for nombre, funcion in _funciones_con_nombre_calificado(ast.parse(fuente)):
+            if _llama(funcion, "capas_gch_fisicas"):
+                consumidores.add((py.stem, nombre))
+    assert consumidores == {
+        ("external_tools", "_estado_de_consumo_de_pasto"),
+        ("grass_activacion", "_diagnosticar"),
+        ("grass_activacion", "_exigir_sin_gch_fisico"),
+        ("grass_consumo", "exigir_transicion_permitida"),
+        ("grass_profile", "GrassProfileManager._gch_del_clon"),
+    }
+    guardas = {
+        nombre
+        for nombre, metodo in _metodos_de_mo2controller().items()
+        if any(isinstance(n, ast.Name) and n.id == _POLITICA for n in ast.walk(metodo))
+    }
+    assert guardas == {_EMBUDO, "_perfiles_con_el_mod"}
+
+
+def test_el_juego_de_gch_tambien_respeta_el_sandbox(tmp_path: pathlib.Path) -> None:
+    from sky_claw.app.security.path_validator import PathViolationError
+
+    mo2 = tmp_path / "MO2"
+    mo2.mkdir()
+    with pytest.raises(PathViolationError):
+        MO2Controller(mo2, path_validator=PathValidator(roots=[mo2]), game_path=tmp_path / "afuera")

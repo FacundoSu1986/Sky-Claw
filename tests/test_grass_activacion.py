@@ -2056,7 +2056,7 @@ async def test_cancelar_reversion_con_apartado_pendiente(
 @pytest.mark.parametrize("capa", ["Data", "overwrite"])
 @pytest.mark.parametrize("activado", [False, True])
 async def test_gch_fisico_no_se_controla_con_el_modlist(
-    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, capa: str, activado: bool
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, capa: str, activado: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     juego = rig.tmp / "Skyrim"
     juego.mkdir()
@@ -2082,4 +2082,31 @@ async def test_gch_fisico_no_se_controla_con_el_modlist(
         antes = rig.modlist.read_bytes()
         with pytest.raises(GrassCacheHelperSinCacheError):
             await rig.mo2.toggle_mod_in_modlist(MOD, PERFIL, enable=False)
+        monkeypatch.setattr("sky_claw.local.mo2.vfs._procesos_de_modding_abiertos", frozenset)
+        with pytest.raises(GrassCacheHelperSinCacheError):
+            await rig.mo2.inspeccionar_desinstalacion(MOD)
         assert rig.modlist.read_bytes() == antes
+
+
+@pytest.mark.parametrize("activar", [True, False])
+async def test_gch_fisico_que_aparece_tras_escribir_impide_acreditar(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch, activar: bool
+) -> None:
+    if activar:
+        rig.certificar()
+    else:
+        await _activado(rig, almacen, lock_manager)
+    dll = rig.overwrite / "SKSE" / "Plugins" / "GrassCacheHelperNG.dll"
+    original = rig.mo2.aplicar_transicion_grass
+
+    async def _con_dll(**kwargs: Any) -> list[str]:
+        lineas = await original(**kwargs)
+        dll.parent.mkdir(parents=True, exist_ok=True)
+        dll.write_bytes(b"MZ")
+        return lineas
+
+    monkeypatch.setattr(rig.mo2, "aplicar_transicion_grass", _con_dll)
+    resultado = await _activar(rig, almacen, lock_manager) if activar else await _desactivar(rig, lock_manager)
+    assert not resultado["success"]
+    assert "overwrite" in resultado["message"]
+    assert dll.read_bytes() == b"MZ"

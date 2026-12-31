@@ -2003,6 +2003,7 @@ class AppContext:
             validate_stage6_roots(raices_mo2, self._args)
 
             mo2 = MO2Controller(
+                game_path=skyrim_path or path_service.get_skyrim_path(),
                 install_root=raices_mo2.install_root,
                 data_root=raices_mo2.data_root,
                 mods_dir=raices_mo2.mods_dir,

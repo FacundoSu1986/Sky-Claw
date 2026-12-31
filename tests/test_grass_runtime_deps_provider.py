@@ -191,6 +191,12 @@ def test_provider_con_raices_separadas(tmp_path: pathlib.Path) -> None:
     assert deps.mo2.install_root == install.resolve()
     assert deps.mo2.data_root == data.resolve()
     assert deps.mo2.mods_dir == mods.resolve()
+    assert deps.mo2.game_path == game
+    otro = tmp_path / "OtroJuego"
+    otro.mkdir()
+    resolver.get_skyrim_path.return_value = otro
+    nuevos = provider()
+    assert nuevos is not None and nuevos.mo2 is not deps.mo2 and nuevos.mo2.game_path == otro
     assert deps.profile_manager.install_root == install.resolve()
     assert deps.profile_manager.data_root == data.resolve()
     assert deps.profile_manager.mods_dir == mods.resolve()

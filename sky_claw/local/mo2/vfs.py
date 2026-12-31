@@ -345,6 +345,7 @@ class MO2Controller:
         data_root: pathlib.Path | None = None,
         mods_dir: pathlib.Path | None = None,
         mo2_root: pathlib.Path | None = None,
+        game_path: pathlib.Path | None = None,
     ) -> None:
         if path_validator is None:
             raise ValueError("path_validator es obligatorio")
@@ -371,6 +372,10 @@ class MO2Controller:
             self._install_root = path_validator.validate(install_root)
             self._data_root = path_validator.validate(data_root)
             self._mods_dir = path_validator.validate(mods_dir)
+
+        if game_path is not None:
+            path_validator.validate(game_path)
+        self._game_path = game_path  # conservar la grafía cruda para comprobar enlaces al inspeccionar
 
         self._root = self._install_root  # alias legacy para self.root
         self._validator = path_validator
@@ -400,6 +405,10 @@ class MO2Controller:
     @property
     def data_root(self) -> pathlib.Path:
         return self._data_root
+
+    @property
+    def game_path(self) -> pathlib.Path | None:
+        return self._game_path
 
     @property
     def mods_dir(self) -> pathlib.Path:
@@ -473,6 +482,8 @@ class MO2Controller:
         antes = await asyncio.to_thread(_leer_lineas_del_modlist, path)
         await asyncio.to_thread(
             exigir_transicion_permitida,
+            data_root=self.data_root,
+            game_path=self.game_path,
             antes=antes,
             despues=lines,
             mods_dir=self._mods_dir,
@@ -969,7 +980,14 @@ class MO2Controller:
             despues, linea, encima = _separar_mod(antes, clave_del_mod)
             if linea is None:
                 continue
-            exigir_transicion_permitida(antes=antes, despues=despues, mods_dir=self._mods_dir, perfil=perfil)
+            exigir_transicion_permitida(
+                data_root=self.data_root,
+                game_path=self.game_path,
+                antes=antes,
+                despues=despues,
+                mods_dir=self._mods_dir,
+                perfil=perfil,
+            )
             encontrados.append(
                 _PerfilConElMod(
                     ruta=ruta,
