@@ -65,6 +65,8 @@ def listar_worktrees() -> list[tuple[str, str | None]]:
         resultado = subprocess.run(
             ["git", "worktree", "list", "--porcelain", "-z"],
             cwd=str(RAIZ),
+            # Conserva también los valores vacíos de Git tras restaurar os.environ en Windows.
+            env=os.environ.copy(),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -251,6 +253,17 @@ def test_prefijos_parecidos_no_amplian_las_raices(tmp_path: Path, relativa: str)
     assert auditar_registro(
         [(str(tmp_path), "main"), (str(ruta), "codex/otra")], ruta, tmp_path / ".codex" / "worktrees", {}
     )
+
+
+def test_consulta_git_conserva_un_valor_vacio_del_entorno(monkeypatch: pytest.MonkeyPatch) -> None:
+    """En Windows, restaurar una cadena vacía en os.environ puede quitarla del entorno nativo."""
+    if not (RAIZ / ".git").exists():
+        pytest.skip("Distribución sin metadatos git: no hay registro que auditar")
+    indice = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+    monkeypatch.setenv("GIT_CONFIG_COUNT", str(indice + 1))
+    monkeypatch.setenv(f"GIT_CONFIG_KEY_{indice}", "skyclaw.pruebaVacio")
+    monkeypatch.setenv(f"GIT_CONFIG_VALUE_{indice}", "")
+    assert listar_worktrees()
 
 
 def test_consulta_git_fallida_no_se_convierte_en_registro_vacio(monkeypatch: pytest.MonkeyPatch) -> None:

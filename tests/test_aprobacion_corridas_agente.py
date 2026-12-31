@@ -417,6 +417,10 @@ HERRAMIENTAS_CON_HITL_DIRECTO: dict[str, tuple[str, str]] = {
     "save_bodyslide_preset": ("sky_claw/app/agent/tools/bodyslide_tools.py", "guardar_preset_bodyslide"),
     "save_bodyslide_winner": ("sky_claw/app/agent/tools/bodyslide_tools.py", "guardar_ganador_bodyslide"),
     "fijar_preset_synthesis": ("sky_claw/local/tools/synthesis_fuentes_git.py", "resolver_refs_remotos"),
+    # Las tres mutaciones comparten el gate del dispatcher, también cuando las inicia el agente.
+    "generate_grass_cache": ("sky_claw/app/orchestrator/tool_strategies/middleware.py", "HitlGateMiddleware"),
+    "activate_grass_cache": ("sky_claw/app/orchestrator/tool_strategies/middleware.py", "HitlGateMiddleware"),
+    "deactivate_grass_cache": ("sky_claw/app/orchestrator/tool_strategies/middleware.py", "HitlGateMiddleware"),
     # ``operar_xedit`` envuelve las cuatro operaciones de ``CON_APROBACION`` con ``HitlGateMiddleware(hitl)``.
     "xedit_patch_create": ("sky_claw/app/orchestrator/tool_strategies/middleware.py", "HitlGateMiddleware"),
     "xedit_patch_commit": ("sky_claw/app/orchestrator/tool_strategies/middleware.py", "HitlGateMiddleware"),
@@ -454,6 +458,8 @@ HERRAMIENTAS_SOLO_LECTURA: frozenset[str] = frozenset(
         "analyze_esp_conflicts",
         "bodyslide_status",
         "synthesis_status",
+        "grass_status",
+        "analyze_grass_prerequisites",
         "lods_status",
         "diagnosticar_crash",
         "diagnosticar_parallax_perfil",

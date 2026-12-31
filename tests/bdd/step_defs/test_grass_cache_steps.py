@@ -152,13 +152,20 @@ def bypass_inerte_registrado(caplog: Any) -> None:
 # ---------------------------------------------------------------------------
 
 
+@then("se rechaza antes de pedir aprobación HITL")
+def rechazo_previo_a_la_aprobacion(ctx: dict[str, Any]) -> None:
+    ctx["colaboradores"]["hitl_guard"].request_approval.assert_not_awaited()
+
+
 @then(parsers.parse('se solicita aprobación HITL para "{tool_name}"'))
 def aprobacion_hitl_solicitada(ctx: dict[str, Any], tool_name: str) -> None:
     guard = ctx["colaboradores"]["hitl_guard"]
     guard.request_approval.assert_awaited_once()
     solicitud = guard.request_approval.await_args.kwargs
-    assert solicitud["category"] == "tool_execution"
-    assert tool_name in solicitud["reason"]
+    assert solicitud["category"] == "grass_cache"
+    assert solicitud["reason"] == "Caché de pasto"
+    assert solicitud["request_id"].startswith(f"tool-{tool_name}-")
+    assert "Tamriel" in solicitud["detail"]
 
 
 @then(parsers.parse('el contrato reporta outcome "{outcome}" y un cgid_count mayor que cero'))

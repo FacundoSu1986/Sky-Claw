@@ -38,6 +38,7 @@ from sky_claw.local.loot.cli import (
 from sky_claw.local.mo2.vfs_arranque import abortar_por_identidad, nombre_de_log_del_worker
 from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, verify_vfs_attestation
 from sky_claw.local.mo2.vfs_contracts import (
+    ATRIBUCION_DE_SKYRIM_VERIFICADA,
     BODYSLIDE_EXECUTABLE_NAMES,
     NGIO_BROKERED_UNAVAILABLE,
     PANDORA_EXECUTABLE_NAMES,
@@ -60,6 +61,7 @@ from sky_claw.local.mo2.vfs_job_identity import (
     verificar_identidad_del_job,
 )
 from sky_claw.local.mo2.vfs_manifest import VfsWorkerManifest, read_worker_manifest
+from sky_claw.local.mo2.vfs_proceso_del_job import ProcesoVigilado
 from sky_claw.local.tools._process import _capturar_acotado
 from sky_claw.local.tools.patcher_pipeline import PatcherPipeline, PatcherPipelineError
 from sky_claw.local.tools.synthesis_runner import (
@@ -313,6 +315,7 @@ async def execute_worker_manifest(
     session_handlers: Mapping[str, VfsSessionToolHandler] | None = None,
     grandchild_probe: GrandchildProbe | None = None,
     event_sink: VfsWorkerEventSink | None = None,
+    job_identity: PruebaDeJob | None = None,
 ) -> VfsJobResult:
     """Attesta worker+nieto y solo entonces despacha la herramienta allowlisted.
 
@@ -320,6 +323,8 @@ async def execute_worker_manifest(
     ``handlers`` conserva la firma histórica de un argumento. Un tool_id presente
     en ambos mapas es un dispatch ambiguo y falla cerrado; un handler de sesión
     sin ``event_sink`` cableado también (perdería PID y exit code en silencio).
+    ``job_identity`` es la prueba que hizo ESTE worker: NGIO la necesita para
+    reconocer a Skyrim dentro de su Job, y sin ella se niega a lanzarlo.
     """
     try:
         proof = await asyncio.to_thread(
@@ -336,16 +341,15 @@ async def execute_worker_manifest(
     attestation: dict[str, JsonValue] = dict(proof.to_dict())
     canary_path = manifest.virtual_data_dir / pathlib.Path(*manifest.challenge.relative_path.parts)
     probe = grandchild_probe or run_grandchild_probe
+    plazo_del_nieto = min(_GRANDCHILD_TIMEOUT_SECONDS, manifest.job.timeout_seconds)
     try:
-        child_sha = await probe(
-            canary_path,
-            manifest.challenge.sha256,
-            min(_GRANDCHILD_TIMEOUT_SECONDS, manifest.job.timeout_seconds),
-        )
+        child_sha = await probe(canary_path, manifest.challenge.sha256, plazo_del_nieto)
     except (OSError, RuntimeError, TimeoutError) as exc:
+        # Un ``TimeoutError`` de asyncio no trae texto: sin esto el motivo le llega vacío al operador.
+        motivo = str(exc) or f"no contestó en {plazo_del_nieto:g} s"
         return _failure(
             manifest,
-            f"attestation del proceso nieto falló: {exc}",
+            f"attestation del proceso nieto falló: {motivo}",
             attestation=attestation,
         )
     if child_sha != manifest.challenge.sha256:
@@ -380,7 +384,9 @@ async def execute_worker_manifest(
             )
 
     tool_id = manifest.job.tool_id
-    seleccionados_sesion = dict(session_handlers) if session_handlers is not None else _default_session_handlers()
+    seleccionados_sesion = (
+        dict(session_handlers) if session_handlers is not None else _default_session_handlers(job_identity)
+    )
     seleccionados_planos = dict(handlers) if handlers is not None else _default_handlers()
     if handlers is not None and session_handlers is not None:
         ambiguos = sorted(set(handlers) & set(session_handlers))
@@ -1821,6 +1827,15 @@ async def _xedit_grass_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
     )
     if not clone_plugins_txt.is_file():
         raise ValueError(f"el perfil clonado '{manifest.job.profile}' no tiene plugins.txt legible")
+    # SSEEdit 4.1.5f busca «Documentos» antes de procesar -I: si falta -M:. Hay que fijar ambos
+    # al clon atestado, con el separador final para que también encuentre SkyrimCustom.ini.
+    clone_ini = _validar_ruta_worker_sin_enlaces(clone_profile_dir / "Skyrim.ini", field="Skyrim.ini")
+    if not clone_ini.is_file():
+        raise ValueError(f"el perfil clonado '{manifest.job.profile}' no tiene Skyrim.ini local")
+    # El segundo INI es opcional. Si está presente, se le exige la misma raíz física que al principal.
+    personalizado = _validar_ruta_worker_sin_enlaces(clone_profile_dir / "SkyrimCustom.ini", field="SkyrimCustom.ini")
+    if personalizado.exists() and not personalizado.is_file():
+        raise ValueError("SkyrimCustom.ini del clon debe ser un archivo regular")
 
     timeout_s = max(1, int(manifest.job.timeout_seconds))
     with tempfile.TemporaryDirectory(prefix="skyclaw_xedit_grass_") as tmp_dir:
@@ -1833,6 +1848,8 @@ async def _xedit_grass_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
             f"-script:{script_name}",
             f"-D:{virtual_data_dir}",
             f"-P:{clone_plugins_txt}",
+            f"-M:{clone_profile_dir}{os.sep}",
+            f"-I:{clone_ini}",
             f"-R:{log_path}",
             *plugins,
         ]
@@ -1970,21 +1987,122 @@ def _validar_flag_ngio(manifest: VfsWorkerManifest) -> None:
         raise ValueError("el flag NGIO no conserva el contenido autorizado por el runner")
 
 
-async def _ngio_session_handler(manifest: VfsWorkerManifest, _event_sink: VfsWorkerEventSink) -> VfsToolExecution:
-    """Mantiene la admisión B4 y rechaza la ejecución sin atribución comprobable."""
-    await asyncio.to_thread(_validar_flag_ngio, manifest)
-    raise ValueError(NGIO_BROKERED_UNAVAILABLE)
+#: Cada cuánto se mira el Job hasta que aparece Skyrim, y cuánto dura cada espera de su salida (acota la cancelación).
+_SONDEO_DE_SKYRIM_S = 0.2
+#: Fotos completas seguidas que alcanzan para afirmar algo sobre un Job en el que no se ve a Skyrim.
+_FOTOS_SIN_SKYRIM = 3
 
 
-def _default_session_handlers() -> dict[str, VfsSessionToolHandler]:
-    """Handlers cerrados, incluido el rechazo explícito de NGIO."""
+def _ejecutables_de_skyrim(manifest: VfsWorkerManifest) -> tuple[pathlib.Path, pathlib.Path]:
+    """El loader y el juego que acompañan al ``Data`` atestado; nunca los de un payload."""
+    raiz = manifest.virtual_data_dir.parent
+    if manifest.virtual_data_dir.name.casefold() != "data":
+        raise ValueError("el directorio atestado no es la carpeta Data del juego")
+    loader, juego = raiz / "skse64_loader.exe", raiz / "SkyrimSE.exe"
+    for ejecutable in (loader, juego):
+        if not ejecutable.is_file() or link_kind(ejecutable) is not None or ejecutable.resolve() != ejecutable:
+            raise ValueError("el loader de SKSE y SkyrimSE.exe deben ser archivos físicos junto al Data atestado")
+    return loader, juego
+
+
+async def _exigir_job_sin_skyrim(vigia: ProcesoVigilado) -> None:
+    """Antes de lanzar: si ya hubiera uno, después no se sabría cuál abrió este ritual."""
+    from sky_claw.local.mo2.wb315_transaction import fenced_io
+
+    motivo = ""
+    for _ in range(_FOTOS_SIN_SKYRIM):
+        foto = await fenced_io(vigia.buscar)
+        if foto.encontrado:
+            raise ValueError("ya había un Skyrim en el Job antes de abrir el loader")
+        if foto.completa:
+            return
+        motivo = foto.motivo
+        await asyncio.sleep(_SONDEO_DE_SKYRIM_S)
+    raise ValueError(f"no se pudo revisar el Job antes de abrir Skyrim: {motivo}")
+
+
+async def _esperar_a_skyrim(proceso_loader: asyncio.subprocess.Process, vigia: ProcesoVigilado) -> None:
+    """Mira el Job hasta reconocer al juego. El plazo es del runner: su ventana de arranque cancela la sesión.
+
+    SKSE crea a Skyrim y recién después termina. Por eso el código del loader se lee ANTES de la foto: si ya había
+    salido bien y aun así el juego no está, es que se cerró solo, y se avisa enseguida en vez de agotar la ventana.
+    """
+    from sky_claw.local.mo2.wb315_transaction import fenced_io
+
+    sin_verlo = 0
+    while True:
+        codigo = proceso_loader.returncode
+        if codigo not in (None, 0):
+            raise ValueError(f"el loader de SKSE terminó con código {codigo} sin dejar a Skyrim abierto")
+        foto = await fenced_io(vigia.buscar)
+        if foto.encontrado:
+            return
+        sin_verlo = sin_verlo + 1 if codigo == 0 and foto.completa else 0
+        if sin_verlo >= _FOTOS_SIN_SKYRIM:
+            raise ValueError(
+                "Skyrim se cerró antes de poder identificarlo: el loader de SKSE terminó y no lo dejó abierto"
+            )
+        await asyncio.sleep(_SONDEO_DE_SKYRIM_S)
+
+
+async def _ngio_session_handler(
+    manifest: VfsWorkerManifest, event_sink: VfsWorkerEventSink, *, prueba: PruebaDeJob | None = None
+) -> VfsToolExecution:
+    """Abre Skyrim con SKSE y acredita, sobre un handle propio dentro del Job, quién es y con qué código termina.
+
+    No termina procesos: si se cancela, al loader lo recoge su creador y a Skyrim lo cierra el Job cuando sale este
+    worker. El broker espera esa terminalidad integral antes de dar la sesión por cerrada.
+    """
+    from sky_claw.local.mo2.wb315_transaction import fenced_io
+
+    if prueba is None or not ATRIBUCION_DE_SKYRIM_VERIFICADA:
+        raise ValueError(NGIO_BROKERED_UNAVAILABLE)
+    loader, juego = await asyncio.to_thread(_ejecutables_de_skyrim, manifest)
+    vigia = ProcesoVigilado(prueba, juego)
+    proceso_loader: asyncio.subprocess.Process | None = None
+    try:
+        await _exigir_job_sin_skyrim(vigia)
+        # Lo último antes del spawn: el flag y el fence que autorizó el runner siguen siendo los mismos.
+        await asyncio.to_thread(_validar_flag_ngio, manifest)
+        # Sin redirigir los handles estándar: en el rig, hacerlo dio 0xc0000005 en SKSE antes de que naciera Skyrim.
+        proceso_loader = await asyncio.create_subprocess_exec(
+            str(loader), cwd=str(loader.parent), creationflags=creationflags_sin_consola()
+        )
+        await _esperar_a_skyrim(proceso_loader, vigia)
+        await event_sink.emit(
+            VfsToolStartedEvent(job_id=event_sink.job_id, tool_pid=vigia.pid, create_time=vigia.create_time)
+        )
+        codigo: int | None = None
+        while codigo is None:
+            # En tramos cortos: el hilo no se puede cancelar y el handle no se cierra mientras alguien lo espera.
+            codigo = await fenced_io(vigia.esperar_salida, _SONDEO_DE_SKYRIM_S)
+        await event_sink.emit(VfsToolExitEvent(job_id=event_sink.job_id, exit_code=codigo))
+        return VfsToolExecution(
+            success=codigo == 0,
+            message="" if codigo == 0 else f"Skyrim terminó con código {codigo} (0x{codigo & 0xFFFFFFFF:08X})",
+            exit_code=codigo,
+            stdout="",
+            stderr="",
+            outputs=(),
+            tool_result={"skyrim_pid": vigia.pid, "skyrim_create_time": vigia.create_time},
+        )
+    finally:
+        try:
+            if proceso_loader is not None and proceso_loader.returncode is None:
+                await _reap_sin_cancelables(proceso_loader)
+        finally:
+            vigia.cerrar()
+
+
+def _default_session_handlers(prueba: PruebaDeJob | None = None) -> dict[str, VfsSessionToolHandler]:
+    """Handlers cerrados. NGIO necesita la prueba de identidad del worker: sin ella se niega a lanzar."""
     from sky_claw.local.mo2.wrye_bash_handler import wrye_bash_session_handler
 
     return {
         "texgen": _texgen_session_handler,
         "dyndolod": _dyndolod_session_handler,
         "wrye_bash": wrye_bash_session_handler,
-        "ngio": _ngio_session_handler,
+        "ngio": functools.partial(_ngio_session_handler, prueba=prueba),
     }
 
 
@@ -2208,6 +2326,7 @@ async def run_worker_session(
                 session_handlers=session_handlers,
                 grandchild_probe=grandchild_probe,
                 event_sink=sink,
+                job_identity=job_identity,
             )
         )
         cancel_task = asyncio.create_task(

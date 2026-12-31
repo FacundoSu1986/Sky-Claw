@@ -76,9 +76,10 @@ from sky_claw.app.security.links import link_kind_or_raise, rmtree_link_aware
 from sky_claw.config import SystemPaths
 from sky_claw.local.frozen_runtime.root_lock import OwnerLiveness, _check_process_liveness
 from sky_claw.local.loot.outcome import parse_load_order_bytes
-from sky_claw.local.mo2.vfs_attestation import VfsAttestationError
+from sky_claw.local.mo2.ganadores import _coincidencias_de_mod
+from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, read_enabled_mods
 from sky_claw.local.tools import publicacion_de_mod as generico
-from sky_claw.local.tools._dir_rollback import DirectoryRollback, mutar_hasta_terminal
+from sky_claw.local.tools._dir_rollback import DirectoryRollback, completar_hasta_terminal, mutar_hasta_terminal
 from sky_claw.local.tools.bodyslide_journal import (
     AUSENTE,
     AlmacenDeJournal,
@@ -244,6 +245,22 @@ class RechazoDePublicacionError(Exception):
 
 class _LeasePerdidaError(Exception):
     pass
+
+
+async def siguen_las_leases(tx: Any, lo_tx: Any) -> bool:
+    """Si las dos leases (``grass-cache`` y ``load-order``) siguen siendo de esta corrida SEGÚN LA BASE.
+
+    La publicación y la activación lo preguntan justo antes de cada efecto: ``lease_lost`` sólo cuenta lo que ya vio
+    el latido, que puede tardar minutos. No poder comprobarlo es no tenerlas."""
+    if tx.lease_lost or lo_tx.lease_lost:
+        return False
+    try:
+        await tx.assert_owned(verify_db=True)
+        await lo_tx.assert_owned(verify_db=True)
+    except Exception:  # noqa: BLE001 — perdida o incomprobable: en los dos casos no se muta más
+        logger.warning("Grass Cache: no se pudo probar la exclusividad antes de un cambio", exc_info=True)
+        return False
+    return True
 
 
 @dataclass(frozen=True, slots=True)
@@ -838,6 +855,19 @@ async def publicar_grass_cache(
     return resultado
 
 
+def _exigir_mod_inactivo(modlist: pathlib.Path, mod: str) -> None:
+    """Publicar reemplaza el mod ENTERO: sin los INIs de consumo dejaría sin ellos a un perfil que ya lo usa (#1219)."""
+    try:
+        habilitado = bool(_coincidencias_de_mod(read_enabled_mods(modlist), mod)) if modlist.is_file() else False
+    except VfsAttestationError as exc:
+        raise RechazoDePublicacionError(_E.PRECONDICION_FALLIDA, str(exc)) from exc
+    if habilitado:
+        raise RechazoDePublicacionError(
+            _E.PRECONDICION_FALLIDA,
+            f"'{mod}' ya está habilitado en el perfil: activá el caché de nuevo, que lo publica con sus INIs",
+        )
+
+
 async def _publicar_bajo_locks(
     tx: Any,
     lo_tx: Any,
@@ -878,6 +908,8 @@ async def _publicar_bajo_locks(
         raise RechazoDePublicacionError(
             _E.PRECONDICION_FALLIDA, f"no se puede leer el almacén de journals: {exc}"
         ) from exc
+    if inis is None:
+        await asyncio.to_thread(_exigir_mod_inactivo, profiles_dir / perfil_real / "modlist.txt", mod)
     pendientes = [j for j in journals if j.name.startswith(perfil.prefijo_de_journal)]
     if pendientes:
         como_seguir = await asyncio.to_thread(como_seguir_con, perfil, pendientes[0], almacen, maquina, mods_dir)
@@ -921,9 +953,9 @@ async def _publicar_bajo_locks(
     # Review Codex #1209: una cancelación ANTES del journal no tocó ``mods/``. Con la copia terminal
     # (``mutar_hasta_terminal``) y la limpieza del staging intentada, el cierre se acredita para liberar
     # la reserva de ``load-order``, igual que el camino normal (un staging que no se pudo retirar sólo se
-    # loguea: vive fuera de ``mods/`` y no es estado de load-order); con el journal abierto no se acredita
-    # y la reserva queda para la recuperación.
-    cancelada_antes_del_journal = False
+    # loguea: vive fuera de ``mods/`` y no es estado de load-order). Desde el journal la instalación termina
+    # aunque la cancelen (#1219) y acredita ella misma: si lo dejó abierto, la reserva queda para la recuperación.
+    cancelada_sin_journal = False
     try:
         try:
             staging_mod = await mutar_hasta_terminal(
@@ -944,31 +976,34 @@ async def _publicar_bajo_locks(
             raise RechazoDePublicacionError(_E.INI_SOMBREADO, f"un INI de overwrite taparía al mod: {exc}") from exc
         except (OSError, GrassIniError) as exc:
             raise RechazoDePublicacionError(_E.PRECONDICION_FALLIDA, f"no se pudo armar el staging: {exc}") from exc
-        except asyncio.CancelledError:
-            cancelada_antes_del_journal = True
-            raise
-        if tx.lease_lost:
+        if not await siguen_las_leases(tx, lo_tx):
             raise RechazoDePublicacionError(
-                _E.LEASE_PERDIDA, "se perdió la lease de 'grass-cache' antes de publicar: mods/ no se tocó"
+                _E.LEASE_PERDIDA, "se perdió la exclusividad antes de publicar: mods/ no se tocó"
             )
         # Guardarraíl 1 (review CodeRabbit #1209): armar el staging puede tardar minutos; MO2 y el juego
         # se re-verifican justo antes de tocar ``mods/``. Achica la ventana, no la elimina.
         await asyncio.to_thread(_exigir_procesos_cerrados, process_lister)
         # 3. Journal + move-aside + rename + verificación + PUBLISHED.
-        return await _instalar(
-            tx,
-            perfil=perfil,
-            perfil_real=perfil_real,
-            almacen=almacen,
-            mods_dir=mods_dir,
-            run_id=run_id,
-            maquina=maquina,
-            staging_mod=staging_mod,
-            manifiesto=certificado.manifiesto,
-            endurecer=endurecer,
-            journal=journal,
-            inis=inis,
+        return await completar_hasta_terminal(
+            _instalar_y_acreditar(
+                tx,
+                lo_tx,
+                perfil=perfil,
+                perfil_real=perfil_real,
+                almacen=almacen,
+                mods_dir=mods_dir,
+                run_id=run_id,
+                maquina=maquina,
+                staging_mod=staging_mod,
+                manifiesto=certificado.manifiesto,
+                endurecer=endurecer,
+                journal=journal,
+                inis=inis,
+            )
         )
+    except asyncio.CancelledError:
+        cancelada_sin_journal = not journal.abierto
+        raise
     finally:
         try:
             await mutar_hasta_terminal(_limpiar_staging, corrida)
@@ -976,7 +1011,7 @@ async def _publicar_bajo_locks(
             logger.warning("Grass Cache: el staging '%s' no se pudo retirar", corrida, exc_info=True)
         # Si la limpieza se cancela de nuevo, su ``CancelledError`` sale antes de llegar acá y la
         # reserva se conserva: solo se acredita lo demostrado terminal.
-        if cancelada_antes_del_journal:
+        if cancelada_sin_journal:
             try:
                 lo_tx.acreditar_cierre()
             except LockError:
@@ -996,8 +1031,17 @@ def como_seguir_con(
     return f"Para volver a publicar: {diagnostico.que_hacer}"
 
 
+async def _instalar_y_acreditar(tx: Any, lo_tx: Any, *, journal: EstadoDelJournal, **datos: Any) -> dict[str, Any]:
+    """:func:`_instalar` y su cierre. Acredita acá porque, si la cancelaron, ya no hay quien lo haga con el resultado."""
+    resultado = await _instalar(tx, lo_tx, journal=journal, **datos)
+    if cierre_acreditable(resultado, journal):
+        lo_tx.acreditar_cierre()
+    return resultado
+
+
 async def _instalar(
     tx: Any,
+    lo_tx: Any,
     *,
     perfil: generico.PerfilDePublicacion,
     perfil_real: str,
@@ -1039,16 +1083,27 @@ async def _instalar(
             )
         return _resultado(_E.PRECONDICION_FALLIDA, f"No se journaleó la publicación: {exc}", **extra)
     journal.abierto = True
-    if tx.lease_lost:
-        await asyncio.to_thread(pub.cerrar)
-        journal.abierto = False
-        return _resultado(
-            _E.LEASE_PERDIDA, "Se perdió la lease de 'grass-cache' antes de publicar: mods/ no se tocó.", **extra
-        )
+    if not await siguen_las_leases(tx, lo_tx):
+        try:
+            await asyncio.to_thread(pub.cerrar)
+            journal.abierto = False
+        except (JournalError, OSError):
+            logger.warning("Grass Cache: el journal '%s' queda para el arranque", pub.ruta, exc_info=True)
+        return _resultado(_E.LEASE_PERDIDA, "Se perdió la exclusividad antes de publicar: mods/ no se tocó.", **extra)
     # Mismo protocolo que BodySlide (review CodeRabbit #1066): una vez INTENTADO ``PUBLISHED``, restaurar
     # el mod viejo puede contradecir al journal; el veto conserva backup y journal para el arranque.
     intento_de_publicar = threading.Event()
     abortada_tras_publicar = threading.Event()
+    # Deshacer también es un efecto: sin CUALQUIERA de las dos leases tampoco se restaura el mod previo.
+    exclusividad_perdida = threading.Event()
+
+    def _sin_exclusividad() -> bool:
+        return bool(tx.lease_lost or lo_tx.lease_lost or exclusividad_perdida.is_set())
+
+    async def _exigir_leases(antes_de: str) -> None:
+        if not await siguen_las_leases(tx, lo_tx):
+            exclusividad_perdida.set()
+            raise _LeasePerdidaError(f"se perdió la exclusividad antes de {antes_de}")
 
     def _marcar_publicada() -> None:
         intento_de_publicar.set()
@@ -1057,17 +1112,15 @@ async def _instalar(
     rollback = DirectoryRollback(
         target,
         backup_dir=pub.backup_dir,
-        should_rollback=lambda: not tx.lease_lost and not abortada_tras_publicar.is_set(),
+        should_rollback=lambda: not _sin_exclusividad() and not abortada_tras_publicar.is_set(),
         limpiar_readonly_al_borrar=True,
     )
     try:
         async with rollback:
-            if tx.lease_lost:
-                raise _LeasePerdidaError("se perdió la lease de 'grass-cache' antes de instalar")
+            await _exigir_leases("instalar")
             await mutar_hasta_terminal(os.rename, staging_mod, target)
             await mutar_hasta_terminal(_verificar_mod_publicado, target, manifiesto, inis)
-            if tx.lease_lost:
-                raise _LeasePerdidaError("se perdió la lease de 'grass-cache' antes de confirmar")
+            await _exigir_leases("confirmar")
             try:
                 await mutar_hasta_terminal(_marcar_publicada)
             except BaseException:
@@ -1093,10 +1146,10 @@ async def _instalar(
                 )
             return _resultado(_E.REVERTIDA, f"La publicación falló y el mod previo se restauró: {detalle}", **extra)
         como_seguir = await asyncio.to_thread(como_seguir_con, perfil, pub.ruta, almacen, maquina, mods_dir)
-        if tx.lease_lost:
+        if _sin_exclusividad():
             return _resultado(
                 _E.LEASE_PERDIDA,
-                f"Se perdió la lease durante la publicación y quedó a medias: {detalle}. {como_seguir}",
+                f"Se perdió la exclusividad durante la publicación y quedó a medias: {detalle}. {como_seguir}",
                 **extra,
             )
         return _resultado(

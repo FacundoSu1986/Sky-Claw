@@ -66,7 +66,7 @@ from sky_claw.local.mo2.vfs_attestation import (
     digest_seccion_modlist,
     parsear_modlist_bytes,
 )
-from sky_claw.local.tools.gch_ini import GCH_INI_REL, GchIniError, leer_gch_ini
+from sky_claw.local.tools.gch_ini import GCH_INI_REL, GchConfig, GchIniError, leer_gch_ini
 from sky_claw.local.tools.grass_ini import (
     GRASSCONTROL_REL,
     GrassControlConfig,
@@ -77,6 +77,7 @@ from sky_claw.local.tools.grass_ini import (
     escribir_archivo_atomico,
     escribir_grasscontrol_ini,
     leer_grasscontrol_efectivo,
+    parsear_grasscontrol_ini,
     verificar_sin_sombra_en_overwrite,
 )
 
@@ -142,6 +143,8 @@ class EvidenciaI2:
         set_grass_load_create: ``SetGrassLoadCreate`` efectivo de GCH en el clon; ``None`` sin GCH.
         modlist_bytes: Captura link-safe del ``modlist.txt`` del clon sobre la que se verificó I-2.
         modlist_digest: SHA-256 de la sección ``modlist.txt`` con el framing canónico del fingerprint v2.
+        mundos_forzados: ``ForceGrassWorlds`` efectivo (GCH les saca ``No Grass`` también al generar).
+        mundos_apagados: ``ForceNoGrassWorlds`` efectivo (GCH se lo pone: NGIO los saltea).
     """
 
     perfil_origen: str
@@ -152,6 +155,8 @@ class EvidenciaI2:
     set_grass_load_create: int | None
     modlist_bytes: bytes | None = None
     modlist_digest: str = ""
+    mundos_forzados: tuple[str, ...] = ()
+    mundos_apagados: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         no_permitidos = [p for p in self.proveedores if p.veredicto is not VeredictoI2.PERMITIDO]
@@ -446,18 +451,18 @@ class GrassProfileManager:
                 + ". No se genera: NGIO podría borrar esa caché."
             )
 
-        gch_habilitado, set_grass_load_create = await asyncio.to_thread(
-            self._gch_del_clon, modlist_clon, game_path, modlist_bytes=bytes_post
-        )
+        gch = await asyncio.to_thread(self._gch_del_clon, modlist_clon, game_path, modlist_bytes=bytes_post)
         return EvidenciaI2(
             perfil_origen=self._source_profile,
             perfil_clon=self._clone_profile,
             mods_excluidos=excluidos,
             proveedores=restantes,
-            gch_habilitado=gch_habilitado,
-            set_grass_load_create=set_grass_load_create,
+            gch_habilitado=gch is not None,
+            set_grass_load_create=gch.set_grass_load_create if gch is not None else None,
             modlist_bytes=bytes_post,
             modlist_digest=digest_seccion_modlist(bytes_post),
+            mundos_forzados=gch.force_grass_worlds if gch is not None else (),
+            mundos_apagados=gch.force_no_grass_worlds if gch is not None else (),
         )
 
     async def autenticar_evidencia_i2(
@@ -526,8 +531,8 @@ class GrassProfileManager:
         game_path: pathlib.Path | None,
         *,
         modlist_bytes: bytes | None = None,
-    ) -> tuple[bool, int | None]:
-        """``(GCH participa, SetGrassLoadCreate efectivo)`` del clon; falla cerrado si no genera."""
+    ) -> GchConfig | None:
+        """Configuración efectiva de GCH en el clon; ``None`` si no participa. Falla cerrado si no genera."""
         try:
             captura = modlist_bytes if modlist_bytes is not None else capturar_modlist_bytes_seguro(modlist_clon)
             activos_clon = parsear_modlist_bytes(captura)
@@ -536,7 +541,7 @@ class GrassProfileManager:
             if not mods_habilitados_con_gch(lineas_activas, self._mods_dir) and not contiene_grass_cache_helper(
                 self._data_root / "overwrite"
             ):
-                return False, None
+                return None
             ini = ganador_del_overlay(
                 GCH_INI_REL,
                 modlist_txt=modlist_clon,
@@ -545,14 +550,15 @@ class GrassProfileManager:
                 game_path=game_path,
                 modlist_bytes=captura,
             )
+            config = leer_gch_ini(ini) if ini is not None else None
             # Sin INI, GCH usa sus defaults EN CÓDIGO (``SetGrassLoadCreate=0``), no el ``1`` del zip.
-            valor = leer_gch_ini(ini).set_grass_load_create if ini is not None else 0
+            valor = config.set_grass_load_create if config is not None else 0
         except (OSError, UnicodeError, GchIniError, VfsAttestationError) as exc:
             raise GrassProfileError(
                 f"No pude leer el GrassCacheHelperNG.ini efectivo del clon ({exc}): sin saber si GCH genera "
                 "(SetGrassLoadCreate=1) no se arranca. Revisá ese INI en el mod de Grass Cache Helper NG."
             ) from exc
-        if valor != _SET_GRASS_LOAD_CREATE_DE_GENERACION:
+        if config is None or valor != _SET_GRASS_LOAD_CREATE_DE_GENERACION:
             origen = f"'{ini}'" if ini is not None else "ningún mod (GCH usa su default en código, 0)"
             raise GrassProfileError(
                 f"Grass Cache Helper NG está habilitado y su INI efectivo ({origen}) tiene SetGrassLoadCreate="
@@ -560,11 +566,37 @@ class GrassProfileManager:
                 "'SetGrassLoadCreate = 1' en el GrassCacheHelperNG.ini del mod de Grass Cache Helper NG (o "
                 "quitá el que haya en overwrite) y volvé a intentar; la caché publicada sigue usando 0."
             )
-        return True, valor
+        return config
 
     # ------------------------------------------------------------------
     # build_config_mod
     # ------------------------------------------------------------------
+
+    async def _grasscontrol_del_clon(self) -> GrassControlConfig | None:
+        """El ``GrassControl.ini`` que el mod de config va a conservar (ver ``build_config_mod``)."""
+        modlist_clon = self._data_root / "profiles" / self._clone_profile / "modlist.txt"
+        if not modlist_clon.is_file():
+            return None
+        try:
+            return await asyncio.to_thread(
+                leer_grasscontrol_efectivo,
+                modlist_clon,
+                self._mods_dir,
+                overwrite_dir=self._data_root / "overwrite",
+                excluir_mods=(self._config_mod_name,),
+            )
+        except (GrassIniError, OSError, VfsAttestationError) as exc:
+            raise GrassProfileError(
+                f"No se pudo leer el GrassControl.ini efectivo del perfil clon '{self._clone_profile}': {exc}"
+            ) from exc
+
+    async def mundos_salteados_por_ngio(self) -> tuple[str, ...]:
+        """``Skip-pregenerate-world-spaces`` efectivo (el de fábrica si no hay INI): mundos que no hay que pedir.
+
+        No alcanza con dejar la lista en el INI: con ``Only-pregenerate-world-spaces`` puesta, NGIO 2.3 la ignora.
+        """
+        efectivo = await self._grasscontrol_del_clon()
+        return (efectivo or parsear_grasscontrol_ini("")).skip_pregenerate_world_spaces
 
     async def build_config_mod(
         self,
@@ -588,9 +620,8 @@ class GrassProfileManager:
             worldspaces: EditorIDs de los worldspaces con pasto (Fase A).
             params: Overrides/extras de ``GrassControl.ini`` (pisan defaults y valores
                 conservados, y agregan claves nuevas).
-            existing_grasscontrol: Configuración efectiva previa para conservar
-                ``Extend-grass-distance``, ``DynDOLOD-Grass-Mode``,
-                ``Smooth-grass-placement`` y ``Skip-pregenerate-world-spaces``.
+            existing_grasscontrol: Configuración efectiva del usuario; se conserva entera salvo
+                ``CLAVES_DE_SKYCLAW`` y el cartel del raycast, que generando nadie puede cerrar.
 
         Returns:
             Ruta del directorio del mod creado.
@@ -613,31 +644,19 @@ class GrassProfileManager:
 
         efectivo = existing_grasscontrol
         if efectivo is None:
-            modlist_clon = clon / "modlist.txt"
-            if modlist_clon.is_file():
-                try:
-                    efectivo = await asyncio.to_thread(
-                        leer_grasscontrol_efectivo,
-                        modlist_clon,
-                        self._mods_dir,
-                        excluir_mods=(self._config_mod_name,),
-                    )
-                except (GrassIniError, OSError, VfsAttestationError) as exc:
-                    raise GrassProfileError(
-                        f"No se pudo leer el GrassControl.ini efectivo del perfil clon '{self._clone_profile}': {exc}"
-                    ) from exc
+            efectivo = await self._grasscontrol_del_clon()
 
         grass_values = construir_valores_grasscontrol(
             existente=efectivo,
             worldspaces=worldspaces,
-            use_grass_cache=True,
-            only_load_from_cache=True,
+            desatendido=True,
             overrides=params,
         )
+        ajenas = efectivo.ajenas if efectivo is not None else ()
 
         staging_dir = mod_dir.parent / f".{mod_dir.name}.{uuid.uuid4().hex}.staging"
         try:
-            await asyncio.to_thread(self._build_staging_sync, staging_dir, grass_values)
+            await asyncio.to_thread(self._build_staging_sync, staging_dir, grass_values, ajenas)
             # ``overwrite`` está por encima de los mods regulares. Validar ambos
             # outputs desde el staging antes de promover el mod y antes de tocar
             # ``modlist.txt``.
@@ -671,11 +690,13 @@ class GrassProfileManager:
                 f"({tipo_de_enlace}, {raw_mod_dir}): fail-closed para no borrar el árbol al que apunta."
             )
 
-    def _build_staging_sync(self, staging_dir: pathlib.Path, grass_values: Mapping[str, str]) -> None:
+    def _build_staging_sync(
+        self, staging_dir: pathlib.Path, grass_values: Mapping[str, str], ajenas: tuple[tuple[str, str, str], ...]
+    ) -> None:
         """Arma el mod de config en un directorio de staging limpio, sin ``.bak``."""
         (staging_dir / "SKSE" / "Plugins").mkdir(parents=True)
         self._write_meta_ini(staging_dir)
-        escribir_grasscontrol_ini(staging_dir / _GRASSCONTROL_REL, grass_values)
+        escribir_grasscontrol_ini(staging_dir / _GRASSCONTROL_REL, grass_values, ajenas=ajenas)
         self._write_ssedisplaytweaks_sync(staging_dir)
 
     def _promote_staging_sync(self, staging_dir: pathlib.Path, mod_dir: pathlib.Path) -> None:

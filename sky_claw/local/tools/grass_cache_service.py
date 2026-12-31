@@ -39,6 +39,7 @@ Disciplinas del repo:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 import functools
 import hashlib
@@ -52,7 +53,7 @@ import uuid
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from sky_claw.app.db.journal import OperationType, TransactionStatus
 from sky_claw.app.db.journal_contracts import (
@@ -72,12 +73,18 @@ from sky_claw.app.db.locks import (
 from sky_claw.app.db.rollback_veto import exception_forbids_rollback
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 from sky_claw.app.security.links import link_kind_or_raise, path_present
+from sky_claw.app.security.path_validator import assert_safe_component
 from sky_claw.config import SystemPaths
 from sky_claw.local.mo2.brokered_xedit_grass import BrokeredXEditGrassRunner
 from sky_claw.local.mo2.grass_consumo import resolver_carpeta_de_mod
 from sky_claw.local.mo2.grass_overlay import CARPETA_GRASS, EXTENSIONES_BORRADAS_POR_NGIO, carpeta_grass
+from sky_claw.local.mo2.grass_profile import EvidenciaI2, GrassProfileError
 from sky_claw.local.mo2.vfs_broker import vfs_instance_id
+from sky_claw.local.tools import grass_activacion
+from sky_claw.local.tools._dir_rollback import mutar_hasta_terminal
+from sky_claw.local.tools.bodyslide_journal import identidad_de_maquina
 from sky_claw.local.tools.cierre_historial import commitear_o_avisar
+from sky_claw.local.tools.grass_activacion import journals_de_apartado, recuperar_apartados_grass
 from sky_claw.local.tools.grass_cache_fence import (
     Adquisicion,
     FenceAdquisicionError,
@@ -100,27 +107,57 @@ from sky_claw.local.tools.grass_cache_safety import (
     APROBACION_REBUILD,
     GrassCacheMode,
     GrassCacheSafetyError,
+    InventarioCache,
+    exigir_sin_flag_alternativo,
+    exigir_sin_hold_usvfs_incidente,
+    inventariar_cache,
+    planificar_arranque,
     preparar_arranque,
+    recuperar_progreso,
     registrar_hold_usvfs_en_memoria,
     registrar_hold_usvfs_incidente,
+    ruta_del_flag,
 )
 from sky_claw.local.tools.grass_cache_verdict import (
     VeredictoCache,
     invalidar_certificacion,
 )
+from sky_claw.local.tools.grass_ini import GRASSCONTROL_REL
+from sky_claw.local.tools.grass_ini_overwrite import IniEnOverwrite, asentar_si_hace_falta, buscar_ini_en_overwrite
 from sky_claw.local.tools.grass_preflight import (
+    BloqueoDetectado,
+    BloqueoPreflightGrass,
     CacheFisicoDataInfo,
     ContextoPreflightGrass,
     ResultadoPreflightGrass,
     ejecutar_preflight_grass,
 )
-from sky_claw.local.tools.grass_publicacion import CertificadoGrassError, capturar_manifiesto, escribir_certificado
+from sky_claw.local.tools.grass_preparacion import (
+    EXPLICACION,
+    PlanDeGeneracion,
+    avisos_del_analisis,
+    huella_del_perfil,
+    modos_posibles,
+    motivo_si_el_broker_no_puede_servir,
+)
+from sky_claw.local.tools.grass_publicacion import (
+    CertificadoGrassError,
+    _exigir_procesos_cerrados,
+    capturar_manifiesto,
+    escribir_certificado,
+    listar_procesos,
+)
 from sky_claw.local.tools.stage_guard_messages import ACCION_POR_ETAPA, registrar_denegacion
 from sky_claw.local.tools.stage_readiness import StageReadinessState, VeredictoEtapa5, evaluar_guard_etapa5
-from sky_claw.local.xedit.grass_analyzer import GrassAnalyzer
+from sky_claw.local.xedit.grass_analyzer import (
+    GrassAnalyzer,
+    GrassWorldspaceReport,
+    ZeroBoundReport,
+    calcular_alcance,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Awaitable, Callable, Sequence
 
     from sky_claw.app.core.event_bus import CoreEventBus
     from sky_claw.app.db.journal import OperationJournal
@@ -132,6 +169,12 @@ if TYPE_CHECKING:
     from sky_claw.local.xedit.runner import XEditRunner
 
 logger = logging.getLogger(__name__)
+
+#: Plazo de cada script de la Fase A. xEdit carga el orden completo y recorre todos los LAND: 48 s con el Skyrim
+#: original solo, y muchos minutos con cientos de plugins.
+TIMEOUT_ANALISIS_S = 3600
+#: Con qué se le pide a xEdit el orden de carga: el runner brokered le suma TODOS los plugins habilitados del perfil.
+PLUGINS_DE_ANALISIS = ("Skyrim.esm",)
 
 #: Recurso del lock distribuido: un solo ritual de grass a la vez.
 GRASS_CACHE_RESOURCE_ID = "grass-cache"
@@ -326,8 +369,9 @@ class GenerateGrassCacheParams(BaseModel):
     """Payload de ``generate`` (validación única, compartida con la strategy).
 
     Attributes:
-        worldspaces: EditorIDs con pasto (salida de la Fase A) — obligatorio y
-            no vacío: un precache sin filtro escanearía TODO el load order.
+        worldspaces: EditorIDs a generar. Sin la clave los calcula la Fase A
+            (:meth:`GrassCacheService.preparar_generacion`). Una lista vacía se
+            rechaza: un precache sin filtro escanearía TODO el load order.
         conflicting_mods: Mods a desactivar SOLO en el clon (ENB helper, etc.).
         max_runtime_s / max_restarts / stall_threshold: Overrides opcionales de
             los presupuestos del runner.
@@ -347,17 +391,37 @@ class GenerateGrassCacheParams(BaseModel):
             queda en HOLD. También viaja al prompt HITL.
     """
 
-    model_config = ConfigDict(strict=True)
+    model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
 
-    worldspaces: list[str] = Field(min_length=1)
+    worldspaces: list[str] | None = Field(default=None, min_length=1)
     conflicting_mods: list[str] = Field(default_factory=list)
-    max_runtime_s: float | None = None
-    max_restarts: int | None = None
-    stall_threshold: int | None = None
+    max_runtime_s: float | None = Field(default=None, gt=0)
+    max_restarts: int | None = Field(default=None, ge=1)
+    stall_threshold: int | None = Field(default=None, ge=1)
     force_stage_guard: bool = False
     mode: GrassCacheMode = "new"
     rebuild_approval: str | None = None
     ack_usvfs_no_verificado: bool = False
+
+    @field_validator("worldspaces", "conflicting_mods")
+    @classmethod
+    def _componentes_unicos(cls, nombres: list[str] | None) -> list[str] | None:
+        if nombres is None:
+            return None
+        vistos: set[str] = set()
+        for nombre in nombres:
+            assert_safe_component(nombre, field="nombre de mundo o mod")
+            if not nombre.strip() or nombre != nombre.strip() or not nombre.isprintable() or nombre.lower() in vistos:
+                raise ValueError("El mundo o mod está vacío, repetido o contiene caracteres de control.")
+            vistos.add(nombre.lower())
+        return nombres
+
+    @field_validator("worldspaces")
+    @classmethod
+    def _un_mundo_por_elemento(cls, nombres: list[str] | None) -> list[str] | None:
+        if nombres and any(any(c in nombre for c in '";,=#') for nombre in nombres):
+            raise ValueError("Cada mundo tiene que ser un único EditorID sin separadores del INI.")
+        return nombres
 
     @model_validator(mode="after")
     def _rebuild_exige_aprobacion(self) -> GenerateGrassCacheParams:
@@ -631,6 +695,13 @@ def _persistir_incidente_fail_closed(
         return exc
 
 
+def _apartados_sin_recuperar(data_root: pathlib.Path) -> list[str]:
+    """Recupera lo que dejó una activación muerta, igual que el arranque, y describe lo que siga pendiente."""
+    informes = recuperar_apartados_grass(data_root=data_root, maquina=identidad_de_maquina())
+    detalles = {informe.journal.name: informe.detalle or informe.veredicto.value for informe in informes}
+    return [f"{ruta.name}: {detalles.get(ruta.name, 'sin recuperar')}" for ruta in journals_de_apartado(data_root)]
+
+
 class GrassCacheService:
     """Orquesta las Fases A→D del precache de grass bajo lock + journal.
 
@@ -693,6 +764,8 @@ class GrassCacheService:
         self._runner_factory = runner_factory if runner_factory is not None else GrassCacheRunner
         self._lock_factory = lock_factory if lock_factory is not None else SnapshotTransactionLock
         self._preflight_runner = preflight_runner if preflight_runner is not None else ejecutar_preflight_grass
+        #: El último análisis de xEdit con la clave de lo que leyó: tarda minutos y se repite antes de generar.
+        self._analisis: tuple[tuple[str, ...], GrassWorldspaceReport, ZeroBoundReport] | None = None
 
     def _ensure_runtime_deps(self) -> None:
         """Puebla (una vez) las deps de Fases B/C desde el provider lazy.
@@ -741,7 +814,17 @@ class GrassCacheService:
             overwrite_dir=overwrite_dir,
             mods_excluidos=tuple(mods_excluidos),
         )
-        return await asyncio.to_thread(self._preflight_runner, contexto)
+        informe = await asyncio.to_thread(self._preflight_runner, contexto)
+        if informe.ok and informe.plan_estacional:
+            # El preflight clasifica Seasons. Esta generación hace una pasada normal y no puede
+            # declarar completa una caché que también necesita salidas por estación (PR-S).
+            bloqueo = BloqueoDetectado(
+                BloqueoPreflightGrass.REQUIERE_PASADAS_ESTACIONALES,
+                "Seasons of Skyrim requiere pasadas de pasto por estación "
+                f"({', '.join(informe.estaciones_plan)}). La generación actual sólo admite pasto sin estaciones.",
+            )
+            return dataclasses.replace(informe, bloqueos=(bloqueo,))
+        return informe
 
     # ------------------------------------------------------------------
     # Fase A — diagnóstico bajo VFS Broker sobre el clon autorizado (PR-I)
@@ -753,8 +836,15 @@ class GrassCacheService:
         *,
         timeout: int | None = None,
         conflicting_mods: Sequence[str] = (),
+        exigir: bool = False,
     ) -> dict[str, Any]:
         """Worldspaces con pasto + zero-bounds (bajo VFS Broker sobre el clon) + preflight (PR-C).
+
+        ``editor_ids`` es el alcance que se le puede pedir a ``generate`` tal cual; ``excluidos`` dice por qué quedó
+        afuera cada uno de los otros. Los zero-bounds son un aviso: el Skyrim original trae ocho y NGIO los coloca.
+        xEdit no se vuelve a abrir si nada de lo que leyó cambió desde el análisis anterior de esta sesión.
+        Con ``exigir`` (la preparación de ``generate``) corta apenas sabe que no se va a poder generar, en vez de
+        hacer esperar el diagnóstico completo.
 
         Reconcilia el ciclo de vida con Fase B (:class:`GrassProfileManager`): adquiere
         los locks ``grass-cache`` → ``load-order``, crea el clon autorizado, aplica
@@ -842,6 +932,12 @@ class GrassCacheService:
                 extra={"pipeline_stage": 8, "tx_id": None},
             )
             causa_preflight = str(exc)
+        if exigir and (preflight is None or not preflight.ok):
+            return {
+                "success": False,
+                "message": preflight.resumen_bloqueos() if preflight is not None else str(causa_preflight),
+                **({"bloqueos": list(preflight.codigos_de_bloqueo)} if preflight is not None else {}),
+            }
 
         # Verificar que no haya un fence activo de una corrida previa sucia antes de tocar el clon.
         estado = self._raiz_de_estado()
@@ -873,12 +969,15 @@ class GrassCacheService:
         )
 
         teardown_failures: list[str] = []
+        motivos: list[str] = []
+        salteados: tuple[str, ...] = ()
         clone_dir = pm.data_root / "profiles" / pm.clone_profile
         try:
             async with tx, autoridad, lo_tx:
                 lo_tx.acreditar_cierre()
                 await tx.assert_owned(verify_db=True)
                 await lo_tx.assert_owned(verify_db=True)
+                huella = await self._huella_del_perfil(pm, game_path, conflicting_mods)
                 clon_preexistente = await asyncio.to_thread(path_present, clone_dir)
                 clone_iniciado = False
                 clone_creado = False
@@ -897,6 +996,19 @@ class GrassCacheService:
                             pm.disable_conflicting_mods(conflicting_mods),
                             descripcion="deshabilitar_mods_fase_a_grass",
                         )
+                    # El clon con los mismos mods apagados que va a tener la generación: de ahí sale qué mundos
+                    # fuerza o apaga Grass Cache Helper NG.
+                    evidencia_i2: EvidenciaI2 | None = None
+                    try:
+                        evidencia_i2 = await esperar_terminar(
+                            pm.excluir_proveedores_de_grass(game_path=game_path),
+                            descripcion="excluir_proveedores_fase_a_grass",
+                        )
+                        salteados = await pm.mundos_salteados_por_ngio()
+                    except GrassProfileError as exc:
+                        if exigir:
+                            raise
+                        motivos.append(str(exc))
                     await esperar_terminar(
                         mo2.preparar_modlist_brokered(pm.clone_profile),
                         descripcion="preparar_modlist_fase_a_grass",
@@ -914,8 +1026,18 @@ class GrassCacheService:
                         xedit_exe=xedit_exe,
                         refresh_profile=True,
                     )
-                    ws = await self._analyzer.list_grass_worldspaces(plugins, brokered_runner, timeout=timeout)
-                    zb = await self._analyzer.detect_zero_bound_grass(plugins, brokered_runner, timeout=timeout)
+                    clave = (huella, *sorted(plugins))
+                    if self._analisis is not None and self._analisis[0] == clave:
+                        _, ws, zb = self._analisis
+                    else:
+                        plazo = timeout if timeout is not None else TIMEOUT_ANALISIS_S
+                        ws = await self._analyzer.list_grass_worldspaces(plugins, brokered_runner, timeout=plazo)
+                        zb = await self._analyzer.detect_zero_bound_grass(plugins, brokered_runner, timeout=plazo)
+                    if await self._huella_del_perfil(pm, game_path, conflicting_mods) != huella:
+                        raise GrassCacheServiceError(
+                            "El perfil cambió durante el análisis de xEdit. Volvé a analizarlo."
+                        )
+                    self._analisis = (clave, ws, zb)
                 except BaseException as exc:
                     if exception_forbids_rollback(exc):
                         terminalidad_no_confirmada = True
@@ -976,6 +1098,8 @@ class GrassCacheService:
             preflight_dict: dict[str, Any] = preflight.to_dict()
             bloqueos = list(preflight.codigos_de_bloqueo)
             preflight_ok = preflight.ok
+            if not preflight_ok:
+                motivos.append(preflight.resumen_bloqueos())
         else:
             mensaje_sin_deps = (
                 f"No se pudo ejecutar el preflight: {causa_preflight}"
@@ -1010,13 +1134,29 @@ class GrassCacheService:
             bloqueos = []
             preflight_ok = False
 
-        ready = bool(ws.editor_ids) and not zb.has_findings and preflight_ok and not teardown_failures
+        alcance = calcular_alcance(
+            ws,
+            forzados=evidencia_i2.mundos_forzados if evidencia_i2 is not None else (),
+            apagados=evidencia_i2.mundos_apagados if evidencia_i2 is not None else (),
+            salteados=salteados,
+        )
+        if not alcance.mundos:
+            motivos.append("Ningún mundo de este perfil tiene pasto para generar.")
+        ready = not motivos and preflight_ok and not teardown_failures
         respuesta: dict[str, Any] = {
             "success": True,
             "message": "",
             "worldspaces": ws.to_dict(),
             "zero_bounds": zb.to_dict(),
-            "editor_ids": ws.editor_ids,
+            "editor_ids": list(alcance.mundos),
+            "excluidos": {
+                "sin_pasto_por_plugin": list(alcance.sin_pasto_por_plugin),
+                "sin_pasto_por_gch": list(alcance.sin_pasto_por_gch),
+                "salteados_por_ngio": list(alcance.salteados_por_ngio),
+            },
+            "avisos": list(avisos_del_analisis(alcance, zb)),
+            "motivos": motivos,
+            "huella": huella,
             "preflight": preflight_dict,
             "bloqueos": bloqueos,
             "ready": ready,
@@ -1035,8 +1175,148 @@ class GrassCacheService:
         motivo = bloqueo_ngio(self._vfs_broker)
         return self._error(motivo, inicio) if motivo is not None else None
 
-    async def generate(self, payload: dict[str, Any]) -> dict[str, Any]:
+    async def preparar_generacion(self, payload: dict[str, Any]) -> PlanDeGeneracion | dict[str, Any]:
+        """Todo lo que se puede saber antes de preguntar: si la corrida puede arrancar y qué mundos va a generar.
+
+        Devuelve el plan, o el dict del contrato con el motivo si no se puede (H-6: no se le pide permiso al operador
+        por una corrida que va a rechazarse). No toca la caché, ni ``overwrite``, ni el perfil: a lo sumo arma y
+        desarma el perfil temporal del análisis. ``generate`` repite cada chequeo bajo sus locks.
+        """
+        inicio = time.monotonic()
+        try:
+            params = GenerateGrassCacheParams(**payload)
+        except Exception as exc:  # noqa: BLE001 — ValidationError y afines → contrato
+            return self._error(f"Payload inválido para generate_grass_cache: {exc}", inicio)
+        if (rechazo := self.rechazo_de_generacion()) is not None:
+            return rechazo
+        try:
+            self._ensure_runtime_deps()
+            pm = self._require(self._profile_manager, "profile_manager (GrassProfileManager)")
+            game_path = self._require(self._game_path, "game_path (dir de SkyrimSE.exe — SKYRIM_PATH)")
+            if self._vfs_broker is None and not params.ack_usvfs_no_verificado:
+                return self._error("La generación desatendida requiere el VFS Broker de MO2.", inicio)
+            if self._vfs_broker is not None:
+                motivo = await motivo_si_el_broker_no_puede_servir(self._vfs_broker, pm.install_root)
+                if motivo is not None:
+                    return self._error(motivo, inicio)
+            guard = await self._stage_guard(
+                force=params.force_stage_guard, perfil=pm.data_root / "profiles" / pm.source_profile
+            )
+            if guard is not None:
+                return self._error(guard, inicio)
+            await asyncio.to_thread(self._exigir_modo_posible, params, pm, game_path)
+            ini = await asyncio.to_thread(self._ini_por_asentar, pm)
+            en_overwrite = (f"Además se va a {ini.describir()}.",) if ini is not None else ()
+            if params.worldspaces is not None:
+                preflight = await self._ejecutar_preflight(pm, game_path, mods_excluidos=params.conflicting_mods)
+                if not preflight.ok:
+                    return {
+                        **self._error(preflight.resumen_bloqueos(), inicio),
+                        "bloqueos": list(preflight.codigos_de_bloqueo),
+                    }
+                huella = await self._huella_del_perfil(pm, game_path, params.conflicting_mods)
+                return PlanDeGeneracion(tuple(params.worldspaces), huella, en_overwrite, ini)
+        except Exception as exc:  # noqa: BLE001 — el contrato exige dict; el detalle va al log
+            logger.warning(
+                "No se pudo preparar la generación de grass", exc_info=True, extra={"pipeline_stage": 8, "tx_id": None}
+            )
+            return self._error(str(exc), inicio)
+        analisis = await self.analyze_prerequisites(
+            list(PLUGINS_DE_ANALISIS), conflicting_mods=params.conflicting_mods, exigir=True
+        )
+        if not analisis["success"]:
+            return {**analisis, "duration_seconds": time.monotonic() - inicio}
+        if not analisis["ready"]:
+            motivos = [*analisis["motivos"], *analisis.get("teardown_failures", [])]
+            return self._error(" ".join(motivos) or "El análisis previo no dio el visto bueno.", inicio)
+        return PlanDeGeneracion(
+            tuple(analisis["editor_ids"]), analisis["huella"], (*en_overwrite, *analisis["avisos"]), ini
+        )
+
+    async def _huella_del_perfil(
+        self, pm: GrassProfileManager, game_path: pathlib.Path, conflicting_mods: Sequence[str]
+    ) -> str:
+        """La huella del perfil del USUARIO: el clon se crea y se borra en cada corrida."""
+        return await asyncio.to_thread(
+            functools.partial(
+                huella_del_perfil,
+                data_root=pm.data_root,
+                mods_dir=pm.mods_dir,
+                perfil=pm.source_profile,
+                game_path=game_path,
+                conflicting_mods=tuple(conflicting_mods),
+            )
+        )
+
+    def _exigir_modo_posible(
+        self, params: GenerateGrassCacheParams, pm: GrassProfileManager, game_path: pathlib.Path
+    ) -> None:
+        """El contrato de arranque sin sus efectos: ``preparar_arranque`` respalda, y eso espera al sí del operador.
+
+        Raises:
+            GrassCacheSafetyError: el mismo motivo que daría la corrida.
+        """
+        exigir_sin_hold_usvfs_incidente(self._raiz_de_estado())
+        exigir_sin_flag_alternativo(game_path)
+        if params.mode == "rebuild":
+            return  # el token ya lo exigió el payload; el respaldo se hace y se verifica al arrancar
+        inventario = self._inventario(pm, game_path)
+        planificar_arranque(
+            modo=params.mode,
+            inventario=inventario,
+            progreso_archivado=self._progreso_archivado(pm, inventario) if params.mode == "resume" else None,
+            diferir_cobertura_usvfs=True,
+        )
+
+    def _inventario(self, pm: GrassProfileManager, game_path: pathlib.Path) -> InventarioCache:
+        """Lo que hay ahora en ``overwrite/Grass`` y en el flag de progreso."""
+        grass_dir = self._overwrite_grass_dir or carpeta_grass(pm.data_root / "overwrite")
+        return inventariar_cache(grass_dir=grass_dir, flag_path=ruta_del_flag(game_path))
+
+    def _progreso_archivado(self, pm: GrassProfileManager, inventario: InventarioCache) -> bytes | None:
+        """El progreso guardado que corresponde a ESTE caché, si no hay uno vivo (el vivo manda)."""
+        if inventario.flag_progreso is not None:
+            return None
+        grass_dir = self._overwrite_grass_dir or carpeta_grass(pm.data_root / "overwrite")
+        return recuperar_progreso(self._raiz_de_estado(), inventario, grass_dir=grass_dir, perfil=pm.source_profile)
+
+    def _modos_y_motivo(
+        self, pm: GrassProfileManager, game_path: pathlib.Path
+    ) -> tuple[InventarioCache, tuple[GrassCacheMode, ...], str]:
+        """Para el estado: con qué modos se puede generar y, si no se puede, por qué. Un progreso ajeno no es progreso."""
+        inventario = self._inventario(pm, game_path)
+        archivado = False
+        with contextlib.suppress(GrassCacheSafetyError, OSError):
+            archivado = self._progreso_archivado(pm, inventario) is not None
+        modos = modos_posibles(inventario, hay_progreso_archivado=archivado)
+        return inventario, modos, self._motivo_de_hold(game_path)
+
+    def _motivo_de_hold(self, game_path: pathlib.Path) -> str:
+        if self._vfs_broker is None:
+            return "La generación desatendida requiere el VFS Broker de MO2."
+        if (motivo := bloqueo_ngio(self._vfs_broker)) is not None:
+            return motivo
+        try:
+            exigir_sin_hold_usvfs_incidente(self._raiz_de_estado())
+            exigir_sin_flag_alternativo(game_path)
+        except GrassCacheSafetyError as exc:
+            return str(exc)
+        return ""
+
+    def _ini_por_asentar(self, pm: GrassProfileManager) -> IniEnOverwrite | None:
+        """Destino y contenido exactos del INI que se explican antes de solicitar la aprobación."""
+        return buscar_ini_en_overwrite(
+            GRASSCONTROL_REL,
+            modlist_txt=pm.data_root / "profiles" / pm.source_profile / "modlist.txt",
+            mods_dir=pm.mods_dir,
+            overwrite=pm.data_root / "overwrite",
+        )
+
+    async def generate(self, payload: dict[str, Any], *, plan: PlanDeGeneracion | None = None) -> dict[str, Any]:
         """Ejecuta el precache completo; siempre devuelve el dict del contrato.
+
+        ``plan`` es lo que aprobó el operador (:meth:`preparar_generacion`). Sin plan ni ``worldspaces`` lo prepara
+        acá. Con plan, un perfil que cambió desde el análisis no arranca.
 
         Cualquier ``BaseException`` (``CancelledError``, ``KeyboardInterrupt``,
         ``SystemExit``) propaga tras cerrar el journal y correr el teardown —
@@ -1057,6 +1337,18 @@ class GrassCacheService:
         rechazo = self.rechazo_de_generacion()
         if rechazo is not None:
             return rechazo
+
+        if params.worldspaces is None and plan is None:
+            preparado = await self.preparar_generacion(payload)
+            if not isinstance(preparado, PlanDeGeneracion):
+                return preparado
+            plan = preparado
+        if plan is not None:
+            try:
+                params = GenerateGrassCacheParams(**{**payload, "worldspaces": list(plan.mundos)})
+            except ValueError as exc:
+                return self._error(f"El análisis devolvió mundos inválidos: {exc}", inicio)
+        mundos = list(params.worldspaces or ())
 
         try:
             self._ensure_runtime_deps()  # resuelve MO2/paths lazy (post-hidratación)
@@ -1126,7 +1418,7 @@ class GrassCacheService:
             snapshot_manager=self._snapshot_manager,
             resource_id=self.RESOURCE_ID,
             agent_id=self.AGENT_ID,
-            metadata={"source": "grass_cache", "worldspaces": len(params.worldspaces)},
+            metadata={"source": "grass_cache", "worldspaces": len(mundos)},
         )
         # El juego lee loadorder.txt/plugins.txt durante TODO el crash-loop: sin
         # el lock load-order, un sort de LOOT concurrente reescribiría el orden
@@ -1145,6 +1437,7 @@ class GrassCacheService:
         run_result: GrassCacheRunResult | None = None
         error_msg: str | None = None
         teardown_failures: list[str] = []
+        avisos: list[str] = []  # lo que la corrida cambió y el operador tiene que saber
         iniciado = False
         # PR-K (D-K1): manifiesto del caché certificado, capturado bajo el lock y ANTES del teardown
         # (el GrassControl.ini efectivo es el del mod de config del clon, que el teardown retira).
@@ -1188,9 +1481,28 @@ class GrassCacheService:
                 )
                 if guard_bajo_lock is not None:
                     return self._error(guard_bajo_lock, inicio)
+                if (
+                    plan is not None
+                    and await self._huella_del_perfil(pm, config.game_path, params.conflicting_mods) != plan.huella
+                ):
+                    return self._error(
+                        "El perfil cambió desde que se calcularon los mundos. Revisá los mods, plugins y ajustes. "
+                        "Volvé a pedir la generación para recalcular el plan.",
+                        inicio,
+                    )
                 bloqueo = await asyncio.to_thread(bloqueo_por_fence_scope, estado, scope)
                 if bloqueo is not None:
                     return self._error(bloqueo, inicio)
+                await _exigir_leases()
+                # Una activación que murió a mitad dejó overwrite/Grass apartado: devolverlo después de generar
+                # chocaría con los .cgid nuevos y quedaría en HOLD para siempre (#1219).
+                sin_recuperar = await mutar_hasta_terminal(_apartados_sin_recuperar, pm.data_root)
+                if sin_recuperar:
+                    return self._error(
+                        "Hay una activación del caché de pasto que quedó a medias y no se pudo recuperar "
+                        f"({'; '.join(sin_recuperar)}). Mientras siga así no se genera: overwrite/Grass no se tocó.",
+                        inicio,
+                    )
                 await _exigir_leases()
                 reserva: Adquisicion | None = None
 
@@ -1286,7 +1598,20 @@ class GrassCacheService:
                     iniciado = True
                     await self._publish(
                         "pipeline.grass_cache.started",
-                        {"worldspaces": params.worldspaces, "conflicting_mods": params.conflicting_mods},
+                        {"worldspaces": mundos, "conflicting_mods": params.conflicting_mods},
+                    )
+                    # Antes del clon: el GrassControl.ini que NGIO dejó en overwrite taparía al de la generación. El
+                    # destino sale del perfil del USUARIO; el clon apaga mods.
+                    await _exigir_reserva()
+                    avisos = await lo_tx.drenar_mutacion(
+                        asyncio.to_thread(
+                            asentar_si_hace_falta,
+                            GRASSCONTROL_REL,
+                            modlist_txt=pm.data_root / "profiles" / pm.source_profile / "modlist.txt",
+                            mods_dir=pm.mods_dir,
+                            overwrite=config.overwrite_grass_dir.parent,
+                            plan=plan,
+                        )
                     )
                     await _exigir_reserva()
                     clone_iniciado = True
@@ -1312,7 +1637,7 @@ class GrassCacheService:
                                 "deshabilitá Grass Cache Helper NG en MO2 mientras generás."
                             )
                         await _exigir_reserva()
-                        await lo_tx.drenar_mutacion(pm.build_config_mod(params.worldspaces))
+                        await lo_tx.drenar_mutacion(pm.build_config_mod(mundos))
                         if self._vfs_broker is not None:
                             await _exigir_reserva()
                             await lo_tx.drenar_mutacion(mo2.preparar_modlist_brokered(config.profile))
@@ -1393,7 +1718,7 @@ class GrassCacheService:
                                         modlist_clon=pm.data_root / "profiles" / pm.clone_profile / "modlist.txt",
                                         mods_dir=pm.mods_dir,
                                         overwrite_dir=config.overwrite_grass_dir.parent,
-                                        alcance_w=tuple(params.worldspaces),
+                                        alcance_w=tuple(mundos),
                                     )
                                 ),
                                 descripcion="capturar_manifiesto_grass",
@@ -1576,6 +1901,10 @@ class GrassCacheService:
             # limpiaron: el operador debe borrarlos a mano o el próximo run
             # fallará con "el clon ya existe" (fail-closed de create_clone_profile).
             resultado["teardown_failures"] = teardown_failures
+        if plan is not None:
+            avisos = list(dict.fromkeys((*avisos, *plan.avisos)))
+        if avisos:
+            resultado["avisos"] = avisos
         resultado["certificado_de_publicacion"] = None
         try:
             # U-09: la constancia del cleanup a medias va ANTES del cierre, para
@@ -1651,6 +1980,90 @@ class GrassCacheService:
                 descripcion="publicar_cierre_grass",
             )
         return resultado
+
+    # ------------------------------------------------------------------
+    # Estado y consumo (PR-M): lo mismo para la ventana y para el agente
+    # ------------------------------------------------------------------
+
+    async def estado(self) -> dict[str, Any]:
+        """Qué caché de pasto hay, si el juego la usa y qué se puede hacer ahora. Sólo lectura.
+
+        ``success`` dice si se pudo averiguar; cómo está la caché va en ``estado`` y ``explicacion``.
+        """
+        inicio = time.monotonic()
+        try:
+            pm, mo2, game_path = self._deps_de_consumo()
+            informe = await grass_activacion.estado_grass(mo2=mo2, perfil_mo2=pm.source_profile)
+            inventario, modos, motivo = await asyncio.to_thread(self._modos_y_motivo, pm, game_path)
+        except Exception as exc:  # noqa: BLE001 — «no se pudo leer» es una respuesta, no una excepción de la GUI
+            logger.warning("No se pudo leer el estado de la caché de pasto", exc_info=True)
+            return self._error(f"No se pudo leer el estado de la caché de pasto: {exc}", inicio)
+        estado = informe.estado
+        # Un solo componente habilitado permite desactivar, pero falta el otro para completar la activación.
+        activa = informe.mod_habilitado and informe.gch_habilitado
+        return {
+            "success": True,
+            "message": "",
+            "perfil": pm.source_profile,
+            "estado": estado.value,
+            "explicacion": EXPLICACION[estado],
+            "activa": activa,
+            "mod_habilitado": informe.mod_habilitado,
+            "gch_habilitado": informe.gch_habilitado,
+            "detalles": [f"{d.estado.value}: {d.detalle}" for d in informe.diagnosticos],
+            "puede_activar": not informe.bloquea_la_activacion
+            and not (activa and estado is grass_activacion.EstadoGrass.FRESCA),
+            "puede_desactivar": informe.mod_habilitado or informe.gch_habilitado,
+            "generar": {"disponible": not motivo, "motivo": motivo, "modos": list(modos)},
+            "archivos_en_overwrite": inventario.cgid_count,
+        }
+
+    async def motivo_para_no_conmutar(self, *, activar: bool) -> dict[str, Any] | None:
+        """Por qué activar o desactivar se rechazaría ahora; ``None`` si puede. Antes de preguntarle al operador."""
+        inicio = time.monotonic()
+        try:
+            pm, mo2, _ = self._deps_de_consumo()
+            await asyncio.to_thread(_exigir_procesos_cerrados, listar_procesos)
+            if not activar:
+                return None
+            informe = await grass_activacion.estado_grass(mo2=mo2, perfil_mo2=pm.source_profile)
+        except Exception as exc:  # noqa: BLE001 — el contrato exige dict
+            return self._error(str(exc), inicio)
+        if informe.bloquea_la_activacion:
+            detalles = "; ".join(d.detalle for d in informe.diagnosticos if d.bloquea)
+            return self._error(f"{EXPLICACION[informe.estado]} Detalle: {detalles}", inicio)
+        return None
+
+    async def activar(self) -> dict[str, Any]:
+        """Publica la caché certificada como mod y hace que el juego la use. Exige MO2 y Skyrim cerrados."""
+        return await self._conmutar(
+            functools.partial(grass_activacion.activar_grass_cache, maquina=identidad_de_maquina())
+        )
+
+    async def desactivar(self) -> dict[str, Any]:
+        """Hace que el juego deje de usar la caché, sin borrarla: vuelve el pasto generado en vivo."""
+        return await self._conmutar(grass_activacion.desactivar_grass_cache)
+
+    async def _conmutar(self, operacion: Callable[..., Awaitable[dict[str, Any]]]) -> dict[str, Any]:
+        inicio = time.monotonic()
+        try:
+            pm, mo2, _ = self._deps_de_consumo()
+        except Exception as exc:  # noqa: BLE001 — el contrato exige dict
+            return self._error(str(exc), inicio)
+        return await operacion(
+            mo2=mo2,
+            perfil_mo2=pm.source_profile,
+            lock_manager=self._lock_manager,
+            snapshot_manager=self._snapshot_manager,
+        )
+
+    def _deps_de_consumo(self) -> tuple[GrassProfileManager, MO2Controller, pathlib.Path]:
+        self._ensure_runtime_deps()
+        return (
+            self._require(self._profile_manager, "la instancia de MO2 (MO2_PATH)"),
+            self._require(self._mo2, "la instancia de MO2 (MO2_PATH)"),
+            self._require(self._game_path, "la carpeta de Skyrim (SKYRIM_PATH)"),
+        )
 
     # ------------------------------------------------------------------
     # Internos
@@ -1750,7 +2163,7 @@ class GrassCacheService:
                 vfs_config_mod=pm.config_mod_path.name if self._vfs_broker is not None else None,
                 # P1 (F-12/C1): los worldspaces pedidos son parte de la identidad de la corrida y
                 # requisito de certificación (un worldspace pedido sin artefactos no certifica).
-                worldspaces=tuple(params.worldspaces),
+                worldspaces=tuple(params.worldspaces or ()),
                 **overrides,
             )
         except ValueError as exc:

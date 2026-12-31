@@ -37,10 +37,8 @@ from sky_claw.local.mo2.vfs_attestation import build_attestation_challenge
 from sky_claw.local.mo2.vfs_broker import (
     VfsBridgeLaunchError,
     VfsBridgeTerminationError,
-    VfsBrokerError,
     VfsExecutionBroker,
     VfsWorkerDisconnectedError,
-    job_no_remitido,
 )
 from sky_claw.local.mo2.vfs_contracts import (
     ALLOWED_VFS_SESSION_TOOL_IDS,
@@ -226,23 +224,6 @@ class _Arnes:
 
     async def reconectar_bridge(self) -> None:
         await self._conectar_bridge()
-
-    async def acreditar_ngio_no_remitido(self) -> None:
-        job_id = self.manifiesto.job.job_id
-        with pytest.raises(VfsBrokerError, match="NGIO.*B4") as rechazo:
-            await asyncio.wait_for(
-                self.broker.open_session(
-                    self.manifiesto.job,
-                    challenge=self.manifiesto.challenge,
-                    mo2_root=self.manifiesto.mo2_root,
-                    virtual_data_dir=self.manifiesto.virtual_data_dir,
-                ),
-                timeout=3,
-            )
-        assert job_no_remitido(rechazo.value)
-        assert job_id not in self.broker._job_objects
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(read_authenticated_message(self.lector_bridge, self.secreto), timeout=0.1)
 
     async def lanzar_job(self) -> dict[str, Any]:
         """Somete el job y devuelve el ``launch_worker`` que recibe el bridge (el worker aún no existe)."""
@@ -746,9 +727,6 @@ async def test_toda_herramienta_del_broker_espera_la_misma_confirmacion(tmp_path
     """Se enumera la familia COMPLETA de tool_ids: un cuarto consumidor del broker nace con el fence."""
     # Arrange: submit (health, loot_sort) y open_session (texgen, dyndolod) comparten el mismo fence.
     async with _Arnes(tmp_path, tool_id=tool_id) as arnes:
-        if tool_id == "ngio":
-            await arnes.acreditar_ngio_no_remitido()
-            return
         await arnes.lanzar_job()
         crudo = await arnes.worker_crudo()
         assert (await crudo.leer(timeout=5))["type"] == "hello_ack"  # type: ignore[index]

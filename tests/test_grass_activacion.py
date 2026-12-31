@@ -8,8 +8,9 @@ Contrato que congela este archivo (decisiones D-L1..D-L6 aprobadas por el propie
 - **D-L2:** el apartado vive bajo ``<data_root>/.skyclaw/grass/apartados/`` (mismo volumen que ``overwrite``),
   sólo mueve los ``.cgid`` del manifiesto; un ``.cgid`` ajeno o alterado falla cerrado; lo que no es ``.cgid``
   no se toca; sin ``.cgid`` en el overwrite el apartado es un no-op.
-- **D-L3:** ``GrassControl.ini`` (``Use-grass-cache=True``, ``Only-load-from-cache=True``) y
-  ``GrassCacheHelperNG.ini`` (``SetGrassLoadCreate=0``) viajan dentro del mod, con el gate de sombra.
+- **D-L3:** ``GrassControl.ini`` (``Use-grass-cache=true``, ``Only-load-from-cache=false``: modo tolerante) y
+  ``GrassCacheHelperNG.ini`` (``SetGrassLoadCreate=0``) viajan dentro del mod, con el gate de sombra. El
+  ``GrassControl.ini`` que NGIO haya dejado en ``overwrite`` pasa a su mod antes de publicar.
 - **D-L4/D-L5:** vocabulario y precedencia congelados; journal y reserva se informan juntos.
 - **D-L6:** una única toma de ``grass-cache`` → ``load-order``; el journal del apartado sigue abierto hasta
   verificar el ``modlist.txt``; un fallo posterior a ``PUBLISHED`` no toca el mod publicado.
@@ -45,7 +46,13 @@ from sky_claw.local.tools import grass_publicacion as gp
 from sky_claw.local.tools import publicacion_de_mod as generico
 from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal, IdentidadDeProceso, Veredicto
 from sky_claw.local.tools.gch_ini import parsear_gch_ini
-from sky_claw.local.tools.grass_ini import DEFAULTS_GRASSCONTROL_2_3_1, parsear_grasscontrol_ini
+from sky_claw.local.tools.grass_ini import (
+    CLAVE_QUE_COMPLETA_NGIO,
+    CLAVES_DE_GENERACION,
+    DEFAULTS_GRASSCONTROL_2_3_1,
+    parsear_grasscontrol_ini,
+    renderizar_grasscontrol_ini,
+)
 from sky_claw.local.tools.rollback_reconciler import reconcile_grass_apartados
 from tests._symlink_guard import symlink_guard
 
@@ -71,8 +78,7 @@ def _ningun_proceso() -> tuple[str, ...]:
 
 def _grasscontrol(destino: pathlib.Path, **cambios: str) -> None:
     destino.parent.mkdir(parents=True, exist_ok=True)
-    valores = {**DEFAULTS_GRASSCONTROL_2_3_1, **cambios}
-    destino.write_text("[GrassConfig]\n" + "".join(f"{k} = {v}\n" for k, v in valores.items()), encoding="utf-8")
+    destino.write_bytes(renderizar_grasscontrol_ini({**DEFAULTS_GRASSCONTROL_2_3_1, **cambios}))
 
 
 class Rig:
@@ -110,12 +116,20 @@ class Rig:
         (self.perfiles / "SkyClaw-GrassCache" / "modlist.txt").write_text(
             "+SkyClaw-GrassCache-Config\n", encoding="utf-8"
         )
-        _grasscontrol(self.mods / "SkyClaw-GrassCache-Config" / "SKSE" / "Plugins" / "GrassControl.ini")
+        _grasscontrol(self.ini_del_clon)
         self.mo2 = MO2Controller(self.raiz, path_validator=PathValidator(roots=[tmp_path]))
 
     @property
     def mod(self) -> pathlib.Path:
         return self.mods / MOD
+
+    @property
+    def ini_del_usuario(self) -> pathlib.Path:
+        return self.mods / NGIO / "SKSE" / "Plugins" / "GrassControl.ini"
+
+    @property
+    def ini_del_clon(self) -> pathlib.Path:
+        return self.mods / "SkyClaw-GrassCache-Config" / "SKSE" / "Plugins" / "GrassControl.ini"
 
     def certificar(self) -> None:
         manifiesto = gp.capturar_manifiesto(
@@ -158,8 +172,9 @@ def almacen(tmp_path: pathlib.Path) -> AlmacenDeJournal:
 
 @pytest.fixture
 async def lock_manager(tmp_path: pathlib.Path) -> Any:
+    # La duración de la lease no es lo que se prueba: con 5 s, un disco cargado la vencía a mitad del test.
     manager = DistributedLockManager(
-        tmp_path / "locks.db", default_ttl=5.0, max_retries=1, backoff_base=0.01, backoff_max=0.02
+        tmp_path / "locks.db", default_ttl=120.0, max_retries=1, backoff_base=0.01, backoff_max=0.02
     )
     await manager.initialize()
     yield manager
@@ -382,7 +397,9 @@ async def test_activar_publica_con_inis_aparta_el_overwrite_y_escribe_el_modlist
     # D-L3: los INIs viajan en el mod con las claves exactas.
     plugins = rig.mod / "SKSE" / "Plugins"
     gc = parsear_grasscontrol_ini((plugins / "GrassControl.ini").read_text(encoding="utf-8"))
-    assert gc.use_grass_cache is True and gc.only_load_from_cache is True
+    # Modo tolerante (F0-E4): con ``Only-load-from-cache`` encendida NGIO apaga ``bAllowCreateGrass`` y lo que no
+    # tenga caché queda pelado, justo lo que ``SetGrassLoadCreate=0`` evita del lado de GCH.
+    assert gc.use_grass_cache is True and gc.only_load_from_cache is False
     assert gc.claves_faltantes() == frozenset()
     ini_gch = (plugins / "GrassCacheHelperNG.ini").read_bytes()
     assert parsear_gch_ini(ini_gch.decode("utf-8")).set_grass_load_create == 0
@@ -437,13 +454,20 @@ async def test_un_ini_de_gch_con_valor_no_numerico_bloquea(
     assert not rig.mod.exists()
 
 
+def _ini_de_gch_en_overwrite(rig: Rig) -> None:
+    """El de GCH no lo crea ninguna DLL: si está en ``overwrite`` lo puso alguien, y no se mueve solo."""
+    ini = rig.overwrite / "SKSE" / "Plugins" / "GrassCacheHelperNG.ini"
+    ini.parent.mkdir(parents=True, exist_ok=True)
+    ini.write_bytes(INI_GCH_DE_FABRICA)
+
+
 @pytest.mark.parametrize(
     "alterar",
     [
         pytest.param(lambda r: (r.perfil / "plugins.txt").write_bytes(b"*Otro.esm\n"), id="obsoleta"),
         pytest.param(lambda r: (r.overwrite_grass / "Ajenox000y000.cgid").write_bytes(b"x"), id="cgid-ajeno"),
         pytest.param(lambda r: (r.overwrite_grass / "Tamrielx000y001.cgid").write_bytes(b"x"), id="cgid-alterado"),
-        pytest.param(lambda r: _grasscontrol(r.overwrite / "SKSE" / "Plugins" / "GrassControl.ini"), id="ini-sombra"),
+        pytest.param(lambda r: _ini_de_gch_en_overwrite(r), id="ini-sombra"),
         pytest.param(
             lambda r: (r.perfiles / "Otro").mkdir() or (r.perfiles / "Otro" / "modlist.txt").write_text(f"+{GCH}\n"),
             id="multi-perfil",
@@ -521,7 +545,7 @@ async def test_desactivar_funciona_aunque_falte_el_certificado(
 async def test_desactivar_apaga_gch_y_el_mod_de_cache_en_una_sola_escritura(
     rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """D-L3: el mod de caché trae ``GrassControl.ini`` con ``Only-load-from-cache=True``. Desactivar deja de
+    """D-L3: el mod de caché trae ``GrassControl.ini`` con ``Use-grass-cache=true``. Desactivar deja de
     consumir la caché de verdad: GCH y el mod quedan deshabilitados en UNA escritura del embudo."""
     await _activado(rig, almacen, lock_manager)
     escrituras: list[list[str]] = []
@@ -974,7 +998,7 @@ async def test_si_la_verificacion_del_modlist_falla_se_apaga_gch_y_se_restaura(
 async def test_si_falla_el_paso_6_en_la_primera_activacion_no_queda_ni_gch_ni_el_mod_de_cache(
     rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """D-L3: el mod de caché trae ``GrassControl.ini`` con ``Only-load-from-cache=True``. Si la PRIMERA
+    """D-L3: el mod de caché trae ``GrassControl.ini`` con ``Use-grass-cache=true``. Si la PRIMERA
     activación falla en el paso 6, dejarlo habilitado haría que NGIO leyera esos valores bajo USVFS: la
     reversión pasa por el embudo y deshabilita GCH Y el mod de caché, en una sola escritura."""
     rig.certificar()
@@ -1370,19 +1394,22 @@ def test_la_activacion_abre_la_mutacion_de_load_order_antes_de_apartar() -> None
     """D-L5: el apartado sólo retiene la reserva si el crédito de cierre se bajó ANTES de mover. No se confía
     en que la publicación lo haya hecho (es un detalle interno de otro módulo)."""
     arbol = ast.parse((RAIZ / "sky_claw" / "local" / "tools" / "grass_activacion.py").read_text(encoding="utf-8"))
-    funcion = next(
-        n for n in ast.walk(arbol) if isinstance(n, ast.AsyncFunctionDef) and n.name == "_activar_bajo_locks"
-    )
-    lineas = {
-        nombre: [
-            n.lineno
-            for n in ast.walk(funcion)
-            if isinstance(n, ast.Attribute | ast.Name) and getattr(n, "attr", getattr(n, "id", None)) == nombre
-        ]
-        for nombre in ("iniciar_mutacion", "apartar_overwrite_grass")
+    funciones = [n for n in ast.walk(arbol) if isinstance(n, ast.AsyncFunctionDef | ast.FunctionDef)]
+    apartan = {
+        funcion.name: funcion
+        for funcion in funciones
+        for n in ast.walk(funcion)
+        if isinstance(n, ast.Name) and n.id == "apartar_overwrite_grass"
     }
-    assert lineas["iniciar_mutacion"] and lineas["apartar_overwrite_grass"]
-    assert max(lineas["iniciar_mutacion"]) < min(lineas["apartar_overwrite_grass"])
+    assert set(apartan) == {"_apartar_escribir_y_confirmar"}  # la única que aparta: quien se sume, abre la suya
+    funcion = apartan["_apartar_escribir_y_confirmar"]
+    abre = [
+        n.lineno
+        for n in ast.walk(funcion)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "iniciar_mutacion"
+    ]
+    aparta = [n.lineno for n in ast.walk(funcion) if isinstance(n, ast.Name) and n.id == "apartar_overwrite_grass"]
+    assert len(abre) == 1 and abre[0] < min(aparta)
 
 
 # --------------------------------------------------------------------------- anclas por enumeración
@@ -2051,3 +2078,532 @@ async def test_cancelar_reversion_con_apartado_pendiente(
     assert _reserva_load_order() == [(ga.AGENT_ID,)]
     assert rig.cgid_en_overwrite() == set()
     assert ("sin lease" if perder_lease else "fallo de restauración simulado") in caplog.text
+
+
+# --------------------------------------------------------------------------- Riesgos de #1219
+
+
+def _abrir_mo2_y_editar(rig: Rig, *, en_la_llamada: int) -> Any:
+    """Lister que, en el chequeo ``en_la_llamada``, simula al usuario abriendo MO2 y tildando un mod."""
+    llamadas = {"n": 0}
+
+    def _lister() -> tuple[str, ...]:
+        llamadas["n"] += 1
+        if llamadas["n"] < en_la_llamada:
+            return ()
+        rig.modlist.write_bytes(rig.modlist.read_bytes().replace(b"+Otro Mod", b"-Otro Mod"))
+        return ("ModOrganizer.exe",)
+
+    return _lister
+
+
+async def test_la_reversion_no_escribe_si_la_activacion_no_habia_escrito(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Que el ``modlist.txt`` haya cambiado no dice quién lo cambió. Con MO2 recién abierto, «revertir» una escritura
+    que nunca se hizo pisaría la edición del usuario."""
+    rig.certificar()
+    transiciones: list[bool] = []
+    transicion = rig.mo2.aplicar_transicion_grass
+
+    async def _anotar(**kwargs: Any) -> list[str]:
+        transiciones.append(kwargs["activar"])
+        return await transicion(**kwargs)
+
+    monkeypatch.setattr(rig.mo2, "aplicar_transicion_grass", _anotar)
+
+    # Los tres primeros chequeos de procesos son de las precondiciones y de la publicación; el cuarto, el del paso 4.
+    resultado = await _activar(rig, almacen, lock_manager, process_lister=_abrir_mo2_y_editar(rig, en_la_llamada=4))
+
+    assert resultado["estado"] == "ACTIVATION_ROLLED_BACK", resultado
+    assert transiciones == []
+    assert "-Otro Mod" in rig.lineas()  # lo que editó el usuario sigue ahí
+    assert f"-{GCH}" in rig.lineas()
+    assert rig.cgid_en_overwrite() == set(ARTEFACTOS)
+    assert _reserva_load_order() == []
+
+
+def _robar_la_lease(rig: Rig, lease: str) -> None:
+    """Otro proceso se queda con el recurso: lo sabe la base, el latido de esta corrida todavía no."""
+    db = rig.tmp / "locks.db" if lease == "grass-cache" else LoadOrderCoordination().db_path
+    with contextlib.closing(sqlite3.connect(db, timeout=30)) as con, con:
+        assert con.execute("DELETE FROM resource_locks WHERE resource_id = ?", (lease,)).rowcount == 1
+
+
+@pytest.mark.parametrize("lease", ["grass-cache", "load-order"])
+@pytest.mark.parametrize("momento", ["apartar", "confirmar", "descartar", "revertir_modlist", "restaurar_overwrite"])
+async def test_cada_efecto_pregunta_a_la_base_si_la_lease_sigue_siendo_nuestra(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch, lease: str, momento: str
+) -> None:
+    """``lease_lost`` sólo cuenta lo que ya vio el latido, que puede tardar segundos. Se enumeran los cinco efectos."""
+    rig.certificar()
+    efectos: list[str] = []
+
+    def _robar_despues_de(objeto: Any, nombre: str) -> None:
+        original = getattr(objeto, nombre)
+        if asyncio.iscoroutinefunction(original):
+
+            async def _envuelta(*a: Any, **k: Any) -> Any:
+                hecho = await original(*a, **k)
+                _robar_la_lease(rig, lease)
+                return hecho
+
+            monkeypatch.setattr(objeto, nombre, _envuelta)
+        else:
+
+            def _envuelta_sync(*a: Any, **k: Any) -> Any:
+                hecho = original(*a, **k)
+                _robar_la_lease(rig, lease)
+                return hecho
+
+            monkeypatch.setattr(objeto, nombre, _envuelta_sync)
+
+    def _anotar(objeto: Any, nombre: str) -> None:
+        original = getattr(objeto, nombre)
+
+        def _envuelta(*a: Any, **k: Any) -> Any:
+            efectos.append(nombre)
+            return original(*a, **k)
+
+        monkeypatch.setattr(objeto, nombre, _envuelta)
+
+    def _no_verifica(*_a: Any, **_k: Any) -> None:
+        if momento == "revertir_modlist":
+            _robar_la_lease(rig, lease)
+        raise ga.ActivacionNoVerificadaError("MO2 reescribió el archivo")
+
+    if momento == "apartar":
+        _anotar(ga, "apartar_overwrite_grass")
+        _robar_despues_de(gp, "_publicar_bajo_locks")
+    elif momento == "confirmar":
+        _anotar(ga.Apartado, "marcar_confirmado")
+        _robar_despues_de(ga, "_verificar_activacion")
+    elif momento == "descartar":
+        _anotar(ga.Apartado, "descartar")
+        _robar_despues_de(ga.Apartado, "marcar_confirmado")
+    else:
+        monkeypatch.setattr(ga, "_verificar_activacion", _no_verifica)
+        _anotar(ga.Apartado, "restaurar")
+        if momento == "restaurar_overwrite":
+            transicion = rig.mo2.aplicar_transicion_grass
+
+            async def _y_robar_al_revertir(**k: Any) -> Any:
+                hecho = await transicion(**k)
+                if not k["activar"]:
+                    _robar_la_lease(rig, lease)
+                return hecho
+
+            monkeypatch.setattr(rig.mo2, "aplicar_transicion_grass", _y_robar_al_revertir)
+
+    resultado = await _activar(rig, almacen, lock_manager)
+
+    assert efectos == [], f"se ejecutó {efectos} con la lease de {lease} en manos de otro"
+    if momento == "descartar":  # ya estaba confirmada y durable: lo que falta lo descarta el arranque
+        assert len(ga.journals_de_apartado(rig.raiz)) == 1
+    else:
+        assert resultado["estado"] == "HOLD_LEASE_LOST", resultado
+    if momento == "revertir_modlist":
+        assert f"+{GCH}" in rig.lineas()  # sin exclusividad tampoco se toca el modlist
+
+
+class _Compuerta:
+    """Frena una función en el hilo donde corre hasta que el test la suelta."""
+
+    def __init__(self) -> None:
+        import threading
+
+        self.llego = threading.Event()
+        self.seguir = threading.Event()
+
+    def frenar(self) -> None:
+        self.llego.set()
+        assert self.seguir.wait(timeout=30)
+
+
+async def _cancelar_con(tarea: asyncio.Task[Any], compuerta: _Compuerta) -> None:
+    assert await asyncio.to_thread(compuerta.llego.wait, 30)
+    tarea.cancel()
+    await asyncio.sleep(0.05)
+    compuerta.seguir.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(tarea, timeout=30)
+
+
+@pytest.mark.parametrize("momento", ["apartando", "escribiendo", "verificando", "confirmando"])
+async def test_cancelar_a_mitad_de_la_activacion_no_deja_nada_a_medias(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch, momento: str
+) -> None:
+    """Antes de confirmar se compensa la escritura propia (#1345). Una confirmación iniciada termina.
+    En ambos casos quedan resueltos el apartado y la reserva al propagar la cancelación."""
+    rig.certificar()
+    compuerta = _Compuerta()
+    objeto, nombre = {
+        "apartando": (ga, "apartar_overwrite_grass"),
+        "escribiendo": (grass_consumo, "fallas_estructurales"),
+        "verificando": (ga, "_verificar_activacion"),
+        "confirmando": (ga.Apartado, "marcar_confirmado"),
+    }[momento]
+    original = getattr(objeto, nombre)
+
+    def _frenada(*a: Any, **k: Any) -> Any:
+        if not compuerta.seguir.is_set():
+            compuerta.frenar()
+        return original(*a, **k)
+
+    monkeypatch.setattr(objeto, nombre, _frenada)
+    await _cancelar_con(asyncio.create_task(_activar(rig, almacen, lock_manager)), compuerta)
+
+    if momento == "confirmando":
+        assert {f"+{GCH}", f"+{MOD}"} <= set(rig.lineas())
+        assert rig.cgid_en_overwrite() == set()
+    else:
+        assert not {f"+{GCH}", f"+{MOD}"}.intersection(rig.lineas())
+        assert rig.cgid_en_overwrite() == set(ARTEFACTOS)
+    assert ga.journals_de_apartado(rig.raiz) == []
+    assert _reserva_load_order() == []
+
+
+async def test_cancelar_a_mitad_de_la_desactivacion_termina_de_apagar(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hermano: la escritura que apaga GCH también termina, y la reserva de ``load-order`` no queda tomada."""
+    await _activado(rig, almacen, lock_manager)
+    compuerta = _Compuerta()
+    original = ga._leer_lineas
+
+    def _frenada(ruta: pathlib.Path) -> list[str]:
+        if not compuerta.seguir.is_set():
+            compuerta.frenar()
+        return original(ruta)
+
+    monkeypatch.setattr(ga, "_leer_lineas", _frenada)
+
+    await _cancelar_con(asyncio.create_task(_desactivar(rig, lock_manager)), compuerta)
+
+    assert f"-{GCH}" in rig.lineas()
+    assert f"-{MOD}" in rig.lineas()
+    assert _reserva_load_order() == []
+
+
+def _cambiar_ini(rig: Rig, nombre: str, viejo: str, nuevo: str) -> None:
+    ini = rig.mod / "SKSE" / "Plugins" / nombre
+    texto = ini.read_text(encoding="utf-8")
+    assert viejo in texto, texto
+    ini.write_text(texto.replace(viejo, nuevo), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "danar",
+    [
+        pytest.param(lambda r: (r.mod / "SKSE/Plugins/GrassControl.ini").unlink(), id="falta-grasscontrol"),
+        pytest.param(lambda r: (r.mod / "SKSE/Plugins/GrassCacheHelperNG.ini").unlink(), id="falta-ini-de-gch"),
+        pytest.param(
+            lambda r: _cambiar_ini(r, "GrassControl.ini", "Use-grass-cache=true", "Use-grass-cache=false"),
+            id="use-grass-cache",
+        ),
+        pytest.param(
+            lambda r: _cambiar_ini(r, "GrassControl.ini", "Only-load-from-cache=false", "Only-load-from-cache=true"),
+            id="only-load-from-cache",
+        ),
+        pytest.param(
+            lambda r: _cambiar_ini(r, "GrassCacheHelperNG.ini", "SetGrassLoadCreate = 0", "SetGrassLoadCreate = 1"),
+            id="set-grass-load-create",
+        ),
+    ],
+)
+async def test_sin_los_inis_de_consumo_como_se_publicaron_no_esta_fresca(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, danar: Any
+) -> None:
+    """Los ``.cgid`` están, pero el juego no los usa (o vuelve al modo que deja sin pasto): eso no es ``fresca``."""
+    await _activado(rig, almacen, lock_manager)
+    danar(rig)
+
+    informe = await _estado(rig, almacen)
+
+    assert informe.estado is ga.EstadoGrass.CONSUMIDOR_SIN_CACHE, informe.como_dict()
+    assert informe.como_dict()["success"] is False
+    assert grass_consumo.fallas_estructurales(rig.lineas(), mods_dir=rig.mods, perfil=PERFIL)
+
+
+async def test_cambiar_una_clave_de_generacion_con_la_cache_activa_la_vuelve_obsoleta(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any
+) -> None:
+    """D-D9: el estado y la activación resuelven el MISMO ``GrassControl.ini``, el del usuario. Leyendo el que trae el
+    propio mod de caché, el estado decía ``fresca`` y volver a activar la rechazaba por obsoleta."""
+    await _activado(rig, almacen, lock_manager)
+    _grasscontrol(rig.ini_del_usuario, **{"Global-grass-scale": "1.5"})
+
+    informe = await _estado(rig, almacen)
+    resultado = await _activar(rig, almacen, lock_manager)
+
+    assert informe.estado is ga.EstadoGrass.OBSOLETA, informe.como_dict()
+    assert resultado["estado"] == "BLOCKED"
+
+
+async def test_solo_vuelven_vieja_la_cache_las_claves_que_cambian_lo_que_ngio_guarda(
+    rig: Rig, almacen: AlmacenDeJournal
+) -> None:
+    """Cada clave de generación, y sólo ellas: pedir otras horas de generación por una que NGIO ignora no sirve.
+
+    ``Extend-grass-distance`` y ``DynDOLOD-Grass-Mode`` son las que la guía de DynDOLOD manda cambiar DESPUÉS de tener
+    la caché; al generar, NGIO las fuerza apagadas.
+    """
+    rig.certificar()
+    otro = {"true": "false", "false": "true"}
+    vuelven_vieja: set[str] = set()
+    for clave, valor in DEFAULTS_GRASSCONTROL_2_3_1.items():
+        _grasscontrol(rig.ini_del_usuario, **{clave: otro.get(valor, "7")})
+        if (await _estado(rig, almacen)).estado is ga.EstadoGrass.OBSOLETA:
+            vuelven_vieja.add(clave)
+    assert vuelven_vieja == set(CLAVES_DE_GENERACION) - {CLAVE_QUE_COMPLETA_NGIO}
+    assert not vuelven_vieja & {"Extend-grass-distance", "DynDOLOD-Grass-Mode", "Overwrite-grass-distance"}
+
+
+async def test_la_lista_que_completa_ngio_no_es_un_cambio_del_usuario(rig: Rig, almacen: AlmacenDeJournal) -> None:
+    """NGIO agrega ``Grass-cliffs-forms`` solo: que esté de un lado y no del otro no invalida la caché. Un cambio sí."""
+    _grasscontrol(rig.ini_del_clon, **{CLAVE_QUE_COMPLETA_NGIO: "13303:Skyrim.esm"})
+    rig.certificar()
+    assert (await _estado(rig, almacen)).estado is ga.EstadoGrass.SIN_PUBLICAR
+    _grasscontrol(rig.ini_del_usuario, **{CLAVE_QUE_COMPLETA_NGIO: "13303:skyrim.esm"})
+    assert (await _estado(rig, almacen)).estado is ga.EstadoGrass.SIN_PUBLICAR
+    _grasscontrol(rig.ini_del_usuario, **{CLAVE_QUE_COMPLETA_NGIO: "13304:Skyrim.esm"})
+    assert (await _estado(rig, almacen)).estado is ga.EstadoGrass.OBSOLETA
+
+
+@pytest.mark.parametrize("ini", ["ngio", "gch"])
+async def test_un_ajuste_que_todavia_no_llega_al_juego_se_avisa_y_se_aplica_al_reactivar(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, ini: str
+) -> None:
+    """El mod de caché lleva copias de los dos INIs y las tapa: el usuario cambia el suyo y en el juego no pasa nada."""
+    await _activado(rig, almacen, lock_manager)
+    if ini == "ngio":
+        _grasscontrol(rig.ini_del_usuario, **{"Extend-grass-distance": "true", "Overwrite-grass-distance": "9000"})
+    else:
+        (rig.mods / GCH / "SKSE" / "Plugins" / "GrassCacheHelperNG.ini").write_bytes(
+            INI_GCH_DE_FABRICA.replace(b"UsingGrassLOD = 0", b"UsingGrassLOD = 1")
+        )
+
+    informe = await _estado(rig, almacen)
+    assert informe.estado is ga.EstadoGrass.SOMBREADA, informe.como_dict()
+    assert informe.bloquea_la_activacion is False
+    resultado = await _activar(rig, almacen, lock_manager)
+
+    assert resultado["success"] is True, resultado["message"]
+    plugins = rig.mod / "SKSE" / "Plugins"
+    if ini == "ngio":
+        publicado = parsear_grasscontrol_ini((plugins / "GrassControl.ini").read_text(encoding="utf-8"))
+        assert publicado.extend_grass_distance is True
+        assert publicado.obtener("Overwrite-grass-distance") == "9000"
+    else:
+        assert parsear_gch_ini((plugins / "GrassCacheHelperNG.ini").read_text(encoding="utf-8")).using_grass_lod == 1
+    assert (await _estado(rig, almacen)).estado is ga.EstadoGrass.FRESCA
+
+
+async def test_el_grasscontrol_que_ngio_dejo_en_overwrite_pasa_a_su_mod_al_activar(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any
+) -> None:
+    """Le pasa a cualquiera que haya jugado una vez con NGIO: antes había que ir a MO2 a moverlo a mano."""
+    rig.certificar()
+    en_overwrite = rig.overwrite / "SKSE" / "Plugins" / "GrassControl.ini"
+    _grasscontrol(en_overwrite, **{"Overwrite-grass-distance": "9000"})
+    del_usuario = en_overwrite.read_bytes()
+    informe = await _estado(rig, almacen)
+    assert informe.estado is ga.EstadoGrass.SOMBREADA and informe.bloquea_la_activacion is False
+
+    resultado = await _activar(rig, almacen, lock_manager)
+
+    assert resultado["success"] is True, resultado["message"]
+    assert not en_overwrite.exists()
+    assert rig.ini_del_usuario.read_bytes() == del_usuario
+    publicado = (rig.mod / "SKSE" / "Plugins" / "GrassControl.ini").read_text(encoding="utf-8")
+    assert parsear_grasscontrol_ini(publicado).obtener("Overwrite-grass-distance") == "9000"
+    assert [NGIO in aviso for aviso in resultado["avisos"]] == [True]
+    assert (await _estado(rig, almacen)).estado is ga.EstadoGrass.FRESCA
+
+
+async def test_sin_ngio_habilitado_el_ini_de_overwrite_no_se_toca(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any
+) -> None:
+    rig.certificar()
+    en_overwrite = rig.overwrite / "SKSE" / "Plugins" / "GrassControl.ini"
+    _grasscontrol(en_overwrite)
+    antes = en_overwrite.read_bytes()
+    rig.modlist.write_bytes(rig.modlist.read_bytes().replace(f"+{NGIO}".encode(), f"-{NGIO}".encode()))
+
+    resultado = await _activar(rig, almacen, lock_manager)
+
+    assert resultado["estado"] == "BLOCKED"
+    assert "Overwrite" in resultado["message"]
+    assert en_overwrite.read_bytes() == antes
+    assert not rig.mod.exists()
+
+
+async def test_un_mod_que_tapa_al_de_cache_lo_corrige_la_activacion(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any
+) -> None:
+    """La sombra por prioridad la arregla la propia transición (sube el mod): bloquear por eso no tenía salida."""
+    await _activado(rig, almacen, lock_manager)
+    (rig.mods / "Otro Mod" / "Grass").mkdir()
+    rig.modlist.write_bytes(BOM + f"+Otro Mod\r\n+{MOD}\r\n-{GCH}\r\n+{NGIO}\r\n".encode())
+    assert (await _estado(rig, almacen)).estado is ga.EstadoGrass.SOMBREADA
+
+    resultado = await _activar(rig, almacen, lock_manager)
+
+    assert resultado["success"] is True, resultado["message"]
+    assert rig.lineas()[0] == f"+{MOD}"
+    assert (await _estado(rig, almacen)).estado is ga.EstadoGrass.FRESCA
+
+
+async def test_la_activacion_conserva_como_estaba_escrito_el_mod_de_cache(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any
+) -> None:
+    """Igual que ``add_mod_to_modlist``: el nombre que ya estaba en el perfil no se reescribe."""
+    rig.certificar()
+    rig.modlist.write_bytes(BOM + f"+Otro Mod\r\n-{MOD.lower()}\r\n-{GCH}\r\n+{NGIO}\r\n".encode())
+
+    resultado = await _activar(rig, almacen, lock_manager)
+
+    assert resultado["success"] is True, resultado["message"]
+    assert rig.lineas() == [f"+{MOD.lower()}", "+Otro Mod", f"+{GCH}", f"+{NGIO}"]
+
+
+def _no_se_puede_mirar(monkeypatch: pytest.MonkeyPatch, nombre: str) -> None:
+    original = grass_consumo.contiene_grass_cache_helper
+
+    def _mirar(carpeta: pathlib.Path) -> bool:
+        if carpeta.name == nombre:
+            raise PermissionError(f"sin permiso para leer '{carpeta}'")
+        return original(carpeta)
+
+    monkeypatch.setattr(grass_consumo, "contiene_grass_cache_helper", _mirar)
+
+
+async def test_con_una_carpeta_ilegible_no_se_puede_apagar_el_mod_de_cache(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La otra cara: lo que no se pudo mirar podría ser GCH, así que sacarle la caché sigue sin permitirse."""
+    await _activado(rig, almacen, lock_manager)
+    await rig.mo2.toggle_mod_in_modlist(GCH, PERFIL, enable=False)
+    _no_se_puede_mirar(monkeypatch, "Otro Mod")
+
+    with pytest.raises(GrassCacheHelperSinCacheError):
+        await rig.mo2.toggle_mod_in_modlist(MOD, PERFIL, enable=False)
+
+
+@pytest.mark.parametrize(
+    ("campo", "valor"),
+    [
+        ("duenio_pid", "123"),
+        ("duenio_pid", None),
+        ("duenio_pid", True),
+        ("duenio_creado", "ayer"),
+        ("duenio_creado", None),
+        ("estado", 3),
+        ("estado", ["SETTING_ASIDE"]),
+        ("perfil", 3),
+        ("maquina", None),
+    ],
+)
+def test_un_journal_con_un_tipo_inesperado_no_corta_el_barrido(rig: Rig, campo: str, valor: Any) -> None:
+    """Con el checksum bien calculado: el ``TypeError`` dejaba sin recuperar a todos los que venían después."""
+    apartado = _apartar(rig, duenio=_duenio_muerto())
+    sano = apartado.ruta.read_bytes()
+    roto = "0" * 32
+    documento = {**apartado.documento, "run_id": roto, campo: valor}
+    apartado.ruta.with_name(f"{roto}.json").write_bytes(ga._con_integridad(documento))
+    assert apartado.ruta.read_bytes() == sano
+
+    informes = ga.recuperar_apartados_grass(data_root=rig.raiz, maquina=MAQUINA)
+
+    # El roto va primero en el barrido (orden por nombre) y el sano se recupera igual.
+    assert [i.veredicto for i in informes] == [Veredicto.HOLD_JOURNAL_CORRUPTO, Veredicto.RESTAURADO]
+
+
+@symlink_guard
+def test_el_apartado_rechaza_un_overwrite_enlazado_antes_de_listarlo(
+    rig: Rig, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig.certificar()
+    manifiesto = gp.leer_certificado(mods_dir=rig.mods, perfil=PERFIL).manifiesto
+    ajeno = tmp_path / "ajeno"
+    rig.overwrite.rename(ajeno)
+    rig.overwrite.symlink_to(ajeno, target_is_directory=True)
+    listadas: list[pathlib.Path] = []
+    original = ga.carpeta_grass_estricta
+    monkeypatch.setattr(ga, "carpeta_grass_estricta", lambda base: listadas.append(base) or original(base))
+
+    with pytest.raises(ga._RutaNoConfiableError):
+        ga.apartar_overwrite_grass(
+            data_root=rig.raiz,
+            perfil=PERFIL,
+            manifiesto=manifiesto,
+            run_id=RUN_ID,
+            maquina=MAQUINA,
+            endurecer=_sin_endurecer,
+        )
+
+    assert listadas == []
+
+
+@symlink_guard
+def test_un_archivo_cambiado_por_un_enlace_mientras_se_lo_mira_no_cuenta_como_el_apartado(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Entre preguntar «¿es un enlace?» y abrirlo lo pudieron cambiar: se comprueba lo que quedó ABIERTO."""
+    import hashlib
+
+    ruta, ajeno = tmp_path / "a.cgid", tmp_path / "ajeno.cgid"
+    ruta.write_bytes(b"pasto")
+    ajeno.write_bytes(b"pasto")
+    original = ga.link_kind_or_raise
+
+    def _cambiar_despues_de_mirar(candidata: pathlib.Path) -> Any:
+        tipo = original(candidata)
+        candidata.unlink()
+        candidata.symlink_to(ajeno)
+        return tipo
+
+    monkeypatch.setattr(ga, "link_kind_or_raise", _cambiar_despues_de_mirar)
+
+    assert ga._es_el_cgid_apartado(ruta, hashlib.sha256(b"pasto").hexdigest()) is False
+
+
+async def test_activar_recupera_primero_lo_que_dejo_una_corrida_muerta(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any
+) -> None:
+    """Un arranque inmediato tras la caída se omite (la lease del muerto sigue viva) y nadie volvía a intentarlo: la
+    activación quedaba bloqueada hasta reabrir Sky-Claw."""
+    _apartar(rig, duenio=_duenio_muerto())
+    assert len(ga.journals_de_apartado(rig.raiz)) == 1
+
+    resultado = await _activar(rig, almacen, lock_manager)
+
+    assert resultado["success"] is True, resultado["message"]
+    assert ga.journals_de_apartado(rig.raiz) == []
+    assert rig.cgid_en_overwrite() == set()
+    assert f"+{GCH}" in rig.lineas()
+
+
+async def test_publicar_sin_inis_se_rechaza_si_el_perfil_ya_consume_la_cache(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any
+) -> None:
+    """La entrada que publica sin activar reemplaza el mod entero: le sacaría los INIs de consumo a un perfil activo."""
+    await _activado(rig, almacen, lock_manager)
+    antes = _bytes_del_arbol(rig.mod)
+
+    resultado = await gp.publicar_grass_cache(
+        perfil_mo2=PERFIL,
+        mods_dir=rig.mods,
+        profiles_dir=rig.perfiles,
+        overwrite_grass_dir=rig.mod / "grass",
+        lock_manager=lock_manager,
+        snapshot_manager=FileSnapshotManager(rig.tmp / "snaps"),
+        maquina=MAQUINA,
+        almacen=almacen,
+        process_lister=_ningun_proceso,
+        endurecer=_sin_endurecer,
+    )
+
+    assert resultado["estado"] == "PRECONDITION_FAILED", resultado
+    assert "activá" in resultado["message"]
+    assert _bytes_del_arbol(rig.mod) == antes

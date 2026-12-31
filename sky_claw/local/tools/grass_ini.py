@@ -43,56 +43,117 @@ if TYPE_CHECKING:
 
 #: Ruta relativa de ``GrassControl.ini`` dentro de un mod MO2 o de ``overwrite``.
 GRASSCONTROL_REL = pathlib.PurePosixPath("SKSE/Plugins/GrassControl.ini")
-#: Sección exigida por NGIO-NG (``CSimpleIniA``, ``[GrassConfig]``).
+#: Sección principal de NGIO-NG; el raycast y el diálogo del menú viven en otras dos (ver el catálogo).
 GRASSCONTROL_SECTION = "GrassConfig"
 #: Clave que restringe la pregeneración a los worldspaces con pasto.
 CLAVE_WORLDSPACES = "Only-pregenerate-world-spaces"
 
-#: Claves efectivas que se conservan al regenerar ``GrassControl.ini`` salvo override explícito.
-CLAVES_CONSERVADAS_GRASSCONTROL: tuple[str, ...] = (
-    "Extend-grass-distance",
-    "DynDOLOD-Grass-Mode",
-    "Smooth-grass-placement",
-    "Skip-pregenerate-world-spaces",
+#: Claves que decide Sky-Claw en todo ``GrassControl.ini`` que escribe. TODO lo demás es del usuario y se copia:
+#: ese INI tapa al suyo, así que lo que no se copie se pierde sin aviso (caminos, rocas, densidad, distancia).
+CLAVES_DE_SKYCLAW: tuple[str, ...] = (
+    "Use-grass-cache",
+    "Only-load-from-cache",
+    "Updating-Cache",
+    "Asked-Enable-Raycast-Warning",
 )
+_CLAVE_CARTEL_DE_RAYCAST = "Ray-cast-error-message"
+#: Única clave de NGIO-NG 2.3.1 sin valor de fábrica acá: es una lista larga de FormIDs de upstream. Si el usuario
+#: no la tiene, la agrega NGIO, con el valor de SU versión, dentro del mismo archivo (abre el handle que resuelve MO2).
+CLAVE_QUE_COMPLETA_NGIO = "Grass-cliffs-forms"
 
-#: Conjunto completo de claves documentadas de NGIO-NG 2.3.1 (F0-E2).
-#: Incluir todas evita que NGIO-NG 2.3.1 reescriba ``GrassControl.ini`` en ``overwrite/``
-#: y evita el diálogo modal de raycast en el menú principal.
-DEFAULTS_GRASSCONTROL_2_3_1: Mapping[str, str] = MappingProxyType(
+#: Claves de NGIO-NG 2.3.1 por sección, con su valor de fábrica. Fuente: el INI que escribió la DLL real (rig F0-E2),
+#: las cadenas del binario y ``Config.h`` de esa versión. NGIO busca cada clave en SU sección: una corrida o mal
+#: escrita le falta, y entonces reescribe el archivo. ``-1`` en ``Overwrite-*``/``Ensure-*`` es «respetar los INIs del
+#: juego»; un ``0`` ahí REEMPLAZA el ajuste (distancia de pasto cero = juego sin pasto).
+CATALOGO_GRASSCONTROL_2_3_1: Mapping[str, Mapping[str, str]] = MappingProxyType(
     {
-        "Use-grass-cache": "False",
-        "Only-load-from-cache": "False",
-        "Extend-grass-distance": "False",
-        "Extend-grass-count": "False",
-        "Super-dense-grass": "False",
-        "Super-dense-mode": "8",
-        "DynDOLOD-Grass-Mode": "0",
-        "Overwrite-grass-distance": "0",
-        "Overwrite-grass-fade-range": "0",
-        "Overwrite-min-grass-size": "0",
-        "Global-grass-scale": "1",
-        "Ensure-max-grass-types-setting": "15",
-        "Only-pregenerate-world-spaces": '""',
-        "Skip-pregenerate-world-spaces": '""',
-        "Max-failures-per-cell": "2",
-        "Asked-Enable-Raycast-Warning": "True",
-        "Ray-cast-error-message": "False",
-        "Grass-cliffs-min-slope": "0",
-        "Grass-cliffs-max-slope": "0",
-        "Collision-preload-grid": "False",
-        "Overwrite-grass-fade-in-time": "0",
-        "Freeze-check-interval": "60",
-        "Freeze-check-timeout": "60",
-        "Updating-Cache": "False",
-        "Load-from-BSA": "True",
-        "Threaded-grass-placement": "True",
-        "Smooth-grass-placement": "True",
+        "Debug": MappingProxyType({"Debug-Log-Enable": "false", "Asked-Enable-Raycast-Warning": "false"}),
+        "RayCastConfig": MappingProxyType(
+            {
+                "Ray-cast-enabled": "true",
+                "Ray-cast-height": "150.000000",
+                "Ray-cast-depth": "5.000000",
+                "Ray-cast-collision-layers": "1 2 13 20 31",
+                "Ray-cast-ignore-forms": "",
+                "Ray-cast-texture-forms": "",
+                "Ray-cast-ignore-grass-forms": "",
+                "Ray-cast-texture-width": "5.000000",
+                "Grass-cliffs-enabled": "true",
+                "Ray-cast-mode": "1",
+                "Ray-cast-width": "0.000000",
+                "Ray-cast-width-multiplier": "0.300000",
+                _CLAVE_CARTEL_DE_RAYCAST: "true",
+            }
+        ),
+        GRASSCONTROL_SECTION: MappingProxyType(
+            {
+                "Super-dense-grass": "false",
+                "Super-dense-mode": "8",
+                "Profiler-report": "false",
+                "Use-grass-cache": "false",
+                "Extend-grass-distance": "false",
+                "Collision-preload-grid": "11",
+                "Extend-grass-count": "true",
+                "Ensure-max-grass-types-setting": "-1",
+                "Overwrite-grass-distance": "-1",
+                "Overwrite-grass-fade-range": "-1",
+                "Overwrite-min-grass-size": "-1",
+                "Overwrite-grass-fade-in-time": "0.000000",
+                "Global-grass-scale": "1.000000",
+                "Only-load-from-cache": "false",
+                "Skip-pregenerate-world-spaces": "DLC2ApocryphaWorld;DLC01Boneyard;WindhelmPitWorldspace",
+                CLAVE_WORLDSPACES: "",
+                "DynDOLOD-Grass-Mode": "0",
+                "Max-Failures": "2",
+                "Freeze-check-enabled": "true",
+                "Freeze-check-time": "90000",
+                "Updating-Cache": "false",
+                "Load-from-BSA": "false",
+                "Threaded-grass-placement": "true",
+                "Smooth-grass-placement": "true",
+            }
+        ),
     }
 )
+DEFAULTS_GRASSCONTROL_2_3_1: Mapping[str, str] = MappingProxyType(
+    {clave: valor for claves in CATALOGO_GRASSCONTROL_2_3_1.values() for clave, valor in claves.items()}
+)
 
+#: Claves que cambian el pasto que NGIO GUARDA en la caché. Faltan a propósito ``Extend-grass-distance`` y
+#: ``DynDOLOD-Grass-Mode``: al generar, NGIO las fuerza apagadas, así que cambiarlas no la vuelve vieja.
+CLAVES_DE_GENERACION: tuple[str, ...] = (
+    "Ray-cast-enabled",
+    "Ray-cast-height",
+    "Ray-cast-depth",
+    "Ray-cast-collision-layers",
+    "Ray-cast-ignore-forms",
+    "Ray-cast-texture-forms",
+    "Ray-cast-ignore-grass-forms",
+    "Ray-cast-texture-width",
+    "Grass-cliffs-enabled",
+    CLAVE_QUE_COMPLETA_NGIO,
+    "Ray-cast-mode",
+    "Ray-cast-width",
+    "Ray-cast-width-multiplier",
+    "Super-dense-grass",
+    "Super-dense-mode",
+    "Extend-grass-count",
+    "Ensure-max-grass-types-setting",
+    "Overwrite-min-grass-size",
+    "Global-grass-scale",
+    "Skip-pregenerate-world-spaces",
+    "Threaded-grass-placement",
+    "Smooth-grass-placement",
+)
+
+_SECCION_POR_MINUSCULA: Mapping[str, str] = MappingProxyType(
+    {
+        CLAVE_QUE_COMPLETA_NGIO.lower(): "RayCastConfig",
+        **{clave.lower(): seccion for seccion, claves in CATALOGO_GRASSCONTROL_2_3_1.items() for clave in claves},
+    }
+)
 _CANONICO_POR_MINUSCULA: Mapping[str, str] = MappingProxyType(
-    {clave.lower(): clave for clave in DEFAULTS_GRASSCONTROL_2_3_1}
+    {clave.lower(): clave for clave in (*DEFAULTS_GRASSCONTROL_2_3_1, CLAVE_QUE_COMPLETA_NGIO)}
 )
 _BOM = b"\xef\xbb\xbf"
 _COMMENT_PREFIXES = (";", "#")
@@ -425,24 +486,27 @@ def escribir_archivo_atomico(path: pathlib.Path, data: bytes) -> None:
 
 
 def _parsear_bool_simpleini(valor: str, *, default: bool = False) -> bool:
-    """Semántica ``CSimpleIniA::GetBoolValue``: mira el primer carácter no vacío."""
-    limpio = valor.strip()
-    if not limpio:
-        return default
-    primero = limpio[0].lower()
-    if primero in ("t", "y", "1"):
+    """Semántica ``CSimpleIniA::GetBoolValue``: mira el primer carácter (y el segundo en ``on``/``off``)."""
+    limpio = valor.strip().lower()
+    if limpio[:1] in ("t", "y", "1") or limpio[:2] == "on":
         return True
-    if primero in ("f", "n", "0"):
+    if limpio[:1] in ("f", "n", "0") or limpio[:2] == "of":
         return False
     return default
 
 
+def _parsear_entero_simpleini(valor: str, *, default: int = 0) -> int:
+    """Semántica ``CSimpleIniA::GetLongValue``: con texto de más después del número, vale el default."""
+    try:
+        return int(valor.strip(), 10)
+    except ValueError:
+        return default
+
+
 def _parsear_lista_worldspaces(valor: str) -> tuple[str, ...]:
     """Parsea ``"WorldA;WorldB"`` (entre comillas o sin ellas) a tupla de EditorIDs."""
-    limpio = valor.strip()
-    if len(limpio) >= 2 and limpio[0] == '"' and limpio[-1] == '"':
-        limpio = limpio[1:-1]
-    return tuple(item.strip() for item in limpio.split(";") if item.strip())
+    # NGIO recorta espacios y comillas de las puntas del valor y de cada elemento.
+    return tuple(limpio for item in valor.split(";") if (limpio := item.strip(' \t"')))
 
 
 def formatear_worldspaces_ngio(worldspaces: Sequence[str]) -> str:
@@ -450,11 +514,61 @@ def formatear_worldspaces_ngio(worldspaces: Sequence[str]) -> str:
     return '"' + ";".join(worldspaces) + '"'
 
 
+def seccion_de_clave(clave: str) -> str:
+    """Sección donde NGIO lee *clave*; las que no están en el catálogo van a ``[GrassConfig]``."""
+    return _SECCION_POR_MINUSCULA.get(clave.lower(), GRASSCONTROL_SECTION)
+
+
+def valor_comparable(clave: str, valor: str) -> object:
+    """*valor* como lo entiende NGIO, para que otra forma de escribir lo mismo no parezca un cambio."""
+    fabrica = DEFAULTS_GRASSCONTROL_2_3_1.get(_CANONICO_POR_MINUSCULA.get(clave.lower(), clave), "")
+    if fabrica in ("true", "false"):
+        return _parsear_bool_simpleini(valor)
+    limpio = valor.strip(' \t"')
+    if fabrica and fabrica.lstrip("-").replace(".", "", 1).isdigit():
+        try:
+            return float(limpio)
+        except ValueError:
+            return limpio.lower()
+    if ";" in limpio or clave.lower().endswith(("-forms", "-world-spaces")):
+        return tuple(sorted(item.lower() for item in _parsear_lista_worldspaces(limpio)))
+    return " ".join(limpio.lower().split())
+
+
+def claves_distintas(
+    uno: Mapping[str, str], otro: Mapping[str, str], claves: Sequence[str] | None = None
+) -> dict[str, tuple[str, str]]:
+    """``{clave: (valor en uno, valor en otro)}`` de lo que NGIO entendería distinto; lo que falta vale el de fábrica.
+
+    ``CLAVE_QUE_COMPLETA_NGIO`` sólo se compara si está en los dos: NGIO la agrega por su cuenta, y que haya pasado
+    por un archivo y no por el otro no es un cambio de nadie. Sin *claves* compara todo lo que haya.
+    """
+    a, b = ({k.lower(): v for k, v in lado.items()} for lado in (uno, otro))
+    if claves is None:
+        claves = [_CANONICO_POR_MINUSCULA.get(k, k) for k in sorted(a.keys() | b.keys())]
+    distintas: dict[str, tuple[str, str]] = {}
+    for clave in claves:
+        k = clave.lower()
+        if clave == CLAVE_QUE_COMPLETA_NGIO and not (k in a and k in b):
+            continue
+        fabrica = DEFAULTS_GRASSCONTROL_2_3_1.get(clave, "")
+        par = a.get(k, fabrica), b.get(k, fabrica)
+        if valor_comparable(clave, par[0]) != valor_comparable(clave, par[1]):
+            distintas[clave] = par
+    return distintas
+
+
 @dataclass(frozen=True, slots=True)
 class GrassControlConfig:
-    """Vista semántica de ``[GrassConfig]`` en un ``GrassControl.ini`` de NGIO-NG."""
+    """Vista semántica de un ``GrassControl.ini`` de NGIO-NG.
+
+    Attributes:
+        valores: Las claves del catálogo leídas en SU sección y las desconocidas de ``[GrassConfig]``.
+        ajenas: ``(sección, clave, valor)`` de lo que está en otras secciones (versiones más nuevas de NGIO).
+    """
 
     valores: Mapping[str, str]
+    ajenas: tuple[tuple[str, str, str], ...] = ()
 
     def obtener(self, clave: str, default: str | None = None) -> str | None:
         """Busca *clave* sin distinguir mayúsculas."""
@@ -464,6 +578,11 @@ class GrassControlConfig:
                 return v
         return default
 
+    def _efectivo(self, clave: str) -> str:
+        """El valor con el que corre NGIO: el del archivo o, si falta, el de fábrica."""
+        valor = self.obtener(clave)
+        return DEFAULTS_GRASSCONTROL_2_3_1[clave] if valor is None else valor
+
     def claves_faltantes(self) -> frozenset[str]:
         """Claves del catálogo NGIO-NG 2.3.1 ausentes en este archivo."""
         presentes = {k.lower() for k in self.valores}
@@ -471,60 +590,56 @@ class GrassControlConfig:
 
     @property
     def use_grass_cache(self) -> bool:
-        return _parsear_bool_simpleini(self.obtener("Use-grass-cache", "False") or "False")
+        return _parsear_bool_simpleini(self._efectivo("Use-grass-cache"))
 
     @property
     def only_load_from_cache(self) -> bool:
-        return _parsear_bool_simpleini(self.obtener("Only-load-from-cache", "False") or "False")
+        return _parsear_bool_simpleini(self._efectivo("Only-load-from-cache"))
 
     @property
     def extend_grass_distance(self) -> bool:
-        return _parsear_bool_simpleini(self.obtener("Extend-grass-distance", "False") or "False")
+        return _parsear_bool_simpleini(self._efectivo("Extend-grass-distance"))
 
     @property
     def dyndolod_grass_mode(self) -> str:
-        return self.obtener("DynDOLOD-Grass-Mode", "0") or "0"
+        return str(_parsear_entero_simpleini(self._efectivo("DynDOLOD-Grass-Mode")))
 
     @property
     def smooth_grass_placement(self) -> bool:
-        return _parsear_bool_simpleini(self.obtener("Smooth-grass-placement", "True") or "True", default=True)
+        return _parsear_bool_simpleini(self._efectivo("Smooth-grass-placement"))
 
     @property
     def asked_enable_raycast_warning(self) -> bool:
-        return _parsear_bool_simpleini(self.obtener("Asked-Enable-Raycast-Warning", "False") or "False")
+        return _parsear_bool_simpleini(self._efectivo("Asked-Enable-Raycast-Warning"))
 
     @property
     def ray_cast_error_message(self) -> bool:
-        return _parsear_bool_simpleini(self.obtener("Ray-cast-error-message", "False") or "False")
+        return _parsear_bool_simpleini(self._efectivo(_CLAVE_CARTEL_DE_RAYCAST))
+
+    @property
+    def updating_cache(self) -> bool:
+        return _parsear_bool_simpleini(self._efectivo("Updating-Cache"))
 
     @property
     def only_pregenerate_world_spaces(self) -> tuple[str, ...]:
-        return _parsear_lista_worldspaces(self.obtener(CLAVE_WORLDSPACES, "") or "")
+        return _parsear_lista_worldspaces(self._efectivo(CLAVE_WORLDSPACES))
 
     @property
     def skip_pregenerate_world_spaces(self) -> tuple[str, ...]:
-        return _parsear_lista_worldspaces(self.obtener("Skip-pregenerate-world-spaces", "") or "")
-
-
-def _limpiar_valor_simpleini(raw_valor: str) -> str:
-    """Recorta espacios y comentarios inline ``;`` / ``#`` fuera de comillas dobles."""
-    en_comillas = False
-    for indice, ch in enumerate(raw_valor):
-        if ch == '"':
-            en_comillas = not en_comillas
-        elif not en_comillas and ch in _COMMENT_PREFIXES:
-            return raw_valor[:indice].strip()
-    return raw_valor.strip()
+        return _parsear_lista_worldspaces(self._efectivo("Skip-pregenerate-world-spaces"))
 
 
 def parsear_grasscontrol_ini(texto: str) -> GrassControlConfig:
-    """Parsea ``GrassControl.ini`` con semántica ``CSimpleIniA`` (case-insensitive en ``[GrassConfig]``)."""
+    """Parsea ``GrassControl.ini`` como ``CSimpleIniA``: sin distinguir mayúsculas y sin comentarios en línea.
+
+    ``;`` y ``#`` sólo abren comentario al principio de la línea: NGIO escribe las listas como ``A;B;C`` sin comillas.
+    """
     if texto.startswith("\ufeff"):
         texto = texto[1:]
 
     valores: dict[str, str] = {}
-    seccion_actual: str | None = None
-    objetivo = GRASSCONTROL_SECTION.lower()
+    ajenas: dict[tuple[str, str], tuple[str, str, str]] = {}
+    seccion = ""
 
     for linea in texto.splitlines():
         limpia = linea.strip()
@@ -533,18 +648,25 @@ def parsear_grasscontrol_ini(texto: str) -> GrassControlConfig:
         if limpia.startswith("["):
             cierre = limpia.find("]")
             if cierre > 1:
-                seccion_actual = limpia[1:cierre].strip().lower()
+                seccion = limpia[1:cierre].strip()
                 continue
-        if seccion_actual != objetivo or "=" not in linea:
+        if "=" not in linea:
             continue
         raw_clave, raw_valor = linea.split("=", 1)
-        clave = raw_clave.strip()
+        clave, valor = raw_clave.strip(), raw_valor.strip()
         if not clave:
             continue
-        clave_canonica = _CANONICO_POR_MINUSCULA.get(clave.lower(), clave)
-        valores[clave_canonica] = _limpiar_valor_simpleini(raw_valor)
+        canonica = _CANONICO_POR_MINUSCULA.get(clave.lower())
+        if canonica is not None:
+            # Una clave conocida en otra sección no la lee nadie: NGIO la da por faltante.
+            if seccion.lower() == seccion_de_clave(canonica).lower():
+                valores[canonica] = valor
+        elif seccion.lower() == GRASSCONTROL_SECTION.lower():
+            valores[clave] = valor
+        elif seccion:
+            ajenas[(seccion.lower(), clave.lower())] = (seccion, clave, valor)
 
-    return GrassControlConfig(valores=MappingProxyType(valores))
+    return GrassControlConfig(valores=MappingProxyType(valores), ajenas=tuple(ajenas.values()))
 
 
 def _decodificar_grasscontrol_bytes(datos: bytes) -> GrassControlConfig:
@@ -661,55 +783,59 @@ def construir_valores_grasscontrol(
     *,
     existente: GrassControlConfig | None = None,
     worldspaces: Sequence[str] | None = None,
-    use_grass_cache: bool = True,
-    only_load_from_cache: bool = True,
+    desatendido: bool = False,
     overrides: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
-    """Arma el diccionario completo de ``[GrassConfig]`` para NGIO-NG 2.3.1.
+    """Arma las claves del ``GrassControl.ini`` que escribe Sky-Claw para NGIO-NG 2.3.1.
 
-    Parte de :data:`DEFAULTS_GRASSCONTROL_2_3_1` (incluyendo
-    ``Asked-Enable-Raycast-Warning=True`` y ``Ray-cast-error-message=False``),
-    aplica los flags de caché, conserva los valores efectivos de
-    :data:`CLAVES_CONSERVADAS_GRASSCONTROL` si *existente* los define, aplica
-    *worldspaces* (si se pasan) y finalmente aplica *overrides* (matcheando claves
-    conocidas sin distinguir mayúsculas para no crear duplicados).
+    Parte de los valores de fábrica, copia TODO lo que defina *existente* (el INI efectivo del usuario) y recién
+    después fija :data:`CLAVES_DE_SKYCLAW`. ``Only-load-from-cache`` queda apagada a propósito: encendida, NGIO pone
+    ``bAllowCreateGrass=0`` y todo lo que no tenga caché queda sin pasto, lo contrario del modo tolerante que eligió
+    el propietario (F0-E4). *desatendido* (la generación) apaga además el cartel del raycast. Los *overrides* matchean
+    las claves conocidas sin distinguir mayúsculas, para no crear duplicados.
     """
     resultado: dict[str, str] = dict(DEFAULTS_GRASSCONTROL_2_3_1)
-    resultado["Use-grass-cache"] = "True" if use_grass_cache else "False"
-    resultado["Only-load-from-cache"] = "True" if only_load_from_cache else "False"
-
+    resultado[_CLAVE_CARTEL_DE_RAYCAST] = "false"
     if existente is not None:
-        for clave in CLAVES_CONSERVADAS_GRASSCONTROL:
-            valor_previo = existente.obtener(clave)
-            if valor_previo is not None:
-                resultado[clave] = valor_previo
+        resultado.update(existente.valores)
+    for clave, fabrica in DEFAULTS_GRASSCONTROL_2_3_1.items():
+        # Como los escribe NGIO: GCH compara ``Extend-grass-distance`` con ``true`` en minúsculas.
+        if fabrica in ("true", "false"):
+            resultado[clave] = "true" if _parsear_bool_simpleini(resultado[clave]) else "false"
 
+    decididas = ("true", "false", "false", "true")
+    resultado.update(zip(CLAVES_DE_SKYCLAW, decididas, strict=True))
+    if desatendido:
+        resultado[_CLAVE_CARTEL_DE_RAYCAST] = "false"
     if worldspaces is not None:
         resultado[CLAVE_WORLDSPACES] = formatear_worldspaces_ngio(worldspaces)
 
-    if overrides:
-        for clave, valor in overrides.items():
-            clave_canonica = _CANONICO_POR_MINUSCULA.get(clave.lower(), clave)
-            resultado[clave_canonica] = valor
+    for clave, valor in (overrides or {}).items():
+        resultado[_CANONICO_POR_MINUSCULA.get(clave.lower(), clave)] = valor
 
     return resultado
 
 
-def renderizar_grasscontrol_ini(valores: Mapping[str, str]) -> bytes:
-    """Serializa ``[GrassConfig]`` sin BOM y con CRLF (estilo ``key=value``)."""
-    lineas = [f"[{GRASSCONTROL_SECTION}]"]
-    for clave, valor in valores.items():
-        if "\r" in clave or "\n" in clave or "\r" in valor or "\n" in valor:
+def renderizar_grasscontrol_ini(valores: Mapping[str, str], *, ajenas: Sequence[tuple[str, str, str]] = ()) -> bytes:
+    """Serializa cada clave en su sección, sin BOM y con CRLF (estilo ``key=value``)."""
+    por_seccion: dict[str, list[tuple[str, str]]] = {seccion: [] for seccion in CATALOGO_GRASSCONTROL_2_3_1}
+    for seccion, clave, valor in (*((seccion_de_clave(k), k, v) for k, v in valores.items()), *ajenas):
+        if any(salto in parte for parte in (seccion, clave, valor) for salto in "\r\n"):
             raise GrassIniError(f"salto de línea inválido en entrada de GrassControl.ini: {clave!r}")
-        lineas.append(f"{clave}={valor}")
-    texto = _EOL_CRLF.join(lineas) + _EOL_CRLF
-    return texto.encode("utf-8", errors="surrogateescape")
+        por_seccion.setdefault(seccion, []).append((clave, valor))
+    bloques = [
+        _EOL_CRLF.join([f"[{seccion}]", *(f"{clave}={valor}" for clave, valor in claves)])
+        for seccion, claves in por_seccion.items()
+        if claves
+    ]
+    return ((_EOL_CRLF * 2).join(bloques) + _EOL_CRLF).encode("utf-8", errors="surrogateescape")
 
 
 def escribir_grasscontrol_ini(
     path: pathlib.Path,
     valores: Mapping[str, str],
     *,
+    ajenas: Sequence[tuple[str, str, str]] = (),
     data_root: pathlib.Path | None = None,
     mod_dir: pathlib.Path | None = None,
 ) -> pathlib.Path:
@@ -717,7 +843,7 @@ def escribir_grasscontrol_ini(
     if (data_root is None) != (mod_dir is None):
         raise ValueError("data_root y mod_dir deben proveerse juntos para el gate de sombra")
 
-    datos = renderizar_grasscontrol_ini(valores)
+    datos = renderizar_grasscontrol_ini(valores, ajenas=ajenas)
     if data_root is not None and mod_dir is not None:
         validar_destino_en_mod(path, mod_dir, GRASSCONTROL_REL)
         verificar_sin_sombra_en_overwrite(
@@ -736,7 +862,10 @@ def escribir_grasscontrol_ini(
 
 
 __all__ = [
-    "CLAVES_CONSERVADAS_GRASSCONTROL",
+    "CATALOGO_GRASSCONTROL_2_3_1",
+    "CLAVES_DE_GENERACION",
+    "CLAVES_DE_SKYCLAW",
+    "CLAVE_QUE_COMPLETA_NGIO",
     "CLAVE_WORLDSPACES",
     "DEFAULTS_GRASSCONTROL_2_3_1",
     "GRASSCONTROL_REL",
@@ -744,6 +873,7 @@ __all__ = [
     "GrassControlConfig",
     "GrassIniError",
     "SombraEnOverwriteError",
+    "claves_distintas",
     "construir_valores_grasscontrol",
     "escribir_archivo_atomico",
     "escribir_grasscontrol_ini",
@@ -752,6 +882,8 @@ __all__ = [
     "leer_grasscontrol_ini",
     "parsear_grasscontrol_ini",
     "renderizar_grasscontrol_ini",
+    "seccion_de_clave",
     "validar_destino_en_mod",
+    "valor_comparable",
     "verificar_sin_sombra_en_overwrite",
 ]

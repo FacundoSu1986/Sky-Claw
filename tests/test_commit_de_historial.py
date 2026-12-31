@@ -36,7 +36,6 @@ from sky_claw.app.gui.controllers.loot_resultado import extraer_resumen_loot
 from sky_claw.app.gui.controllers.ritual_runner import summarize_ritual_result
 from sky_claw.local.tools import cierre_historial
 from sky_claw.local.tools.cierre_historial import AVISO_HISTORIAL, commitear_o_avisar
-from sky_claw.local.tools.grass_cache_service import GrassCacheService
 from sky_claw.local.tools.synthesis_runner import SynthesisResult, SynthesisRunner
 from sky_claw.local.tools.synthesis_service import SynthesisPipelineService
 from sky_claw.local.tools.tool_result import aviso_de_historial, normalize_tool_result
@@ -46,7 +45,6 @@ from tests import test_loot_service as _loot
 from tests import test_pandora_service as _pandora
 from tests import test_synthesis_rollback_honesto as _synthesis
 from tests import test_xedit_service as _xedit
-from tests._loot_evidencia import sembrar_sort_loot_commiteado
 from tests.test_synthesis_rollback_honesto import mock_path_resolver as resolver_de_synthesis  # noqa: F401 — fixture
 
 _RAIZ = pathlib.Path(__file__).resolve().parents[1] / "sky_claw"
@@ -391,12 +389,7 @@ async def _receta_quick_auto_clean(e: _Entorno) -> _Corrida:
 
 
 async def _receta_grass(e: _Entorno) -> _Corrida:
-    await sembrar_sort_loot_commiteado(
-        e.journal,
-        e.tmp_path / "mo2" / "profiles" / "Default" / "loadorder.txt",
-        agent_id=GrassCacheService.LOOT_AGENT_ID,
-    )
-    servicio, _colab = _grass._servicio(e.tmp_path, journal=e.journal)
+    servicio, _colab = await _grass._servicio_con_loot_vigente(e.tmp_path, e.journal)
     return lambda: servicio.generate(_grass._PAYLOAD)
 
 

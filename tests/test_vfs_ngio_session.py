@@ -30,11 +30,43 @@ def test_ngio_admite_arranque_sin_una_linea_de_comandos():
     assert _job({}).tool_id == "ngio"
 
 
+def test_el_interruptor_de_la_atribucion_lo_leen_solo_el_broker_y_el_worker():
+    """Quien prepara o aprueba le pregunta al broker (``admite_ngio``): una copia del literal quedaría vieja al apagarlo."""
+    import ast
+    import pathlib
+
+    raiz = pathlib.Path(vfs_worker.__file__).resolve().parents[2]
+    lectores = {
+        archivo.relative_to(raiz).as_posix()
+        for archivo in raiz.rglob("*.py")
+        if "ATRIBUCION_DE_SKYRIM_VERIFICADA" in (fuente := archivo.read_text(encoding="utf-8"))
+        and any(
+            isinstance(nodo, ast.Name) and nodo.id == "ATRIBUCION_DE_SKYRIM_VERIFICADA"
+            for nodo in ast.walk(ast.parse(fuente))
+        )
+    }
+    assert lectores == {"local/mo2/vfs_contracts.py", "local/mo2/vfs_broker.py", "local/mo2/vfs_worker.py"}
+
+
+async def test_con_la_atribucion_acreditada_el_servicio_no_rechaza_por_ngio(tmp_path):
+    """El positivo del corte: el mismo servicio, con el broker real, ya no responde que NGIO no está disponible."""
+    from sky_claw.local.mo2.vfs_broker import VfsExecutionBroker
+    from sky_claw.local.tools.grass_cache_runner import bloqueo_ngio
+    from sky_claw.local.tools.grass_cache_service import GrassCacheService
+
+    broker = VfsExecutionBroker(instance_id="instancia", state_dir=tmp_path)
+    assert bloqueo_ngio(broker) is None
+    servicio = GrassCacheService(lock_manager=Mock(), snapshot_manager=Mock(), vfs_broker=broker)
+    assert servicio.rechazo_de_generacion() is None
+
+
 @pytest.fixture(params=["late_assign_v1", "job_list_v1"])
 async def broker_sin_atribucion_ngio(tmp_path, monkeypatch, request):
-    """Admisión real y transporte simulado. Ni siquiera se debe preparar un launch."""
+    """Admisión real y transporte simulado, con el interruptor apagado. Ni siquiera se debe preparar un launch."""
+    from sky_claw.local.mo2 import vfs_broker
     from sky_claw.local.mo2.vfs_broker import VfsBrokerError, VfsExecutionBroker, job_no_remitido
 
+    monkeypatch.setattr(vfs_broker, "ATRIBUCION_DE_SKYRIM_VERIFICADA", False)
     broker = VfsExecutionBroker(instance_id="instancia", state_dir=tmp_path)
     monkeypatch.setattr(broker, "_server", Mock())
     monkeypatch.setattr(broker, "_bridge_launch_provider", request.param)
@@ -140,11 +172,11 @@ def test_ngio_de_arranque_no_admite_destinos_de_mutacion(tmp_path):
         _job({}, (tmp_path,))
 
 
-async def test_worker_ngio_rechaza_sin_lanzar_ni_atribuir_una_imagen(monkeypatch, tmp_path):
+async def test_worker_ngio_sin_prueba_de_identidad_no_lanza_ni_atribuye_una_imagen(monkeypatch, tmp_path):
     (tmp_path / "SkyrimSE.exe").touch()
     (tmp_path / "skse64_loader.exe").touch()
     manifest = SimpleNamespace(virtual_data_dir=tmp_path / "Data", job=_job({}))
-    launch = AsyncMock(side_effect=AssertionError("NGIO sin autoridad lanzó el loader"))
+    launch = AsyncMock(side_effect=AssertionError("NGIO sin la prueba del worker lanzó el loader"))
     sink = SimpleNamespace(emit=AsyncMock())
     monkeypatch.setattr(vfs_worker.asyncio, "create_subprocess_exec", launch)
 

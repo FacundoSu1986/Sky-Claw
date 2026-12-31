@@ -600,6 +600,8 @@ CENSO_DE_LECTORES = {
     "sky_claw/local/tools/grass_ini.py": 1,
     # PR-C grass cache: el preflight enumera capas habilitadas para dependencias, conflictos y Seasons.
     "sky_claw/local/tools/grass_preflight.py": 1,
+    # La huella liga las capas habilitadas del perfil al análisis que autorizó el operador.
+    "sky_claw/local/tools/grass_preparacion.py": 1,
     # PR-2b3 (ADR 0019 §2.3): diff de activación de Synthesis, solo lectura.
     "sky_claw/local/tools/synthesis_activacion.py": 1,
     # BodySlide 2d-2c-2b: ``published_shadowed`` (después de publicar; desde 3b-1, veto de sombra).
@@ -612,6 +614,8 @@ CENSO_DE_LECTORES = {
     # PR-L grass cache: la verificación del paso 6 de la activación y, en la desactivación, la lectura previa
     # (¿el mod de caché estaba habilitado?) y la verificación posterior.
     "sky_claw/local/tools/grass_activacion.py": 3,
+    # #1219: publicar sin los INIs de consumo se rechaza si el perfil ya usa el mod de caché.
+    "sky_claw/local/tools/grass_publicacion.py": 1,
 }
 
 #: Cómo contesta cada consumidor "¿dónde está este mod?". Incluye los INDIRECTOS
@@ -644,6 +648,7 @@ CLASIFICACION_DE_CONSUMIDORES = {
     "sky_claw/local/tools/grass_ini.py": "enumera_capas",
     # PR-C grass cache: enumera capas (Data, mods habilitados, overwrite) para preflight y Seasons; no resuelve identidad.
     "sky_claw/local/tools/grass_preflight.py": "enumera_capas",
+    "sky_claw/local/tools/grass_preparacion.py": "enumera_capas",
     "sky_claw/local/tools/output_targets.py": "enumera_capas",
     # PR-2b3: "¿está habilitado `Sky-Claw Synthesis Output`?" se contesta con la primitiva canónica.
     "sky_claw/local/tools/synthesis_activacion.py": "resuelve_indice",
@@ -660,6 +665,8 @@ CLASIFICACION_DE_CONSUMIDORES = {
     "sky_claw/local/validators/etapas_previas_lods.py": "enumera_capas",
     # PR-L grass cache: «¿el mod de caché quedó con la prioridad máxima / GCH sigue habilitado?» con la primitiva.
     "sky_claw/local/tools/grass_activacion.py": "resuelve_indice",
+    # #1219: «¿el perfil ya tiene habilitado el mod de caché?» con la misma primitiva.
+    "sky_claw/local/tools/grass_publicacion.py": "resuelve_indice",
     # PR-L grass cache: la política del embudo ubica el mod de caché en la captura del parser canónico y mira las
     # capas de mayor prioridad (`mods_que_tapan`); la posición sale de la primitiva canónica.
     "sky_claw/local/mo2/grass_consumo.py": "resuelve_indice",
@@ -800,6 +807,8 @@ def test_los_resolutores_de_identidad_estan_enumerados() -> None:
         # PR-L grass cache: política del embudo y verificación de la activación.
         "sky_claw/local/mo2/grass_consumo.py",
         "sky_claw/local/tools/grass_activacion.py",
+        # #1219: publicar sin los INIs de consumo se rechaza si el perfil ya usa el mod de caché.
+        "sky_claw/local/tools/grass_publicacion.py",
     }
 
 

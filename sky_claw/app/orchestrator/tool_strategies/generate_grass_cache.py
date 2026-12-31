@@ -13,10 +13,13 @@ que muta el árbol MO2, así que:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from sky_claw.app.orchestrator.tool_strategies.base import ResultadoAntesDeAprobarError
+from sky_claw.app.orchestrator.tool_strategies.middleware import hitl_invocation_state
 from sky_claw.local.tools.grass_cache_service import GenerateGrassCacheParams
+from sky_claw.local.tools.grass_preparacion import PlanDeGeneracion, resumir_mundos
 
 if TYPE_CHECKING:
     from sky_claw.local.tools.grass_cache_service import GrassCacheService
@@ -27,32 +30,47 @@ class GenerateGrassCacheStrategy:
 
     name = "generate_grass_cache"
 
-    def __init__(self, service: GrassCacheService) -> None:
+    def __init__(self, service: GrassCacheService, perfil: Callable[[], str] | None = None) -> None:
         self.service = service
+        self._perfil = perfil
 
     def validate_for_approval(self, payload_dict: dict[str, Any]) -> None:
         """Levanta si el payload es inválido — sin prompt HITL en vano."""
         self._parse_params(payload_dict)
 
     async def prepare_for_approval(self, payload_dict: dict[str, Any]) -> None:
-        rechazo = self.service.rechazo_de_generacion()
-        if rechazo is not None:
-            raise ResultadoAntesDeAprobarError(rechazo)
+        parametros = self._parse_params(payload_dict)
+        preparado = await self.service.preparar_generacion(payload_dict)
+        if not isinstance(preparado, PlanDeGeneracion):
+            raise ResultadoAntesDeAprobarError(preparado)
+        # La lista de xEdit también termina en el INI. Se valida igual que una lista explícita.
+        self._parse_params({**payload_dict, "worldspaces": list(preparado.mundos)})
+        estado = hitl_invocation_state()
+        if estado is None:
+            raise RuntimeError("Falta la solicitud de aprobación de la caché de pasto.")
+        estado[self.name] = (parametros, preparado)
+
+    def clear_approval_preparation(self, payload_dict: dict[str, Any]) -> None:
+        if (estado := hitl_invocation_state()) is not None:
+            estado.pop(self.name, None)
 
     def describe_for_approval(self, payload_dict: dict[str, Any]) -> str:
         """Resumen operador-legible de lo que se aprueba (sin claves sensibles)."""
         params = self._parse_params(payload_dict)
+        estado = hitl_invocation_state()
+        preparado: PlanDeGeneracion | None = estado[self.name][1] if estado and self.name in estado else None
+        mundos = preparado.mundos if preparado else tuple(params.worldspaces or ())
+        perfil = f" para {self._perfil()}" if self._perfil else ""
         partes = [
-            f"worldspaces={params.worldspaces!r}",
-            f"conflicting_mods={params.conflicting_mods!r}",
-            f"mode={params.mode!r}",
+            f"Generar la caché de pasto{perfil} (mode={params.mode!r}).",
+            "Se abrirá Skyrim y se reiniciará si se cae. Puede tardar horas.",
         ]
         if params.mode == "rebuild":
             # Lo que el humano tiene que saber ANTES de aprobar: esto borra.
             if getattr(self.service, "tiene_vfs_broker", None) is True and not params.ack_usvfs_no_verificado:
                 partes.append(
-                    "REBUILD: regenera el caché desde cero (NGIO borra el anterior); con VFS Broker se exigirá "
-                    "verificación I-2 del clon y atestación del perfil antes de lanzar NGIO (fail-closed)"
+                    "REBUILD regenera desde cero. NGIO borra la caché anterior. Antes de abrir Skyrim se exigirá "
+                    "un respaldo verificado, la comprobación del clon (I-2) y la del perfil."
                 )
             else:
                 partes.append("REBUILD: regenera el caché desde cero (NGIO borra el anterior)")
@@ -61,8 +79,8 @@ class GenerateGrassCacheStrategy:
             # Como describe_for_approval corre ANTES de clonar, no afirma que I-2 ya esté verificada.
             if getattr(self.service, "tiene_vfs_broker", None) is True and not params.ack_usvfs_no_verificado:
                 partes.append(
-                    "NEW: escribe el flag vacío — con VFS Broker se exigirá verificación I-2 del clon "
-                    "y atestación del perfil antes de lanzar NGIO (fail-closed)"
+                    "NEW crea una caché nueva. Antes de abrir Skyrim se exigirá comprobar el perfil y que el clon "
+                    "aísle las cachés de los mods (I-2)."
                 )
             else:
                 partes.append(
@@ -73,6 +91,16 @@ class GenerateGrassCacheStrategy:
             partes.append(
                 "ack_usvfs_no_verificado=True (el respaldo NO cubre .cgid de mods habilitados: cobertura VFS sin demostrar)"
             )
+        if params.mode == "resume":
+            partes.append("Continuar desde el progreso comprobado.")
+        # El primer aviso incluye el cambio de INI, cuando lo hay. Debe entrar incluso si se corta la lista de mundos.
+        if preparado and preparado.avisos:
+            partes.append(preparado.avisos[0])
+        partes.append(f"Mundos ({len(mundos)}): {resumir_mundos(mundos)}")
+        if params.conflicting_mods:
+            partes.append(f"Desactivar sólo en la copia: {resumir_mundos(params.conflicting_mods)}")
+        if preparado:
+            partes.extend(preparado.avisos[1:])
         if params.max_runtime_s is not None:
             partes.append(f"max_runtime_s={params.max_runtime_s!r}")
         if params.max_restarts is not None:
@@ -81,11 +109,66 @@ class GenerateGrassCacheStrategy:
             # P0-C: el campo quedó INERTE. Se declara igual para que el operador
             # no crea que el guard LOOT→grass puede saltearse.
             partes.append("force_stage_guard=True (INERTE: el guard LOOT→grass NO se saltea)")
-        return ", ".join(partes)
+        return "\n".join(partes)
 
     async def execute(self, payload_dict: dict[str, Any]) -> dict[str, Any]:
-        return await self.service.generate(payload_dict)
+        estado = hitl_invocation_state()
+        if estado is None:
+            return await self.service.generate(payload_dict)
+        parametros, plan = estado[self.name]
+        if self._parse_params(payload_dict) != parametros:
+            return {"success": False, "message": "Cambió el pedido durante la aprobación. Volvé a solicitarlo."}
+        return await self.service.generate(payload_dict, plan=plan)
 
     @staticmethod
     def _parse_params(payload_dict: dict[str, Any]) -> GenerateGrassCacheParams:
         return GenerateGrassCacheParams(**payload_dict)
+
+
+class EstadoGrassStrategy:
+    """El diagnóstico de la caché local es de sólo lectura y no necesita iniciar xEdit."""
+
+    name = "grass_status"
+
+    def __init__(self, service: GrassCacheService) -> None:
+        self.service = service
+
+    async def execute(self, payload_dict: dict[str, Any]) -> dict[str, Any]:
+        if payload_dict:
+            raise ValueError("La consulta de la caché no recibe parámetros.")
+        return await self.service.estado()
+
+
+class ConsumoGrassStrategy:
+    """Publicar y activar o desactivar la caché del perfil de sesión, con MO2 cerrado."""
+
+    def __init__(self, service: GrassCacheService, perfil: Callable[[], str], *, activar: bool) -> None:
+        self.service = service
+        self._perfil = perfil
+        self._activar = activar
+        self.name = "activate_grass_cache" if activar else "deactivate_grass_cache"
+
+    def validate_for_approval(self, payload_dict: dict[str, Any]) -> None:
+        if payload_dict:
+            raise ValueError("La activación y la desactivación usan exclusivamente el perfil de la sesión.")
+
+    async def prepare_for_approval(self, payload_dict: dict[str, Any]) -> None:
+        rechazo = await self.service.motivo_para_no_conmutar(activar=self._activar)
+        if rechazo is not None:
+            raise ResultadoAntesDeAprobarError(rechazo)
+
+    def describe_for_approval(self, payload_dict: dict[str, Any]) -> str:
+        if self._activar:
+            return (
+                f"Publicar y activar la caché de pasto certificada de {self._perfil()}. Se apartarán sus archivos "
+                "de overwrite y se habilitarán el mod de caché y Grass Cache Helper NG en el perfil. "
+                "Si GrassControl.ini está en overwrite, pasará al mod que lo provee y se conservará su versión anterior."
+            )
+        return (
+            f"Desactivar la caché de pasto y Grass Cache Helper NG en {self._perfil()}. "
+            "Los archivos generados se conservan."
+        )
+
+    async def execute(self, payload_dict: dict[str, Any]) -> dict[str, Any]:
+        self.validate_for_approval(payload_dict)
+        return await self.service.activar() if self._activar else await self.service.desactivar()

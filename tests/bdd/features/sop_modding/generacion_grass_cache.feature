@@ -27,7 +27,7 @@ Feature: Generación de Grass Cache después de estabilizar el load order
     And que LOOT no tiene un FlightReport commiteado en el journal
     When el dispatcher despacha "generate_grass_cache" para el worldspace "Tamriel"
     Then el contrato normalizado responde con fallo
-    And se solicita aprobación HITL para "generate_grass_cache"
+    And se rechaza antes de pedir aprobación HITL
     And el mensaje normalizado indica ejecutar "execute_loot_sorting"
     And el ritual no alcanza ninguna mutación
 
@@ -53,7 +53,7 @@ Feature: Generación de Grass Cache después de estabilizar el load order
     And que LOOT no tiene un FlightReport commiteado en el journal
     When el dispatcher despacha "generate_grass_cache" para "Tamriel" con force_stage_guard
     Then el contrato normalizado responde con fallo
-    And se solicita aprobación HITL para "generate_grass_cache"
+    And se rechaza antes de pedir aprobación HITL
     And el mensaje normalizado indica ejecutar "execute_loot_sorting"
     And se registra que el bypass force_stage_guard está deshabilitado
     And el ritual no alcanza ninguna mutación
