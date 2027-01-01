@@ -79,7 +79,7 @@ from sky_claw.local.mo2.grass_consumo import (
 )
 
 # Variante ESTRICTA del lector único (I-4): un ``overwrite`` ilegible no puede leerse como «sin caché».
-from sky_claw.local.mo2.grass_overlay import CARPETA_GRASS, carpeta_grass_estricta
+from sky_claw.local.mo2.grass_overlay import CARPETA_GRASS, capas_gch_fisicas, carpeta_grass_estricta
 from sky_claw.local.mo2.vfs import esperar_reemplazo_de_modlist
 from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, parsear_modlist_bytes, read_enabled_mods
 from sky_claw.local.tools import grass_publicacion as gp
@@ -379,7 +379,9 @@ def _razones_de_obsolescencia(
     return razones
 
 
-def _perfiles_en_conflicto(data_root: pathlib.Path, mods_dir: pathlib.Path, perfil: str) -> list[str]:
+def _perfiles_en_conflicto(
+    fisicas: tuple[str, ...], data_root: pathlib.Path, mods_dir: pathlib.Path, perfil: str
+) -> list[str]:
     """Otros perfiles que consumen ``overwrite/Grass`` con GCH habilitado y SIN su propio mod de caché listo."""
     conflictos: list[str] = []
     perfiles = data_root / "profiles"
@@ -394,7 +396,7 @@ def _perfiles_en_conflicto(data_root: pathlib.Path, mods_dir: pathlib.Path, perf
         except (OSError, UnicodeError) as exc:
             conflictos.append(f"el perfil '{nombre}' no se pudo leer ({exc})")
             continue
-        if not any(es_gch_o_no_inspeccionable(mods_dir, m) for m in mods_habilitados(lineas).values()):
+        if not fisicas and not any(es_gch_o_no_inspeccionable(mods_dir, m) for m in mods_habilitados(lineas).values()):
             continue
         if fallas_estructurales(lineas, mods_dir=mods_dir, perfil=nombre) or not _cache_propio_completo(
             mods_dir, nombre
@@ -450,8 +452,22 @@ def _ajustes_sin_aplicar(
     return sin_aplicar
 
 
+def _aviso_fisico(capas: tuple[str, ...]) -> str:
+    return f"Grass Cache Helper NG está en {', '.join(capas)}. El modlist no controla esa DLL. Revisala antes de continuar."
+
+
+def _exigir_sin_gch_fisico(mo2: MO2Controller) -> None:
+    if capas := capas_gch_fisicas(mo2.data_root, mo2.game_path):
+        raise ActivacionNoVerificadaError(_aviso_fisico(capas))
+
+
 def _diagnosticar(
-    *, data_root: pathlib.Path, mods_dir: pathlib.Path, perfil: str, almacen: AlmacenDeJournal
+    *,
+    data_root: pathlib.Path,
+    game_path: pathlib.Path | None,
+    mods_dir: pathlib.Path,
+    perfil: str,
+    almacen: AlmacenDeJournal,
 ) -> tuple[list[Diagnostico], bool, bool]:
     """Diagnóstico de disco (todo salvo la reserva). Devuelve diagnósticos, GCH habilitado y mod habilitado."""
     diags: list[Diagnostico] = []
@@ -480,7 +496,16 @@ def _diagnosticar(
         diags.append(Diagnostico(EstadoGrass.BLOQUEADA_POR_JOURNAL, f"no se pudieron leer los journals: {exc}"))
 
     lineas = _leer_lineas(perfil_dir / "modlist.txt")
-    gch_hab = any(es_gch_o_no_inspeccionable(mods_dir, n) for n in mods_habilitados(lineas).values())
+    try:
+        fisicas = capas_gch_fisicas(data_root, game_path)
+    except OSError as exc:
+        fisicas = ()
+        diags.append(
+            Diagnostico(EstadoGrass.SOMBREADA, f"No pude verificar Grass Cache Helper NG en Data y overwrite: {exc}")
+        )
+    if fisicas:
+        diags.append(Diagnostico(EstadoGrass.SOMBREADA, _aviso_fisico(fisicas)))
+    gch_hab = bool(fisicas) or any(es_gch_o_no_inspeccionable(mods_dir, n) for n in mods_habilitados(lineas).values())
     mod_hab = mod.lower() in mods_habilitados(lineas)
     if gch_hab and (fallas := fallas_estructurales(lineas, mods_dir=mods_dir, perfil=perfil)):
         diags.append(Diagnostico(EstadoGrass.CONSUMIDOR_SIN_CACHE, "; ".join(fallas)))
@@ -493,7 +518,7 @@ def _diagnosticar(
     if reales:
         diags.extend(
             Diagnostico(EstadoGrass.CONFLICTO_MULTI_PERFIL, c)
-            for c in _perfiles_en_conflicto(data_root, mods_dir, perfil)
+            for c in _perfiles_en_conflicto(fisicas, data_root, mods_dir, perfil)
         )
 
     carpeta_mod = resolver_carpeta_de_mod(mods_dir, mod)
@@ -657,7 +682,14 @@ async def estado_grass(
     perfil = await asyncio.to_thread(gp.resolver_perfil, mo2.data_root / "profiles", perfil_mo2)
     almacen = almacen if almacen is not None else gp.almacen_de_grass()
     diags, gch, mod = await asyncio.to_thread(
-        functools.partial(_diagnosticar, data_root=mo2.data_root, mods_dir=mo2.mods_dir, perfil=perfil, almacen=almacen)
+        functools.partial(
+            _diagnosticar,
+            game_path=mo2.game_path,
+            data_root=mo2.data_root,
+            mods_dir=mo2.mods_dir,
+            perfil=perfil,
+            almacen=almacen,
+        )
     )
     diags.extend(await _diagnostico_de_reserva(state_root))
     return _informe(diags, gch=gch, mod=mod)
@@ -1139,10 +1171,17 @@ class _Preparacion:
 
 
 def _preparar(
-    *, data_root: pathlib.Path, mods_dir: pathlib.Path, perfil: str, almacen: AlmacenDeJournal
+    *,
+    data_root: pathlib.Path,
+    game_path: pathlib.Path | None,
+    mods_dir: pathlib.Path,
+    perfil: str,
+    almacen: AlmacenDeJournal,
 ) -> _Preparacion:
     """Paso 1, sin mutar: diagnóstico, GCH, certificado, INIs, frescura y fuente de la copia."""
-    diags, _gch, _mod = _diagnosticar(data_root=data_root, mods_dir=mods_dir, perfil=perfil, almacen=almacen)
+    diags, _gch, _mod = _diagnosticar(
+        game_path=game_path, data_root=data_root, mods_dir=mods_dir, perfil=perfil, almacen=almacen
+    )
     bloqueos = [d for d in diags if d.bloquea]
     if bloqueos:
         informe = _informe(bloqueos, gch=_gch, mod=_mod)
@@ -1337,7 +1376,14 @@ async def _activar_bajo_locks(
             )
         )
         prep = await asyncio.to_thread(
-            functools.partial(_preparar, data_root=data_root, mods_dir=mods_dir, perfil=perfil, almacen=almacen)
+            functools.partial(
+                _preparar,
+                game_path=mo2.game_path,
+                data_root=data_root,
+                mods_dir=mods_dir,
+                perfil=perfil,
+                almacen=almacen,
+            )
         )
     except gp.RechazoDePublicacionError as exc:
         raise _mapear_rechazo_de_publicacion(exc) from exc
@@ -1535,6 +1581,7 @@ async def _apartar_escribir_y_confirmar(
                 _verificar_activacion, modlist, mods_dir=mods_dir, perfil=prep.perfil, mod=prep.mod, gch=prep.gch
             )
         )
+        await asyncio.to_thread(_exigir_sin_gch_fisico, mo2)
         if cancelada():
             raise asyncio.CancelledError
     except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 — revertir antes de propagar la cancelación
@@ -1590,6 +1637,15 @@ async def _apartar_escribir_y_confirmar(
                     "Grass Cache: el apartado '%s' confirmado lo descarta el arranque", apartado.ruta, exc_info=True
                 )
     pendientes.apartado_abierto = False
+    if apartado is not None:
+        # El journal ya quedó confirmado. Un cambio tardío impide acreditar el consumo,
+        # pero no autoriza restaurar el apartado ni revertir el modlist.
+        try:
+            await asyncio.to_thread(_exigir_sin_gch_fisico, mo2)
+        except (OSError, ActivacionNoVerificadaError) as exc:
+            return _resultado(
+                _A.BLOQUEADA, f"Apartado confirmado y modlist escrito. No pude verificar el consumo: {exc}", **extra
+            )
     logger.info("Grass Cache: consumo activado en '%s' con '%s'.", prep.perfil, prep.mod)
     return _resultado(_A.ACTIVADA, **extra)
 
@@ -1687,7 +1743,7 @@ async def _revertir(
         return _resultado(_A.REVERTIDA, f"{detalle} La reversión no escribió el modlist.txt.", **extra)
     return _resultado(
         _A.REVERTIDA,
-        f"{detalle} Se restauró overwrite/Grass y GCH quedó deshabilitado (y el mod de caché, si no estaba habilitado antes).",
+        f"{detalle} Se restauró overwrite/Grass y se deshabilitó la entrada de GCH (y el mod de caché, si no estaba habilitado antes).",
         **extra,
     )
 
@@ -1705,6 +1761,7 @@ async def _desactivar_bajo_locks(
         await asyncio.to_thread(gp._exigir_procesos_cerrados, process_lister)
         modlist = mo2.data_root / "profiles" / perfil / "modlist.txt"
         lineas = await asyncio.to_thread(_leer_lineas, modlist)
+        await asyncio.to_thread(_exigir_sin_gch_fisico, mo2)
         activos = [n for n in mods_habilitados(lineas).values() if es_gch_o_no_inspeccionable(mo2.mods_dir, n)]
         mod = gp.nombre_del_mod(perfil)
         previos = await asyncio.to_thread(read_enabled_mods, modlist)
@@ -1734,6 +1791,7 @@ async def _desactivar_bajo_locks(
             raise ActivacionNoVerificadaError("Grass Cache Helper NG sigue habilitado tras escribir")
         if _coincidencias_de_mod(restantes, mod):
             raise ActivacionNoVerificadaError(f"'{mod}' sigue habilitado tras escribir")
+        await asyncio.to_thread(_exigir_sin_gch_fisico, mo2)
         resultado = _resultado(_A.DESACTIVADA, perfil=perfil, gch=activos)
     except gp.RechazoDePublicacionError as exc:
         resultado = _resultado(_mapear_rechazo_de_publicacion(exc).estado, str(exc))

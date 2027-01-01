@@ -82,6 +82,7 @@ class GrassRuntimeDepsProvider:
             mods_dir = data_root / "mods"
 
         mo2 = self._resolve_mo2_controller(
+            game_path=game_path,
             install_root=mo2_root,
             data_root=data_root,
             mods_dir=mods_dir,
@@ -106,6 +107,7 @@ class GrassRuntimeDepsProvider:
     def _resolve_mo2_controller(
         self,
         *,
+        game_path: pathlib.Path,
         install_root: pathlib.Path,
         data_root: pathlib.Path,
         mods_dir: pathlib.Path,
@@ -124,6 +126,7 @@ class GrassRuntimeDepsProvider:
             and self._mo2_controller.install_root == resolved_install
             and self._mo2_controller.data_root == resolved_data
             and self._mo2_controller.mods_dir == resolved_mods
+            and self._mo2_controller.game_path == game_path
         ):
             return self._mo2_controller
         self._mo2_controller = MO2Controller(
@@ -131,6 +134,7 @@ class GrassRuntimeDepsProvider:
             self._path_validator,
             data_root=resolved_data,
             mods_dir=resolved_mods,
+            game_path=game_path,
         )
         return self._mo2_controller
 

@@ -49,8 +49,8 @@ y se hace con MO2 cerrado.
    Para volver al pasto generado en vivo, cerrá MO2 y Skyrim y elegí **Desactivar**. Se
    conservan los archivos publicados. El procedimiento presupone que controlás GCH mediante
    la lista de mods. Si instalaste su DLL a mano en `Data` o `overwrite`, deshabilitar un mod
-   no la apaga. Verificá esas carpetas antes de jugar. Ese caso se sigue en el
-   [PR de GCH físico](https://github.com/FacundoSu1986/Sky-Claw/pull/1364).
+   no la apaga: **Revisar perfil** dice en qué carpeta está, y Sky-Claw no activa ni desactiva
+   el consumo mientras siga ahí. Sacala de esa carpeta e instalá GCH como mod de MO2.
 
 | Acción | Cuándo usarla |
 | --- | --- |
