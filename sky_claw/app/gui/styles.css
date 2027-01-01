@@ -3476,6 +3476,12 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
     border-color: #364d69;
     box-shadow: 0 5px 22px #142a5240;
 }
+.sc-enterprise:not(.sc-oscuro) .sc-aviso .sc-dismiss {
+    color: var(--texto-lateral);
+}
+.sc-enterprise:not(.sc-oscuro) .sc-aviso .sc-dismiss:is(:hover, :focus-visible) {
+    color: #fff;
+}
 
 /* Ventanas de portátil, mosaico y pantallas estrechas. Las columnas del
    tablero responden al ancho disponible tras descontar la navegación. */
