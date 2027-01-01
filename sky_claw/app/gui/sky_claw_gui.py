@@ -41,7 +41,15 @@ from sky_claw.app.gui.controllers import (
     ModController,
     NavigationController,
 )
-from sky_claw.app.gui.controllers.apariencia import CLAVE_TEMA, guardar_tema, tema_vigente
+from sky_claw.app.gui.controllers.apariencia import (
+    CLAVE_MODO_ENTERPRISE,
+    CLAVE_TEMA,
+    guardar_idioma,
+    guardar_modo_enterprise,
+    guardar_tema,
+    modo_enterprise_vigente,
+    tema_vigente,
+)
 from sky_claw.app.gui.controllers.arranque_controller import STORE_KEY_ARRANQUE
 from sky_claw.app.gui.controllers.bodyslide_traba_controller import (
     STORE_KEY_BODYSLIDE_TRABA,
@@ -93,6 +101,7 @@ from sky_claw.app.gui.gui_event_adapter import (
     event_bus,
 )
 from sky_claw.app.gui.gui_helpers import _load_css
+from sky_claw.app.gui.idioma import texto
 from sky_claw.app.gui.models.app_state import AppState, enrich_conflicts, get_app_state
 from sky_claw.app.gui.setup_wizard import SetupWizardModal
 from sky_claw.app.gui.state import ReactiveStore, get_store
@@ -614,6 +623,7 @@ def _ensure_identity_loaded(config_path: Path) -> None:
         state = get_app_state_instance()
         state.user_display_name = str(cfg._data.get("user_display_name") or state.user_display_name)
         state.user_role = str(cfg._data.get("user_role") or state.user_role)
+        store.set(CLAVE_MODO_ENTERPRISE, modo_enterprise_vigente(cfg._data.get(CLAVE_MODO_ENTERPRISE)))
         store.set(CLAVE_TEMA, tema_vigente(cfg._data.get(CLAVE_TEMA)))
     except Exception:
         logger.exception("No se pudo cargar la identidad desde %s; se usan los defaults", config_path)
@@ -691,7 +701,7 @@ def save_settings(
             continue
         crudo = str(payload.get(clave) or "").strip().lower()
         if crudo not in _MODO_LOCAL_DEFECTO_VALORES:
-            return "Valor no válido para las preferencias de aprobación automática"
+            return texto("ajustes.invalido")
         preferencias[clave] = _MODO_LOCAL_DEFECTO_VALORES[crudo]
 
     # Cambiar a un provider cloud requiere su clave: la tipeada ahora o el slot
@@ -769,11 +779,11 @@ def save_settings(
 
 def _llm_reload_feedback(ok: bool, provider: str) -> dict[str, str]:
     """Seam puro: texto/tipo del toast según el resultado del hot-reload del LLM."""
-    nombre = provider.capitalize() or "el proveedor"
+    nombre = provider.capitalize() or texto("ajustes.generico")
     if ok:
-        return {"text": f"Proveedor LLM cambiado a {nombre} en caliente.", "type": "positive"}
+        return {"text": texto("ajustes.cambiado", nombre=nombre), "type": "positive"}
     return {
-        "text": f"Ajustes guardados, pero no se pudo recargar {nombre} en caliente — aplicará al reiniciar Sky-Claw.",
+        "text": texto("ajustes.pendiente", nombre=nombre),
         "type": "warning",
     }
 
@@ -1113,6 +1123,9 @@ def main_page() -> None:
         callbacks["on_abrir_mo2_wb315"] = lambda: create_tracked_task(
             mo2_wb315.abrir_mo2(runtime.app_context, get_store()), name="gui-wb315-mo2"
         )
+    else:
+        # El idioma se aplica al reabrir, cuando la copia ya descartó sus ajustes.
+        callbacks["on_idioma"] = lambda codigo: guardar_idioma(runtime.config_path, codigo, get_store())
 
     # Follow-up C: the "Instalar" button (Ritual in "No instalado" state) downloads
     # the tool via ToolsInstaller. Download approval is parked in the GUI modal
@@ -1460,16 +1473,17 @@ def main_page() -> None:
                 ok = await ctx.reload_llm_provider(provider, api_key)
                 get_store().set(STORE_KEY_RITUAL_FEEDBACK, _llm_reload_feedback(ok, provider))
 
-            ui.notify("Ajustes guardados — recargando el proveedor LLM…", type="positive")
+            ui.notify(texto("ajustes.recargando"), type="positive")
             create_tracked_task(_reload(), name="gui-llm-reload")
         else:
             ui.notify(
-                "Ajustes guardados — los cambios de proveedor/clave aplican al reiniciar Sky-Claw",
+                texto("ajustes.reinicio"),
                 type="positive",
             )
 
     callbacks["on_settings_save"] = _on_settings_save
     callbacks["on_tema"] = lambda tema: guardar_tema(runtime.config_path, tema, get_store())
+    callbacks["on_modo_enterprise"] = lambda modo: guardar_modo_enterprise(runtime.config_path, modo, get_store())
 
     # A3: identidad del header data-driven desde el estado, sembrado desde el
     # TOML la primera vez (editable en Ajustes).

@@ -572,7 +572,7 @@ def test_un_programa_que_no_contesta_no_cuelga_el_arranque(monkeypatch: pytest.M
 
 
 @pytest.fixture
-def nicegui_falso(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+def nicegui_falso(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> SimpleNamespace:
     """NiceGUI sin servidor: anota los handlers registrados y con qué se llamó ``ui.run``."""
     anotado = SimpleNamespace(arranque={}, al_conectar=[], run=None, preparada=False)
     app = SimpleNamespace(
@@ -589,13 +589,24 @@ def nicegui_falso(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(nicegui, "app", app)
     monkeypatch.setattr(nicegui, "ui", SimpleNamespace(run=_run))
     monkeypatch.setattr(_bootloader, "setup_app", lambda: setattr(anotado, "preparada", True))
-    monkeypatch.setattr(_bootloader, "_resolve_config_path_static", lambda _args: None)
+    anotado.perfil = tmp_path / "config.toml"
+    monkeypatch.setattr(_bootloader, "_resolve_config_path_static", lambda _args: anotado.perfil)
+    monkeypatch.setattr(_bootloader, "get_store", _bootloader.ReactiveStore)
     monkeypatch.setattr(ventana, "puerto_libre", lambda _puerto: True)
     return anotado
 
 
 def _arrancar(**opciones: Any) -> None:
     _bootloader.run_nicegui(SimpleNamespace(), port=PUERTO, title="Sky-Claw", **opciones)
+
+
+@pytest.mark.parametrize("mostrar", [True, False])
+@pytest.mark.parametrize("idioma", ["es", "en-US"])
+def test_idioma_al_arrancar_nicegui(nicegui_falso: SimpleNamespace, mostrar: bool, idioma: str) -> None:
+    if idioma == "en-US":
+        nicegui_falso.perfil.write_text('idioma_gui = "en"', encoding="utf-8")
+    _arrancar(show=mostrar)
+    assert nicegui_falso.run["language"] == idioma
 
 
 async def test_la_gui_abre_su_ventana_y_nicegui_no_abre_otra(
