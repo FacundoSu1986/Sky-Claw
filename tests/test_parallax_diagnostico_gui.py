@@ -483,10 +483,9 @@ def test_la_gui_llega_al_dispatcher_por_un_unico_camino() -> None:
     """``dispatch_tool`` se llama desde DOS sitios, congelados por igualdad (#817).
 
     * ``ritual_runner``: el único camino de la GUI; el botón nuevo no abre un segundo.
-    * ``app_context``: PR-4b1 (ADR 0019 §2.6). ``run_synthesis`` del agente LLM corre la MISMA strategy del
-      dispatcher de la GUI en vez de construir su propio servicio (una autoridad por recurso). Esa llamada vive
-      solo en ``publicar_entrada_de_synthesis`` y solo nombra ``execute_synthesis_pipeline``: lo fija el test
-      de abajo, para que el agente no gane un acceso genérico al dispatcher.
+    * ``app_context``: la entrada de Synthesis fija una única tool y la de pasto acepta sólo su
+      familia cerrada. El agente comparte las strategies y el gate de la GUI. La restricción del
+      dispatcher de pasto se prueba también en ``test_grass_trabajos.py``.
     """
     assert _llamadas("dispatch_tool") == {
         "sky_claw/app/gui/controllers/ritual_runner.py",
@@ -494,7 +493,7 @@ def test_la_gui_llega_al_dispatcher_por_un_unico_camino() -> None:
     }
 
 
-def test_el_agente_llm_llega_al_dispatcher_solo_por_la_entrada_de_synthesis() -> None:
+def test_el_agente_llm_llega_al_dispatcher_solo_por_las_entradas_publicadas() -> None:
     arbol = ast.parse((_RAIZ_DEL_REPO / "sky_claw" / "app_context.py").read_text(encoding="utf-8"))
     sitios = [
         (funcion.name, tuple(ast.unparse(a) for a in nodo.args))
@@ -506,6 +505,8 @@ def test_el_agente_llm_llega_al_dispatcher_solo_por_la_entrada_de_synthesis() ->
     # El ``_entrada`` anidado aparece también dentro de su función contenedora: se dedupe por contenedor.
     assert sorted(set(sitios)) == [
         ("_entrada", ("TOOL_DEL_DISPATCHER", "payload")),
+        ("_entrada_grass", ("nombre", "payload")),
+        ("publicar_entrada_de_grass", ("nombre", "payload")),
         ("publicar_entrada_de_synthesis", ("TOOL_DEL_DISPATCHER", "payload")),
     ]
 

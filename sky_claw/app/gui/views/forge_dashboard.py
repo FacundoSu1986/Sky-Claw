@@ -71,6 +71,7 @@ from sky_claw.app.gui.state import get_store
 from sky_claw.avisos_legales import DOCUMENTOS_VISIBLES, URL_CODIGO, leer_documento
 from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 
+from .grass_panel import crear_panel_grass
 from .sections import create_preflight_panel
 from .sections.acerca_de import crear_tarjeta_acerca_de
 from .sections.asistente_wb315 import entrada_asistente_wb315
@@ -576,6 +577,9 @@ def render_forge_dashboard(
                         if get_store().get(CLAVE_TEMA) == HIELO:
                             bloques = (_rituales, _respaldo_y_diagnostico)
                         for bloque in bloques:
+                            # Fuera de la grilla refrescable para que un avance no borre la confirmación escrita.
+                            if bloque is _rituales and callbacks.get("on_grass") and callbacks.get("leer_grass"):
+                                crear_panel_grass(callbacks["on_grass"], callbacks["leer_grass"])
                             bloque(callbacks)
                         with ui.element("div").classes("sc-dos"):
                             _orden_carga(mods, callbacks)
@@ -2110,6 +2114,8 @@ def _trabajo_en_la_fragua(en_curso: dict[str, str] | None) -> str | None:
     """
     if en_curso is None:
         return None
+    if en_curso.get("tool_key") == "grass_cache":
+        return "Caché de pasto"
     return next((r["tech"] for r in _RITUALS if r["tool"] == en_curso.get("tool_key")), "")
 
 

@@ -56,6 +56,9 @@ CATEGORIA_DYNDOLOD_DESATENDIDO = "dyndolod_desatendido"
 #: se auto-aprueba nunca en «Modo local»: una confirmación que se contesta sola es de adorno.
 CATEGORIA_DYNDOLOD_ETAPAS_PREVIAS_ASISTIDO = "dyndolod_etapas_previas_asistido"
 
+#: Precarga y cambios de consumo. El modo local no decide sobre estas operaciones por el usuario.
+CATEGORIA_GRASS_CACHE = "grass_cache"
+
 
 class Decision(enum.Enum):
     """Operator decision for a pending HITL prompt."""

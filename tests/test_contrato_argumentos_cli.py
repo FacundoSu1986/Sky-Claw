@@ -174,8 +174,9 @@ LANZADORES_ESPERADOS = {
     # handler ALLOWLISTED declara en el payload firmado (no flags propios de
     # ninguna herramienta acá: el argv lo construye el daemon y este módulo solo
     # lo ejecuta). Synthesis, BodySlide y xEdit Fase A comparten el tercer
-    # lanzador: ejecutan el argv validado y heredan el Job del worker.
-    "sky_claw/local/mo2/vfs_worker.py": 3,
+    # lanzador: ejecutan el argv validado y heredan el Job del worker. El cuarto
+    # (NGIO) abre el cargador de SKSE del juego verificado, sin argumentos.
+    "sky_claw/local/mo2/vfs_worker.py": 4,
     # Stage 6 arranca la copia admitida de MO2 con sólo ModOrganizer.exe como argv.
     "sky_claw/local/mo2/wb315_candidate_lab.py": 1,
     # G54 abre el ejecutable original sin argumentos. El motor de copia tiene su propio contrato.
@@ -501,6 +502,21 @@ def test_lanzadores_de_subproceso_estan_congelados() -> None:
         "declarando contra qué fuente verificaste sus argumentos — no contra un "
         "informe ni contra lo que hacía el runner de al lado."
     )
+
+
+def test_el_worker_abre_el_cargador_de_skse_sin_argumentos() -> None:
+    """Un flag acá pasaría sin fuente que lo respalde: el módulo no está en PROCEDENCIA_DE_FLAGS."""
+    arbol = ast.parse((PAQUETE / "local/mo2/vfs_worker.py").read_text(encoding="utf-8"))
+    (cargador,) = [
+        n
+        for n in ast.walk(arbol)
+        if isinstance(n, ast.Call)
+        and ast.unparse(n.func) == "asyncio.create_subprocess_exec"
+        and n.args
+        and ast.unparse(n.args[0]) == "str(loader)"
+    ]
+    assert len(cargador.args) == 1
+    assert {kw.arg for kw in cargador.keywords} == {"cwd", "creationflags"}
 
 
 def test_mo2_original_se_abre_sin_flags_y_el_auxiliar_recibe_solo_la_copia() -> None:

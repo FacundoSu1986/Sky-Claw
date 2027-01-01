@@ -31,6 +31,9 @@ from sky_claw.local.xedit.grass_analyzer import (
     WSNOGRASS_PREFIX,
     ZEROBOUND_PREFIX,
     GrassAnalyzer,
+    GrassWorldspace,
+    GrassWorldspaceReport,
+    calcular_alcance,
     parse_no_grass_worldspace_lines,
     parse_worldspace_lines,
     parse_zero_bound_lines,
@@ -406,3 +409,73 @@ async def test_wsnograss_sin_clave_en_summary_lanza_fail_closed() -> None:
 
     with pytest.raises(RuntimeError, match="no_grass_worldspaces"):
         await GrassAnalyzer().list_grass_worldspaces(["Skyrim.esm"], _runner(salida))
+
+
+# ---------------------------------------------------------------------------
+# Alcance W de la generación: qué mundos se le piden a NGIO
+# ---------------------------------------------------------------------------
+
+
+def _ws(form_id: str, editor_id: str) -> GrassWorldspace:
+    return GrassWorldspace(form_id=form_id, editor_id=editor_id, plugin="Skyrim.esm")
+
+
+def _informe_vanilla() -> GrassWorldspaceReport:
+    """Recorte de lo que da el Skyrim original: Whiterun trae el flag ``No Grass``."""
+    return GrassWorldspaceReport(
+        worldspaces=[
+            _ws("0000003C", "Tamriel"),
+            _ws("00016BB4", "RiftenWorld"),
+            _ws("0003B4E1", "WindhelmPitWorldspace"),
+            _ws("000C97EB", "KatariahWorld"),
+        ],
+        summary={"grass_worldspaces": 4, "no_grass_worldspaces": 2},
+        no_grass_worldspaces=[_ws("0001A26F", "WhiterunWorld"), _ws("0001E49D", "LabyrinthianWorld03")],
+    )
+
+
+def test_el_alcance_sin_gch_son_los_mundos_con_pasto_y_sin_flag() -> None:
+    alcance = calcular_alcance(_informe_vanilla())
+
+    assert alcance.mundos == ("Tamriel", "RiftenWorld", "WindhelmPitWorldspace", "KatariahWorld")
+    assert alcance.sin_pasto_por_plugin == ("WhiterunWorld", "LabyrinthianWorld03")
+    assert (alcance.sin_pasto_por_gch, alcance.salteados_por_ngio) == ((), ())
+
+
+def test_con_gch_se_suman_los_forzados_y_se_restan_los_que_apaga() -> None:
+    """GCH le saca o le pone ``No Grass`` a los mundos ANTES de que NGIO los recorra, también al generar.
+
+    Un mundo que GCH apagó no deja ``.cgid``: pedirlo haría imposible certificar (``worldspaces_sin_artefactos``).
+    Uno que GCH prendió sí se genera, y sin pedirlo quedaría afuera de ``Only-pregenerate-world-spaces``.
+    """
+    alcance = calcular_alcance(
+        _informe_vanilla(), forzados=("whiterunworld", "NoExiste"), apagados=("KATARIAHWORLD", "OtroQueNoExiste")
+    )
+
+    assert alcance.mundos == ("Tamriel", "RiftenWorld", "WindhelmPitWorldspace", "WhiterunWorld")
+    assert alcance.sin_pasto_por_plugin == ("LabyrinthianWorld03",)
+    assert alcance.sin_pasto_por_gch == ("KatariahWorld",)
+
+
+def test_lo_que_ngio_saltea_no_entra_en_el_alcance() -> None:
+    """``Skip-pregenerate-world-spaces`` gana sobre ``Only``: en el rig, NGIO salteó mundos que también se pedían."""
+    alcance = calcular_alcance(
+        _informe_vanilla(),
+        forzados=("WhiterunWorld",),
+        salteados=("windhelmpitworldspace", "WhiterunWorld", "DLC01Boneyard"),
+    )
+
+    assert alcance.mundos == ("Tamriel", "RiftenWorld", "KatariahWorld")
+    assert alcance.salteados_por_ngio == ("WindhelmPitWorldspace", "WhiterunWorld")
+
+
+def test_un_mundo_apagado_por_gch_no_se_revive_por_estar_tambien_forzado() -> None:
+    alcance = calcular_alcance(_informe_vanilla(), forzados=("WhiterunWorld",), apagados=("WhiterunWorld",))
+
+    assert "WhiterunWorld" not in alcance.mundos
+    assert alcance.sin_pasto_por_gch == ("WhiterunWorld",)
+
+
+def test_alcance_w_es_el_alcance_sin_listas_de_terceros() -> None:
+    informe = _informe_vanilla()
+    assert informe.alcance_w == calcular_alcance(informe).mundos
