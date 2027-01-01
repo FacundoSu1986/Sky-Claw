@@ -4,7 +4,7 @@ Verifica:
 - Allowlist cerrada (`tool_id="xedit_grass"`), solo lectura (`mutation_targets == ()`),
   ejecutables y scripts estrictamente acotados.
 - Handler `_xedit_grass_handler` en `vfs_worker.py`: argv reconstruido sin IPC crudo,
-  `-D:` virtual, `-P:` del clon, `-R:` en directorio born-empty, integridad del script
+  `-D:` virtual, `-P:` e `-I:` del clon, `-R:` en directorio born-empty, integridad del script
   canónico, detección de fallos silenciosos (`exit_code == 0` sin log o con errores/
   excepciones en log) y visibilidad de plugins en el overlay.
 - Adaptador `BrokeredXEditGrassRunner`: perfil clonado obligatorio (`profile != source_profile`),
@@ -25,6 +25,7 @@ import ast
 import asyncio
 import hashlib
 import json
+import os
 import pathlib
 import shutil
 import threading
@@ -72,6 +73,7 @@ def _crear_entorno_mo2(
     *,
     mod_plugin: str = "WorldMod.esp",
     materializar_mod_en_virtual: bool = True,
+    ini_del_clon: bool = True,
 ) -> dict[str, pathlib.Path]:
     """Crea una instalación MO2 + Skyrim + xEdit sintética con un mod exclusivo del overlay."""
     mo2_root = tmp_path / "MO2"
@@ -113,6 +115,8 @@ def _crear_entorno_mo2(
     for prof in (profile_orig, profile_clone):
         (prof / "modlist.txt").write_text(modlist_content, encoding="utf-8")
         (prof / "plugins.txt").write_text(plugins_content, encoding="utf-8")
+        if prof == profile_orig or ini_del_clon:
+            (prof / "Skyrim.ini").write_bytes(b"[General]\r\n")
 
     return {
         "mo2_root": mo2_root,
@@ -289,12 +293,14 @@ def test_vfs_job_xedit_grass_rechaza_claves_extra_y_sin_expected_plugins(tmp_pat
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("script", sorted(XEDIT_GRASS_ALLOWED_SCRIPTS))
 async def test_worker_xedit_grass_ejecuta_sobre_clon_y_lee_overlay_virtual(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
+    script: str,
 ) -> None:
     entorno = _crear_entorno_mo2(tmp_path, mod_plugin="WorldMod.esp", materializar_mod_en_virtual=True)
-    manifest = _manifest_xedit(entorno)
+    manifest = _manifest_xedit(entorno, script_name=script)
     capturado: dict[str, Any] = {}
 
     async def _fake_captura(
@@ -333,11 +339,54 @@ async def test_worker_xedit_grass_ejecuta_sobre_clon_y_lee_overlay_virtual(
     args = capturado["args"]
     assert f"-D:{entorno['virtual_data'].resolve()}" in args
     assert f"-P:{(entorno['profile_clone'] / 'plugins.txt').resolve()}" in args
+    assert [a for a in args if a.lower().startswith("-i:")] == [
+        f"-I:{(entorno['profile_clone'] / 'Skyrim.ini').resolve()}"
+    ]
+    assert [a for a in args if a.lower().startswith("-m:")] == [f"-M:{entorno['profile_clone'].resolve()}{os.sep}"]
+    assert f"-script:{script}" in args
     assert "-IKnowWhatImDoing" not in args
     assert "-quickautoclean" not in args
     # El log temporal -R: debe limpiarse al salir.
     log_path = pathlib.Path(next(a[3:] for a in args if a.startswith("-R:")))
     assert not log_path.exists()
+
+
+@pytest.mark.parametrize("script", sorted(XEDIT_GRASS_ALLOWED_SCRIPTS))
+async def test_sin_ini_del_clon_no_lanza_sseedit_ni_usa_el_ini_del_perfil_original(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, script: str
+) -> None:
+    entorno = _crear_entorno_mo2(tmp_path, ini_del_clon=False)
+    assert (entorno["profile_orig"] / "Skyrim.ini").is_file()
+    manifest = _manifest_xedit(entorno, script_name=script)
+
+    async def inesperado(*args: object, **kwargs: object) -> None:
+        pytest.fail("Sin el Skyrim.ini del clon, xEdit puede buscar los INI globales o quedar esperando un diálogo.")
+
+    monkeypatch.setattr("sky_claw.local.mo2.vfs_worker._capturar_en_el_job_del_worker", inesperado)
+    with pytest.raises(ValueError, match=r"Skyrim\.ini"):
+        await _xedit_grass_handler(manifest)
+
+
+@pytest.mark.parametrize("script", sorted(XEDIT_GRASS_ALLOWED_SCRIPTS))
+@pytest.mark.parametrize("nombre", ["Skyrim.ini", "SkyrimCustom.ini"])
+async def test_no_se_permiten_enlaces_en_los_ini_auxiliares_del_clon(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, script: str, nombre: str
+) -> None:
+    from sky_claw.local.mo2 import vfs_worker
+
+    entorno = _crear_entorno_mo2(tmp_path)
+    manifest = _manifest_xedit(entorno, script_name=script)
+    ini = entorno["profile_clone"] / nombre
+    ini.write_bytes(b"[General]\r\n")
+    original = vfs_worker.link_kind
+    monkeypatch.setattr(vfs_worker, "link_kind", lambda p: "symlink" if p == ini else original(p))
+
+    async def inesperado(*args: object, **kwargs: object) -> None:
+        pytest.fail(f"SSEEdit no puede arrancar con {nombre} enlazado")
+
+    monkeypatch.setattr(vfs_worker, "_capturar_en_el_job_del_worker", inesperado)
+    with pytest.raises((OSError, ValueError), match=nombre):
+        await _xedit_grass_handler(manifest)
 
 
 async def test_worker_xedit_grass_falla_cerrado_si_plugin_no_visible_en_overlay(tmp_path: pathlib.Path) -> None:
