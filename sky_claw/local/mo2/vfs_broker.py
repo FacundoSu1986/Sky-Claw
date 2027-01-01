@@ -34,6 +34,7 @@ from sky_claw.local.mo2.bridge_bundle import digest_del_bundle_del_producto
 from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.protocol import JOB_LIST_V1, PROVEEDORES_DE_LANZAMIENTO
 from sky_claw.local.mo2.vfs_attestation import VfsAttestationChallenge
 from sky_claw.local.mo2.vfs_contracts import (
+    ATRIBUCION_DE_SKYRIM_VERIFICADA,
     NGIO_BROKERED_UNAVAILABLE,
     TOOL_IDS_QUE_EXIGEN_JOB_LIST,
     VFS_MANIFEST_PROTOCOL_VERSION,
@@ -506,8 +507,8 @@ class VfsExecutionBroker:
 
     @property
     def admite_ngio(self) -> bool:
-        """Ningún proveedor acredita la identidad y salida individual de Skyrim exigidas por B4."""
-        return False
+        """El worker acredita la identidad y la salida de Skyrim que exige B4, con cualquiera de los dos proveedores."""
+        return ATRIBUCION_DE_SKYRIM_VERIFICADA
 
     @property
     def trabajo_en_curso(self) -> bool:
@@ -1503,7 +1504,7 @@ class VfsExecutionBroker:
             raise VfsBrokerError("job y attestation no comparten perfil/fingerprint")
         if job.tool_id == "pandora" and self._apagado_anunciado:
             raise VfsBrokerError("Sky-Claw se está cerrando. No se inicia Pandora.")
-        if job.tool_id == "ngio":
+        if job.tool_id == "ngio" and not self.admite_ngio:
             raise VfsBrokerError(NGIO_BROKERED_UNAVAILABLE)
         return server
 

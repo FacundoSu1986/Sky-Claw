@@ -481,6 +481,8 @@ class TestDestructiveToolPatterns:
             "quick_auto_clean",
             "resolve_conflict_with_patch",
             "generate_grass_cache",
+            "activate_grass_cache",
+            "deactivate_grass_cache",
             # ADR 0018: copia archivos al laboratorio del xEdit Bridge.
             "admitir_plugin_nativo",
             "xedit_patch_create",

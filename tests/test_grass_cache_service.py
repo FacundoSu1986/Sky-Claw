@@ -19,10 +19,12 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import hashlib
 import logging
 import os
 import pathlib
 import subprocess
+import sys
 from collections.abc import Iterator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -33,12 +35,16 @@ from sky_claw.app.db.journal import OperationJournal, OperationStatus, Operation
 from sky_claw.app.db.journal_contracts import GRASS_VERDICT_KIND, is_teardown_incomplete
 from sky_claw.app.db.locks import LockAcquisitionError
 from sky_claw.local.mo2.grass_profile import EvidenciaI2, GrassProfileError
+from sky_claw.local.tools import grass_activacion as ga
+from sky_claw.local.tools import grass_cache_service as gcs
+from sky_claw.local.tools.bodyslide_journal import IdentidadDeProceso
 from sky_claw.local.tools.grass_cache_runner import GrassCacheRunner, GrassCacheRunResult
 from sky_claw.local.tools.grass_cache_service import (
     GenerateGrassCacheParams,
     GrassCacheService,
     GrassRuntimeDeps,
 )
+from sky_claw.local.tools.grass_manifiesto import EntradaArtefactoGrass
 from sky_claw.local.tools.grass_preflight import ResultadoPreflightGrass
 from sky_claw.local.tools.tool_result import normalize_tool_result
 from sky_claw.local.xedit.grass_analyzer import (
@@ -146,6 +152,13 @@ def _servicio(
     profile_manager.teardown.return_value = []
     # PR-D: el clon queda sin proveedores de grass/ y sin GCH (el caso con GCH se prueba aparte).
     profile_manager.excluir_proveedores_de_grass.return_value = _evidencia_i2()
+    profile_manager.mundos_salteados_por_ngio.return_value = ()
+    # El perfil del usuario existe siempre: es de donde salen el destino de los INIs y la huella del plan.
+    perfil = mo2_root / "profiles" / "Default"
+    perfil.mkdir(parents=True, exist_ok=True)
+    for nombre, texto in (("modlist.txt", "+NGIO\n"), ("plugins.txt", "*Skyrim.esm\n"), ("loadorder.txt", "")):
+        if not (perfil / nombre).exists():
+            (perfil / nombre).write_bytes(texto.encode("utf-8"))
 
     runner = AsyncMock()
     runner.neutralizacion = None
@@ -192,6 +205,63 @@ def _servicio(
     return service, colaboradores
 
 
+async def test_consumo_delega_la_instancia_sin_inyectar_otra_raiz(tmp_path, monkeypatch):
+    """El inventario de juego es del controlador. Panel, preflight y conmutación usan la misma instancia."""
+    servicio, _ = _servicio(tmp_path)
+    informe = ga.InformeEstadoGrass(ga.EstadoGrass.FRESCA, (), gch_habilitado=False, mod_habilitado=False)
+    consulta = AsyncMock(return_value=informe)
+    activar = AsyncMock(return_value={"success": True, "message": ""})
+    desactivar = AsyncMock(return_value={"success": True, "message": ""})
+    monkeypatch.setattr(ga, "estado_grass", consulta)
+    monkeypatch.setattr(ga, "activar_grass_cache", activar)
+    monkeypatch.setattr(ga, "desactivar_grass_cache", desactivar)
+    monkeypatch.setattr(gcs, "listar_procesos", lambda: ())
+    monkeypatch.setattr(gcs, "identidad_de_maquina", lambda: "prueba")
+
+    assert (await servicio.estado())["success"]
+    assert await servicio.preparar_conmutacion(activar=True) == ()
+    assert await servicio.preparar_conmutacion(activar=False) == ()
+    assert (await servicio.activar())["success"]
+    assert (await servicio.desactivar())["success"]
+
+    assert [consulta.await_count, activar.await_count, desactivar.await_count] == [2, 1, 1]
+    for operacion in (consulta, activar, desactivar):
+        for llamada in operacion.await_args_list:
+            assert llamada.kwargs["mo2"] is servicio._mo2
+            assert llamada.kwargs["perfil_mo2"] == servicio._profile_manager.source_profile
+            assert "game_path" not in llamada.kwargs
+
+
+@pytest.mark.parametrize("mod", [False, True])
+@pytest.mark.parametrize("gch", [False, True])
+async def test_el_estado_distingue_activar_de_desarmar_un_consumo_parcial(tmp_path, monkeypatch, mod, gch):
+    """En R0 había GCH pero faltaba el mod. Con sólo el mod fresco debe poder completarse la activación."""
+    servicio, _ = _servicio(tmp_path)
+    estado = ga.EstadoGrass.CONSUMIDOR_SIN_CACHE if gch and not mod else ga.EstadoGrass.FRESCA
+    informe = ga.InformeEstadoGrass(estado, (), gch_habilitado=gch, mod_habilitado=mod)
+    monkeypatch.setattr(ga, "estado_grass", AsyncMock(return_value=informe))
+    resultado = await servicio.estado()
+    assert resultado["success"], resultado["message"]
+    assert resultado["activa"] is (mod and gch)
+    assert resultado["puede_desactivar"] is (mod or gch)
+    assert resultado["puede_activar"] is not (mod and gch)
+    assert resultado["gch_habilitado"] is gch
+    assert resultado["mod_habilitado"] is mod
+
+
+async def _servicio_con_loot_vigente(
+    tmp_path: pathlib.Path, journal: OperationJournal, *, archivo: str = "loadorder.txt"
+) -> tuple[GrassCacheService, dict[str, Any]]:
+    """La evidencia del sort firma el perfil completo que consulta el guard de la etapa 8."""
+    servicio, colaboradores = _servicio(tmp_path, journal=journal)
+    await sembrar_sort_loot_commiteado(
+        journal,
+        tmp_path / "mo2" / "profiles" / "Default" / archivo,
+        agent_id=GrassCacheService.LOOT_AGENT_ID,
+    )
+    return servicio, colaboradores
+
+
 _PAYLOAD = {
     "worldspaces": ["Tamriel", "DLC2SolstheimWorld"],
     "conflicting_mods": ["ENB Helper"],
@@ -228,7 +298,8 @@ async def test_analyze_reporta_worldspaces_y_bounds(tmp_path: pathlib.Path) -> N
     assert resultado["ready"] is True
 
 
-async def test_analyze_con_zero_bounds_no_esta_ready(tmp_path: pathlib.Path) -> None:
+async def test_analyze_con_zero_bounds_avisa_y_no_bloquea(tmp_path: pathlib.Path) -> None:
+    """El Skyrim original trae ocho pastos así y NGIO los coloca: bloquear por eso no dejaba generar a NADIE."""
     service, _ = _servicio(tmp_path)
     analyzer = AsyncMock()
     analyzer.list_grass_worldspaces.return_value = GrassWorldspaceReport(
@@ -254,8 +325,96 @@ async def test_analyze_con_zero_bounds_no_esta_ready(tmp_path: pathlib.Path) -> 
     resultado = await service.analyze_prerequisites(["Broken.esp"])
 
     assert resultado["success"] is True
-    assert resultado["ready"] is False, "hallazgos de zero-bounds bloquean el ready"
+    assert resultado["ready"] is True, resultado["motivos"]
     assert resultado["zero_bounds"]["findings"][0]["winner_plugin"] == "Broken.esp"
+    assert any("Broken.esp" in aviso for aviso in resultado["avisos"])
+
+
+def _servicio_con_analisis_automatico(tmp_path: pathlib.Path) -> tuple[GrassCacheService, dict[str, Any]]:
+    servicio, colab = _servicio(tmp_path, journal=_journal_con_loot_completado())
+    analizador = AsyncMock()
+    analizador.list_grass_worldspaces.return_value = GrassWorldspaceReport(
+        worldspaces=[
+            GrassWorldspace(form_id="0000003C", editor_id="Tamriel", plugin="Skyrim.esm"),
+            GrassWorldspace(form_id="0000003D", editor_id="WhiterunWorld", plugin="Skyrim.esm"),
+        ],
+        summary={"grass_worldspaces": 2, "land_scanned": 100, "ltex_grass": 5},
+    )
+    analizador.detect_zero_bound_grass.return_value = ZeroBoundReport(
+        findings=[], summary={"total_gras": 10, "zero_bounds": 0}
+    )
+    servicio._analyzer = analizador
+    servicio._vfs_broker = AsyncMock(admite_ngio=True)
+    servicio._xedit_runner_provider = lambda: MagicMock(xedit_path=tmp_path / "SSEEdit.exe")
+    pm = colab["profile_manager"]
+    pm.mundos_salteados_por_ngio.return_value = ("Tamriel",)
+    pm.autenticar_evidencia_i2.return_value = _autenticada_fake()
+    colab["analizador"] = analizador
+    return servicio, colab
+
+
+async def test_la_generacion_automatica_usa_la_seleccion_y_conserva_los_avisos_del_analisis(
+    tmp_path: pathlib.Path,
+) -> None:
+    from sky_claw.local.tools.grass_preparacion import PlanDeGeneracion
+
+    servicio, colab = _servicio_con_analisis_automatico(tmp_path)
+    plan = await servicio.preparar_generacion({})
+    assert isinstance(plan, PlanDeGeneracion), plan
+    assert plan.mundos == ("WhiterunWorld",)
+    assert any("Tamriel" in texto for texto in plan.avisos)
+    salida = await servicio.generate({}, plan=plan)
+    assert salida["success"], salida
+    assert any("Tamriel" in texto for texto in salida["avisos"])
+    colab["analizador"].list_grass_worldspaces.assert_awaited_once()
+    assert colab["profile_manager"].build_config_mod.await_args.args[0] == ["WhiterunWorld"]
+
+
+@pytest.mark.parametrize("ruta", ["mods/NGIO/SKSE/Plugins/GrassControl.ini", "profiles/Default/SkyrimCustom.ini"])
+async def test_no_se_reutiliza_un_plan_si_cambia_el_ini_mientras_el_operador_decide(
+    tmp_path: pathlib.Path, ruta: str
+) -> None:
+    from sky_claw.local.tools.grass_preparacion import PlanDeGeneracion
+
+    servicio, colab = _servicio_con_analisis_automatico(tmp_path)
+    plan = await servicio.preparar_generacion({})
+    assert isinstance(plan, PlanDeGeneracion), plan
+    ini = tmp_path / "mo2" / ruta
+    ini.parent.mkdir(parents=True, exist_ok=True)
+    ini.write_bytes(b"[GrassConfig]\nSkip-pregenerate-world-spaces = WhiterunWorld\n")
+    resultado = await servicio.generate({}, plan=plan)
+    _assert_error_de_contrato(resultado, "perfil cambió")
+    colab["runner_factory"].assert_not_called()
+    assert colab["profile_manager"].create_clone_profile.await_count == 1  # Sólo el análisis
+
+
+@pytest.mark.parametrize("entrada", ["diagnostico", "automatica", "explicita", "directa"])
+async def test_una_sola_pasada_no_cubre_un_perfil_con_pasto_estacional(tmp_path: pathlib.Path, entrada: str) -> None:
+    servicio, colab = _servicio_con_analisis_automatico(tmp_path)
+    servicio._preflight_runner = lambda _ctx: ResultadoPreflightGrass(
+        seasons_presente=True, plan_estacional=True, estaciones_plan=("WIN",)
+    )
+    if entrada == "diagnostico":
+        res = await servicio.analyze_prerequisites(["Skyrim.esm"])
+        assert res["ready"] is False
+        assert "Seasons" in " ".join(res["motivos"])
+    else:
+        if entrada == "directa":
+            res = await servicio.generate({"worldspaces": ["WhiterunWorld"]})
+        else:
+            res = await servicio.preparar_generacion(
+                {} if entrada == "automatica" else {"worldspaces": ["WhiterunWorld"]}
+            )
+        assert isinstance(res, dict) and not res["success"] and "Seasons" in res["message"]
+        colab["profile_manager"].create_clone_profile.assert_not_awaited()
+    colab["runner_factory"].assert_not_called()
+
+
+async def test_el_estado_no_ofrece_generar_sin_la_cobertura_del_broker(tmp_path: pathlib.Path) -> None:
+    servicio, _ = _servicio(tmp_path, journal=_journal_con_loot_completado())
+    assert "broker" in servicio._motivo_de_hold(tmp_path / "game").lower()
+    res = await servicio.preparar_generacion({"worldspaces": ["WhiterunWorld"]})
+    assert isinstance(res, dict) and not res["success"] and "broker" in res["message"].lower()
 
 
 async def test_analyze_fallo_de_xedit_cumple_contrato(tmp_path: pathlib.Path) -> None:
@@ -535,6 +694,106 @@ async def test_generate_happy_path_completo(tmp_path: pathlib.Path) -> None:
     topics = [c.args[0].topic for c in colab["event_bus"].publish.await_args_list]
     assert "pipeline.grass_cache.started" in topics
     assert "pipeline.grass_cache.completed" in topics
+
+
+def _apartado_abandonado(raiz: pathlib.Path, duenio: IdentidadDeProceso) -> pathlib.Path:
+    """Lo que deja una activación que murió con ``overwrite/Grass`` apartado. Devuelve dónde estaba el ``.cgid``."""
+    cgid = raiz / "overwrite" / "Grass" / "Tamrielx000y001.cgid"
+    cgid.parent.mkdir(parents=True)
+    cgid.write_bytes(b"pasto")
+    manifiesto = MagicMock(
+        artefactos=(
+            EntradaArtefactoGrass(
+                ruta_relativa=cgid.name.lower(), sha256=hashlib.sha256(b"pasto").hexdigest(), bytes=5
+            ),
+        )
+    )
+    apartado = ga.apartar_overwrite_grass(
+        data_root=raiz,
+        perfil="Default",
+        manifiesto=manifiesto,
+        run_id="0123456789abcdef0123456789abcdef",
+        maquina="maquina-de-prueba",
+        duenio=duenio,
+        endurecer=lambda _ruta: None,
+    )
+    assert apartado is not None and not cgid.exists()
+    return cgid
+
+
+def _proceso_terminado() -> IdentidadDeProceso:
+    hijo = subprocess.run(
+        [sys.executable, "-c", "import psutil; p = psutil.Process(); print(p.pid, p.create_time())"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    pid, creado = hijo.stdout.split()
+    return IdentidadDeProceso(pid=int(pid), creado=float(creado))
+
+
+async def test_generate_devuelve_antes_lo_que_dejo_apartado_una_activacion_muerta(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Devolverlo DESPUÉS de generar chocaría con los ``.cgid`` nuevos y el apartado quedaba en HOLD para siempre."""
+    monkeypatch.setattr(gcs, "identidad_de_maquina", lambda: "maquina-de-prueba")
+    service, _ = _servicio(tmp_path, journal=_journal_con_loot_completado())
+    cgid = _apartado_abandonado(tmp_path / "mo2", _proceso_terminado())
+
+    resultado = await service.generate(_PAYLOAD)
+
+    assert ga.journals_de_apartado(tmp_path / "mo2") == []
+    assert cgid.read_bytes() == b"pasto"
+    # Y con el caché ya de vuelta, manda la regla de siempre: hay uno previo y nadie decidió qué hacer con él.
+    _assert_error_de_contrato(resultado, "caché")
+
+
+async def test_cancelar_al_recuperar_una_activacion_espera_al_hilo_sin_lanzar_el_clon(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No se libera la reserva mientras el hilo todavía está devolviendo los archivos de la caché."""
+    import threading
+
+    monkeypatch.setattr(gcs, "identidad_de_maquina", lambda: "maquina-de-prueba")
+    servicio, colaboradores = _servicio(tmp_path, journal=_journal_con_loot_completado())
+    cgid = _apartado_abandonado(tmp_path / "mo2", _proceso_terminado())
+    inicio, continuar = threading.Event(), threading.Event()
+    recuperar = gcs._apartados_sin_recuperar
+
+    def _recuperar(raiz: pathlib.Path) -> list[str]:
+        inicio.set()
+        assert continuar.wait(timeout=30)
+        return recuperar(raiz)
+
+    monkeypatch.setattr(gcs, "_apartados_sin_recuperar", _recuperar)
+    tarea = asyncio.create_task(servicio.generate(_PAYLOAD))
+    try:
+        assert await asyncio.to_thread(inicio.wait, 25)
+        tarea.cancel()
+        await asyncio.sleep(0.05)
+        assert not tarea.done()
+    finally:
+        continuar.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(tarea, timeout=30)
+    assert cgid.read_bytes() == b"pasto"
+    assert ga.journals_de_apartado(tmp_path / "mo2") == []
+    colaboradores["profile_manager"].create_clone_profile.assert_not_awaited()
+
+
+async def test_generate_con_un_apartado_que_no_se_puede_recuperar_no_muta(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gcs, "identidad_de_maquina", lambda: "otra-maquina")
+    service, colab = _servicio(tmp_path, journal=_journal_con_loot_completado())
+    cgid = _apartado_abandonado(tmp_path / "mo2", _proceso_terminado())
+
+    resultado = await service.generate(_PAYLOAD)
+
+    _assert_error_de_contrato(resultado, "quedó a medias")
+    assert not cgid.exists()
+    colab["profile_manager"].create_clone_profile.assert_not_awaited()
+    colab["profile_manager"].teardown.assert_not_awaited()
 
 
 async def test_generate_payload_invalido_cumple_contrato(tmp_path: pathlib.Path) -> None:
@@ -939,14 +1198,7 @@ async def test_teardown_incompleto_queda_en_el_journal_real_pendiente(tmp_path: 
     journal = OperationJournal(tmp_path / "grass_journal.db")
     await journal.open()
     try:
-        # Sembrar el Stage 5 (LOOT) que el guard exige: manifiesto + FlightReport commiteado.
-        await sembrar_sort_loot_commiteado(
-            journal,
-            tmp_path / "mo2" / "profiles" / "Default" / "loadorder.txt",
-            agent_id=GrassCacheService.LOOT_AGENT_ID,
-        )
-
-        service, colab = _servicio(tmp_path, journal=journal)
+        service, colab = await _servicio_con_loot_vigente(tmp_path, journal)
         colab["profile_manager"].build_config_mod.side_effect = GrassProfileError("el clon ya existe")
         trabado = tmp_path / "mo2" / "profiles" / "SkyClaw-GrassCache"
         colab["profile_manager"].teardown.return_value = [trabado]
@@ -2472,14 +2724,12 @@ def _construir_config_mod_real(colab: dict[str, Any], mo2_root: pathlib.Path) ->
     """Lo que la corrida produce, en el orden real: ``build_config_mod`` escribe el ``GrassControl.ini``
     del clon y NGIO deja el caché en ``overwrite/Grass``. El servicio exige que ninguno de los dos
     exista antes (mod de config preexistente y caché previo en modo NEW fallan cerrado)."""
-    from sky_claw.local.tools.grass_ini import DEFAULTS_GRASSCONTROL_2_3_1
+    from sky_claw.local.tools.grass_ini import DEFAULTS_GRASSCONTROL_2_3_1, renderizar_grasscontrol_ini
 
     async def _construir(*_a: Any, **_k: Any) -> None:
         ini = mo2_root / "mods" / "SkyClaw-GrassCache-Config" / "SKSE" / "Plugins" / "GrassControl.ini"
         ini.parent.mkdir(parents=True, exist_ok=True)
-        ini.write_bytes(
-            ("[GrassConfig]\n" + "".join(f"{k} = {v}\n" for k, v in DEFAULTS_GRASSCONTROL_2_3_1.items())).encode()
-        )
+        ini.write_bytes(renderizar_grasscontrol_ini(DEFAULTS_GRASSCONTROL_2_3_1))
         grass = mo2_root / "overwrite" / "Grass"
         grass.mkdir(parents=True, exist_ok=True)
         (grass / "Tamrielx000y001.cgid").write_bytes(b"pasto")
@@ -2769,9 +3019,9 @@ def _metodos_que_clonan(arbol: ast.Module) -> dict[str, bool]:
 
 
 def test_censo_de_los_que_clonan_el_perfil_y_su_exclusion() -> None:
-    """Igualdad literal: todo el que clona y LANZA NGIO excluye proveedores; Fase A (xEdit) no lanza NGIO.
+    """El análisis del perfil y la generación excluyen los mismos proveedores de caché.
 
-    Un clonador nuevo rompe el ancla hasta que se decide si lanza NGIO (y entonces excluye) o no.
+    Un clonador nuevo rompe el ancla hasta comprobar qué vista del perfil necesita.
     """
     raiz = pathlib.Path(__file__).resolve().parent.parent
     censo: dict[str, dict[str, bool]] = {}
@@ -2780,10 +3030,9 @@ def test_censo_de_los_que_clonan_el_perfil_y_su_exclusion() -> None:
         if metodos := _metodos_que_clonan(arbol):
             censo[ruta.relative_to(raiz).as_posix()] = metodos
     assert censo == {
-        # Fase A: xEdit de solo lectura bajo el broker, sin NGIO ni flag: no hay borrado que proteger.
-        # Fase B/C: lanza NGIO sobre el clon ⇒ tiene que excluir y verificar I-2.
-        "sky_claw/local/tools/grass_cache_service.py": {"analyze_prerequisites": False, "generate": True},
-        # Smoke de rig de PR-I: solo Fase A.
+        # xEdit debe analizar la misma vista de los mundos que va a usar NGIO en el clon.
+        "sky_claw/local/tools/grass_cache_service.py": {"analyze_prerequisites": True, "generate": True},
+        # El ensayo aislado de PR-I sólo verifica xEdit, sin preparar una generación.
         "scripts/qa/grass_pr_i_rig_smoke.py": {"_ejecutar_smoke": False},
     }
 

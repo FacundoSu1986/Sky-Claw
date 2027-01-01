@@ -95,7 +95,7 @@ async def test_el_contexto_ve_el_lock_del_broker_y_las_mutaciones_de_load_order(
     broker = _Broker()
     contexto.vfs_broker = broker
     contexto.servicio_de_etapa9 = None
-    for atributo in ("lod_jobs", "synthesis_jobs", "bodyslide_jobs", "admisiones_nativas"):
+    for atributo in ("lod_jobs", "grass_jobs", "synthesis_jobs", "bodyslide_jobs", "admisiones_nativas"):
         setattr(contexto, atributo, None)
     assert contexto.operacion_externa_en_curso() is None
 
@@ -185,6 +185,7 @@ def test_el_cierre_consulta_todos_los_gestores_del_agente() -> None:
     atributo_por_gestor = {
         "GestorDeTrabajosDeLods": "lod_jobs",
         "GestorDeTrabajosDeSynthesis": "synthesis_jobs",
+        "GestorDeTrabajosDeGrass": "grass_jobs",
         "GestorDeTrabajosDeBodySlide": "bodyslide_jobs",
         "GestorDeAdmisionesNativas": "admisiones_nativas",
     }
@@ -212,7 +213,7 @@ def test_un_gestor_del_agente_con_trabajo_vivo_frena_el_cierre() -> None:
     contexto.golden_master_coordinator = None
     contexto.vfs_broker = None
     contexto.servicio_de_etapa9 = None
-    for atributo in ("lod_jobs", "synthesis_jobs", "bodyslide_jobs", "admisiones_nativas"):
+    for atributo in ("lod_jobs", "grass_jobs", "synthesis_jobs", "bodyslide_jobs", "admisiones_nativas"):
         setattr(contexto, atributo, _Gestor(None))
     assert contexto.operacion_externa_en_curso() is None
 
@@ -222,6 +223,9 @@ def test_un_gestor_del_agente_con_trabajo_vivo_frena_el_cierre() -> None:
     contexto.bodyslide_jobs = _Gestor(object())
     assert "BodySlide" in (contexto.operacion_externa_en_curso() or "")
     contexto.bodyslide_jobs = _Gestor(None)
+    contexto.grass_jobs = _Gestor(object())
+    assert "pasto" in (contexto.operacion_externa_en_curso() or "")
+    contexto.grass_jobs = _Gestor(None)
 
     class _Servicio:
         corrida_en_curso = True

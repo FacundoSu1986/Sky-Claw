@@ -104,6 +104,22 @@ def test_censo_de_mutaciones_que_esperan_al_hilo() -> None:
         ruta = modulo.relative_to(raiz).as_posix()
         if usos:
             llamadas[ruta] = len(usos)
+        if ruta == "local/tools/grass_cache_service.py":
+            assert [ast.unparse(uso.args[0]) for uso in usos] == ["_apartados_sin_recuperar"]
+        if ruta == "local/tools/grass_activacion.py":
+            # La recuperación y el INI también mutan antes de apartar la caché.
+            efectos = [uso.args[0] for uso in usos]
+            assert {
+                ast.unparse(e.args[0] if isinstance(e, ast.Call) and ast.unparse(e.func) == "functools.partial" else e)
+                for e in efectos
+            } == {
+                "_recuperar_corridas_muertas",
+                "asentar_ini",
+                "apartar_overwrite_grass",
+                "apartado.marcar_confirmado",
+                "apartado.descartar",
+                "apartado.restaurar",
+            }
         if ruta == "local/tools/synthesis_service.py":
             # Ambas escrituras deben terminar antes de restaurar, incluso al cancelar dos veces.
             assert {ast.unparse(uso.args[0]) for uso in usos} == {
@@ -116,7 +132,8 @@ def test_censo_de_mutaciones_que_esperan_al_hilo() -> None:
         "local/tools/bodyslide_service.py": 6,
         "local/tools/dyndolod_runner.py": 1,
         "local/tools/dyndolod_service.py": 1,
-        "local/tools/grass_activacion.py": 4,
+        "local/tools/grass_activacion.py": 6,
+        "local/tools/grass_cache_service.py": 1,
         "local/tools/grass_publicacion.py": 5,
         "local/tools/pandora_runner.py": 1,
         "local/tools/pandora_service.py": 1,
