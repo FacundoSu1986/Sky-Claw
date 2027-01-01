@@ -16,14 +16,10 @@ logger = logging.getLogger(__name__)
 
 
 async def _run_telegram(ctx: AppContext, host: str, port: int) -> None:
-    missing_components = []
-    if ctx.router is None:
-        missing_components.append("router")
-    if ctx.session is None:
-        missing_components.append("session")
-    if ctx.network.gateway is None:
-        missing_components.append("network.gateway")
-    if missing_components:
+    router, session, gateway = ctx.router, ctx.session, ctx.network.gateway
+    if router is None or session is None or gateway is None:
+        componentes = (("router", router), ("session", session), ("network.gateway", gateway))
+        missing_components = [nombre for nombre, valor in componentes if valor is None]
         raise RuntimeError("Missing required Telegram runtime components: " + ", ".join(missing_components))
     if ctx.sender is None:
         logger.error("TELEGRAM_BOT_TOKEN required.")
@@ -39,9 +35,9 @@ async def _run_telegram(ctx: AppContext, host: str, port: int) -> None:
     # M-4 / CR-03: pasar la única identidad efectiva resuelta al coordinador,
     # TelegramWebhook y TelegramPolling sin sobrescribirla con ctx._args.operator_chat_id.
     webhook_handler = TelegramWebhook(
-        router=ctx.router,
+        router=router,
         sender=ctx.sender,
-        session=ctx.session,
+        session=session,
         hitl=ctx.hitl,
         authorized_user_id=operador_efectivo,
         hitl_registry=ctx.telegram_hitl_registry,
@@ -50,8 +46,8 @@ async def _run_telegram(ctx: AppContext, host: str, port: int) -> None:
     polling = TelegramPolling(
         token=ctx.sender._token,
         webhook_handler=webhook_handler,
-        gateway=ctx.network.gateway,
-        session=ctx.session,
+        gateway=gateway,
+        session=session,
         authorized_chat_id=operador_efectivo,
     )
     await polling.start()

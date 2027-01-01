@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import logging
 
 from sky_claw.app.gui._bootloader import (
@@ -16,7 +17,7 @@ __all__ = ["_gui_logic_loop", "_gui_mod_update_loop", "run_gui_mode"]
 logger = logging.getLogger(__name__)
 
 
-def run_gui_mode(args) -> None:
+def run_gui_mode(args: argparse.Namespace) -> None:
     wait_pid = getattr(args, "wait_pid", None)
     if isinstance(wait_pid, int) and wait_pid > 0:
         from sky_claw.local.mo2.wb315_sesion import esperar_salida_padre

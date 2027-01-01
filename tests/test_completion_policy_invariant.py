@@ -138,7 +138,6 @@ CAMPOS_DE_LA_TARJETA: tuple[str, ...] = (
 #: nombrar una zona exenta que la configuración no exime.
 MODULOS_EXENTOS_DE_MYPY: tuple[str, ...] = (
     "sky_claw.app.gui.sky_claw_gui",
-    "sky_claw.app_context",
     "sky_claw.local.tools.dyndolod_runner",
 )
 

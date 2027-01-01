@@ -514,7 +514,9 @@ class ProviderConfigError(RuntimeError):
     pass
 
 
-def create_provider(*, provider_name=None, api_key=None, model=None):
+def create_provider(
+    *, provider_name: str | None = None, api_key: str | None = None, model: str | None = None
+) -> LLMProvider:
     """Factory for LLM providers with auto-detection fallback chain.
 
     Explicit provider_name and api_key take precedence. Following security

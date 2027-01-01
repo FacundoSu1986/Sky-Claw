@@ -319,7 +319,7 @@ disable_error_code = ["no-untyped-def", "untyped-decorator"]
 
 [[tool.mypy.overrides]]
 module = ["sky_claw.app.agent.router"]
-disable_error_code = ["arg-type", "no-untyped-call", "no-untyped-def", "type-arg", "union-attr"]
+disable_error_code = ["arg-type", "no-untyped-def", "type-arg", "union-attr"]
 
 [[tool.mypy.overrides]]
 module = ["sky_claw.app.agent.semantic_router"]
@@ -346,10 +346,6 @@ module = ["sky_claw.app.comms.frontend_bridge"]
 disable_error_code = ["arg-type", "assignment", "attr-defined"]
 
 [[tool.mypy.overrides]]
-module = ["sky_claw.app.comms.interface"]
-disable_error_code = ["attr-defined", "no-untyped-call", "no-untyped-def", "type-arg", "var-annotated"]
-
-[[tool.mypy.overrides]]
 module = ["sky_claw.app.comms.telegram"]
 disable_error_code = ["union-attr"]
 
@@ -358,12 +354,8 @@ module = ["sky_claw.app.comms.ws_daemon"]
 disable_error_code = ["assignment", "attr-defined", "no-any-return", "no-untyped-call", "no-untyped-def", "type-arg"]
 
 [[tool.mypy.overrides]]
-module = ["sky_claw.app.core.event_bus"]
-disable_error_code = ["no-untyped-def", "type-arg"]
-
-[[tool.mypy.overrides]]
 module = ["sky_claw.app.gui._bootloader"]
-disable_error_code = ["arg-type", "attr-defined", "no-untyped-def", "union-attr"]
+disable_error_code = ["arg-type", "attr-defined", "no-untyped-def"]
 
 [[tool.mypy.overrides]]
 module = ["sky_claw.app.gui.agent_communication"]
@@ -414,30 +406,6 @@ module = ["sky_claw.app.gui.views.sections.preview_manifest_panel"]
 disable_error_code = ["arg-type"]
 
 [[tool.mypy.overrides]]
-module = ["sky_claw.app.modes.gui_mode"]
-disable_error_code = ["no-untyped-def"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app.modes.telegram_mode"]
-disable_error_code = ["arg-type"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app.modes.web_mode"]
-disable_error_code = ["no-untyped-def"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app.orchestrator.supervisor"]
-disable_error_code = ["arg-type", "assignment", "no-untyped-call", "no-untyped-def"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app.orchestrator.telemetry_daemon"]
-disable_error_code = ["type-arg"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app.orchestrator.tool_strategies.middleware"]
-disable_error_code = ["union-attr"]
-
-[[tool.mypy.overrides]]
 module = ["sky_claw.app.scraper.nexus_downloader"]
 disable_error_code = ["no-untyped-def"]
 
@@ -448,10 +416,6 @@ disable_error_code = ["arg-type", "return-value"]
 [[tool.mypy.overrides]]
 module = ["sky_claw.app.scraper.scraper_agent"]
 disable_error_code = ["arg-type"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app_context"]
-disable_error_code = ["arg-type", "assignment", "attr-defined", "no-untyped-call", "no-untyped-def", "operator", "type-arg", "union-attr"]
 
 [[tool.mypy.overrides]]
 module = ["sky_claw.config"]

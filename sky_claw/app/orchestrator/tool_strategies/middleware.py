@@ -626,10 +626,13 @@ class ProgressMiddleware:
 
     async def _publish(self, topic: str, payload: dict[str, Any]) -> None:
         """Safely publish an event, swallowing errors to avoid disrupting tool execution."""
+        bus = self._bus
+        if bus is None:
+            return
         try:
             from sky_claw.app.core.event_bus import Event
 
-            await self._bus.publish(Event(topic=topic, payload=payload, source="ProgressMiddleware"))
+            await bus.publish(Event(topic=topic, payload=payload, source="ProgressMiddleware"))
         except Exception:
             logger.debug(
                 "ProgressMiddleware: failed to publish %s (bus may not be started)",
