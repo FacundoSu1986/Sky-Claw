@@ -18,7 +18,6 @@ from collections.abc import AsyncIterator, Callable
 from typing import Any
 from unittest.mock import AsyncMock
 
-import psutil
 import pytest
 
 from sky_claw.app.db.load_order_coordination import _CORTE_HABILITADO, _RESERVAS_SQL
@@ -92,13 +91,6 @@ class _Instalacion:
         with contextlib.closing(sqlite3.connect(self.estado / "load_order" / "locks.db")) as conn:
             reservas = conn.execute("SELECT COUNT(*) FROM load_order_reservation").fetchone()[0]
         return len(list((self.estado / "grass_cache" / "fence").glob("*"))), reservas
-
-    def skyrims_vivos(self) -> list[int]:
-        vivos = []
-        for proceso in psutil.process_iter(["pid", "exe"]):
-            if proceso.info["exe"] and pathlib.Path(proceso.info["exe"]) == self.juego:
-                vivos.append(proceso.info["pid"])
-        return vivos
 
 
 @pytest.fixture(scope="module")
@@ -206,7 +198,7 @@ async def test_genera_retomando_despues_de_una_caida_del_juego(instalacion: _Ins
     assert resultado["evidencia"]["completitud_de_celdas"] == "no_verificada"
     assert resultado["evidencia"]["terminalidad_integral"] is True
     assert resultado["reserva_load_order_pendiente"] is False
-    assert instalacion.skyrims_vivos() == []
+    assert _skyrim_falso.quedaron_abiertos(instalacion.juego) == []
     assert not (instalacion.juego.parent / "PrecacheGrass.txt").exists()
     assert instalacion.lo_que_quedo_tomado() == (0, 0)
     assert instalacion.broker.quarantine_reason is None
@@ -223,14 +215,14 @@ async def test_cancelar_a_mitad_cierra_el_juego_y_suelta_todo(instalacion: _Inst
     # Sin lista de celdas el juego no borra el flag: queda abierto «trabajando».
     (instalacion.juego.parent / "precache.txt").unlink()
     tarea = asyncio.create_task(instalacion.generar())
-    await _hasta(lambda: bool(instalacion.skyrims_vivos()) or tarea.done())
+    await _hasta(lambda: bool(_skyrim_falso.vivos(instalacion.juego)) or tarea.done())
     assert not tarea.done(), tarea.result()
 
     tarea.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(tarea, timeout=60)
 
-    assert instalacion.skyrims_vivos() == []
+    assert _skyrim_falso.quedaron_abiertos(instalacion.juego) == []
     assert instalacion.lo_que_quedo_tomado() == (0, 0)
     assert instalacion.broker.quarantine_reason is None
     assert not (instalacion.juego.parent / "PrecacheGrass.txt").exists()
