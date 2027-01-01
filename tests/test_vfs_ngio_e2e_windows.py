@@ -41,15 +41,6 @@ async def _abrir(broker: VfsExecutionBroker, manifiesto: VfsWorkerManifest) -> V
     )
 
 
-def _skyrims_de(juego: pathlib.Path) -> list[int]:
-    """Los procesos vivos de ESE ejecutable. Mirar por ruta alcanza: la carpeta es exclusiva del test."""
-    vivos = []
-    for proceso in psutil.process_iter(["pid", "exe"]):
-        if proceso.info["exe"] and pathlib.Path(proceso.info["exe"]) == juego:
-            vivos.append(proceso.info["pid"])
-    return vivos
-
-
 @pytest.mark.parametrize(
     ("codigo", "esperado"), [(0, 0), (-1073741819, 0xC0000005)], ids=["cierre_normal", "violacion_de_acceso"]
 )
@@ -76,7 +67,7 @@ async def test_la_sesion_acredita_a_skyrim_y_su_salida_aunque_el_loader_ya_termi
             assert sesion.returncode == esperado
             assert sesion.confirmed_terminal is True
             assert broker.quarantine_reason is None
-        assert _skyrims_de(juego) == []
+        assert _skyrim_falso.quedaron_abiertos(juego) == []
     finally:
         await broker.close()
 
@@ -92,10 +83,10 @@ async def test_cancelar_la_sesion_cierra_a_skyrim_y_lo_acredita(
     try:
         async with mo2_abierto(broker, tmp_path / "home"):
             sesion = await _abrir(broker, manifiesto)
-            assert _skyrims_de(juego) == [sesion.pid]
+            assert _skyrim_falso.vivos(juego) == [sesion.pid]
             inicio = time.monotonic()
             await asyncio.wait_for(sesion.cancel(), timeout=40)
-            assert _skyrims_de(juego) == [], "cancelar no puede dejar el juego abierto"
+            assert _skyrim_falso.quedaron_abiertos(juego) == [], "cancelar no puede dejar el juego abierto"
             assert sesion.confirmed_terminal is True
             assert broker.quarantine_reason is None
             assert time.monotonic() - inicio < 15
@@ -116,7 +107,7 @@ async def test_un_loader_que_falla_se_informa_y_no_deja_la_instancia_en_cuarente
         async with mo2_abierto(broker, tmp_path / "home"):
             with pytest.raises(Exception, match="loader de SKSE terminó con código 1"):
                 await _abrir(broker, manifiesto)
-            assert _skyrims_de(juego) == []
+            assert _skyrim_falso.quedaron_abiertos(juego) == []
             assert broker.quarantine_reason is None
     finally:
         await broker.close()

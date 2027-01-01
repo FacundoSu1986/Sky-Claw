@@ -368,7 +368,7 @@ confirmarlo contra código y tests.
 | T-24 | Parcial | #522 para foco visible de teclado; #630 para el de los inputs Quasar (en #522 era una regla muerta) | Inventario exhaustivo de labels y formularios accesibles | `test_gui_theme_contracts.py` y humano |
 | T-25 | Parcial | — | Cerrar T-27 y después ejecutar la matriz E2E con Skyrim, MO2 y herramientas reales | `TECHNICAL_REVIEW_TASKS.md:247-249`; humano |
 | T-26 | Cerrado | #309, #318 y cierres posteriores | — | productores de `persist_action_manifest` |
-| T-27 | Parcial | Synthesis (ADR 0005/0019), LOOT y BodySlide bajo MO2/USVFS. **Pandora (cableado, 2026-12-26):** `pandora_backend = "brokered"` la corre dentro de MO2 con la misma salida, lock, journal y rollback; default `standalone` y barrera `_CONTENCION_PANDORA_VERIFICADA = False`: pedirlo hoy falla cerrado. **DynDOLOD:** backend cableado y barrera levantada (fila F8 USVFS). **Wrye Bash:** asistido, por ADR 0016 (la vía desatendida, ADR 0020, va aparte) | Sólo corridas reales en Windows + MO2/USVFS: Pandora (casos M0–M5 de [`operations/pandora_smoke_rig.md`](operations/pandora_smoke_rig.md)) y después el PR que levanta su barrera; la corrida productiva de DynDOLOD y la de Wrye Bash asistido | código, `test_brokered_pandora.py`, `test_pandora_service.py` y ADR 0005/0016/0019 |
+| T-27 | Parcial | Synthesis (ADR 0005/0019), LOOT y BodySlide bajo MO2/USVFS. **Pandora** pasó [M0–M5 en Windows](validation/2026-12-31_pandora_smoke_rig/RESULTADOS.md) con el cliente corregido. La barrera sigue en `False` en el repositorio y `standalone` sigue como opción predeterminada. **DynDOLOD** tiene la barrera levantada (fila F8 USVFS). **Wrye Bash** usa la vía asistida del ADR 0016, separada del ADR 0020 | Aprobación del propietario y PR de habilitación de Pandora. Corridas productivas en Windows con MO2/USVFS de Wrye Bash asistido y DynDOLOD y verificación del aislamiento de cada herramienta | [Evidencia de Pandora](validation/2026-12-31_pandora_smoke_rig/evidencia.json), `test_brokered_pandora.py`, `test_pandora_service.py` y ADR 0005/0016/0019 |
 | T-28 | Cerrado | #309, #318 y cierres posteriores | — | productores de `persist_flight_report` |
 | T-29 | Cerrado | Oleada 7 | — | historial Git y tests |
 | T-30 | Cerrado | Oleada 7 | — | historial Git y tests |
@@ -1069,11 +1069,10 @@ no confundirlas con el defecto ya cerrado:
     mod quedó apagado (sólo "Pandora Base" en el log). Sin un `SkyrimSE.exe`
     junto a `Data`, Pandora no corre sola: espera en su ventana hasta el
     timeout (explica el señuelo que se colgó el 15/12).
-  - *Sigue abierto:* la corrida bajo MO2 (USVFS). Sin MO2, Pandora 5 no reconoce
-    los mods Nemesis del Data real del rig (sin `info.ini`) y sólo aplica
-    "Pandora Base". El backend ya está cableado y apagado (fila T-27); falta el
-    rig M0–M5. Tampoco se observó una reversión de nodo logueada como
-    `WARN`: el caso probado fue un XML que no carga.
+  - La [prueba M0–M5 en Windows](validation/2026-12-31_pandora_smoke_rig/RESULTADOS.md)
+    confirmó que Pandora ve un mod exclusivo de MO2. La habilitación va en un cambio
+    separado. Sigue sin observarse una reversión de nodo registrada como `WARN`.
+    En M2 se usó un XML que no carga.
 
 Las seis incógnitas de esta lista (vector CLI del binario fijado, `--auto_run` sin caché, ubicación de
 `Engine.log`, severidad de la reversión, `--output` en los cuatro desenlaces y restauración de la salida)
@@ -1094,9 +1093,9 @@ agotado. Lo pendiente se divide en cuatro clases:
    en copias y las demás herramientas. Pandora U-04 quedó cerrado con Pandora 5.0.0-beta (H1 adaptada,
    contrato #1215; evidencia en `docs/validation/2026-12-17_pandora_smoke_rig/`);
    la ejecución de Pandora bajo MO2/USVFS pertenece a T-27, que sigue abierto;
-2. **aislamiento pendiente:** T-27 ya no tiene código por escribir para Pandora,
-   DynDOLOD ni Wrye Bash; sigue abierto hasta que cada una corra de verdad dentro
-   de MO2/USVFS en Windows y, para Pandora, hasta el PR que levanta su barrera;
+2. **aislamiento pendiente.** T-27 requiere integrar la habilitación de Pandora y
+   comprobar Wrye Bash asistido y DynDOLOD bajo MO2/USVFS en Windows. Falta
+   también conciliar los destinos y las garantías de aislamiento por herramienta.
 3. **deuda incremental no bloqueante:** T-10/T-11/T-12 y los residuales de
    bajo valor;
 4. **decisión de diseño pendiente, bloqueante solo para su propio alcance:**

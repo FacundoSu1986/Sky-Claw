@@ -60,7 +60,7 @@ def build_mod_list(
     # ── Header ────────────────────────────────────────────────────────
     with ui.element("div").classes("sky-modlist-header"):
         ui.html(medallon_html("mods", lado=52)).style(_FRAGMENTO)
-        ui.label("MODS INSTALADOS").classes("sky-section-title")
+        ui.label("Mods instalados").classes("sky-section-title")
         ui.label(str(len(mods))).classes("sky-badge-count")
 
     # ── Search Bar ────────────────────────────────────────────────────
@@ -68,7 +68,7 @@ def build_mod_list(
         ui.input(placeholder="Buscar mod…", value=initial_query)
         .classes("sc-campo w-full")
         # debounce: cada búsqueda redibuja la lista, y una por tecla dejaba la app varios segundos atrás con 900 mods.
-        .props("dense outlined dark debounce=300")
+        .props('dense outlined dark debounce=300 aria-label="Filtrar mods instalados"')
     )
     # Ícono de Quasar en el slot prepend en vez del emoji 🔍 del placeholder: el
     # emoji se pinta con la pila de color del SO y rompe el tema (misma regla
@@ -121,6 +121,7 @@ def _build_mod_row(
     with ui.element("div").classes("sky-mod-row" + (" sky-mod-row--disabled" if not is_enabled else "")):
         # Toggle
         switch = ui.switch(value=is_enabled).classes("sky-mod-toggle")
+        switch.props["aria-label"] = f"Activar {mod_name}"
         if on_toggle:
             switch.on_value_change(
                 lambda e, name=mod_name: create_tracked_task(on_toggle(name, e.value), name=f"gui-toggle-{name}")

@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from sky_claw.app.core.cutover_admission import evaluar_admision
-from sky_claw.app.gui import sky_claw_gui, ventana
+from sky_claw.app.gui import idioma, sky_claw_gui, ventana
 from sky_claw.app.gui.controllers.arranque_controller import (
     EtapaDeArranque,
     PuertoNoDisponibleError,
@@ -815,7 +815,7 @@ def run_nicegui(
         title=title,
         favicon=sky_claw_gui.RUTA_ICONO,
         dark=True,
-        language="es",
+        language=idioma.iniciar(config_path, get_store()),
         show=False,
         reload=False,
         port=port,

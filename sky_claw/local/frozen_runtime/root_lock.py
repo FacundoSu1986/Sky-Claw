@@ -31,6 +31,7 @@ from typing import Any
 
 import psutil
 
+from sky_claw.app.core.vida_de_proceso import proceso_ya_termino
 from sky_claw.app.security.links import link_kind_or_raise
 from sky_claw.local.frozen_runtime.errors import (
     FrozenRuntimeLockAdmissionError,
@@ -255,7 +256,7 @@ def _get_thread_lock(canonical_root: str) -> threading.Lock:
 
 def _check_process_liveness(pid: int, expected_create_time: float) -> OwnerLiveness:
     """Verifica si el proceso dueño sigue vivo comparando PID y process_create_time."""
-    if pid <= 0:
+    if pid <= 0 or proceso_ya_termino(pid):
         return OwnerLiveness.DEAD
     try:
         proc = psutil.Process(pid)
