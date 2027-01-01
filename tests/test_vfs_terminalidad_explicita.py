@@ -539,6 +539,21 @@ async def test_pandora_necesita_dos_ventanas_sin_cierre_y_un_job_vacio(tmp_path,
     await broker._limpiar_registro(job.job_id, tmp_path / "manifest.json", pendiente)
 
 
+@pytest.mark.parametrize("con_id", [False, True])
+async def test_un_resultado_sin_contexto_no_acredita_el_exito(tmp_path, con_id):
+    """Una respuesta ya separada del registro no permite comprobar qué veto corresponde."""
+    broker = VfsExecutionBroker(instance_id="instancia", state_dir=tmp_path / "estado")
+    job = _job(tmp_path, "pandora")
+    pendiente, terminal = broker._registrar_job(job, Mock())
+    pendiente.set_result(Mock(success=True))
+    terminal.set_result(0)
+    await broker._limpiar_registro(job.job_id, tmp_path / "manifest.json", pendiente)
+    broker.avisar_cierre_de_sky_claw()
+
+    with pytest.raises(VfsResultValidationError, match="contexto"):
+        await broker._await_job_completion(pendiente, terminal, job_id=job.job_id if con_id else None, timeout=1)
+
+
 @pytest.mark.parametrize("apertura_fallida", [False, True])
 async def test_un_reintento_de_pandora_no_hereda_un_cierre_favorable(tmp_path, apertura_fallida):
     broker = VfsExecutionBroker(instance_id="instancia", state_dir=tmp_path / "estado")

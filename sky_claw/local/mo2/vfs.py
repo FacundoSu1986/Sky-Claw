@@ -286,21 +286,10 @@ _PROCESO_DE_MO2 = "modorganizer.exe"
 
 
 async def _hasta_terminal(corrutina: Coroutine[Any, Any, _T]) -> _T:
-    """Corre ``corrutina`` y retiene al caller hasta que termina, aunque lo cancelen.
+    """``completar_hasta_terminal``: una desinstalación mueve la carpeta y edita cada perfil, y no se corta en el medio."""
+    from sky_claw.local.tools._dir_rollback import completar_hasta_terminal  # diferido: sin ciclos
 
-    El router corta una tool por tiempo CANCELÁNDOLA. Una desinstalación son varias escrituras (mover
-    la carpeta y editar cada perfil): cortarla en el medio soltaría el candado con el trabajo por la
-    mitad. Misma mecánica que ``_dir_rollback.mutar_hasta_terminal``, para una corrutina.
-    """
-    from sky_claw.local.tools._dir_rollback import _esperar_hasta_terminal, _track  # diferido: sin ciclos
-
-    tarea = _track(asyncio.ensure_future(corrutina))
-    if await _esperar_hasta_terminal(tarea):
-        if not tarea.cancelled() and (falla := tarea.exception()) is not None:
-            logger.error("La operación terminó con error mientras el caller estaba cancelado", exc_info=falla)
-        raise asyncio.CancelledError
-    resultado: _T = tarea.result()
-    return resultado
+    return await completar_hasta_terminal(corrutina)
 
 
 class ModlistParseError(Exception):
@@ -345,6 +334,7 @@ class MO2Controller:
         data_root: pathlib.Path | None = None,
         mods_dir: pathlib.Path | None = None,
         mo2_root: pathlib.Path | None = None,
+        game_path: pathlib.Path | None = None,
     ) -> None:
         if path_validator is None:
             raise ValueError("path_validator es obligatorio")
@@ -371,6 +361,12 @@ class MO2Controller:
             self._install_root = path_validator.validate(install_root)
             self._data_root = path_validator.validate(data_root)
             self._mods_dir = path_validator.validate(mods_dir)
+
+        if game_path is not None:
+            path_validator.validate(game_path)
+            # Absoluta pero SIN resolver: la inspección de GCH físico rechaza una raíz relativa y comprueba los enlaces.
+            game_path = pathlib.Path(os.path.abspath(game_path))
+        self._game_path = game_path
 
         self._root = self._install_root  # alias legacy para self.root
         self._validator = path_validator
@@ -400,6 +396,10 @@ class MO2Controller:
     @property
     def data_root(self) -> pathlib.Path:
         return self._data_root
+
+    @property
+    def game_path(self) -> pathlib.Path | None:
+        return self._game_path
 
     @property
     def mods_dir(self) -> pathlib.Path:
@@ -473,6 +473,8 @@ class MO2Controller:
         antes = await asyncio.to_thread(_leer_lineas_del_modlist, path)
         await asyncio.to_thread(
             exigir_transicion_permitida,
+            data_root=self.data_root,
+            game_path=self.game_path,
             antes=antes,
             despues=lines,
             mods_dir=self._mods_dir,
@@ -678,9 +680,9 @@ class MO2Controller:
         """Activa o desactiva el consumo de la caché de pasto en UNA sola escritura atómica (PR-L, D-L1).
 
         - ``activar=True``: quita TODA entrada de ``mod_de_cache`` (habilitada o no, en cualquier grafía y
-          posición) y la reinserta como ``+mod_de_cache`` con la prioridad máxima (justo después de los
-          comentarios ``#`` del encabezado), y habilita ``gch`` en su lugar. Exige ``permiso``: el embudo lo
-          valida y re-verifica el invariante estructural del estado resultante.
+          posición) y la reinserta habilitada con la prioridad máxima (justo después de los comentarios ``#``
+          del encabezado) y con la grafía que ya tenía en el perfil, y habilita ``gch`` en su lugar. Exige
+          ``permiso``: el embudo lo valida y re-verifica el invariante estructural del estado resultante.
         - ``activar=False``: deshabilita ``gch`` (la vía de escape, siempre permitida). Con
           ``retirar_mod_de_cache=True`` deshabilita además toda entrada de ``mod_de_cache`` en la MISMA escritura
           (la reversión de una primera activación: el mod trae los INIs de consumo de D-L3 y no puede quedar
@@ -712,12 +714,14 @@ class MO2Controller:
             actuales = await asyncio.to_thread(_leer_lineas_del_modlist, validated)
             lineas: list[str] = []
             vistos: set[str] = set()
+            mod_ya_escrito: str | None = None
             for raw_line in actuales:
                 linea = raw_line.strip()
                 es_entrada = bool(linea) and linea[0] in ("+", "-")
                 nombre_en_linea = linea[1:].strip()
                 es_el_mod_de_cache = es_entrada and _clave_de_nombre_de_mod(nombre_en_linea) == clave_del_mod
                 if activar and es_el_mod_de_cache:
+                    mod_ya_escrito = mod_ya_escrito or nombre_en_linea
                     continue  # se reinserta arriba: nunca duplicado ni habilitado en baja prioridad
                 if retirar_mod_de_cache and es_el_mod_de_cache:
                     lineas.append(f"-{nombre_en_linea}\n")
@@ -736,7 +740,7 @@ class MO2Controller:
                 indice = 0
                 while indice < len(lineas) and (not lineas[indice].strip() or lineas[indice].strip().startswith("#")):
                     indice += 1
-                lineas.insert(indice, f"+{mod_de_cache}\n")
+                lineas.insert(indice, f"+{mod_ya_escrito or mod_de_cache}\n")
             await self._escribir_modlist(validated, lineas, perfil=profile, bom=bom, permiso=permiso)
             logger.info(
                 "Grass Cache: transición %s en el perfil %r ('%s' + '%s')",
@@ -969,7 +973,14 @@ class MO2Controller:
             despues, linea, encima = _separar_mod(antes, clave_del_mod)
             if linea is None:
                 continue
-            exigir_transicion_permitida(antes=antes, despues=despues, mods_dir=self._mods_dir, perfil=perfil)
+            exigir_transicion_permitida(
+                data_root=self.data_root,
+                game_path=self.game_path,
+                antes=antes,
+                despues=despues,
+                mods_dir=self._mods_dir,
+                perfil=perfil,
+            )
             encontrados.append(
                 _PerfilConElMod(
                     ruta=ruta,

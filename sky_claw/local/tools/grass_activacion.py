@@ -12,9 +12,11 @@ exacto), porque liberar sólo la reserva no destraba nada (D-L5, opción c).
 
 1. Precondiciones (procesos cerrados, diagnóstico sin bloqueos, un único GCH instalado, INIs válidos,
    caché fresca) sin mutar nada.
-2. Publica el mod de caché CON los INIs de consumo (``GrassControl.ini`` con ``Use-grass-cache=True`` y
-   ``Only-load-from-cache=True``; ``GrassCacheHelperNG.ini`` con ``SetGrassLoadCreate=0``, modo tolerante
-   F0-E4) usando el helper interno de ``grass_publicacion`` con los locks ya tomados (nunca anidados).
+2. Publica el mod de caché CON los INIs de consumo, los dos en modo tolerante (F0-E4: usar la caché donde está y
+   crear el pasto en vivo donde falta): ``GrassControl.ini`` con ``Use-grass-cache=true`` y
+   ``Only-load-from-cache=false``, y ``GrassCacheHelperNG.ini`` con ``SetGrassLoadCreate=0``. Usa el helper interno
+   de ``grass_publicacion`` con los locks ya tomados (nunca anidados). Antes, el ``GrassControl.ini`` que NGIO haya
+   dejado en ``overwrite`` pasa a su mod (:mod:`grass_ini_overwrite`): ahí taparía al que se publica.
 3. Aparta los ``.cgid`` certificados de ``overwrite/Grass`` con journal propio (D-L2).
 4. Re-verifica MO2 y el juego cerrados.
 5. Escribe el ``modlist.txt`` en UNA transición atómica con permiso del embudo.
@@ -23,6 +25,9 @@ exacto), porque liberar sólo la reserva no destraba nada (D-L5, opción c).
 Si 4, 5 o 6 fallan se restaura ``overwrite/Grass``. Sólo cuando el paso 5 confirmó la escritura se deshabilita
 por el embudo GCH y, si no estaba habilitado antes, el mod de caché que trae los INIs de consumo.
 El mod publicado en 2 se conserva: su journal llegó a ``PUBLISHED`` y deshacerlo contradiría al journal.
+
+3 a 6 corren hasta el final aunque cancelen a quien las pidió, y cada efecto le pregunta a la BASE si las dos
+leases siguen siendo de esta corrida. Desactivar comparte las dos reglas.
 
 **Apartado (D-L2).** Vive en ``<data_root>/.skyclaw/grass/apartados/`` (la raíz de la instancia, el mismo
 volumen que ``overwrite``; nunca bajo ``HOME``). Sólo mueve los ``.cgid`` del manifiesto certificado, con
@@ -35,6 +40,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import enum
+import errno
 import functools
 import hashlib
 import json
@@ -43,6 +49,7 @@ import os
 import pathlib
 import re
 import secrets
+import stat
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
@@ -64,6 +71,7 @@ from sky_claw.local.mo2.grass_consumo import (
     contiene_grass_cache_helper,
     entradas_del_modlist,
     es_gch_o_no_inspeccionable,
+    fallas_de_los_inis,
     fallas_estructurales,
     mods_habilitados,
     mods_que_tapan,
@@ -71,11 +79,11 @@ from sky_claw.local.mo2.grass_consumo import (
 )
 
 # Variante ESTRICTA del lector único (I-4): un ``overwrite`` ilegible no puede leerse como «sin caché».
-from sky_claw.local.mo2.grass_overlay import CARPETA_GRASS, carpeta_grass_estricta
+from sky_claw.local.mo2.grass_overlay import CARPETA_GRASS, capas_gch_fisicas, carpeta_grass_estricta
 from sky_claw.local.mo2.vfs import esperar_reemplazo_de_modlist
 from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, parsear_modlist_bytes, read_enabled_mods
 from sky_claw.local.tools import grass_publicacion as gp
-from sky_claw.local.tools._dir_rollback import _esperar_hasta_terminal, mutar_hasta_terminal
+from sky_claw.local.tools._dir_rollback import _esperar_hasta_terminal, completar_hasta_terminal, mutar_hasta_terminal
 from sky_claw.local.tools.bodyslide_journal import (
     AlmacenDeJournal,
     IdentidadDeProceso,
@@ -86,15 +94,18 @@ from sky_claw.local.tools.bodyslide_journal import (
 )
 from sky_claw.local.tools.gch_ini import GCH_INI_REL, editar_gch_bytes, parsear_gch_ini
 from sky_claw.local.tools.grass_ini import (
+    CLAVES_DE_GENERACION,
     GRASSCONTROL_REL,
     GrassControlConfig,
     GrassIniError,
+    claves_distintas,
     construir_valores_grasscontrol,
     leer_grasscontrol_efectivo,
     parsear_grasscontrol_ini,
     renderizar_grasscontrol_ini,
     verificar_sin_sombra_en_overwrite,
 )
+from sky_claw.local.tools.grass_ini_overwrite import IniEnOverwrite, asentar_ini, buscar_ini_en_overwrite
 
 if TYPE_CHECKING:
     from sky_claw.local.mo2.vfs import MO2Controller
@@ -209,6 +220,15 @@ _A = EstadoActivacionGrass
 class Diagnostico:
     estado: EstadoGrass
     detalle: str
+    #: La transición lo corrige sola (sube el mod de caché a la prioridad máxima): no es motivo para no activar.
+    lo_corrige_activar: bool = False
+    #: Qué haría la activación con lo que dejó una corrida que terminó, antes de exigir nada. SIGUE bloqueando: alcanza
+    #: para ofrecer el intento, nunca para escribir.
+    recuperacion: str = ""
+
+    @property
+    def bloquea(self) -> bool:
+        return self.estado in BLOQUEAN_LA_ACTIVACION and not self.lo_corrige_activar
 
 
 @dataclass(frozen=True)
@@ -222,12 +242,22 @@ class InformeEstadoGrass:
 
     @property
     def bloquea_la_activacion(self) -> bool:
-        return any(d.estado in BLOQUEAN_LA_ACTIVACION for d in self.diagnosticos)
+        return any(d.bloquea for d in self.diagnosticos)
+
+    @property
+    def admite_intentar_activar(self) -> bool:
+        """Si vale la pena pedir la activación: nada bloquea, o lo que bloquea lo intenta recuperar ella misma.
+
+        Es para el botón y para preguntarle al operador. Lo que autoriza a escribir es ``_preparar``, que después del
+        intento exige que no quede NINGÚN bloqueo."""
+        return all(d.recuperacion for d in self.diagnosticos if d.bloquea)
+
+    @property
+    def por_recuperar(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(d.recuperacion for d in self.diagnosticos if d.recuperacion))
 
     def como_dict(self) -> dict[str, Any]:
-        sano = self.estado is EstadoGrass.FRESCA or (
-            not self.bloquea_la_activacion and self.estado is not EstadoGrass.CONSUMIDOR_SIN_CACHE
-        )
+        sano = self.estado not in BLOQUEAN_LA_ACTIVACION | {EstadoGrass.CONSUMIDOR_SIN_CACHE}
         mensaje = "" if sano else " | ".join(f"{d.estado.value}: {d.detalle}" for d in self.diagnosticos)
         return {
             "success": sano,
@@ -277,9 +307,25 @@ def _leer_lineas(modlist: pathlib.Path) -> list[str]:
         return []
 
 
+class _RutaNoConfiableError(OSError):
+    """Un ``.cgid``, o un ancestro del apartado o de ``overwrite/Grass``, es un enlace: el rename o la lectura
+    saldrían del árbol de MO2 (HOLD)."""
+
+
 def _sha256(ruta: pathlib.Path) -> str:
+    """SHA-256 del archivo que está EN ``ruta``, sin seguir enlaces: se comprueba lo que quedó ABIERTO, porque entre
+    preguntar si es un enlace y abrirlo lo pudieron cambiar."""
     digest = hashlib.sha256()
-    with ruta.open("rb") as fh:
+    try:
+        descriptor = os.open(ruta, os.O_RDONLY | gp._O_BINARY | gp._O_NOFOLLOW)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:  # POSIX: ``O_NOFOLLOW`` no lo abre; Windows lo abre y lo delata la identidad
+            raise _RutaNoConfiableError(f"'{ruta}' es un enlace") from exc
+        raise
+    with open(descriptor, "rb") as fh:
+        abierto = os.fstat(fh.fileno())
+        if not stat.S_ISREG(abierto.st_mode) or not os.path.samestat(abierto, os.lstat(ruta)):
+            raise _RutaNoConfiableError(f"'{ruta}' no es un archivo regular propio")
         while bloque := fh.read(_BLOQUE):
             digest.update(bloque)
     return digest.hexdigest()
@@ -311,32 +357,6 @@ def _cgid_de(carpeta: pathlib.Path) -> dict[str, str]:
     return gp._mapa_de_cgid(carpeta)
 
 
-def _generacion_de_config(config: GrassControlConfig) -> dict[str, Any]:
-    """Claves de ``GrassControl.ini`` que cambian lo que NGIO genera (y que la huella certificó)."""
-    return {
-        "Extend-grass-distance": bool(config.extend_grass_distance),
-        "DynDOLOD-Grass-Mode": str(config.dyndolod_grass_mode),
-        "Smooth-grass-placement": bool(config.smooth_grass_placement),
-        "Skip-pregenerate-world-spaces": tuple(sorted(w.lower() for w in config.skip_pregenerate_world_spaces)),
-    }
-
-
-def _generacion_del_certificado(certificado: gp.CertificadoGrass) -> dict[str, Any]:
-    resumen = certificado.manifiesto.huella.grasscontrol_resumen
-    return {
-        "Extend-grass-distance": bool(resumen["extend_grass_distance"]),
-        "DynDOLOD-Grass-Mode": str(resumen["dyndolod_grass_mode"]),
-        "Smooth-grass-placement": bool(resumen["smooth_grass_placement"]),
-        "Skip-pregenerate-world-spaces": tuple(
-            sorted(str(w).lower() for w in resumen["skip_pregenerate_world_spaces"])
-        ),
-    }
-
-
-def _config_de_valores(valores: Mapping[str, str]) -> GrassControlConfig:
-    return parsear_grasscontrol_ini(renderizar_grasscontrol_ini(valores).decode("utf-8"))
-
-
 def _razones_de_obsolescencia(
     certificado: gp.CertificadoGrass, *, perfil_dir: pathlib.Path, config_efectiva: GrassControlConfig
 ) -> list[str]:
@@ -349,17 +369,19 @@ def _razones_de_obsolescencia(
     else:
         if plugins != certificado.manifiesto.huella.plugins_y_orden:
             razones.append("cambiaron los plugins habilitados o su orden (plugins.txt)")
-    actual = _generacion_de_config(config_efectiva)
-    certificada = _generacion_del_certificado(certificado)
+    certificada = certificado.manifiesto.huella.grasscontrol_resumen["valores"]
     razones.extend(
-        f"cambió {clave} en GrassControl.ini ({certificada[clave]!r} → {actual[clave]!r})"
-        for clave in certificada
-        if actual[clave] != certificada[clave]
+        f"cambió {clave} en GrassControl.ini ({antes!r} → {ahora!r})"
+        for clave, (antes, ahora) in claves_distintas(
+            certificada, config_efectiva.valores, CLAVES_DE_GENERACION
+        ).items()
     )
     return razones
 
 
-def _perfiles_en_conflicto(data_root: pathlib.Path, mods_dir: pathlib.Path, perfil: str) -> list[str]:
+def _perfiles_en_conflicto(
+    fisicas: tuple[str, ...], data_root: pathlib.Path, mods_dir: pathlib.Path, perfil: str
+) -> list[str]:
     """Otros perfiles que consumen ``overwrite/Grass`` con GCH habilitado y SIN su propio mod de caché listo."""
     conflictos: list[str] = []
     perfiles = data_root / "profiles"
@@ -374,7 +396,7 @@ def _perfiles_en_conflicto(data_root: pathlib.Path, mods_dir: pathlib.Path, perf
         except (OSError, UnicodeError) as exc:
             conflictos.append(f"el perfil '{nombre}' no se pudo leer ({exc})")
             continue
-        if not any(es_gch_o_no_inspeccionable(mods_dir, m) for m in mods_habilitados(lineas).values()):
+        if not fisicas and not any(es_gch_o_no_inspeccionable(mods_dir, m) for m in mods_habilitados(lineas).values()):
             continue
         if fallas_estructurales(lineas, mods_dir=mods_dir, perfil=nombre) or not _cache_propio_completo(
             mods_dir, nombre
@@ -404,17 +426,48 @@ def _cache_propio_completo(mods_dir: pathlib.Path, perfil: str) -> bool:
         return False
 
 
-def _grasscontrol_efectivo(
-    modlist: pathlib.Path, mods_dir: pathlib.Path, overwrite: pathlib.Path | None, excluir: tuple[str, ...] = ()
-) -> GrassControlConfig:
-    """El ``GrassControl.ini`` efectivo, o los defaults de NGIO 2.3.1 si ninguna capa lo trae (NGIO lo crea así)."""
-    existente = leer_grasscontrol_efectivo(modlist, mods_dir, overwrite_dir=overwrite, excluir_mods=excluir)
-    valores = construir_valores_grasscontrol(existente=existente, use_grass_cache=True, only_load_from_cache=True)
-    return _config_de_valores(valores)
+def _ajustes_sin_aplicar(
+    carpeta_mod: pathlib.Path, *, lineas: list[str], modlist: pathlib.Path, mods_dir: pathlib.Path, mod: str
+) -> list[str]:
+    """Qué INI del usuario ya no coincide con la copia que lleva el mod de caché habilitado, que lo tapa.
+
+    Sin esto, cambiar la distancia o la densidad en el mod de NGIO (o ``UsingGrassLOD`` en el de GCH) no hacía nada en
+    el juego y el estado decía ``fresca``. No vuelve vieja la caché: activar de nuevo copia los ajustes."""
+    sin_aplicar: list[str] = []
+    publicado = _ini_en(carpeta_mod, _INI_GRASSCONTROL)
+    if publicado is not None:
+        en_uso = parsear_grasscontrol_ini(publicado.read_bytes().decode("utf-8-sig"))
+        nuevo = parsear_grasscontrol_ini(
+            _ini_de_grasscontrol(modlist, mods_dir, mod, modlist.parents[2] / "overwrite").decode("utf-8")
+        )
+        if cambios := claves_distintas(en_uso.valores, nuevo.valores):
+            sin_aplicar.append(f"{_INI_GRASSCONTROL} ({', '.join(cambios)})")
+    publicado = _ini_en(carpeta_mod, _INI_GCH)
+    with contextlib.suppress(_RechazoError):  # sin UN GCH instalado no hay de dónde copiar: lo dice la activación
+        carpeta_gch = resolver_carpeta_de_mod(mods_dir, _gch_instalado(lineas, mods_dir))
+        if publicado is not None and carpeta_gch is not None:
+            nuevo_gch = parsear_gch_ini(_ini_de_gch(carpeta_gch).decode("utf-8-sig"))
+            if parsear_gch_ini(publicado.read_bytes().decode("utf-8-sig")) != nuevo_gch:
+                sin_aplicar.append(_INI_GCH)
+    return sin_aplicar
+
+
+def _aviso_fisico(capas: tuple[str, ...]) -> str:
+    return f"Grass Cache Helper NG está en {', '.join(capas)}. El modlist no controla esa DLL. Revisala antes de continuar."
+
+
+def _exigir_sin_gch_fisico(mo2: MO2Controller) -> None:
+    if capas := capas_gch_fisicas(mo2.data_root, mo2.game_path):
+        raise ActivacionNoVerificadaError(_aviso_fisico(capas))
 
 
 def _diagnosticar(
-    *, data_root: pathlib.Path, mods_dir: pathlib.Path, perfil: str, almacen: AlmacenDeJournal
+    *,
+    data_root: pathlib.Path,
+    game_path: pathlib.Path | None,
+    mods_dir: pathlib.Path,
+    perfil: str,
+    almacen: AlmacenDeJournal,
 ) -> tuple[list[Diagnostico], bool, bool]:
     """Diagnóstico de disco (todo salvo la reserva). Devuelve diagnósticos, GCH habilitado y mod habilitado."""
     diags: list[Diagnostico] = []
@@ -424,25 +477,35 @@ def _diagnosticar(
 
     # Journals: el de la publicación del perfil y TODO apartado (``overwrite`` es compartido).
     try:
+        maquina = identidad_de_maquina()
         publicacion = gp.perfil_de_publicacion(perfil)
         for j in gp.journals_de_grass(almacen):
             if j.name.startswith(publicacion.prefijo_de_journal):
-                como_seguir = gp.como_seguir_con(publicacion, j, almacen, identidad_de_maquina(), mods_dir)
+                como_seguir = gp.como_seguir_con(publicacion, j, almacen, maquina, mods_dir)
                 diags.append(
                     Diagnostico(
                         EstadoGrass.BLOQUEADA_POR_JOURNAL,
                         f"publicación sin recuperar: '{j.name}'. {como_seguir}",
+                        recuperacion=gp.que_recuperaria(publicacion, j, almacen, maquina, mods_dir),
                     )
                 )
         diags.extend(
-            Diagnostico(EstadoGrass.BLOQUEADA_POR_JOURNAL, f"apartado de overwrite/Grass sin recuperar: '{j.name}'")
-            for j in journals_de_apartado(data_root)
+            _diagnostico_de_apartado(j, data_root=data_root, maquina=maquina) for j in journals_de_apartado(data_root)
         )
     except OSError as exc:
         diags.append(Diagnostico(EstadoGrass.BLOQUEADA_POR_JOURNAL, f"no se pudieron leer los journals: {exc}"))
 
     lineas = _leer_lineas(perfil_dir / "modlist.txt")
-    gch_hab = any(es_gch_o_no_inspeccionable(mods_dir, n) for n in mods_habilitados(lineas).values())
+    try:
+        fisicas = capas_gch_fisicas(data_root, game_path)
+    except OSError as exc:
+        fisicas = ()
+        diags.append(
+            Diagnostico(EstadoGrass.SOMBREADA, f"No pude verificar Grass Cache Helper NG en Data y overwrite: {exc}")
+        )
+    if fisicas:
+        diags.append(Diagnostico(EstadoGrass.SOMBREADA, _aviso_fisico(fisicas)))
+    gch_hab = bool(fisicas) or any(es_gch_o_no_inspeccionable(mods_dir, n) for n in mods_habilitados(lineas).values())
     mod_hab = mod.lower() in mods_habilitados(lineas)
     if gch_hab and (fallas := fallas_estructurales(lineas, mods_dir=mods_dir, perfil=perfil)):
         diags.append(Diagnostico(EstadoGrass.CONSUMIDOR_SIN_CACHE, "; ".join(fallas)))
@@ -455,7 +518,7 @@ def _diagnosticar(
     if reales:
         diags.extend(
             Diagnostico(EstadoGrass.CONFLICTO_MULTI_PERFIL, c)
-            for c in _perfiles_en_conflicto(data_root, mods_dir, perfil)
+            for c in _perfiles_en_conflicto(fisicas, data_root, mods_dir, perfil)
         )
 
     carpeta_mod = resolver_carpeta_de_mod(mods_dir, mod)
@@ -468,8 +531,12 @@ def _diagnosticar(
         return diags, gch_hab, mod_hab
 
     try:
-        config = _grasscontrol_efectivo(perfil_dir / "modlist.txt", mods_dir, overwrite)
-    except (OSError, GrassIniError, VfsAttestationError) as exc:
+        # El mismo INI que escribiría la activación (D-D9): leer el que trae el propio mod de caché no vería nunca
+        # un cambio del usuario.
+        config = parsear_grasscontrol_ini(
+            _ini_de_grasscontrol(perfil_dir / "modlist.txt", mods_dir, mod, overwrite).decode("utf-8")
+        )
+    except (OSError, UnicodeDecodeError, GrassIniError, VfsAttestationError) as exc:
         diags.append(Diagnostico(EstadoGrass.OBSOLETA, f"GrassControl.ini efectivo no verificable: {exc}"))
     else:
         diags.extend(
@@ -496,9 +563,17 @@ def _diagnosticar(
             continue
         en_mod = _ini_en(carpeta_mod, nombre) if carpeta_mod is not None else None
         if en_mod is None or en_mod.read_bytes() != en_overwrite.read_bytes():
-            diags.append(
-                Diagnostico(EstadoGrass.SOMBREADA, f"overwrite/SKSE/Plugins/{nombre} tapa al INI del mod de caché")
-            )
+            detalle, corrige = f"overwrite/SKSE/Plugins/{nombre} tapa al INI del mod de caché", False
+            if nombre == _INI_GRASSCONTROL:
+                try:
+                    pendiente = _grasscontrol_en_overwrite(data_root, mods_dir, perfil)
+                except GrassIniError as exc:
+                    detalle = str(exc)
+                else:
+                    # Lo dejó ahí NGIO, no el usuario: activar lo pasa a su mod sin cambiarle nada.
+                    corrige = pendiente is not None
+                    detalle += f". Al activar, Sky-Claw va a {pendiente.describir()}" if pendiente is not None else ""
+            diags.append(Diagnostico(EstadoGrass.SOMBREADA, detalle, lo_corrige_activar=corrige))
     if mod_hab:
         try:
             tapan = mods_que_tapan(lineas, mods_dir=mods_dir, mod=mod)
@@ -506,7 +581,9 @@ def _diagnosticar(
             diags.append(Diagnostico(EstadoGrass.SOMBREADA, f"la prioridad del perfil no es afirmable: {exc}"))
         else:
             diags.extend(
-                Diagnostico(EstadoGrass.SOMBREADA, f"'{nombre}' tiene mayor prioridad y tapa al mod")
+                Diagnostico(
+                    EstadoGrass.SOMBREADA, f"'{nombre}' tiene mayor prioridad y tapa al mod", lo_corrige_activar=True
+                )
                 for nombre in tapan
             )
 
@@ -517,8 +594,8 @@ def _diagnosticar(
     publicado = False
     if carpeta_mod is not None:
         try:
-            publicado = gp.leer_manifiesto_del_mod(carpeta_mod) == certificado.manifiesto and all(
-                _ini_en(carpeta_mod, n) is not None for n in (_INI_GRASSCONTROL, _INI_GCH)
+            publicado = gp.leer_manifiesto_del_mod(carpeta_mod) == certificado.manifiesto and not fallas_de_los_inis(
+                carpeta_mod
             )
             incompletos = _cgid_publicados_incompletos(carpeta_mod, certificado) if publicado else []
         except OSError as exc:
@@ -534,6 +611,23 @@ def _diagnosticar(
             # no bloquea, así que el resultado salía ``success=True`` con mensaje vacío (review CodeRabbit #1212).
             if gch_hab and not any(d.estado is EstadoGrass.CONSUMIDOR_SIN_CACHE for d in diags):
                 diags.append(Diagnostico(EstadoGrass.CONSUMIDOR_SIN_CACHE, f"GCH está habilitado y {detalle}"))
+    if publicado and mod_hab and carpeta_mod is not None and not any(d.estado is EstadoGrass.OBSOLETA for d in diags):
+        try:
+            sin_aplicar = _ajustes_sin_aplicar(
+                carpeta_mod, lineas=lineas, modlist=perfil_dir / "modlist.txt", mods_dir=mods_dir, mod=mod
+            )
+        except (OSError, UnicodeDecodeError, GrassIniError, VfsAttestationError) as exc:
+            diags.append(Diagnostico(EstadoGrass.SOMBREADA, f"no se pudieron comparar los INIs: {exc}"))
+        else:
+            diags.extend(
+                Diagnostico(
+                    EstadoGrass.SOMBREADA,
+                    f"cambiaste {cual} y el juego todavía usa la copia anterior, la del mod de caché: volvé a activar "
+                    "para aplicarlo",
+                    lo_corrige_activar=True,
+                )
+                for cual in sin_aplicar
+            )
     if not publicado and not any(d.estado is EstadoGrass.SIN_PUBLICAR for d in diags):
         diags.append(
             Diagnostico(EstadoGrass.SIN_PUBLICAR, f"el mod '{mod}' no está publicado con el caché certificado")
@@ -588,7 +682,14 @@ async def estado_grass(
     perfil = await asyncio.to_thread(gp.resolver_perfil, mo2.data_root / "profiles", perfil_mo2)
     almacen = almacen if almacen is not None else gp.almacen_de_grass()
     diags, gch, mod = await asyncio.to_thread(
-        functools.partial(_diagnosticar, data_root=mo2.data_root, mods_dir=mo2.mods_dir, perfil=perfil, almacen=almacen)
+        functools.partial(
+            _diagnosticar,
+            game_path=mo2.game_path,
+            data_root=mo2.data_root,
+            mods_dir=mo2.mods_dir,
+            perfil=perfil,
+            almacen=almacen,
+        )
     )
     diags.extend(await _diagnostico_de_reserva(state_root))
     return _informe(diags, gch=gch, mod=mod)
@@ -676,6 +777,12 @@ def _leer_journal(ruta: pathlib.Path) -> dict[str, Any]:
         raise ValueError("el checksum no coincide")
     if datos["schema_version"] != _SCHEMA_APARTADO or not isinstance(datos["run_id"], str):
         raise ValueError("schema o run_id inválidos")
+    # El checksum prueba que nadie lo tocó, no que lo que dice tenga sentido: un tipo inesperado cortaba el barrido
+    # entero con un ``TypeError`` (#1219).
+    if type(datos["duenio_pid"]) is not int or type(datos["duenio_creado"]) not in {int, float}:
+        raise ValueError("la identidad del dueño no es válida")
+    if not all(isinstance(datos[clave], str) for clave in ("perfil", "maquina", "estado")):
+        raise ValueError("perfil, máquina o estado inválidos")
     if _HEX32.fullmatch(datos["run_id"]) is None or ruta.name != f"{datos['run_id']}.json":
         raise ValueError("el run_id no coincide con el nombre del journal")
     if datos["estado"] not in {e.value for e in EstadoApartado}:
@@ -695,13 +802,14 @@ class _ConflictoAlRestaurarError(OSError):
     """El overwrite ya tiene otro ``.cgid`` en la misma ruta: no se pisa (HOLD)."""
 
 
-class _RutaNoConfiableError(OSError):
-    """Un ancestro del apartado o de ``overwrite/Grass`` es un enlace: el rename saldría del árbol de MO2 (HOLD)."""
-
-
 def _es_el_cgid_apartado(ruta: pathlib.Path, sha256: str) -> bool:
     """Si ``ruta`` es un archivo regular, sin enlace, con el SHA-256 apartado. Lo usan origen Y destino."""
-    return link_kind_or_raise(ruta) is None and ruta.is_file() and _sha256(ruta) == sha256
+    if link_kind_or_raise(ruta) is not None or not ruta.is_file():
+        return False
+    try:
+        return _sha256(ruta) == sha256
+    except _RutaNoConfiableError:
+        return False
 
 
 @dataclass
@@ -728,6 +836,10 @@ class Apartado:
     def grass_overwrite(self) -> pathlib.Path:
         return self.data_root / "overwrite" / str(self.documento["carpeta"])
 
+    @property
+    def confirmado(self) -> bool:
+        return bool(self.documento["estado"] == EstadoApartado.CONFIRMADO.value)
+
     def marcar_confirmado(self) -> None:
         """El ``modlist.txt`` quedó verificado: desde acá el arranque DESCARTA el apartado en vez de restaurarlo."""
         self.documento = {**self.documento, "estado": EstadoApartado.CONFIRMADO.value}
@@ -753,35 +865,55 @@ class Apartado:
         if self.carpeta.exists() and link_kind_or_raise(self.carpeta) is None:
             rmtree_link_aware(self.carpeta, limpiar_readonly=True)
         os.unlink(self.ruta)
-        _fsync_dir(self.ruta.parent)
+        # Lo recuperado o descartado ya está hecho y el journal ya no está: que falle el ``fsync`` (sólo existe en
+        # POSIX) no lo deja pendiente, y decirlo prometía una recuperación que no iba a correr.
+        with contextlib.suppress(OSError):
+            _fsync_dir(self.ruta.parent)
 
     def descartar(self) -> None:
         """Borra los ``.cgid`` apartados (redundantes: el mod publicado los tiene) y el journal."""
         self._retirar()
 
+    def _ubicar(self, archivo: Mapping[str, Any]) -> tuple[pathlib.Path | None, pathlib.Path, bool]:
+        """``(origen, destino, ya está en el destino)`` de un ``.cgid`` que se puede devolver sin pisar nada.
+
+        Sólo lectura. ``origen`` es ``None`` si ya no queda copia en el apartado."""
+        relativa = _ruta_segura(archivo["ruta"])
+        origen = self.carpeta.joinpath(*relativa.split("/"))
+        destino = self.grass_overwrite.joinpath(*relativa.split("/"))
+        if not os.path.lexists(origen):
+            if not (os.path.lexists(destino) and _es_el_cgid_apartado(destino, archivo["sha256"])):
+                raise OSError(f"'{relativa}' no está ni en el apartado ni en overwrite/Grass")
+            return None, destino, True
+        # Lo apartado vuelve sólo si es lo que se apartó (review CodeRabbit #1212): un archivo cambiado o reemplazado
+        # por un enlace queda donde está, con el journal, para revisión (HOLD).
+        if not _es_el_cgid_apartado(origen, archivo["sha256"]):
+            raise _ConflictoAlRestaurarError(f"'{origen}' cambió desde que se apartó: no se devuelve")
+        ya_esta = os.path.lexists(destino)
+        # Hermano del chequeo del origen (review CodeRabbit #1212): un enlace en el destino con los mismos bytes no es
+        # «ya restaurado»; aceptarlo borraba el único archivo regular y cerraba el journal.
+        if ya_esta and not _es_el_cgid_apartado(destino, archivo["sha256"]):
+            raise _ConflictoAlRestaurarError(f"'{destino}' ya existe y no es el archivo que se apartó")
+        return origen, destino, ya_esta
+
+    def exigir_restaurable(self) -> None:
+        """Las pruebas de :meth:`restaurar` sobre TODOS los archivos, sin mover ninguno."""
+        self._exigir_cadena_sin_enlaces(con_destino=True)
+        for archivo in self.documento["archivos"]:
+            self._ubicar(archivo)
+
     def restaurar(self) -> None:
         """Devuelve cada ``.cgid`` a ``overwrite/Grass`` y retira el journal. Nunca pisa un archivo distinto."""
         self._exigir_cadena_sin_enlaces(con_destino=True)
         for archivo in self.documento["archivos"]:
-            relativa = _ruta_segura(archivo["ruta"])
-            origen = self.carpeta.joinpath(*relativa.split("/"))
-            destino = self.grass_overwrite.joinpath(*relativa.split("/"))
-            if os.path.lexists(origen):
-                # Lo apartado vuelve sólo si es lo que se apartó (review CodeRabbit #1212): un archivo cambiado o
-                # reemplazado por un enlace queda donde está, con el journal, para revisión (HOLD).
-                if not _es_el_cgid_apartado(origen, archivo["sha256"]):
-                    raise _ConflictoAlRestaurarError(f"'{origen}' cambió desde que se apartó: no se devuelve")
-                if os.path.lexists(destino):
-                    # Hermano del chequeo del origen (review CodeRabbit #1212): un enlace en el destino con los mismos
-                    # bytes no es «ya restaurado»; aceptarlo borraba el único archivo regular y cerraba el journal.
-                    if not _es_el_cgid_apartado(destino, archivo["sha256"]):
-                        raise _ConflictoAlRestaurarError(f"'{destino}' ya existe y no es el archivo que se apartó")
-                    os.unlink(origen)
-                    continue
-                destino.parent.mkdir(parents=True, exist_ok=True)
-                os.rename(origen, destino)
-            elif not (os.path.lexists(destino) and _es_el_cgid_apartado(destino, archivo["sha256"])):
-                raise OSError(f"'{relativa}' no está ni en el apartado ni en overwrite/Grass")
+            origen, destino, ya_esta = self._ubicar(archivo)
+            if origen is None:
+                continue
+            if ya_esta:
+                os.unlink(origen)
+                continue
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(origen, destino)
         self._retirar()
 
 
@@ -805,10 +937,13 @@ def apartar_overwrite_grass(
     # valida la cadena del origen ANTES de listar. Un ``overwrite`` enlazado al mismo volumen pasaba el chequeo de
     # dispositivo y el rename sacaba archivos de un árbol ajeno; los hijos de ``Grass`` los rechaza ``_cgid_de``.
     overwrite = data_root / "overwrite"
-    grass = carpeta_grass_estricta(overwrite)
-    for carpeta in (overwrite, grass):
-        if link_kind_or_raise(carpeta) is not None:
-            raise _RutaNoConfiableError(f"'{carpeta}' es un enlace: el apartado no sale del árbol de MO2")
+    if link_kind_or_raise(overwrite) is None:
+        grass = carpeta_grass_estricta(overwrite)
+        enlazada = grass if link_kind_or_raise(grass) is not None else None
+    else:
+        enlazada = overwrite
+    if enlazada is not None:
+        raise _RutaNoConfiableError(f"'{enlazada}' es un enlace: el apartado no sale del árbol de MO2")
     reales = _cgid_de(grass)
     if not reales:
         return None
@@ -859,6 +994,70 @@ def apartar_overwrite_grass(
     return apartado
 
 
+def _revisar_apartado(
+    ruta: pathlib.Path,
+    *,
+    data_root: pathlib.Path,
+    maquina: str | None,
+    vivacidad: Callable[[int, float], OwnerLiveness] = _check_process_liveness,
+) -> Apartado | InformeDeRecuperacion:
+    """El apartado si se lo puede recuperar, o el informe de por qué no se lo toca. Sólo lectura.
+
+    La usan la recuperación y el estado que la ofrece: con las mismas pruebas, lo que se ofrece es lo que se intenta.
+    Un solo archivo que no se pueda devolver frena a todos: a medias, el apartado quedaba repartido en dos carpetas."""
+    try:
+        documento = _leer_journal(ruta)
+    except FileNotFoundError:
+        return InformeDeRecuperacion(Veredicto.SIN_JOURNAL, ruta)
+    except (OSError, ValueError, UnicodeDecodeError) as exc:
+        return InformeDeRecuperacion(Veredicto.HOLD_JOURNAL_CORRUPTO, ruta, str(exc))
+    if not maquina or documento["maquina"] != maquina:
+        return InformeDeRecuperacion(Veredicto.HOLD_IDENTIDAD, ruta, "máquina distinta o desconocida")
+    vida = vivacidad(int(documento["duenio_pid"]), float(documento["duenio_creado"]))
+    if vida is OwnerLiveness.ALIVE:
+        detalle = f"el dueño (pid {documento['duenio_pid']}) sigue vivo"
+        return InformeDeRecuperacion(Veredicto.HOLD_MUTACION_EN_VUELO, ruta, detalle)
+    if vida is not OwnerLiveness.DEAD:
+        detalle = "no se pudo determinar si el dueño terminó"
+        return InformeDeRecuperacion(Veredicto.HOLD_TERMINALITY_UNKNOWN, ruta, detalle)
+    apartado = Apartado(data_root=data_root, documento=documento)
+    try:
+        if apartado.confirmado:
+            apartado._exigir_cadena_sin_enlaces(con_destino=False)
+        else:
+            apartado.exigir_restaurable()
+    except _ConflictoAlRestaurarError as exc:
+        return InformeDeRecuperacion(Veredicto.CONCURRENT_MODIFICATION, ruta, str(exc))
+    except _RutaNoConfiableError as exc:
+        return InformeDeRecuperacion(Veredicto.HOLD_RUTA_NO_CONFIABLE, ruta, str(exc))
+    except OSError as exc:
+        return InformeDeRecuperacion(Veredicto.RESTORE_FAILED, ruta, f"no se pudo comprobar el apartado ({exc})")
+    return apartado
+
+
+def _diagnostico_de_apartado(ruta: pathlib.Path, *, data_root: pathlib.Path, maquina: str | None) -> Diagnostico:
+    texto = f"apartado de overwrite/Grass sin recuperar: '{ruta.name}'."
+    revision = _revisar_apartado(ruta, data_root=data_root, maquina=maquina)
+    if isinstance(revision, InformeDeRecuperacion):
+        motivo = revision.detalle or "el registro ya no está: volvé a revisar"
+        como_seguir = (
+            # El dueño suele ser este mismo Sky-Claw, con una activación que no se pudo deshacer.
+            " Si no hay otra operación en curso, cerrá Sky-Claw y volvé a abrirlo: al arrancar lo recupera."
+            if revision.veredicto in {Veredicto.HOLD_MUTACION_EN_VUELO, Veredicto.HOLD_TERMINALITY_UNKNOWN}
+            else ""
+        )
+        return Diagnostico(EstadoGrass.BLOQUEADA_POR_JOURNAL, f"{texto} Sky-Claw no lo toca: {motivo}.{como_seguir}")
+    return Diagnostico(
+        EstadoGrass.BLOQUEADA_POR_JOURNAL,
+        f"{texto} Lo recupera Sky-Claw al volver a activar el caché de pasto, o al abrirse",
+        recuperacion=(
+            "se borra la copia apartada de una activación que ya se había confirmado"
+            if revision.confirmado
+            else "vuelven a overwrite/Grass los archivos de caché que se habían apartado"
+        ),
+    )
+
+
 def _recuperar_uno(
     ruta: pathlib.Path,
     *,
@@ -870,22 +1069,13 @@ def _recuperar_uno(
         logger.warning("Grass Cache: apartado '%s' en %s: %s", ruta.name, veredicto.value, detalle)
         return InformeDeRecuperacion(veredicto, ruta, detalle)
 
+    apartado = _revisar_apartado(ruta, data_root=data_root, maquina=maquina, vivacidad=vivacidad)
+    if isinstance(apartado, InformeDeRecuperacion):
+        if apartado.veredicto is Veredicto.SIN_JOURNAL:
+            return apartado
+        return _hold(apartado.veredicto, apartado.detalle)
     try:
-        documento = _leer_journal(ruta)
-    except FileNotFoundError:
-        return InformeDeRecuperacion(Veredicto.SIN_JOURNAL, ruta)
-    except (OSError, ValueError, UnicodeDecodeError) as exc:
-        return _hold(Veredicto.HOLD_JOURNAL_CORRUPTO, str(exc))
-    if not maquina or documento["maquina"] != maquina:
-        return _hold(Veredicto.HOLD_IDENTIDAD, "máquina distinta o desconocida")
-    vida = vivacidad(int(documento["duenio_pid"]), float(documento["duenio_creado"]))
-    if vida is OwnerLiveness.ALIVE:
-        return _hold(Veredicto.HOLD_MUTACION_EN_VUELO, f"el dueño (pid {documento['duenio_pid']}) sigue vivo")
-    if vida is not OwnerLiveness.DEAD:
-        return _hold(Veredicto.HOLD_TERMINALITY_UNKNOWN, "no se pudo determinar si el dueño terminó")
-    apartado = Apartado(data_root=data_root, documento=documento)
-    try:
-        if documento["estado"] == EstadoApartado.CONFIRMADO.value:
+        if apartado.confirmado:
             apartado.descartar()
             return InformeDeRecuperacion(Veredicto.SIN_CAMBIOS, ruta, "activación confirmada; apartado descartado")
         apartado.restaurar()
@@ -948,15 +1138,24 @@ def _ini_de_gch(carpeta_gch: pathlib.Path) -> bytes:
     return nuevos
 
 
-def _ini_de_grasscontrol(modlist: pathlib.Path, mods_dir: pathlib.Path, mod: str) -> bytes:
-    """``GrassControl.ini`` completo con ``Use-grass-cache=True`` y ``Only-load-from-cache=True``.
+def _ini_de_grasscontrol(modlist: pathlib.Path, mods_dir: pathlib.Path, mod: str, overwrite: pathlib.Path) -> bytes:
+    """El ``GrassControl.ini`` de consumo: TODO lo que tiene el efectivo del usuario y ``CLAVES_DE_SKYCLAW`` encima.
 
-    Conserva las claves efectivas del usuario (``CLAVES_CONSERVADAS_GRASSCONTROL``) leídas del overlay SIN el
-    propio mod de caché ni el overwrite (si el overwrite trae uno, el gate de sombra lo rechaza).
+    El efectivo se lee SIN el propio mod de caché. Si está en ``overwrite`` vale ése: es el que ve el juego, y la
+    activación lo pasa a su mod antes de publicar.
     """
-    existente = leer_grasscontrol_efectivo(modlist, mods_dir, overwrite_dir=None, excluir_mods=(mod,))
-    valores = construir_valores_grasscontrol(existente=existente, use_grass_cache=True, only_load_from_cache=True)
-    return renderizar_grasscontrol_ini(valores)
+    existente = leer_grasscontrol_efectivo(modlist, mods_dir, overwrite_dir=overwrite, excluir_mods=(mod,))
+    valores = construir_valores_grasscontrol(existente=existente)
+    return renderizar_grasscontrol_ini(valores, ajenas=existente.ajenas if existente is not None else ())
+
+
+def _grasscontrol_en_overwrite(data_root: pathlib.Path, mods_dir: pathlib.Path, perfil: str) -> IniEnOverwrite | None:
+    return buscar_ini_en_overwrite(
+        GRASSCONTROL_REL,
+        modlist_txt=data_root / "profiles" / perfil / "modlist.txt",
+        mods_dir=mods_dir,
+        overwrite=data_root / "overwrite",
+    )
 
 
 @dataclass
@@ -967,14 +1166,23 @@ class _Preparacion:
     certificado: gp.CertificadoGrass
     inis: dict[str, bytes]
     fuente: pathlib.Path
+    #: El ``GrassControl.ini`` que hay que sacar de ``overwrite`` antes de publicar.
+    ini_en_overwrite: IniEnOverwrite | None = None
 
 
 def _preparar(
-    *, data_root: pathlib.Path, mods_dir: pathlib.Path, perfil: str, almacen: AlmacenDeJournal
+    *,
+    data_root: pathlib.Path,
+    game_path: pathlib.Path | None,
+    mods_dir: pathlib.Path,
+    perfil: str,
+    almacen: AlmacenDeJournal,
 ) -> _Preparacion:
     """Paso 1, sin mutar: diagnóstico, GCH, certificado, INIs, frescura y fuente de la copia."""
-    diags, _gch, _mod = _diagnosticar(data_root=data_root, mods_dir=mods_dir, perfil=perfil, almacen=almacen)
-    bloqueos = [d for d in diags if d.estado in BLOQUEAN_LA_ACTIVACION]
+    diags, _gch, _mod = _diagnosticar(
+        game_path=game_path, data_root=data_root, mods_dir=mods_dir, perfil=perfil, almacen=almacen
+    )
+    bloqueos = [d for d in diags if d.bloquea]
     if bloqueos:
         informe = _informe(bloqueos, gch=_gch, mod=_mod)
         raise _RechazoError(_A.BLOQUEADA, informe.como_dict()["message"])
@@ -986,15 +1194,19 @@ def _preparar(
     carpeta_gch = resolver_carpeta_de_mod(mods_dir, gch)
     assert carpeta_gch is not None  # _gch_instalado ya la resolvió
     try:
-        inis = {_INI_GRASSCONTROL: _ini_de_grasscontrol(modlist, mods_dir, mod), _INI_GCH: _ini_de_gch(carpeta_gch)}
+        en_overwrite = _grasscontrol_en_overwrite(data_root, mods_dir, perfil)
+        inis = {
+            _INI_GRASSCONTROL: _ini_de_grasscontrol(modlist, mods_dir, mod, data_root / "overwrite"),
+            _INI_GCH: _ini_de_gch(carpeta_gch),
+        }
         # La frescura se comprueba contra el INI que se VA a escribir (el que verá el juego).
         config = parsear_grasscontrol_ini(inis[_INI_GRASSCONTROL].decode("utf-8"))
         if razones := _razones_de_obsolescencia(certificado, perfil_dir=modlist.parent, config_efectiva=config):
             raise _RechazoError(_A.BLOQUEADA, f"obsoleta: {'; '.join(razones)}")
-        rels = (GRASSCONTROL_REL, GCH_INI_REL)
-        verificar_sin_sombra_en_overwrite(
-            data_root, mods_dir / mod, rels, esperados=dict(zip(rels, inis.values(), strict=True))
-        )
+        rels = {GRASSCONTROL_REL: inis[_INI_GRASSCONTROL], GCH_INI_REL: inis[_INI_GCH]}
+        if en_overwrite is not None:
+            del rels[GRASSCONTROL_REL]  # se saca de ahí antes de publicar; la publicación repite este gate con los dos
+        verificar_sin_sombra_en_overwrite(data_root, mods_dir / mod, tuple(rels), esperados=rels)
     except (GrassIniError, VfsAttestationError, UnicodeDecodeError) as exc:
         raise _RechazoError(_A.PRECONDICION_FALLIDA, f"los INIs de consumo no son válidos: {exc}") from exc
     # Fuente de la copia: el overwrite si trae el caché completo; si no (reactivación), el mod ya publicado.
@@ -1010,7 +1222,15 @@ def _preparar(
                 _A.PRECONDICION_FALLIDA, "ni overwrite/Grass ni el mod publicado tienen el caché certificado completo"
             )
         fuente = grass_mod
-    return _Preparacion(perfil=perfil, mod=mod, gch=gch, certificado=certificado, inis=inis, fuente=fuente)
+    return _Preparacion(
+        perfil=perfil,
+        mod=mod,
+        gch=gch,
+        certificado=certificado,
+        inis=inis,
+        fuente=fuente,
+        ini_en_overwrite=en_overwrite,
+    )
 
 
 def _verificar_activacion(modlist: pathlib.Path, *, mods_dir: pathlib.Path, perfil: str, mod: str, gch: str) -> None:
@@ -1035,13 +1255,18 @@ def _verificar_activacion(modlist: pathlib.Path, *, mods_dir: pathlib.Path, perf
 
 @dataclass
 class _Pendientes:
-    """Lo que, si queda abierto, retiene la reserva de ``load-order`` (D-L5 opción c)."""
+    """Lo que, si queda abierto, retiene la reserva de ``load-order`` (D-L5 opción c).
+
+    ``apartado_abierto`` y ``modlist_sin_revertir`` se marcan ANTES de cada efecto y se bajan cuando se prueba cómo
+    terminó: una interrupción en el medio los deja puestos."""
 
     journal: gp.EstadoDelJournal = field(default_factory=gp.EstadoDelJournal)
     publicacion: dict[str, Any] | None = None
     apartado_abierto: bool = False
-    modlist_escrito: bool = False
     modlist_sin_revertir: bool = False
+    #: La transición de ESTA corrida llegó al disco. Es lo único que autoriza a revertirla: el usuario también
+    #: puede cambiar el archivo entre la captura y el chequeo (#1219, ítem 18).
+    modlist_escrito: bool = False
 
     def acreditable(self) -> bool:
         if self.apartado_abierto or self.modlist_sin_revertir:
@@ -1142,8 +1367,23 @@ async def _activar_bajo_locks(
     try:
         perfil = await asyncio.to_thread(gp.resolver_perfil, data_root / "profiles", perfil_mo2)
         await asyncio.to_thread(gp._exigir_procesos_cerrados, process_lister)
+        # Mirar los procesos tarda, y recuperar ya mueve archivos: hermano del chequeo previo de la generación.
+        if not await gp.siguen_las_leases(tx, lo_tx):
+            return _resultado(_A.LEASE_PERDIDA, "Se perdió la exclusividad antes de empezar: no se cambió nada.")
+        await mutar_hasta_terminal(
+            functools.partial(
+                _recuperar_corridas_muertas, data_root=data_root, mods_dir=mods_dir, almacen=almacen, maquina=maquina
+            )
+        )
         prep = await asyncio.to_thread(
-            functools.partial(_preparar, data_root=data_root, mods_dir=mods_dir, perfil=perfil, almacen=almacen)
+            functools.partial(
+                _preparar,
+                game_path=mo2.game_path,
+                data_root=data_root,
+                mods_dir=mods_dir,
+                perfil=perfil,
+                almacen=almacen,
+            )
         )
     except gp.RechazoDePublicacionError as exc:
         raise _mapear_rechazo_de_publicacion(exc) from exc
@@ -1151,7 +1391,20 @@ async def _activar_bajo_locks(
         raise _RechazoError(_A.BLOQUEADA, str(exc)) from exc
     except (OSError, ValueError) as exc:
         raise _RechazoError(_A.PRECONDICION_FALLIDA, str(exc)) from exc
-    extra = {"perfil": prep.perfil, "mod": prep.mod, "gch": prep.gch, "run_id": run_id}
+    extra: dict[str, Any] = {"perfil": prep.perfil, "mod": prep.mod, "gch": prep.gch, "run_id": run_id}
+    if prep.ini_en_overwrite is not None:
+        # Todo lo demás ya se comprobó. No hay nada que revertir después: el juego ve el mismo INI en otra capa.
+        await tx.assert_owned(verify_db=True)
+        await lo_tx.assert_owned(verify_db=True)
+        try:
+            aviso = await mutar_hasta_terminal(
+                functools.partial(
+                    asentar_ini, prep.ini_en_overwrite, mods_dir=mods_dir, overwrite=data_root / "overwrite"
+                )
+            )
+        except GrassIniError as exc:
+            raise _RechazoError(_A.PRECONDICION_FALLIDA, str(exc)) from exc
+        extra["avisos"] = [aviso]
 
     # 2. Publicación CON los INIs, con los locks ya tomados (helper interno: nada se anida).
     try:
@@ -1192,13 +1445,74 @@ async def _activar_bajo_locks(
             _A.PRECONDICION_FALLIDA, f"El mod quedó publicado, pero no se pudo leer el modlist.txt: {exc}", **extra
         )
 
-    # Hermano de la reversión (review CodeRabbit #1212): cada efecto del camino exitoso sobre el apartado
-    # (moverlo, confirmarlo, descartarlo) también exige las DOS leases justo antes; sin ellas no se toca nada más.
-    def _sin_lease() -> bool:
-        return bool(tx.lease_lost or lo_tx.lease_lost)
+    # Si se cancela antes de confirmar, se compensa sólo una escritura propia. Si ya empezó
+    # la confirmación, termina con ambas reservas tomadas aunque se retire el solicitante.
+    solicitante = asyncio.current_task()
+    cancelaciones = solicitante.cancelling() if solicitante else 0
 
+    def cancelada() -> bool:
+        return solicitante is not None and solicitante.cancelling() > cancelaciones
+
+    return await completar_hasta_terminal(
+        _conmutar_consumo(
+            tx,
+            lo_tx,
+            mo2=mo2,
+            prep=prep,
+            maquina=maquina,
+            run_id=run_id,
+            process_lister=process_lister,
+            endurecer=endurecer,
+            cancelada=cancelada,
+            pendientes=pendientes,
+            modlist=modlist,
+            modlist_antes=modlist_antes,
+            extra=extra,
+        )
+    )
+
+
+def _recuperar_corridas_muertas(
+    *, data_root: pathlib.Path, mods_dir: pathlib.Path, almacen: AlmacenDeJournal, maquina: str
+) -> None:
+    """La misma recuperación que hace el arranque, con las mismas pruebas (dueño muerto incluido).
+
+    Reabrir Sky-Claw enseguida después de una caída encuentra viva la lease del proceso muerto y se la saltea: sin
+    esto, la activación quedaba bloqueada hasta volver a cerrar y abrir. Lo que no se puede probar sigue en HOLD y lo
+    informa el diagnóstico."""
+    gp.recuperar_publicaciones_grass(
+        almacen=almacen, mods_dir=mods_dir, profiles_dir=data_root / "profiles", maquina=maquina
+    )
+    recuperar_apartados_grass(data_root=data_root, maquina=maquina)
+
+
+async def _conmutar_consumo(tx: Any, lo_tx: Any, *, pendientes: _Pendientes, **datos: Any) -> dict[str, Any]:
+    """Pasos 3 a 6 y su reversión. Acredita el cierre al terminar, también si ya no hay quien espere el resultado."""
+    resultado = await _apartar_escribir_y_confirmar(tx, lo_tx, pendientes=pendientes, **datos)
+    if pendientes.acreditable():
+        lo_tx.acreditar_cierre()
+    return resultado
+
+
+async def _apartar_escribir_y_confirmar(
+    tx: Any,
+    lo_tx: Any,
+    *,
+    mo2: MO2Controller,
+    prep: _Preparacion,
+    maquina: str,
+    run_id: str,
+    process_lister: Callable[[], Iterable[str]],
+    endurecer: Callable[[pathlib.Path], None],
+    pendientes: _Pendientes,
+    cancelada: Callable[[], bool],
+    modlist: pathlib.Path,
+    modlist_antes: bytes,
+    extra: dict[str, Any],
+) -> dict[str, Any]:
+    data_root, mods_dir = mo2.data_root, mo2.mods_dir
     # 3. Apartado de overwrite/Grass (no-op si ya no tiene .cgid). Su journal queda abierto hasta el paso 6.
-    if _sin_lease():
+    if not await gp.siguen_las_leases(tx, lo_tx):
         return _resultado(
             _A.LEASE_PERDIDA,
             "El mod quedó publicado, pero se perdió la exclusividad antes de apartar overwrite/Grass: no se activó "
@@ -1206,6 +1520,7 @@ async def _activar_bajo_locks(
             **extra,
         )
     lo_tx.iniciar_mutacion()
+    pendientes.apartado_abierto = True
     try:
         apartado: Apartado | None = await mutar_hasta_terminal(
             functools.partial(
@@ -1219,6 +1534,7 @@ async def _activar_bajo_locks(
             )
         )
     except CgidAjenoError as exc:
+        pendientes.apartado_abierto = False  # no movió nada, o devolvió lo que había movido
         return _resultado(_A.BLOQUEADA, f"El mod quedó publicado, pero no se activó: {exc}", **extra)
     except OSError as exc:
         pendientes.apartado_abierto = bool(journals_de_apartado(data_root))
@@ -1228,10 +1544,10 @@ async def _activar_bajo_locks(
 
     async def _escribir() -> None:
         # El heartbeat pudo detectar una pérdida al ceder el turno a esta tarea.
-        await tx.assert_owned(verify_db=True)
-        await lo_tx.assert_owned(verify_db=True)
-        if _sin_lease():
+        if not await gp.siguen_las_leases(tx, lo_tx):
             raise LockLeaseLostError("Se perdió la exclusividad antes de escribir el modlist")
+        if cancelada():
+            raise asyncio.CancelledError
         # Si cancelan la propia tarea, no releer hasta que el hilo de os.replace haya terminado.
         pendientes.modlist_sin_revertir = True
         try:
@@ -1258,13 +1574,16 @@ async def _activar_bajo_locks(
         escritura = asyncio.create_task(_escribir())
         cancelado = await _esperar_hasta_terminal(escritura)
         escritura.result()
-        if cancelado:
+        if cancelado or cancelada():
             raise asyncio.CancelledError
         await asyncio.to_thread(
             functools.partial(
                 _verificar_activacion, modlist, mods_dir=mods_dir, perfil=prep.perfil, mod=prep.mod, gch=prep.gch
             )
         )
+        await asyncio.to_thread(_exigir_sin_gch_fisico, mo2)
+        if cancelada():
+            raise asyncio.CancelledError
     except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 — revertir antes de propagar la cancelación
         # También un rechazo previo a la escritura puede dejar un apartado abierto.
         # Cancelaciones repetidas del llamador no deben interrumpir la compensación.
@@ -1286,7 +1605,7 @@ async def _activar_bajo_locks(
     # ``APARTANDO`` y el arranque RESTAURA, así que no es una activación cerrada y la reserva queda retenida
     # (D-L5). Si sólo falla el descarte, la confirmación ya es durable: el arranque descarta la copia redundante.
     if apartado is not None:
-        if _sin_lease():
+        if not await gp.siguen_las_leases(tx, lo_tx):
             # Sin confirmación el journal sigue en ``APARTANDO``: el arranque devuelve overwrite/Grass y la reserva
             # queda retenida (D-L5). No se informa éxito.
             return _resultado(
@@ -1298,13 +1617,15 @@ async def _activar_bajo_locks(
         try:
             await mutar_hasta_terminal(apartado.marcar_confirmado)
         except OSError as exc:
+            # Qué hace el arranque depende de qué llegó al disco: si el reemplazo del journal fue lo último que
+            # anduvo, lo descarta; si no, devuelve overwrite/Grass. Las dos cosas dejan un estado sano.
             return _resultado(
                 _A.ROLLBACK_PENDIENTE,
                 f"GCH quedó habilitado y verificado, pero no se pudo confirmar el journal del apartado ({exc}): al "
-                "arrancar, Sky-Claw devuelve overwrite/Grass; después volvé a activar el caché de pasto.",
+                "arrancar, Sky-Claw lo resuelve según lo que encuentre; después volvé a activar el caché de pasto.",
                 **extra,
             )
-        if _sin_lease():
+        if not await gp.siguen_las_leases(tx, lo_tx):
             # Confirmado y durable: la activación está cerrada, pero sin lease no se borra nada; el arranque descarta
             # la copia redundante bajo el lock.
             logger.warning("Grass Cache: sin lease, el apartado confirmado '%s' lo descarta el arranque", apartado.ruta)
@@ -1316,6 +1637,15 @@ async def _activar_bajo_locks(
                     "Grass Cache: el apartado '%s' confirmado lo descarta el arranque", apartado.ruta, exc_info=True
                 )
     pendientes.apartado_abierto = False
+    if apartado is not None:
+        # El journal ya quedó confirmado. Un cambio tardío impide acreditar el consumo,
+        # pero no autoriza restaurar el apartado ni revertir el modlist.
+        try:
+            await asyncio.to_thread(_exigir_sin_gch_fisico, mo2)
+        except (OSError, ActivacionNoVerificadaError) as exc:
+            return _resultado(
+                _A.BLOQUEADA, f"Apartado confirmado y modlist escrito. No pude verificar el consumo: {exc}", **extra
+            )
     logger.info("Grass Cache: consumo activado en '%s' con '%s'.", prep.perfil, prep.mod)
     return _resultado(_A.ACTIVADA, **extra)
 
@@ -1350,11 +1680,7 @@ async def _revertir(
     # publicación, y la reserva de ``load-order`` queda retenida (D-L5). El veto no se evalúa una sola vez: la
     # lease se puede perder en cualquier espera, así que se reverifica JUSTO antes de cada efecto, como la
     # publicación (review CodeRabbit #1212).
-    def _sin_lease() -> bool:
-        return bool(tx.lease_lost or lo_tx.lease_lost)
-
     def _sin_exclusividad() -> dict[str, Any]:
-        pendientes.apartado_abierto = apartado is not None
         return _resultado(
             _A.LEASE_PERDIDA,
             f"La activación falló sin exclusividad ({causa}): no se revirtió nada más para no pisar a otro "
@@ -1362,8 +1688,9 @@ async def _revertir(
             **extra,
         )
 
+    # Un cambio de bytes sin confirmación impide cerrar la reserva, pero no autoriza la reversión.
     pendientes.modlist_sin_revertir |= pendientes.modlist_escrito
-    if _sin_lease() or isinstance(causa, LockError):
+    if isinstance(causa, LockError) or not await gp.siguen_las_leases(tx, lo_tx):
         return _sin_exclusividad()
     problemas: list[str] = []
     cancelacion: asyncio.CancelledError | None = None
@@ -1372,7 +1699,7 @@ async def _revertir(
             # D-L3: el mod de caché trae los INIs de consumo. Si NO estaba habilitado antes de esta transición,
             # se deshabilita junto con GCH (una sola escritura por el embudo); si ya lo estaba, sólo GCH.
             retirar = not _estaba_habilitado(modlist_antes, prep.mod)
-            if _sin_lease():
+            if not await gp.siguen_las_leases(tx, lo_tx):
                 return _sin_exclusividad()
             with esperar_reemplazo_de_modlist():
                 await mo2.aplicar_transicion_grass(
@@ -1395,7 +1722,7 @@ async def _revertir(
     except Exception as exc:  # noqa: BLE001 — se informa; la reserva queda retenida
         problemas.append(f"no se pudo deshabilitar Grass Cache Helper NG: {exc}")
     if apartado is not None:
-        if _sin_lease():
+        if not await gp.siguen_las_leases(tx, lo_tx):
             if cancelacion is not None:
                 logger.warning("Grass Cache: reversión cancelada sin lease; el apartado queda para el arranque.")
                 raise cancelacion
@@ -1416,9 +1743,70 @@ async def _revertir(
         return _resultado(_A.REVERTIDA, f"{detalle} La reversión no escribió el modlist.txt.", **extra)
     return _resultado(
         _A.REVERTIDA,
-        f"{detalle} Se restauró overwrite/Grass y GCH quedó deshabilitado (y el mod de caché, si no estaba habilitado antes).",
+        f"{detalle} Se restauró overwrite/Grass y se deshabilitó la entrada de GCH (y el mod de caché, si no estaba habilitado antes).",
         **extra,
     )
+
+
+async def _desactivar_bajo_locks(
+    tx: Any,
+    lo_tx: Any,
+    *,
+    mo2: MO2Controller,
+    perfil_mo2: str,
+    process_lister: Callable[[], Iterable[str]],
+) -> dict[str, Any]:
+    try:
+        perfil = await asyncio.to_thread(gp.resolver_perfil, mo2.data_root / "profiles", perfil_mo2)
+        await asyncio.to_thread(gp._exigir_procesos_cerrados, process_lister)
+        modlist = mo2.data_root / "profiles" / perfil / "modlist.txt"
+        lineas = await asyncio.to_thread(_leer_lineas, modlist)
+        await asyncio.to_thread(_exigir_sin_gch_fisico, mo2)
+        activos = [n for n in mods_habilitados(lineas).values() if es_gch_o_no_inspeccionable(mo2.mods_dir, n)]
+        mod = gp.nombre_del_mod(perfil)
+        previos = await asyncio.to_thread(read_enabled_mods, modlist)
+        # Hermano del paso 4 de la activación: sin las DOS leases no se escribe (review Codex #1212).
+        await tx.assert_owned(verify_db=True)
+        await lo_tx.assert_owned(verify_db=True)
+        lo_tx.iniciar_mutacion()
+        # D-L3: el mod de caché trae los INIs de consumo (`Use-grass-cache=true`): desactivar lo apaga
+        # junto con GCH, en la MISMA escritura del embudo. Si el mod no figura, sólo se apaga GCH. TODOS los
+        # proveedores de GCH van en esa escritura: de a uno, el siguiente quedaba habilitado sin caché y el
+        # embudo rechazaba la vía de escape (review Codex #1212).
+        with esperar_reemplazo_de_modlist():
+            if activos:
+                await mo2.aplicar_transicion_grass(
+                    profile=perfil,
+                    mod_de_cache=mod,
+                    gch=activos[0],
+                    activar=False,
+                    retirar_mod_de_cache=True,
+                    gch_adicionales=tuple(activos[1:]),
+                )
+            if not activos and _coincidencias_de_mod(previos, mod):
+                # GCH ya estaba apagado pero el mod seguía imponiendo sus INIs: se apaga por el embudo.
+                await mo2.toggle_mod_in_modlist(mod, perfil, enable=False)
+        restantes = await asyncio.to_thread(read_enabled_mods, modlist)
+        if any(_coincidencias_de_mod(restantes, nombre) for nombre in activos):
+            raise ActivacionNoVerificadaError("Grass Cache Helper NG sigue habilitado tras escribir")
+        if _coincidencias_de_mod(restantes, mod):
+            raise ActivacionNoVerificadaError(f"'{mod}' sigue habilitado tras escribir")
+        await asyncio.to_thread(_exigir_sin_gch_fisico, mo2)
+        resultado = _resultado(_A.DESACTIVADA, perfil=perfil, gch=activos)
+    except gp.RechazoDePublicacionError as exc:
+        resultado = _resultado(_mapear_rechazo_de_publicacion(exc).estado, str(exc))
+    except (
+        OSError,
+        ValueError,
+        ActivacionNoVerificadaError,
+        VfsAttestationError,
+        GrassCacheHelperSinCacheError,  # un rechazo del embudo es un resultado, nunca una excepción
+    ) as exc:
+        resultado = _resultado(_A.PRECONDICION_FALLIDA, f"No se desactivó: {exc}")
+    # Lo único que muta es una escritura atómica que ya terminó. Se acredita acá y no en el que espera: si lo
+    # cancelaron, la reserva de ``load-order`` quedaba tomada con GCH ya apagado.
+    lo_tx.acreditar_cierre()
+    return resultado
 
 
 async def desactivar_grass_cache(
@@ -1451,51 +1839,15 @@ async def desactivar_grass_cache(
     try:
         async with tx, autoridad, lo_tx:
             lo_tx.acreditar_cierre()
-            try:
-                perfil = await asyncio.to_thread(gp.resolver_perfil, mo2.data_root / "profiles", perfil_mo2)
-                await asyncio.to_thread(gp._exigir_procesos_cerrados, process_lister)
-                modlist = mo2.data_root / "profiles" / perfil / "modlist.txt"
-                lineas = await asyncio.to_thread(_leer_lineas, modlist)
-                activos = [n for n in mods_habilitados(lineas).values() if es_gch_o_no_inspeccionable(mo2.mods_dir, n)]
-                mod = gp.nombre_del_mod(perfil)
-                previos = await asyncio.to_thread(read_enabled_mods, modlist)
-                # Hermano del paso 4 de la activación: sin las DOS leases no se escribe (review Codex #1212).
-                await tx.assert_owned(verify_db=True)
-                await lo_tx.assert_owned(verify_db=True)
-                lo_tx.iniciar_mutacion()
-                # D-L3: el mod de caché trae los INIs de consumo (`Only-load-from-cache=True`): desactivar lo apaga
-                # junto con GCH, en la MISMA escritura del embudo. Si el mod no figura, sólo se apaga GCH. TODOS los
-                # proveedores de GCH van en esa escritura: de a uno, el siguiente quedaba habilitado sin caché y el
-                # embudo rechazaba la vía de escape (review Codex #1212).
-                if activos:
-                    await mo2.aplicar_transicion_grass(
-                        profile=perfil,
-                        mod_de_cache=mod,
-                        gch=activos[0],
-                        activar=False,
-                        retirar_mod_de_cache=True,
-                        gch_adicionales=tuple(activos[1:]),
-                    )
-                if not activos and _coincidencias_de_mod(previos, mod):
-                    # GCH ya estaba apagado pero el mod seguía imponiendo sus INIs: se apaga por el embudo.
-                    await mo2.toggle_mod_in_modlist(mod, perfil, enable=False)
-                restantes = await asyncio.to_thread(read_enabled_mods, modlist)
-                if any(_coincidencias_de_mod(restantes, nombre) for nombre in activos):
-                    raise ActivacionNoVerificadaError("Grass Cache Helper NG sigue habilitado tras escribir")
-                if _coincidencias_de_mod(restantes, mod):
-                    raise ActivacionNoVerificadaError(f"'{mod}' sigue habilitado tras escribir")
-                resultado = _resultado(_A.DESACTIVADA, perfil=perfil, gch=activos)
-            except gp.RechazoDePublicacionError as exc:
-                resultado = _resultado(_mapear_rechazo_de_publicacion(exc).estado, str(exc))
-            except (
-                OSError,
-                ValueError,
-                ActivacionNoVerificadaError,
-                VfsAttestationError,
-                GrassCacheHelperSinCacheError,  # un rechazo del embudo es un resultado, nunca una excepción
-            ) as exc:
-                resultado = _resultado(_A.PRECONDICION_FALLIDA, f"No se desactivó: {exc}")
-            lo_tx.acreditar_cierre()
+            resultado = await completar_hasta_terminal(
+                _desactivar_bajo_locks(
+                    tx,
+                    lo_tx,
+                    mo2=mo2,
+                    perfil_mo2=perfil_mo2,
+                    process_lister=process_lister,
+                )
+            )
     except LockAcquisitionError as exc:
         return _resultado(_A.LOCK_NO_DISPONIBLE, f"No se pudo tomar el lock de Grass Cache: {exc}")
     except LockError as exc:

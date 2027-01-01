@@ -95,7 +95,7 @@ async def test_el_contexto_ve_el_lock_del_broker_y_las_mutaciones_de_load_order(
     broker = _Broker()
     contexto.vfs_broker = broker
     contexto.servicio_de_etapa9 = None
-    for atributo in ("lod_jobs", "synthesis_jobs", "bodyslide_jobs", "admisiones_nativas"):
+    for atributo in ("lod_jobs", "grass_jobs", "synthesis_jobs", "bodyslide_jobs", "admisiones_nativas"):
         setattr(contexto, atributo, None)
     assert contexto.operacion_externa_en_curso() is None
 
@@ -185,6 +185,7 @@ def test_el_cierre_consulta_todos_los_gestores_del_agente() -> None:
     atributo_por_gestor = {
         "GestorDeTrabajosDeLods": "lod_jobs",
         "GestorDeTrabajosDeSynthesis": "synthesis_jobs",
+        "GestorDeTrabajosDeGrass": "grass_jobs",
         "GestorDeTrabajosDeBodySlide": "bodyslide_jobs",
         "GestorDeAdmisionesNativas": "admisiones_nativas",
     }
@@ -212,7 +213,7 @@ def test_un_gestor_del_agente_con_trabajo_vivo_frena_el_cierre() -> None:
     contexto.golden_master_coordinator = None
     contexto.vfs_broker = None
     contexto.servicio_de_etapa9 = None
-    for atributo in ("lod_jobs", "synthesis_jobs", "bodyslide_jobs", "admisiones_nativas"):
+    for atributo in ("lod_jobs", "grass_jobs", "synthesis_jobs", "bodyslide_jobs", "admisiones_nativas"):
         setattr(contexto, atributo, _Gestor(None))
     assert contexto.operacion_externa_en_curso() is None
 
@@ -222,6 +223,9 @@ def test_un_gestor_del_agente_con_trabajo_vivo_frena_el_cierre() -> None:
     contexto.bodyslide_jobs = _Gestor(object())
     assert "BodySlide" in (contexto.operacion_externa_en_curso() or "")
     contexto.bodyslide_jobs = _Gestor(None)
+    contexto.grass_jobs = _Gestor(object())
+    assert "pasto" in (contexto.operacion_externa_en_curso() or "")
+    contexto.grass_jobs = _Gestor(None)
 
     class _Servicio:
         corrida_en_curso = True
@@ -291,7 +295,8 @@ def test_el_boton_del_sidebar_abre_la_confirmacion_y_llama_al_callback() -> None
     fuente = (_RAIZ / "sky_claw" / "app" / "gui" / "views" / "forge_dashboard.py").read_text(encoding="utf-8")
     arbol = ast.parse(fuente)
     funciones = {n.name: ast.unparse(n) for n in ast.walk(arbol) if isinstance(n, ast.FunctionDef)}
-    assert "Cerrar Sky-Claw" in funciones["_sidebar"]
-    assert "_open_cerrar_dialog" in funciones["_sidebar"]
-    assert "on_cerrar" in funciones["_sidebar"]
+    sidebar = next(n for n in ast.walk(arbol) if isinstance(n, ast.FunctionDef) and n.name == "_sidebar")
+    llamadas = [ast.unparse(n) for n in ast.walk(sidebar) if isinstance(n, ast.Call)]
+    assert llamadas.count("traducir('nav.salir')") == 2  # Texto visible y nombre accesible.
+    assert "_open_cerrar_dialog(on_cerrar)" in llamadas
     assert "_dialogo_fuera_de_paneles" in funciones["_open_cerrar_dialog"]

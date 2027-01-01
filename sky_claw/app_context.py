@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 import asyncio
 import enum
 import functools
@@ -9,7 +10,7 @@ import os
 import pathlib
 import queue
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -140,7 +141,7 @@ class _BaseDeCoordinacionDurable:
     def __fspath__(self) -> str:
         return str(self._valor())
 
-    def __truediv__(self, otro: object) -> pathlib.Path:
+    def __truediv__(self, otro: str | pathlib.PurePath) -> pathlib.Path:
         return self._valor() / otro
 
     def __str__(self) -> str:
@@ -149,8 +150,8 @@ class _BaseDeCoordinacionDurable:
     def __repr__(self) -> str:
         return repr(self._valor())
 
-    def mkdir(self, *args: object, **kwargs: object) -> None:
-        self._valor().mkdir(*args, **kwargs)
+    def mkdir(self, mode: int = 0o777, parents: bool = False, exist_ok: bool = False) -> None:
+        self._valor().mkdir(mode=mode, parents=parents, exist_ok=exist_ok)
 
     def is_absolute(self) -> bool:
         return self._valor().is_absolute()
@@ -175,8 +176,16 @@ _LOCK_STAGING_DIR = _BaseDeCoordinacionDurable()
 _SNAPSHOT_STAGING_DIR = pathlib.Path(".skyclaw_backups") / "snapshots"
 
 if TYPE_CHECKING:
+    from sky_claw.app.agent.tools.bodyslide_tools import GestorDeTrabajosDeBodySlide
+    from sky_claw.app.agent.tools.grass_tools import EntradaGrass, GestorDeTrabajosDeGrass
+    from sky_claw.app.agent.tools.lod_tools import GestorDeTrabajosDeLods
+    from sky_claw.app.agent.tools.synthesis_tools import EntradaDeSynthesis, GestorDeTrabajosDeSynthesis
+    from sky_claw.app.agent.tools.xedit_bridge_tools import GestorDeAdmisionesNativas
+    from sky_claw.app.orchestrator.supervisor import SupervisorAgent
     from sky_claw.local.mo2.wb315_activacion import ActivacionWB315
     from sky_claw.local.tools.bodyslide_operador import EstadoParaLaVentana
+    from sky_claw.local.tools.dyndolod_service import DynDOLODPipelineService
+    from sky_claw.local.tools.dyndolod_workspace import Stage9Coordination, WorkspaceResuelto
     from sky_claw.local.tools.loot_service import LootSortingService
 
 logger = logging.getLogger("sky_claw")
@@ -718,7 +727,7 @@ def _construir_raices_sandbox(
 class AppContext:
     """Manages lifecycle of all async resources."""
 
-    def __init__(self, args) -> None:
+    def __init__(self, args: argparse.Namespace) -> None:
         # Perfil aislado (R0): un AppContext con HOME aislado leyó el token de Telegram del keyring GLOBAL del operador.
         aplicar_aislamiento()
         self._args = args
@@ -809,16 +818,21 @@ class AppContext:
         # #661: declarados desde el constructor (y re-sanitizados en
         # `_sanitize_full_references`) porque `stop()` los consulta aunque el
         # arranque nunca haya llegado a armarlos.
-        self.servicio_de_etapa9 = None
-        self.lod_jobs = None
+        self.servicio_de_etapa9: DynDOLODPipelineService | None = None
+        self.lod_jobs: GestorDeTrabajosDeLods | None = None
         #: PR-4b1 (ADR 0019 §2.6): entrada del dispatcher de la GUI para `execute_synthesis_pipeline`,
         #: publicada por el bootloader con el supervisor listo. `None` = Synthesis no disponible.
-        self.entrada_de_synthesis = None
+        self.entrada_de_synthesis: EntradaDeSynthesis | None = None
         #: Gestor de las corridas de Synthesis del agente; `stop()` lo cierra ANTES que al supervisor.
-        self.synthesis_jobs = None
+        self.synthesis_jobs: GestorDeTrabajosDeSynthesis | None = None
+        self.entrada_de_grass: EntradaGrass | None = None
+        self.grass_jobs: GestorDeTrabajosDeGrass | None = None
         #: Gestores de BodySlide y de admisiones al xEdit Bridge del agente (los consulta el cierre de la GUI, P21).
-        self.bodyslide_jobs = None
-        self.admisiones_nativas = None
+        self.bodyslide_jobs: GestorDeTrabajosDeBodySlide | None = None
+        self.admisiones_nativas: GestorDeAdmisionesNativas | None = None
+        #: Coordinación y workspace de etapa 9 (ADR 0011): ver `_sanitize_full_references`.
+        self.stage9_coordination: Stage9Coordination | None = None
+        self.dyndolod_workspace: WorkspaceResuelto | None = None
         #: Lo que el arranque resolvió solo en BodySlide, hasta que el usuario lo cierra en «Forjar Cuerpos». No es un
         #: recurso de la sesión: ``_sanitize_full_references`` no lo toca, así un reintento de arranque no lo pierde.
         self.avisos_de_bodyslide: tuple[str, ...] = ()
@@ -843,16 +857,16 @@ class AppContext:
         self._full_start_committed = False
 
         # Background task tracking for proper cleanup
-        self._background_tasks: set[asyncio.Task] = set()
-        self._completar_mods: asyncio.Task | None = None
+        self._background_tasks: set[asyncio.Task[Any]] = set()
+        self._completar_mods: asyncio.Task[Any] | None = None
 
         # Colas de comunicación de la GUI. logic_queue es asyncio.Queue para que el
         # loop de lógica de la GUI la consuma con ``await get()`` (cancelable de
         # forma nativa); un queue.Queue obligaría a ``to_thread(get)``, que
         # bloquea un worker NO-daemon del pool sin salida y congela el apagado
         # del .exe (post-mortem WinError 10048, P0-1).
-        self.gui_queue: queue.Queue = queue.Queue()
-        self.logic_queue: asyncio.Queue = asyncio.Queue()
+        self.gui_queue: queue.Queue[Any] = queue.Queue()
+        self.logic_queue: asyncio.Queue[Any] = asyncio.Queue()
 
     @property
     def is_configured(self) -> bool:
@@ -943,12 +957,12 @@ class AppContext:
         return _call
 
     @property
-    def registry(self):
+    def registry(self) -> AsyncModRegistry | None:
         """Shortcut to the database registry."""
         return self.database.registry
 
     @property
-    def session(self):
+    def session(self) -> aiohttp.ClientSession | None:
         """Shortcut to the network session."""
         return self.network.session
 
@@ -957,12 +971,12 @@ class AppContext:
         """``True`` mientras Nexus completa de fondo los datos de los mods importados en este arranque."""
         return self._completar_mods is not None and not self._completar_mods.done()
 
-    def _track_task(self, coro, *, name: str = "") -> asyncio.Task:
+    def _track_task(self, coro: Coroutine[Any, Any, _T], *, name: str = "") -> asyncio.Task[_T]:
         """Create a background task and track it for cleanup on shutdown."""
         task = asyncio.create_task(coro, name=name)
         self._background_tasks.add(task)
 
-        def _consume_result(done: asyncio.Task) -> None:
+        def _consume_result(done: asyncio.Task[_T]) -> None:
             self._background_tasks.discard(done)
             if done.cancelled():
                 return
@@ -983,7 +997,7 @@ class AppContext:
         return task
 
     @staticmethod
-    def _resolve_allowed_tools(local_cfg) -> set[str] | None:
+    def _resolve_allowed_tools(local_cfg: Config) -> set[str] | None:
         """Resolve the session's tool allowlist from config (T2-07).
 
         Lookup order (first non-None wins):
@@ -1230,10 +1244,12 @@ class AppContext:
         self.lod_jobs = None
         self.entrada_de_synthesis = None
         self.synthesis_jobs = None
+        self.entrada_de_grass = None
+        self.grass_jobs = None
         self.bodyslide_jobs = None
         self.admisiones_nativas = None
 
-    def publicar_servicio_de_etapa9(self, servicio) -> None:
+    def publicar_servicio_de_etapa9(self, servicio: DynDOLODPipelineService) -> None:
         """Publica EL servicio de etapa 9 del supervisor para la superficie remota (#661).
 
         No construye nada: recibe la instancia del composition root. Llamarlo
@@ -1242,7 +1258,7 @@ class AppContext:
         """
         self.servicio_de_etapa9 = servicio
 
-    def publicar_entrada_de_synthesis(self, supervisor) -> None:
+    def publicar_entrada_de_synthesis(self, supervisor: SupervisorAgent) -> None:
         """Publica la entrada del dispatcher de Synthesis del supervisor para el agente LLM (PR-4b1).
 
         Hermano de :meth:`publicar_servicio_de_etapa9`. No construye ningún servicio: liga la tool
@@ -1256,8 +1272,33 @@ class AppContext:
 
         self.entrada_de_synthesis = _entrada
 
+    def publicar_entrada_de_grass(self, supervisor: SupervisorAgent) -> None:
+        """Sólo la etapa 8 del supervisor listo. Sin él, el gestor rechaza incluso en modo Telegram."""
+        from sky_claw.app.agent.tools.grass_tools import ENTRADAS_GRASS
+
+        async def _entrada_grass(nombre: str, payload: dict[str, Any]) -> dict[str, Any]:
+            if nombre not in ENTRADAS_GRASS:
+                raise ValueError("El gestor de pasto sólo puede despachar operaciones de la etapa 8.")
+            resultado = await supervisor.dispatch_tool(nombre, payload)
+            if not isinstance(resultado, dict):
+                return {"success": False, "message": "El supervisor devolvió un resultado de pasto inválido."}
+            return resultado
+
+        if self.grass_jobs is not None:
+            supervisor.event_bus.subscribe("pipeline.grass_cache.progress", self.grass_jobs.recibir_progreso)
+            self.entrada_de_grass = _entrada_grass
+
     @staticmethod
-    def _resolver_estrategia_de_dyndolod(*, local_cfg, broker, instance_id, active_profile, mo2, game, workspace):
+    def _resolver_estrategia_de_dyndolod(
+        *,
+        local_cfg: Config,
+        broker: VfsExecutionBroker | None,
+        instance_id: str | None,
+        active_profile: str,
+        mo2: MO2Controller | None,
+        game: pathlib.Path | None,
+        workspace: WorkspaceResuelto | None,
+    ) -> BrokeredDynDOLODSpawnStrategy | VfsRequiredDynDOLODSpawnStrategy | None:
         """Resuelve la strategy de spawn de TexGen/DynDOLOD de ESTE arranque (E3-R3).
 
         El backend lo decide ``dyndolod_backend`` del config, no la
@@ -1287,7 +1328,14 @@ class AppContext:
         )
 
     @staticmethod
-    def _resolver_cableado_de_synthesis(*, local_cfg, broker, instance_id, hitl, cli_guardado=None):
+    def _resolver_cableado_de_synthesis(
+        *,
+        local_cfg: Config,
+        broker: VfsExecutionBroker | None,
+        instance_id: str | None,
+        hitl: HITLGuard | None,
+        cli_guardado: pathlib.Path | None = None,
+    ) -> CableadoDeSynthesis:
         """Resuelve el cableado del backend de Synthesis de ESTE arranque (PR-4a, ADR 0019).
 
         Hermano de :meth:`_resolver_estrategia_de_dyndolod`: el backend lo decide
@@ -1308,7 +1356,15 @@ class AppContext:
         )
 
     @staticmethod
-    def _resolver_lanzador_de_pandora(*, local_cfg, broker, instance_id, active_profile, mo2, game):
+    def _resolver_lanzador_de_pandora(
+        *,
+        local_cfg: Config,
+        broker: VfsExecutionBroker | None,
+        instance_id: str | None,
+        active_profile: str,
+        mo2: MO2Controller | None,
+        game: pathlib.Path | None,
+    ) -> BrokeredPandoraLanzador | VfsRequiredPandoraLanzador | None:
         """Resuelve quién lanza a Pandora en ESTE arranque (T-27).
 
         Hermano de :meth:`_resolver_estrategia_de_dyndolod`: decide ``pandora_backend`` del
@@ -1327,7 +1383,7 @@ class AppContext:
         )
 
     @staticmethod
-    def _sonda_de_transaccion_pendiente(journal):
+    def _sonda_de_transaccion_pendiente(journal: OperationJournal) -> Callable[[], Awaitable[bool]]:
         """Sonda §25: ¿queda una transacción PENDING de una corrida sin cerrar?
 
         Conservadora a propósito: pregunta por CUALQUIER PENDING del journal, no
@@ -1354,7 +1410,14 @@ class AppContext:
 
         return _sonda
 
-    async def _resolver_workspace_de_dyndolod(self, *, local_cfg, game, mo2, journal=None):
+    async def _resolver_workspace_de_dyndolod(
+        self,
+        *,
+        local_cfg: Config,
+        game: pathlib.Path | None,
+        mo2: MO2Controller | None,
+        journal: OperationJournal | None = None,
+    ) -> WorkspaceResuelto | None:
         """Resuelve la propiedad del `external_work_root` para ESTE arranque.
 
         Best-effort en el sentido acotado del arranque: un rechazo del workspace
@@ -1388,6 +1451,13 @@ class AppContext:
                 "(juego/MO2/mods): DynDOLOD administrado queda NO CONFIGURADO este arranque."
             )
             return None
+        coordinacion = self.stage9_coordination
+        if coordinacion is None:
+            logger.warning(
+                "external_work_root configurado pero sin coordinación de etapa 9: "
+                "DynDOLOD administrado queda NO CONFIGURADO este arranque (no bloquea el resto)."
+            )
+            return None
 
         try:
             return await resolver_workspace(
@@ -1408,7 +1478,7 @@ class AppContext:
                     texgen_exe=pathlib.Path(local_cfg.texgen_exe) if getattr(local_cfg, "texgen_exe", "") else None,
                 ),
                 registro=registro_de_roots_activos(),
-                coordinacion=self.stage9_coordination,
+                coordinacion=coordinacion,
                 # §25: sin esto el fail-closed de "transacción PENDING sin
                 # resolver" era test-only — el parámetro existía y producción
                 # nunca lo llenaba.
@@ -1445,7 +1515,7 @@ class AppContext:
             return None
 
     @staticmethod
-    async def _liberar_ownership_del_workspace(workspace) -> None:
+    async def _liberar_ownership_del_workspace(workspace: WorkspaceResuelto) -> None:
         """Libera la lease de ownership vivo del snapshot del arranque (P2.0).
 
         Se registra en el cleanup del `AppContext` para que la lease larga viva
@@ -1459,7 +1529,9 @@ class AppContext:
             await ownership.liberar()
 
     @staticmethod
-    def _roots_externos_para_recovery(*, game, mo2) -> tuple[pathlib.Path, ...]:
+    def _roots_externos_para_recovery(
+        *, game: pathlib.Path | None, mo2: MO2Controller | None
+    ) -> tuple[pathlib.Path, ...]:
         """Roots externos REGISTRADOS y VALIDADOS para el barrido fenced (P2.3).
 
         El reconciliador de U-08 corre ANTES de resolver el `WorkspaceResuelto`
@@ -1538,7 +1610,7 @@ class AppContext:
         return tuple(validados)
 
     async def _autoridad_temporal_para_recovery_externo(
-        self, *, game, mo2
+        self, *, game: pathlib.Path | None, mo2: MO2Controller | None
     ) -> tuple[Any | None, tuple[pathlib.Path, ...], DecisionDeRecovery]:
         """Autoridad TEMPORAL de recovery para los ACTIVE_TARGET externos (P2.3).
 
@@ -2003,6 +2075,7 @@ class AppContext:
             validate_stage6_roots(raices_mo2, self._args)
 
             mo2 = MO2Controller(
+                game_path=skyrim_path or path_service.get_skyrim_path(),
                 install_root=raices_mo2.install_root,
                 data_root=raices_mo2.data_root,
                 mods_dir=raices_mo2.mods_dir,
@@ -2019,8 +2092,11 @@ class AppContext:
                     "--staging-dir. Las descargas de Nexus quedan deshabilitadas."
                 )
             await self._await_startup(self.network.initialize(nexus_key, staging_dir))
+            gateway, session = self.network.gateway, self.network.session
+            if gateway is None or session is None:
+                raise RuntimeError("La red quedó sin inicializar: falta el gateway o la sesión HTTP.")
 
-            masterlist = MasterlistClient(gateway=self.network.gateway, api_key=nexus_key)
+            masterlist = MasterlistClient(gateway=gateway, api_key=nexus_key)
 
             sender: TelegramSender | None = None
             golden_master_coordinator: CoordinadorTelegramGoldenMaster | None = None
@@ -2031,8 +2107,8 @@ class AppContext:
             if bot_token:
                 sender = TelegramSender(
                     bot_token=bot_token,
-                    gateway=self.network.gateway,
-                    session=self.network.session,
+                    gateway=gateway,
+                    session=session,
                 )
                 golden_master_coordinator = await asegurar_coordinador_golden_master(
                     self,
@@ -2232,7 +2308,10 @@ class AppContext:
             # Guardado en self para que la GUI lo alcance (botón "Buscar
             # actualizaciones" → runtime.app_context.sync_engine), sin el
             # reach-around privado que usa Telegram (_router._tools._sync_engine).
-            sync_engine = SyncEngine(mo2, masterlist, self.database.registry, hitl=hitl)
+            registry = self.database.registry
+            if registry is None:
+                raise RuntimeError("La base de mods quedó sin abrir: no hay registro para armar la sesión.")
+            sync_engine = SyncEngine(mo2, masterlist, registry, hitl=hitl)
 
             # En cada arranque, porque los mods se instalan, apagan y quitan desde MO2. Sin red: Nexus puede tardar minutos
             # o cortar por límite de pedidos, y un mod que falle ahí no puede faltar en el panel. Se completa después.
@@ -2245,7 +2324,7 @@ class AppContext:
             # para siempre.
             ids_sin_datos: set[int] = set()
             if nexus_key:
-                ids_sin_datos = await self._await_startup(self.database.registry.ids_sin_datos_de_nexus())
+                ids_sin_datos = await self._await_startup(registry.ids_sin_datos_de_nexus())
 
             # T-31: lock cross-process de instalación. Se crea ANTES de
             # ToolsInstaller (que lo exige obligatorio) y apunta al MISMO
@@ -2269,7 +2348,7 @@ class AppContext:
 
             tools_installer = ToolsInstaller(
                 hitl=hitl,
-                gateway=self.network.gateway,
+                gateway=gateway,
                 path_validator=validator,
                 lock_manager=tools_installer_lock_manager,
                 # Factory LAZY (no la instancia): la API key de Nexus puede configurarse
@@ -2978,6 +3057,16 @@ class AppContext:
             self.synthesis_jobs = synthesis_jobs
             self._push_startup_cleanup(synthesis_jobs.cerrar)
 
+            # GUI y agente comparten la ranura. El supervisor publica la entrada tras abrir el journal.
+            from sky_claw.app.agent.tools.grass_tools import GestorDeTrabajosDeGrass
+
+            grass_jobs = GestorDeTrabajosDeGrass(
+                proveedor_de_entrada=lambda: self.entrada_de_grass,
+                notificar=hitl.notify_operator,
+            )
+            self.grass_jobs = grass_jobs
+            self._push_startup_cleanup(grass_jobs.cerrar)
+
             # Servicio ÚNICO de LOOT (ancla: tests/test_loot_servicio_unico.py). La
             # propiedad: lock, journal, snapshots, preflight, masterlist y guardia
             # VFS protegen igual a la GUI y al agente sólo si los DOS usan la MISMA
@@ -3045,6 +3134,7 @@ class AppContext:
                 admisiones_nativas=admisiones_nativas,
                 bodyslide_jobs=bodyslide_jobs,
                 synthesis_jobs=synthesis_jobs,
+                grass_jobs=grass_jobs,
                 # ADR 0016 (H-1, PR B): el MISMO resolver que arma el dispatcher de la
                 # GUI. Sin esto la etapa 6 asistida del agente LLM no puede ubicar el
                 # `plugins.txt` del perfil ni la superposición del artefacto.
@@ -3090,11 +3180,11 @@ class AppContext:
             await self._await_startup(router.open())
 
             polling: TelegramPolling | None = None
-            if bot_token and getattr(self._args, "mode", "cli") != "telegram":
+            if sender is not None and getattr(self._args, "mode", "cli") != "telegram":
                 webhook_handler = TelegramWebhook(
                     router=router,
                     sender=sender,
-                    session=self.network.session,
+                    session=session,
                     hitl=hitl,
                     authorized_user_id=operator_chat_id,
                     hitl_registry=self.telegram_hitl_registry,
@@ -3103,8 +3193,8 @@ class AppContext:
                 polling = TelegramPolling(
                     token=bot_token,
                     webhook_handler=webhook_handler,
-                    gateway=self.network.gateway,
-                    session=self.network.session,
+                    gateway=gateway,
+                    session=session,
                     authorized_chat_id=operator_chat_id,
                 )
                 self._cleanup_polling_registrado = polling
@@ -3144,7 +3234,7 @@ class AppContext:
             if ids_sin_datos:
                 # Recién con el arranque publicado: desde acá la cancela stop(), antes de cerrar la base y la red.
                 self._completar_mods = self._track_task(
-                    sync_engine.run(self.network.session, profile=active_profile, solo=ids_sin_datos),
+                    sync_engine.run(session, profile=active_profile, solo=ids_sin_datos),
                     name="completar-mods-con-nexus",
                 )
 
@@ -3282,6 +3372,7 @@ class AppContext:
         for gestor, que in (
             (self.lod_jobs, "una generación de LODs (etapa 9) del agente"),
             (self.synthesis_jobs, "una corrida de Synthesis del agente"),
+            (self.grass_jobs, "una operación de caché de pasto"),
             (self.bodyslide_jobs, "una corrida de BodySlide del agente"),
             (self.admisiones_nativas, "una admisión al xEdit Bridge del agente"),
         ):
@@ -3531,6 +3622,7 @@ class AppContext:
                     # agente corre la strategy del dispatcher DEL SUPERVISOR (journal, locks, TX diferida):
                     # cancelarla después de cerrar el supervisor resolvería su TX contra recursos cerrados.
                     synthesis_timeout = await self._cerrar_trabajos_de_synthesis()
+                    grass_timeout = await self._cerrar_trabajos_de_grass()
                     background_tasks = set(self._background_tasks)
                     for background_task in background_tasks:
                         background_task.cancel()
@@ -3540,7 +3632,7 @@ class AppContext:
                     # sin desenrollar: WAL sin checkpoint, locks distribuidos sin
                     # liberar, broker / sesión HTTP / vault abiertos. Se difiere:
                     # primero se libera lo que sí se puede, después se propaga.
-                    tasks_timeout: TimeoutError | None = lods_timeout or synthesis_timeout
+                    tasks_timeout: TimeoutError | None = lods_timeout or synthesis_timeout or grass_timeout
                     if background_tasks:
                         done, pending = await asyncio.wait(
                             background_tasks,
@@ -3611,6 +3703,19 @@ class AppContext:
             )
         except Exception:  # noqa: BLE001 -- shutdown best-effort: el resto del apagado sigue
             logger.warning("el cierre del trabajo de etapa 9 falló durante stop()", exc_info=True)
+        return None
+
+    async def _cerrar_trabajos_de_grass(self) -> TimeoutError | None:
+        """La etapa 8 necesita el supervisor vivo hasta terminar la limpieza del clon y el cierre del journal."""
+        gestor = getattr(self, "grass_jobs", None)
+        if gestor is None:
+            return None
+        try:
+            await asyncio.wait_for(gestor.cerrar(), timeout=self._startup_shutdown_timeout_s)
+        except TimeoutError:
+            return TimeoutError(f"la etapa 8 no terminó en {self._startup_shutdown_timeout_s:.3f}s durante stop()")
+        except Exception:  # noqa: BLE001 — un fallo al cerrar no impide drenar los demás recursos
+            logger.warning("Falló el cierre de la operación de pasto.", exc_info=True)
         return None
 
     async def _cerrar_trabajos_de_synthesis(self) -> TimeoutError | None:
@@ -3730,7 +3835,7 @@ class AppContext:
         logger.info("CFG-01: Legacy JSON purged — single source of truth established")
 
 
-async def start_full(args, *, al_completar_base: Callable[[], None] | None = None) -> AppContext:
+async def start_full(args: argparse.Namespace, *, al_completar_base: Callable[[], None] | None = None) -> AppContext:
     """Helper for NiceGUI to initialize the full stack."""
     ctx = AppContext(args)
     await ctx.start(al_completar_base=al_completar_base)
@@ -3752,6 +3857,6 @@ def _is_configured(config_path: pathlib.Path) -> bool:
     return bool(leer_secreto_de_keyring(nombre_de_clave, logger=logger))
 
 
-def _resolve_config_path_static(args) -> pathlib.Path:
+def _resolve_config_path_static(args: argparse.Namespace) -> pathlib.Path:
     """Resuelve config path sin instanciar AppContext."""
     return Config.DEFAULT_CONFIG_FILE

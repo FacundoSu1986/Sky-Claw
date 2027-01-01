@@ -3,7 +3,16 @@
 NO es código de producción ni un test de CI: lanza SSEEdit real y copia plugins al laboratorio QA.
 Solo corre si se le pasa la raíz del laboratorio QA descartable y una carpeta de evidencias NUEVA.
 
-    python scripts/qa/xedit_bridge_real_acceptance.py --qa-root G:/Modding/SSEDIT/QA-20261115 --out <carpeta nueva>
+    python scripts/qa/xedit_bridge_real_acceptance.py --qa-root G:/Tests_Agentes/<agente>/QA --out <carpeta nueva>
+
+Valida la auditoría y la admisión contra el xEdit Bridge 2.x. NO cubre el catálogo, las vistas previas ni la
+publicación de parches. Laboratorio (nuevo en cada corrida: una admisión repetida reutiliza la copia y da FAIL):
+
+    <qa-root>/Bridge/      copia del repo xedit-bridge con ``bridge.py setup --xedit <SSEEdit.exe>`` ya hecho
+    <qa-root>/MO2QA/Bin/   instancia MO2 portable (``ModOrganizer.exe`` y ``ModOrganizer.ini``) con el perfil ``QA``
+
+El perfil tiene que ver AuditBase.esm, T0_ValidCandidate.esp, T1_InvalidReference.esp,
+T5_LegitimateOverride.esp y los masters del juego, todo dentro de ``--qa-root``.
 
 Cada escenario queda etiquetado ``real`` (todo el camino de producción, sin dobles) o ``sintetica`` (se
 sustituye UN punto con un doble, descripto en ``doble``) y lo juzga un ORÁCULO explícito: ``veredicto``
@@ -27,6 +36,7 @@ import re
 import sys
 import time
 from collections.abc import Awaitable, Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -39,16 +49,23 @@ FORMID_HALLAZGO = "05000800"
 ESTADOS_TERMINALES = {"exitosa", "fallida", "rechazada", "cancelada"}
 #: SHA-256 (16 primeros hex, mayúsculas) de los fixtures canónicos: la copia admitida debe ser ESA.
 SHA16_FIXTURES = {PLUGIN_VALIDO: "36DD1E63B48F6E3F", PLUGIN_CON_HALLAZGO: "AE8B2E15F3C803BD"}
-ID_ADMISION = re.compile(r"\d{8}-\d{6}-[0-9a-f]{6}")
-ID_CORRIDA = re.compile(r"\d{8}_\d{6}_[0-9a-f]{6}")
-CASOS_MCP = (
-    "linea_no_json",
-    "ok_con_iserror_incoherente",
-    "payload_sin_ok_booleano",
-    "servidor_ajeno",
-    "id_duplicado",
-    "veredicto_limpio_falso_sin_log",
-)
+#: Formatos del bridge 2.x (``admission._publish``, ``runner._prepare`` y ``config._read_settings``).
+ID_ADMISION = re.compile(r"[0-9a-f]{16}")
+ID_CORRIDA = re.compile(r"[0-9a-f]{16}")
+ID_INSTANCIA = re.compile(r"[0-9a-f]{12}")
+VERSION_BRIDGE = re.compile(r"2\.\d+\.\d+")
+VERSION_SINTETICA = "2.0.0"
+#: SSEEdit deja siempre este registro al lado de su ejecutable; el resto de ``engine`` no puede cambiar.
+LOG_DEL_MOTOR = "engine/SSECheckForErrors_log.txt"
+#: Caso -> motivo con que lo tiene que rechazar el cliente: un rechazo por otra causa no prueba el caso.
+CASOS_MCP = {
+    "linea_no_json": "línea MCP inválida",
+    "ok_con_iserror_incoherente": "isError no coincide con ok",
+    "payload_sin_ok_booleano": "no trae un ok booleano",
+    "servidor_ajeno": "el servidor no es el xEdit Bridge",
+    "id_duplicado": "id JSON-RPC inesperado o repetido",
+    "veredicto_limpio_falso_sin_log": "no devolvió datos de auditoría",
+}
 REQUERIDOS_COMPLETA = (
     "aislamiento",
     "T1_denegacion",
@@ -72,11 +89,10 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def inventario(carpeta: Path) -> dict[str, str]:
-    """{ruta relativa: sha256} de todo archivo bajo ``carpeta`` (vacío si no existe)."""
-    if not carpeta.exists():
-        return {}
-    return {p.relative_to(carpeta).as_posix(): _sha(p) for p in sorted(carpeta.rglob("*")) if p.is_file()}
+def inventario(origen: Path, base: Path) -> dict[str, str]:
+    """{ruta relativa a ``base``: sha256} de ``origen``, sea un archivo o todo lo que hay bajo una carpeta."""
+    archivos = [origen] if origen.is_file() else sorted(p for p in origen.rglob("*") if p.is_file())
+    return {p.relative_to(base).as_posix(): _sha(p) for p in archivos}
 
 
 def diferencias(antes: dict[str, str], despues: dict[str, str]) -> tuple[list[str], list[str], list[str]]:
@@ -91,13 +107,25 @@ class EscenarioFallidoError(RuntimeError):
     """Un escenario real no cumplió su criterio: la corrida se detiene."""
 
 
+def instancia_del_bridge(bridge: Path) -> str | None:
+    """Identificador de la instalación según ``config.json``, o ``None`` si no hay un bridge 2.x configurado."""
+    try:
+        datos = json.loads((bridge / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    valor = datos.get("instance") if isinstance(datos, dict) else None
+    return valor if isinstance(valor, str) and ID_INSTANCIA.fullmatch(valor) else None
+
+
 class Contexto:
     def __init__(self, qa_root: Path, out: Path | None) -> None:
         self.qa_root = qa_root.resolve()
-        self.lab = self.qa_root / "inst" / "Laboratorio"
-        self.bridge = self.lab / "BridgeTrabajo"
-        self.admitidos = self.lab / "Admitidos"
-        self.corridas = self.lab / "Temporales" / "Bridge" / "runs"
+        self.bridge = self.qa_root / "Bridge"
+        instancia = instancia_del_bridge(self.bridge)
+        self.instalado = instancia is not None  # sin instalación, ``main`` y el aislamiento cortan
+        self.lab = self.bridge / ".bridge" / (instancia or "sin-instalar")
+        self.admitidos = self.lab / "admissions"
+        self.corridas = self.lab / "work" / "runs"
         self.mo2 = self.qa_root / "MO2QA" / "Bin"
         self.marca_instancia = "MO2QA"
         self.perfil = "QA"
@@ -117,7 +145,14 @@ class Contexto:
         self.armar: Callable[..., None] = lambda timeout_hitl=120.0: armar(self, timeout_hitl)
 
     def estado_admitidos(self) -> dict[str, str]:
-        return inventario(self.admitidos)
+        """Toda la instancia (motor, índices, admisiones y capturas) salvo lo que escribe el motor al correr."""
+        return {
+            ruta: huella
+            for hijo in (sorted(self.lab.iterdir()) if self.lab.is_dir() else [])
+            if hijo.name != "work"
+            for ruta, huella in inventario(hijo, self.lab).items()
+            if ruta != LOG_DEL_MOTOR
+        }
 
     def corridas_existentes(self) -> list[str]:
         return sorted(p.name for p in self.corridas.iterdir()) if self.corridas.is_dir() else []
@@ -183,6 +218,7 @@ def control_de_aislamiento(ctx: Contexto) -> dict[str, Any]:
         "mo2_es_qa": ini is not None and Path(ini).resolve() == ctx.mo2.resolve(),
         "bridge_es_qa": raiz is not None and Path(raiz).resolve() == ctx.bridge.resolve(),
         "perfil_es_qa": perfil == ctx.perfil,
+        "bridge_instalado": ctx.instalado,
     }
 
 
@@ -273,7 +309,12 @@ def oraculo_t2(
     copiados = resultado.get("copiados")
     _req(fallas, isinstance(copiados, list) and plugin in copiados, "copiados no incluye el plugin")
     nuevos = _lista(datos, "archivos_nuevos")
-    _req(fallas, f"Data/{plugin}" in nuevos, "no hay copia física nueva del plugin en Admitidos/Data")
+    # Cada admisión vive en su propia carpeta: la copia tiene que estar en la que informó el bridge.
+    carpeta = f"admissions/{identificador}/"
+    _req(fallas, f"{carpeta}Data/{plugin}" in nuevos, "no hay copia física nueva del plugin en su admisión")
+    _req(fallas, f"{carpeta}manifest.json" in nuevos, "la admisión no dejó su manifiesto")
+    ajenos = [n for n in nuevos if n != "admissions.json" and not str(n).startswith(carpeta)]
+    _req(fallas, ajenos == [], f"aparecieron archivos fuera de la admisión: {ajenos}")
     _req(
         fallas,
         "admissions.json" in nuevos or "admissions.json" in _lista(datos, "archivos_modificados"),
@@ -299,7 +340,12 @@ def _auditoria_comun(fallas: list[str], datos: dict[str, Any], plugin: str) -> d
     _req(fallas, cuerpo.get("success") is True, "success no es True")
     _req(fallas, cuerpo.get("check_complete") is True, "check_complete no es True")
     _req(fallas, cuerpo.get("integridad") == "PASS", "integridad no es PASS")
-    _req(fallas, cuerpo.get("bridge_version") == "1.1.0", "bridge_version inesperada")
+    version = cuerpo.get("bridge_version")
+    _req(
+        fallas,
+        isinstance(version, str) and VERSION_BRIDGE.fullmatch(version) is not None,
+        f"bridge_version inesperada: {version!r}",
+    )
     corrida = cuerpo.get("run_id")
     _req(
         fallas, isinstance(corrida, str) and ID_CORRIDA.fullmatch(corrida) is not None, f"run_id inválido: {corrida!r}"
@@ -451,13 +497,19 @@ def oraculo_ambigua(datos: dict[str, Any]) -> list[str]:
     return fallas
 
 
-def oraculo_mcp(datos: dict[str, Any]) -> list[str]:
+def oraculo_mcp(datos: dict[str, Any], caso: str) -> list[str]:
     fallas: list[str] = []
     _req(fallas, "excepcion" not in datos, f"escapó una excepción: {datos.get('excepcion')}")
     cuerpo = _json(datos)
     _req(fallas, cuerpo.get("success") is False, "una respuesta MCP inválida produjo success distinto de False")
     _req(fallas, cuerpo.get("aprobado") is False, "una respuesta MCP inválida fue aprobada")
     _req(fallas, not cuerpo.get("run_id"), "una respuesta MCP inválida trae run_id")
+    motivo = CASOS_MCP.get(caso)
+    _req(
+        fallas,
+        motivo is not None and motivo in str(cuerpo.get("message", "")),
+        f"no se rechazó por el motivo esperado ({motivo!r}): {cuerpo.get('message')!r}",
+    )
     _req(
         fallas, datos.get("llamadas_al_proceso") == 1, "el cliente reintentó o no llamó al proceso exactamente una vez"
     )
@@ -470,7 +522,7 @@ def oraculo_mcp_intactos(datos: dict[str, Any]) -> list[str]:
 
 def oraculo_aislamiento(datos: dict[str, Any]) -> list[str]:
     fallas: list[str] = []
-    for clave in ("mo2_es_qa", "bridge_es_qa", "perfil_es_qa"):
+    for clave in ("mo2_es_qa", "bridge_es_qa", "perfil_es_qa", "bridge_instalado"):
         _req(fallas, datos.get(clave) is True, f"{clave} no es True: el contexto no es el laboratorio QA")
     return fallas
 
@@ -494,7 +546,9 @@ ORACULOS: dict[str, Callable[[dict[str, Any]], list[str]]] = {
 
 def evaluar(nombre: str, datos: dict[str, Any]) -> list[str]:
     """Fallas del escenario ``nombre``. Un escenario sin oráculo falla cerrado."""
-    oraculo = ORACULOS.get(nombre) or (oraculo_mcp if nombre.startswith("T4_mcp_invalida/") else None)
+    oraculo = ORACULOS.get(nombre)
+    if oraculo is None and nombre.startswith("T4_mcp_invalida/"):
+        oraculo = partial(oraculo_mcp, caso=nombre.removeprefix("T4_mcp_invalida/"))
     if oraculo is None:
         return [f"sin oráculo para el escenario {nombre!r}"]
     try:
@@ -628,11 +682,10 @@ async def datos_de_admision(
     datos = {**parcial, **_cambios(ctx, antes), "avisos": list(ctx.avisos)}
     resultado = trabajo.resultado if isinstance(trabajo.resultado, dict) else {}
     copiados = _lista(resultado, "copiados")
-    datos["copias"] = {
-        n: _sha(ctx.admitidos / "Data" / n)
-        for n in copiados
-        if isinstance(n, str) and (ctx.admitidos / "Data" / n).is_file()
-    }
+    identificador = resultado.get("admission_id")
+    valido = isinstance(identificador, str) and ID_ADMISION.fullmatch(identificador) is not None
+    data = ctx.admitidos / str(identificador) / "Data"
+    datos["copias"] = {n: _sha(data / n) for n in copiados if valido and isinstance(n, str) and (data / n).is_file()}
     return datos
 
 
@@ -743,7 +796,7 @@ async def t4_admision_ambigua(ctx: Contexto, parcial: dict[str, Any]) -> dict[st
 
 
 def _init_ok() -> dict[str, Any]:
-    return {"jsonrpc": "2.0", "id": 1, "result": {"serverInfo": {"name": "xedit-bridge", "version": "1.1.0"}}}
+    return {"jsonrpc": "2.0", "id": 1, "result": {"serverInfo": {"name": "xedit-bridge", "version": VERSION_SINTETICA}}}
 
 
 def _llamada(payload: Any, es_error: bool) -> dict[str, Any]:
@@ -757,7 +810,7 @@ def _lineas(*mensajes: Any) -> str:
 
 def salidas_mcp_invalidas() -> dict[str, str]:
     """stdout sintético del proceso del bridge para cada caso inválido (el parseo del cliente es el real)."""
-    ajeno = {"jsonrpc": "2.0", "id": 1, "result": {"serverInfo": {"name": "otro", "version": "1.1.0"}}}
+    ajeno = {"jsonrpc": "2.0", "id": 1, "result": {"serverInfo": {"name": "otro", "version": VERSION_SINTETICA}}}
     return {
         "linea_no_json": "esto no es json\n",
         "ok_con_iserror_incoherente": _lineas(_init_ok(), _llamada({"ok": True, "clean": True}, True)),
@@ -776,9 +829,12 @@ async def mcp_invalida(ctx: Contexto) -> None:
     for nombre, texto in salidas_mcp_invalidas().items():
         llamadas = {"n": 0}
 
-        async def falso(*_a: Any, _t: str = texto, _c: dict[str, int] = llamadas, **_k: Any) -> tuple[str, str, int]:
+        async def falso(*_a: Any, _t: str = texto, _c: dict[str, int] = llamadas, **_k: Any) -> tuple[bytes, str, int]:
             _c["n"] += 1
-            return _t, "", 0
+            # Como ``run_capture``: el cliente juzga cada línea a medida que llega.
+            for linea in _t.splitlines(keepends=True):
+                _k["responder"](linea.encode("utf-8"))
+            return _t.encode("utf-8"), "", 0
 
         async def caso(parcial: dict[str, Any], _c: dict[str, int] = llamadas) -> dict[str, Any]:
             try:
@@ -913,6 +969,9 @@ def main(argv: list[str] | None = None) -> int:
     ctx = Contexto(args.qa_root, args.out)
     if ctx.destino is not None and ctx.destino.exists():
         print(f"ya existe {ctx.destino}: la evidencia previa no se sobrescribe", file=sys.stderr)
+        return 2
+    if not ctx.instalado:
+        print(f"no hay un xEdit Bridge 2.x configurado en {ctx.bridge}: corré bridge.py setup", file=sys.stderr)
         return 2
     os.environ["XEDIT_BRIDGE_ROOT"] = str(ctx.bridge)
     import sky_claw

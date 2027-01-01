@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from sky_claw.app.core.cutover_admission import evaluar_admision
-from sky_claw.app.gui import sky_claw_gui, ventana
+from sky_claw.app.gui import idioma, sky_claw_gui, ventana
 from sky_claw.app.gui.controllers.arranque_controller import (
     EtapaDeArranque,
     PuertoNoDisponibleError,
@@ -49,6 +49,9 @@ logger = logging.getLogger("sky_claw")
 # P1 §3.2 — bounded LLM call. The GUI shows a snappy error rather than
 # hanging on an unresponsive provider.
 _GUI_CHAT_TIMEOUT_SECONDS: float = 30.0
+_AVISO_ASISTENTE_NO_LISTO = (
+    "⚠️ El asistente todavía no está listo. Esperá a que Sky-Claw termine de arrancar y probá de nuevo."
+)
 
 # Umbrales del watchdog de cierre. Viven en config.py (convención §3: nada de
 # umbrales hardcodeados) y se pueden subir por variable de entorno cuando un
@@ -285,10 +288,21 @@ async def _dispatch_chat_to_router(ctx: AppContext, text: str) -> None:
     clean error event in the UI within :data:`_GUI_CHAT_TIMEOUT_SECONDS`
     seconds instead of freezing the logic loop.
     """
+    router, session = ctx.router, ctx.session
+    if router is None or session is None:
+        # Hermano de ``/ws/ui`` y ``/api/chat`` (``web/app.py``), que ya avisan sin mostrar el error interno.
+        gui_event_bus.publish(
+            SkyClawEvent(
+                type=EventType.LLM_RESPONSE,
+                data={"response": _AVISO_ASISTENTE_NO_LISTO},
+                source="logic_loop",
+            )
+        )
+        return
     try:
         with origen_chat_gui():
             response = await asyncio.wait_for(
-                ctx.router.chat(text, ctx.session, chat_id="gui-session"),
+                router.chat(text, session, chat_id="gui-session"),
                 timeout=_GUI_CHAT_TIMEOUT_SECONDS,
             )
         gui_event_bus.publish(
@@ -341,15 +355,6 @@ async def _gui_logic_loop(ctx: AppContext) -> None:
                 continue
             if item[0] == "chat":
                 text = item[1]
-                if not ctx.router:
-                    gui_event_bus.publish(
-                        SkyClawEvent(
-                            type=EventType.LLM_RESPONSE,
-                            data={"response": "⚠️ Router no inicializado. Completá el setup primero."},
-                            source="logic_loop",
-                        )
-                    )
-                    continue
                 correlation_id_var.set(str(uuid.uuid4()))
                 # P1 §3.2 — extracted, timeout-bounded, individually testable.
                 await _dispatch_chat_to_router(ctx, text)
@@ -692,6 +697,7 @@ def run_nicegui(
             # PR-4b1 (ADR 0019 §2.6): `run_synthesis` del agente corre la MISMA strategy del
             # dispatcher de este supervisor (sandbox + HITL post-run, raíz administrada, HOLD).
             ctx.publicar_entrada_de_synthesis(supervisor)
+            ctx.publicar_entrada_de_grass(supervisor)
 
         # Phase 1: bridge the supervisor's telemetry onto the GUI store so the
         # Vitalidad bars + header HUD render real CPU/RAM/GPU. subscribe() only
@@ -728,7 +734,10 @@ def run_nicegui(
         await auth_manager.start_rotation()
         _runtime["auth_manager"] = auth_manager
 
-        web_app_inst = WebApp(router=ctx.router, session=ctx.session, auth_manager=auth_manager)
+        session = ctx.session
+        if session is None:
+            raise RuntimeError("El arranque terminó sin sesión HTTP: no se puede abrir la API local del chat.")
+        web_app_inst = WebApp(router=ctx.router, session=session, auth_manager=auth_manager)
         aiohttp_app = web_app_inst.create_app()
         runner = aiohttp_web.AppRunner(aiohttp_app)
         await runner.setup()
@@ -806,7 +815,7 @@ def run_nicegui(
         title=title,
         favicon=sky_claw_gui.RUTA_ICONO,
         dark=True,
-        language="es",
+        language=idioma.iniciar(config_path, get_store()),
         show=False,
         reload=False,
         port=port,

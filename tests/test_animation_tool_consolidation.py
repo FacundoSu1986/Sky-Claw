@@ -23,6 +23,7 @@ import pytest
 
 from sky_claw.app.agent.tools import AsyncToolRegistry
 from sky_claw.app.agent.tools.bodyslide_tools import GestorDeTrabajosDeBodySlide
+from sky_claw.app.agent.tools.grass_tools import ENTRADAS_GRASS
 from sky_claw.app.db.locks import DistributedLockManager
 from sky_claw.app.db.snapshot_manager import FileSnapshotManager
 from sky_claw.local.tools.bodyslide_runner import BodySlideConfig, BodySlideRunner
@@ -278,7 +279,7 @@ def test_ningun_lambda_de_registro_acepta_un_parametro_que_no_reenvia() -> None:
 #: el hermano quede desincronizado — el patrón dominante del repo (AGENTS.md,
 #: "La regla que más se viola").
 SUPERFICIES_DE_REGISTRO: dict[str, set[str]] = {
-    "sky_claw/app/agent/tools/__init__.py": TOOLS_CON_LAMBDA_EN_EL_REGISTRY | set(CATALOGO_XEDIT),
+    "sky_claw/app/agent/tools/__init__.py": TOOLS_CON_LAMBDA_EN_EL_REGISTRY | set(CATALOGO_XEDIT) | set(ENTRADAS_GRASS),
 }
 
 
@@ -302,9 +303,20 @@ def _censo_de_registros() -> dict[str, set[str]]:
             if not es_descriptor:
                 continue
             nombre = next((kw.value for kw in nodo.keywords if kw.arg == "name"), None)
+            if isinstance(nombre, ast.Name) and nombre.id == "nombre_grass":
+                fn = next((kw.value for kw in nodo.keywords if kw.arg == "fn"), None)
+                assert isinstance(fn, ast.Call) and ast.unparse(fn.func) == "functools.partial"
+                assert [ast.unparse(a) for a in fn.args] == ["ejecutar_grass", "self._grass_jobs", "nombre_grass"]
+                assert any(
+                    isinstance(bucle, ast.For)
+                    and ast.unparse(bucle.iter) == "DESCRIPCIONES_GRASS.items()"
+                    and nodo in ast.walk(bucle)
+                    for bucle in ast.walk(arbol)
+                )
+                censo.setdefault(archivo.relative_to(_RAIZ_DEL_REPO).as_posix(), set()).update(ENTRADAS_GRASS)
+                continue
             if isinstance(nombre, ast.Name) and nombre.id == "nombre_xedit":
-                # Único registro dinámico. Exigir el bucle sobre el catálogo y el adaptador
-                # cuyo reenvío completo se comprueba sobre las dos superficies.
+                # Exigir el bucle sobre el catálogo y el adaptador cuyo reenvío se comprueba en las dos superficies.
                 fn = next((kw.value for kw in nodo.keywords if kw.arg == "fn"), None)
                 assert isinstance(fn, ast.Call) and ast.unparse(fn.func) == "functools.partial"
                 assert [ast.unparse(a) for a in fn.args[:2]] == ["operar_xedit", "nombre_xedit"]

@@ -56,9 +56,9 @@ tabla de procedencia de flags de `tests/test_contrato_argumentos_cli.py`: un lan
 Tests unitarios para argumentos y contratos; integración para lifecycle; rig
 real por runner antes de una garantía operativa.
 
-## Pendiente: smoke real de "Limpiar Archivos" (QuickAutoClean)
+## QuickAutoClean en «Limpiar Archivos»
 
-Toca a `xedit_service.py`. Los tests mockean el subproceso: validan los argumentos
-(`-quickautoclean -autoexit -autoload`, los mismos que usa PACT) pero no que SSEEdit
-limpie de verdad. Falta un smoke del Ritual en una instalación real con SSEEdit antes
-de confiar al 100%.
+El [ensayo con SSEEdit 4.1.5f](../../../docs/validation/2026-12-31_quickautoclean.md)
+verificó cinco pasadas del ritual sobre copias independientes. Conservar la doble
+pasada de Dawnguard, la comprobación de cada informe y archivo, y los avisos
+manuales de `xedit_service.py`. Falta la aceptación humana del recorrido integrado.

@@ -48,6 +48,7 @@ from sky_claw.app.gui.views.forge_dashboard import (
 from sky_claw.app.security.hitl import (
     CATEGORIA_DYNDOLOD_CONFIGURACION_LISTA,
     CATEGORIA_DYNDOLOD_ETAPAS_PREVIAS_ASISTIDO,
+    CATEGORIA_GRASS_CACHE,
 )
 from sky_claw.config import Config
 from sky_claw.local.tools.xedit_bridge_catalogo import CATEGORIA_ESCRITURA_XEDIT
@@ -215,6 +216,7 @@ _POLITICA_POR_CATEGORIA: dict[str, str] = {
     "download": "preferencia_de_descargas",
     "sandbox_promotion": "siempre_manual",
     "CATEGORIA_ESCRITURA_XEDIT": "siempre_manual",
+    "CATEGORIA_GRASS_CACHE": "siempre_manual",
     "CATEGORIA_DYNDOLOD_CONFIGURACION_LISTA": "siempre_manual",
     "CATEGORIA_DYNDOLOD_ETAPAS_PREVIAS_ASISTIDO": "siempre_manual",
 }
@@ -246,6 +248,7 @@ def test_el_censo_de_categorias_del_puente_esta_completo() -> None:
         "download",
         "sandbox_promotion",
         CATEGORIA_ESCRITURA_XEDIT,
+        CATEGORIA_GRASS_CACHE,
         CATEGORIA_DYNDOLOD_CONFIGURACION_LISTA,
         CATEGORIA_DYNDOLOD_ETAPAS_PREVIAS_ASISTIDO,
     ],

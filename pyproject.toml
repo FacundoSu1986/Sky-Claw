@@ -319,7 +319,7 @@ disable_error_code = ["no-untyped-def", "untyped-decorator"]
 
 [[tool.mypy.overrides]]
 module = ["sky_claw.app.agent.router"]
-disable_error_code = ["arg-type", "no-untyped-call", "no-untyped-def", "type-arg", "union-attr"]
+disable_error_code = ["arg-type", "no-untyped-def", "type-arg", "union-attr"]
 
 [[tool.mypy.overrides]]
 module = ["sky_claw.app.agent.semantic_router"]
@@ -346,10 +346,6 @@ module = ["sky_claw.app.comms.frontend_bridge"]
 disable_error_code = ["arg-type", "assignment", "attr-defined"]
 
 [[tool.mypy.overrides]]
-module = ["sky_claw.app.comms.interface"]
-disable_error_code = ["attr-defined", "no-untyped-call", "no-untyped-def", "type-arg", "var-annotated"]
-
-[[tool.mypy.overrides]]
 module = ["sky_claw.app.comms.telegram"]
 disable_error_code = ["union-attr"]
 
@@ -358,12 +354,8 @@ module = ["sky_claw.app.comms.ws_daemon"]
 disable_error_code = ["assignment", "attr-defined", "no-any-return", "no-untyped-call", "no-untyped-def", "type-arg"]
 
 [[tool.mypy.overrides]]
-module = ["sky_claw.app.core.event_bus"]
-disable_error_code = ["no-untyped-def", "type-arg"]
-
-[[tool.mypy.overrides]]
 module = ["sky_claw.app.gui._bootloader"]
-disable_error_code = ["arg-type", "attr-defined", "no-untyped-def", "union-attr"]
+disable_error_code = ["arg-type", "attr-defined", "no-untyped-def"]
 
 [[tool.mypy.overrides]]
 module = ["sky_claw.app.gui.agent_communication"]
@@ -414,30 +406,6 @@ module = ["sky_claw.app.gui.views.sections.preview_manifest_panel"]
 disable_error_code = ["arg-type"]
 
 [[tool.mypy.overrides]]
-module = ["sky_claw.app.modes.gui_mode"]
-disable_error_code = ["no-untyped-def"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app.modes.telegram_mode"]
-disable_error_code = ["arg-type"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app.modes.web_mode"]
-disable_error_code = ["no-untyped-def"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app.orchestrator.supervisor"]
-disable_error_code = ["arg-type", "assignment", "no-untyped-call", "no-untyped-def"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app.orchestrator.telemetry_daemon"]
-disable_error_code = ["type-arg"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app.orchestrator.tool_strategies.middleware"]
-disable_error_code = ["union-attr"]
-
-[[tool.mypy.overrides]]
 module = ["sky_claw.app.scraper.nexus_downloader"]
 disable_error_code = ["no-untyped-def"]
 
@@ -448,10 +416,6 @@ disable_error_code = ["arg-type", "return-value"]
 [[tool.mypy.overrides]]
 module = ["sky_claw.app.scraper.scraper_agent"]
 disable_error_code = ["arg-type"]
-
-[[tool.mypy.overrides]]
-module = ["sky_claw.app_context"]
-disable_error_code = ["arg-type", "assignment", "attr-defined", "no-untyped-call", "no-untyped-def", "operator", "type-arg", "union-attr"]
 
 [[tool.mypy.overrides]]
 module = ["sky_claw.config"]
@@ -532,6 +496,8 @@ module = [
     "sky_claw.app.orchestrator.dispatcher_dependencies",
     "sky_claw.app.orchestrator.asset_conflict_scan",  # PR4: nace estricto
     "sky_claw.app.orchestrator.grass_runtime_deps",  # PR3: nace estricto
+    "sky_claw.app.agent.tools.grass_tools",
+    "sky_claw.app.gui.views.grass_panel",
     "sky_claw.app.orchestrator.orchestration_composition",  # PR2: nace estricto
     "sky_claw.app.orchestrator.active_plugins",  # PR5: nace estricto
     "sky_claw.app.orchestrator.plugin_limit_guard",  # PR5: nace estricto
@@ -549,6 +515,7 @@ module = [
     "sky_claw.local.mo2.brokered_bodyslide",  # BodySlide PR 2c-2b: lanzador brokered dormido, nace estricto
     "sky_claw.local.mo2.brokered_pandora",  # T-27: lanzador brokered de Pandora, nace estricto
     "sky_claw.local.mo2.vfs_job_identity",  # P2 onefile: identidad del Job, módulo nuevo, nace estricto
+    "sky_claw.local.mo2.vfs_proceso_del_job",  # NGIO: Skyrim reconocido por handle dentro del Job, nace estricto
     "sky_claw.local.mo2.vfs_arranque",  # H-02: arranque liviano del worker (verifica el Job antes de importar), nace estricto
     "sky_claw.local.mo2.vfs_quarantine",  # H-4: cuarentena operable del broker, módulo nuevo, nace estricto
     "sky_claw.local.mo2.brokered_loot",
@@ -580,6 +547,8 @@ module = [
     "sky_claw.local.tools.grass_preflight",  # PR-C grass cache: preflight read-only, nace estricto
     "sky_claw.local.tools.grass_cache_service",  # PR-5 grass cache: módulo nuevo, nace estricto
     "sky_claw.local.tools.grass_ini",  # PR-G grass cache: contrato GrassControl.ini + gate de sombra, nace estricto
+    "sky_claw.local.tools.grass_ini_overwrite",  # PR-M grass cache: el INI que la DLL deja en overwrite pasa a su mod
+    "sky_claw.local.tools.grass_preparacion",  # PR-M grass cache: qué se va a generar, antes de preguntar
     "sky_claw.local.tools.gch_ini",  # PR-G grass cache: emulación parser C++ de GrassCacheHelperNG.ini, nace estricto
     "sky_claw.local.tools.seasons_ini",  # PR-G grass cache: contrato po3_SeasonsOfSkyrim.ini, nace estricto
     "sky_claw.local.tools.grass_manifiesto",  # PR-H grass cache: manifiesto v1 cerrado y cobertura W, nace estricto

@@ -429,6 +429,9 @@ _LITERALES_DE_CACHE = frozenset({".cgid", "*.cgid", ".dgid", ".fail", "Grass", "
 #:  - ``asset_scanner``: ``"grass"`` es una categoría de assets, no la caché.
 #:  - ``seasons_ini``: ``"Grass"`` es el nombre de clave INI en ``po3_SeasonsOfSkyrim.ini``, no la caché.
 CENSO_DE_LECTORES_DE_CACHE: dict[str, frozenset[str]] = {
+    # Identificador de trabajo e icono del panel. Ambas superficies consultan al servicio.
+    "sky_claw/app/agent/tools/grass_tools.py": frozenset({"grass"}),
+    "sky_claw/app/gui/views/grass_panel.py": frozenset({"grass"}),
     "sky_claw/local/assets/asset_scanner.py": frozenset({"grass"}),
     "sky_claw/local/mo2/grass_overlay.py": frozenset({".cgid", "Grass", "grass"}),
     "sky_claw/local/tools/grass_cache_runner.py": frozenset({"*.cgid", ".cgid", ".dgid", ".fail"}),
@@ -1108,3 +1111,62 @@ def test_ganador_del_overlay_usa_modlist_bytes_sin_releer_disco(tmp_path: pathli
         modlist_bytes=bytes_autenticados,
     )
     assert ganador == ini_a
+
+
+@pytest.mark.parametrize("capa", ["Data", "overwrite"])
+def test_gch_fisico_no_atraviesa_enlaces(tmp_path: pathlib.Path, capa: str) -> None:
+    externo = tmp_path / "externo"
+    _cgid(externo / "Plugins", "GrassCacheHelperNG.dll")
+    enlace = tmp_path / capa / "SKSE"
+    enlace.parent.mkdir()
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(externo), str(enlace))
+    else:
+        enlace.symlink_to(externo, target_is_directory=True)
+    with pytest.raises(OSError, match="enlace"):
+        grass_overlay.capas_gch_fisicas(tmp_path, tmp_path)
+
+
+def test_gch_fisico_enumera_ambas_capas_y_descarta_mohidden(tmp_path: pathlib.Path) -> None:
+    juego = tmp_path / "Skyrim"
+    for base in (tmp_path / "OVERWRITE", juego / "dAta"):
+        carpeta = base / "SKSE" / "Plugins"
+        _cgid(carpeta, "GrassCacheHelperNG.dll.mohidden")
+    assert grass_overlay.capas_gch_fisicas(tmp_path, juego) == ()
+    for base in (tmp_path / "OVERWRITE", juego / "dAta"):
+        _cgid(base / "SKSE" / "Plugins", "GrassCacheHelperNG.DLL")
+    assert grass_overlay.capas_gch_fisicas(tmp_path, juego) == ("overwrite", "Data")
+
+
+def test_gch_fisico_rechaza_capas_ambiguas(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "Data").mkdir()
+    if (tmp_path / "data").exists():
+        pytest.skip("El volumen no distingue mayúsculas")
+    _cgid(tmp_path / "data" / "SKSE" / "Plugins", "GrassCacheHelperNG.dll")
+    with pytest.raises(OSError, match="ambigua"):
+        grass_overlay.capas_gch_fisicas(tmp_path, tmp_path)
+
+
+@pytest.mark.parametrize("capa", ["Data", "overwrite"])
+def test_gch_rechaza_ancestro_redirigido_tras_admision(tmp_path: pathlib.Path, capa: str) -> None:
+    from sky_claw.app.security.path_validator import PathValidator
+    from sky_claw.local.mo2.vfs import MO2Controller
+
+    padre = tmp_path / "admitido"
+    juego = padre / "Skyrim" if capa == "Data" else tmp_path / "Skyrim"
+    instancia = padre / "MO2" if capa == "overwrite" else tmp_path / "MO2"
+    juego.mkdir(parents=True)
+    instancia.mkdir(parents=True)
+    mo2 = MO2Controller(instancia, path_validator=PathValidator(roots=[juego, instancia]), game_path=juego)
+    assert grass_overlay.capas_gch_fisicas(mo2.data_root, mo2.game_path) == ()
+    ajeno = padre.rename(tmp_path / "ajeno")
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(ajeno), str(padre))
+    else:
+        _enlazar(padre, ajeno)
+    with pytest.raises(OSError):
+        grass_overlay.capas_gch_fisicas(mo2.data_root, mo2.game_path)

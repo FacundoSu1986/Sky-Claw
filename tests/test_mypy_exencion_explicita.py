@@ -54,7 +54,7 @@ DEUDA_DE_MYPY: dict[str, frozenset[str]] = {
     "sky_claw.app.agent.context_manager": frozenset({"assignment"}),
     "sky_claw.app.agent.executor": frozenset({"assignment", "no-untyped-call", "no-untyped-def"}),
     "sky_claw.app.agent.providers": frozenset({"no-untyped-def", "untyped-decorator"}),
-    "sky_claw.app.agent.router": frozenset({"arg-type", "no-untyped-call", "no-untyped-def", "type-arg", "union-attr"}),
+    "sky_claw.app.agent.router": frozenset({"arg-type", "no-untyped-def", "type-arg", "union-attr"}),
     "sky_claw.app.agent.semantic_router": frozenset(
         {"arg-type", "call-arg", "no-untyped-call", "no-untyped-def", "var-annotated"}
     ),
@@ -63,15 +63,11 @@ DEUDA_DE_MYPY: dict[str, frozenset[str]] = {
     "sky_claw.app.agent.tools.schemas": frozenset({"no-any-return"}),
     "sky_claw.app.agent.tools.system_tools": frozenset({"arg-type", "assignment"}),
     "sky_claw.app.comms.frontend_bridge": frozenset({"arg-type", "assignment", "attr-defined"}),
-    "sky_claw.app.comms.interface": frozenset(
-        {"attr-defined", "no-untyped-call", "no-untyped-def", "type-arg", "var-annotated"}
-    ),
     "sky_claw.app.comms.telegram": frozenset({"union-attr"}),
     "sky_claw.app.comms.ws_daemon": frozenset(
         {"assignment", "attr-defined", "no-any-return", "no-untyped-call", "no-untyped-def", "type-arg"}
     ),
-    "sky_claw.app.core.event_bus": frozenset({"no-untyped-def", "type-arg"}),
-    "sky_claw.app.gui._bootloader": frozenset({"arg-type", "attr-defined", "no-untyped-def", "union-attr"}),
+    "sky_claw.app.gui._bootloader": frozenset({"arg-type", "attr-defined", "no-untyped-def"}),
     "sky_claw.app.gui.agent_communication": frozenset({"assignment", "no-untyped-def", "type-arg"}),
     "sky_claw.app.gui.controllers.chat_controller": frozenset({"type-arg"}),
     "sky_claw.app.gui.controllers.ritual_runner": frozenset({"arg-type", "assignment", "attr-defined", "dict-item"}),
@@ -88,27 +84,9 @@ DEUDA_DE_MYPY: dict[str, frozenset[str]] = {
     "sky_claw.app.gui.views.mod_list": frozenset({"arg-type"}),
     "sky_claw.app.gui.views.pages.dashboard_page": frozenset({"type-arg"}),
     "sky_claw.app.gui.views.sections.preview_manifest_panel": frozenset({"arg-type"}),
-    "sky_claw.app.modes.gui_mode": frozenset({"no-untyped-def"}),
-    "sky_claw.app.modes.telegram_mode": frozenset({"arg-type"}),
-    "sky_claw.app.modes.web_mode": frozenset({"no-untyped-def"}),
-    "sky_claw.app.orchestrator.supervisor": frozenset({"arg-type", "assignment", "no-untyped-call", "no-untyped-def"}),
-    "sky_claw.app.orchestrator.telemetry_daemon": frozenset({"type-arg"}),
-    "sky_claw.app.orchestrator.tool_strategies.middleware": frozenset({"union-attr"}),
     "sky_claw.app.scraper.nexus_downloader": frozenset({"no-untyped-def"}),
     "sky_claw.app.scraper.reddit_client": frozenset({"arg-type", "return-value"}),
     "sky_claw.app.scraper.scraper_agent": frozenset({"arg-type"}),
-    "sky_claw.app_context": frozenset(
-        {
-            "arg-type",
-            "assignment",
-            "attr-defined",
-            "no-untyped-call",
-            "no-untyped-def",
-            "operator",
-            "type-arg",
-            "union-attr",
-        }
-    ),
     "sky_claw.config": frozenset({"misc", "override"}),
     "sky_claw.local.local_config": frozenset({"call-overload"}),
     "sky_claw.local.mo2.plugin_bundle.skyclaw_bridge": frozenset({"no-untyped-def"}),

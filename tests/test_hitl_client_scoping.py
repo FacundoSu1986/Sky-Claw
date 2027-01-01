@@ -115,7 +115,9 @@ async def test_el_dueno_va_en_el_payload_no_en_la_clave() -> None:
     )
 
 
-@pytest.mark.parametrize("categoria", ["tool_execution", "sandbox_promotion", "xedit_bridge_write", "download"])
+@pytest.mark.parametrize(
+    "categoria", ["tool_execution", "sandbox_promotion", "xedit_bridge_write", "grass_cache", "download"]
+)
 async def test_todas_las_categorias_del_modal_marcan_dueno(categoria: str) -> None:
     """Todas las categorías con modal deben marcar el dueño."""
     store = ReactiveStore()
@@ -302,6 +304,7 @@ LANZADORES_QUE_PARKEAN_APROBACION = frozenset(
         "run_construir_bodyslide",
         "run_guardar_ganador_bodyslide",
         "run_descarga_por_id",
+        "run_grass",
     }
 )
 
@@ -472,6 +475,22 @@ async def _invocar_run_descarga_por_id(store: ReactiveStore, tab_id: str | None,
     await run_descarga_por_id("1234", "", app_context=_Ctx(), store=store, tab_id=tab_id)
 
 
+async def _invocar_run_grass(store: ReactiveStore, tab_id: str | None, espia: Callable[[], Any]) -> None:
+    from sky_claw.app.agent.tools.grass_tools import GestorDeTrabajosDeGrass
+    from sky_claw.app.gui.controllers.ritual_runner import run_grass
+
+    class _Supervisor:
+        async def dispatch_tool(self, _name: str, _args: dict) -> dict:
+            await _ejecutar_espia(espia)
+            return {"success": True, "message": ""}
+
+    supervisor = _Supervisor()
+    gestor = GestorDeTrabajosDeGrass(proveedor_de_entrada=lambda: supervisor.dispatch_tool)
+    await run_grass("activate_grass_cache", {}, gestor=gestor, supervisor=supervisor, store=store, tab_id=tab_id)
+    assert gestor.actual is not None
+    await gestor.actual.tarea
+
+
 #: Cómo llevar a cada lanzador hasta su punto de aprobación HITL.
 RECETAS_DE_INVOCACION = {
     "run_ritual": _invocar_run_ritual,
@@ -483,6 +502,7 @@ RECETAS_DE_INVOCACION = {
     "run_construir_bodyslide": _invocar_run_construir_bodyslide,
     "run_guardar_ganador_bodyslide": _invocar_run_guardar_ganador_bodyslide,
     "run_descarga_por_id": _invocar_run_descarga_por_id,
+    "run_grass": _invocar_run_grass,
 }
 
 

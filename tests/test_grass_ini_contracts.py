@@ -37,7 +37,8 @@ from sky_claw.local.tools.gch_ini import (
     validar_entero_stoi,
 )
 from sky_claw.local.tools.grass_ini import (
-    CLAVES_CONSERVADAS_GRASSCONTROL,
+    CLAVE_QUE_COMPLETA_NGIO,
+    CLAVES_DE_SKYCLAW,
     DEFAULTS_GRASSCONTROL_2_3_1,
     GRASSCONTROL_REL,
     SombraEnOverwriteError,
@@ -46,6 +47,9 @@ from sky_claw.local.tools.grass_ini import (
     leer_grasscontrol_efectivo,
     leer_grasscontrol_ini,
     parsear_grasscontrol_ini,
+    renderizar_grasscontrol_ini,
+    seccion_de_clave,
+    valor_comparable,
     verificar_sin_sombra_en_overwrite,
 )
 from sky_claw.local.tools.seasons_ini import (
@@ -84,41 +88,96 @@ _symlink_guard = pytest.mark.skipif(
 # ---------------------------------------------------------------------------
 
 
-def test_grasscontrol_contiene_set_completo_claves_ngio_2_3_1() -> None:
-    """F0-E2: deben escribirse todas las claves conocidas para que NGIO no reescriba el INI."""
-    esperadas = {
-        "Use-grass-cache",
-        "Only-load-from-cache",
-        "Extend-grass-distance",
-        "Extend-grass-count",
+#: Claves de ``GrassControl.ini`` de NGIO-NG 2.3.1 por sección, medidas en el archivo que escribió la DLL real
+#: (rig F0-E2) y confirmadas en las cadenas del binario. Sólo nombres: el repo no redistribuye el INI de upstream.
+_CLAVES_REALES_2_3_1 = {
+    "Debug": {"Debug-Log-Enable", "Asked-Enable-Raycast-Warning"},
+    "RayCastConfig": {
+        "Ray-cast-enabled",
+        "Ray-cast-height",
+        "Ray-cast-depth",
+        "Ray-cast-collision-layers",
+        "Ray-cast-ignore-forms",
+        "Ray-cast-texture-forms",
+        "Ray-cast-ignore-grass-forms",
+        "Ray-cast-texture-width",
+        "Grass-cliffs-enabled",
+        "Grass-cliffs-forms",
+        "Ray-cast-mode",
+        "Ray-cast-width",
+        "Ray-cast-width-multiplier",
+        "Ray-cast-error-message",
+    },
+    "GrassConfig": {
         "Super-dense-grass",
         "Super-dense-mode",
-        "DynDOLOD-Grass-Mode",
+        "Profiler-report",
+        "Use-grass-cache",
+        "Extend-grass-distance",
+        "Collision-preload-grid",
+        "Extend-grass-count",
+        "Ensure-max-grass-types-setting",
         "Overwrite-grass-distance",
         "Overwrite-grass-fade-range",
         "Overwrite-min-grass-size",
-        "Global-grass-scale",
-        "Ensure-max-grass-types-setting",
-        "Only-pregenerate-world-spaces",
-        "Skip-pregenerate-world-spaces",
-        "Max-failures-per-cell",
-        "Asked-Enable-Raycast-Warning",
-        "Ray-cast-error-message",
-        "Grass-cliffs-min-slope",
-        "Grass-cliffs-max-slope",
-        "Collision-preload-grid",
         "Overwrite-grass-fade-in-time",
-        "Freeze-check-interval",
-        "Freeze-check-timeout",
+        "Global-grass-scale",
+        "Only-load-from-cache",
+        "Skip-pregenerate-world-spaces",
+        "Only-pregenerate-world-spaces",
+        "DynDOLOD-Grass-Mode",
+        "Max-Failures",
+        "Freeze-check-enabled",
+        "Freeze-check-time",
         "Updating-Cache",
         "Load-from-BSA",
         "Threaded-grass-placement",
         "Smooth-grass-placement",
-    }
-    assert esperadas.issubset(DEFAULTS_GRASSCONTROL_2_3_1.keys())
-    # F0-E2 crítico: Asked-Enable-Raycast-Warning=True evita el modal bloqueante en el menú.
-    assert DEFAULTS_GRASSCONTROL_2_3_1["Asked-Enable-Raycast-Warning"] == "True"
-    assert DEFAULTS_GRASSCONTROL_2_3_1["Ray-cast-error-message"] == "False"
+    },
+}
+
+
+def test_el_catalogo_es_el_de_ngio_2_3_1_real_con_cada_clave_en_su_seccion() -> None:
+    """NGIO lee cada clave en SU sección: una mal nombrada o corrida es, para él, una clave que falta."""
+    por_seccion: dict[str, set[str]] = {}
+    for clave in (*DEFAULTS_GRASSCONTROL_2_3_1, CLAVE_QUE_COMPLETA_NGIO):
+        por_seccion.setdefault(seccion_de_clave(clave), set()).add(clave)
+    assert por_seccion == _CLAVES_REALES_2_3_1
+
+
+def test_los_valores_de_fabrica_no_pisan_la_distancia_ni_la_densidad_del_usuario() -> None:
+    """En NGIO «0 o más» en ``Overwrite-*`` REEMPLAZA el ajuste del juego: con 0 el pasto queda a distancia cero.
+
+    Sin un INI previo se escriben los valores de fábrica de la DLL (``-1``: respetar los INIs del juego).
+    """
+    for clave in (
+        "Overwrite-grass-distance",
+        "Overwrite-grass-fade-range",
+        "Overwrite-min-grass-size",
+        "Ensure-max-grass-types-setting",
+    ):
+        assert DEFAULTS_GRASSCONTROL_2_3_1[clave] == "-1", clave
+
+
+def test_el_ini_se_escribe_por_secciones_y_ngio_no_encuentra_claves_faltantes() -> None:
+    texto = renderizar_grasscontrol_ini(construir_valores_grasscontrol()).decode("utf-8")
+    vistas: dict[str, set[str]] = {}
+    seccion = ""
+    for linea in texto.splitlines():
+        if linea.startswith("["):
+            seccion = linea.strip("[]")
+        elif "=" in linea:
+            vistas.setdefault(seccion, set()).add(linea.split("=", 1)[0])
+    esperadas = {s: claves - {CLAVE_QUE_COMPLETA_NGIO} for s, claves in _CLAVES_REALES_2_3_1.items()}
+    assert vistas == esperadas
+    assert parsear_grasscontrol_ini(texto).claves_faltantes() == frozenset()
+
+
+def test_una_clave_en_la_seccion_equivocada_no_vale() -> None:
+    """Así la ignora NGIO: creer que está puesta dejaba, por ejemplo, el diálogo del raycast sin contestar."""
+    cfg = parsear_grasscontrol_ini("[GrassConfig]\nAsked-Enable-Raycast-Warning = true\n")
+    assert cfg.asked_enable_raycast_warning is False
+    assert "Asked-Enable-Raycast-Warning" in cfg.claves_faltantes()
 
 
 def test_parsear_grasscontrol_no_distingue_mayusculas_y_extrae_semantica() -> None:
@@ -133,7 +192,9 @@ def test_parsear_grasscontrol_no_distingue_mayusculas_y_extrae_semantica() -> No
         "smooth-grass-placement = false\r\n"
         'only-pregenerate-world-spaces = "Tamriel;DLC2SolstheimWorld"\r\n'
         'skip-pregenerate-world-spaces = "KatariahWorld;TestWorld"\r\n'
+        "[debug]\r\n"
         "asked-enable-raycast-warning = true\r\n"
+        "[RAYCASTCONFIG]\r\n"
         "ray-cast-error-message = false\r\n"
     )
     cfg = parsear_grasscontrol_ini(texto)
@@ -149,45 +210,124 @@ def test_parsear_grasscontrol_no_distingue_mayusculas_y_extrae_semantica() -> No
     assert cfg.ray_cast_error_message is False
 
 
-def test_construir_grasscontrol_conserva_valores_efectivos_salvo_override() -> None:
-    """Al regenerar se conservan Extend, DynDOLOD-Grass-Mode, Smooth y Skip efectivos."""
-    existente = parsear_grasscontrol_ini(
-        "[GrassConfig]\n"
-        "Extend-grass-distance = True\n"
-        "DynDOLOD-Grass-Mode = 2\n"
-        "Smooth-grass-placement = False\n"
-        'Skip-pregenerate-world-spaces = "KatariahWorld"\n'
-    )
+def test_construir_grasscontrol_conserva_todo_lo_del_usuario_salvo_lo_que_decide_skyclaw() -> None:
+    """El INI de Sky-Claw tapa al del usuario: lo que no se copia, se pierde (rocas, caminos, densidad, distancia)."""
+    propios = {
+        "Ray-cast-texture-forms": "1812A:Skyrim.esm;1812D:Skyrim.esm",
+        "Ray-cast-height": "180.000000",
+        "Overwrite-min-grass-size": "50",
+        "Overwrite-grass-distance": "9000.000000",
+        "Extend-grass-distance": "true",
+        "DynDOLOD-Grass-Mode": "2",
+        "Smooth-grass-placement": "false",
+        "Skip-pregenerate-world-spaces": "KatariahWorld",
+        CLAVE_QUE_COMPLETA_NGIO: "13303:Skyrim.esm",
+    }
+    lineas = ["[Debug]", "Asked-Enable-Raycast-Warning = false"]
+    for seccion in ("RayCastConfig", "GrassConfig"):
+        lineas += [f"[{seccion}]", *(f"{k} = {v}" for k, v in propios.items() if seccion_de_clave(k) == seccion)]
+    lineas += ["Use-grass-cache = false", "Only-load-from-cache = true", "Updating-Cache = true"]
+    existente = parsear_grasscontrol_ini("\n".join(lineas))
 
-    valores = construir_valores_grasscontrol(
-        existente=existente,
-        worldspaces=["Tamriel"],
-        use_grass_cache=True,
-        only_load_from_cache=True,
-    )
+    valores = construir_valores_grasscontrol(existente=existente, worldspaces=["Tamriel"])
 
-    assert CLAVES_CONSERVADAS_GRASSCONTROL == (
-        "Extend-grass-distance",
-        "DynDOLOD-Grass-Mode",
-        "Smooth-grass-placement",
-        "Skip-pregenerate-world-spaces",
+    assert CLAVES_DE_SKYCLAW == (
+        "Use-grass-cache",
+        "Only-load-from-cache",
+        "Updating-Cache",
+        "Asked-Enable-Raycast-Warning",
     )
-    assert valores["Extend-grass-distance"] == "True"
-    assert valores["DynDOLOD-Grass-Mode"] == "2"
-    assert valores["Smooth-grass-placement"] == "False"
-    assert valores["Skip-pregenerate-world-spaces"] == '"KatariahWorld"'
+    assert {k: valores[k] for k in CLAVES_DE_SKYCLAW} == {
+        "Use-grass-cache": "true",
+        # Modo tolerante (F0-E4): con ``true`` NGIO apaga ``bAllowCreateGrass`` y lo que no tiene caché queda pelado.
+        "Only-load-from-cache": "false",
+        # Con ``true`` NGIO seguiría GENERANDO caché durante la partida.
+        "Updating-Cache": "false",
+        "Asked-Enable-Raycast-Warning": "true",
+    }
+    assert {k: valores[k] for k in propios} == propios
     assert valores["Only-pregenerate-world-spaces"] == '"Tamriel"'
-    assert valores["Asked-Enable-Raycast-Warning"] == "True"
 
     # Un override explícito (incluso con otras mayúsculas) pisa el valor conservado.
     con_override = construir_valores_grasscontrol(
-        existente=existente,
-        worldspaces=["Tamriel"],
-        overrides={"dyndolod-grass-mode": "1", "Smooth-grass-placement": "True"},
+        existente=existente, overrides={"dyndolod-grass-mode": "1", "Smooth-grass-placement": "true"}
     )
     assert con_override["DynDOLOD-Grass-Mode"] == "1"
-    assert con_override["Smooth-grass-placement"] == "True"
+    assert con_override["Smooth-grass-placement"] == "true"
     assert "dyndolod-grass-mode" not in con_override
+
+
+def test_generando_no_puede_aparecer_un_cartel_que_espere_un_clic() -> None:
+    """``Ray-cast-error-message`` muestra un cartel: jugando lo decide el usuario, generando no hay quien lo cierre."""
+    existente = parsear_grasscontrol_ini("[RayCastConfig]\nRay-cast-error-message = true\n")
+    assert construir_valores_grasscontrol(existente=existente)["Ray-cast-error-message"] == "true"
+    generando = construir_valores_grasscontrol(existente=existente, worldspaces=["Tamriel"], desatendido=True)
+    assert generando["Ray-cast-error-message"] == "false"
+    assert construir_valores_grasscontrol()["Ray-cast-error-message"] == "false"
+
+
+def test_las_claves_de_una_version_mas_nueva_viajan_en_su_seccion() -> None:
+    """NGIO 2.4 suma claves: si el usuario las configuró, el INI de Sky-Claw no se las puede comer."""
+    existente = parsear_grasscontrol_ini(
+        "[GrassConfig]\nSuper-dense-grass-exceptions = 1:Mod.esp\n[Nueva]\nClave-nueva = 7\n"
+    )
+    datos = renderizar_grasscontrol_ini(construir_valores_grasscontrol(existente=existente), ajenas=existente.ajenas)
+    releido = parsear_grasscontrol_ini(datos.decode("utf-8"))
+    assert releido.obtener("Super-dense-grass-exceptions") == "1:Mod.esp"
+    assert releido.ajenas == (("Nueva", "Clave-nueva", "7"),)
+
+
+@pytest.mark.parametrize(
+    ("clave", "uno", "otro", "iguales"),
+    [
+        ("Smooth-grass-placement", "True", "true", True),
+        ("Smooth-grass-placement", "on", "off", False),
+        ("Ray-cast-height", "150", "150.000000", True),
+        ("Ray-cast-height", "150", "180.000000", False),
+        ("DynDOLOD-Grass-Mode", "2", " 2 ", True),
+        ("DynDOLOD-Grass-Mode", "2", "2.0", False),
+        ("Overwrite-min-grass-size", "50", "50.000000", False),
+        ("Overwrite-grass-distance", "9000", "9000.000000", True),
+        ("overwrite-grass-fade-range", "-1", "-1.000000", True),
+        ("Skip-pregenerate-world-spaces", '"B;a"', "A;b", True),
+        ("Ray-cast-texture-forms", "1812A:Skyrim.esm", "1812a:skyrim.esm;", True),
+        ("Ray-cast-texture-forms", "1812A:Skyrim.esm", "", False),
+        ("Ray-cast-collision-layers", "1 2 13", "1  2 13 ", True),
+    ],
+)
+def test_dos_formas_de_escribir_lo_mismo_no_son_un_cambio(clave: str, uno: str, otro: str, iguales: bool) -> None:
+    assert (valor_comparable(clave, uno) == valor_comparable(clave, otro)) is iguales
+
+
+def test_cada_clave_numerica_se_compara_con_el_tipo_que_le_da_ngio() -> None:
+    """Los tipos salen de ``Config.h`` de NGIO-NG: leer ``2.0`` como entero le da 0. Una clave numérica nueva rompe
+    esta lista hasta que se mire su tipo, porque un ``-1`` de fábrica no dice si es entero o decimal."""
+    enteras, decimales = set(), set()
+    for clave, fabrica in DEFAULTS_GRASSCONTROL_2_3_1.items():
+        if fabrica.lstrip("-").replace(".", "", 1).isdigit():
+            iguales = valor_comparable(clave, "7") == valor_comparable(clave, "7.000000")
+            (decimales if iguales else enteras).add(clave)
+    assert enteras == {
+        "Ray-cast-mode",
+        "Super-dense-mode",
+        "Collision-preload-grid",
+        "Ensure-max-grass-types-setting",
+        "Overwrite-min-grass-size",
+        "DynDOLOD-Grass-Mode",
+        "Max-Failures",
+        "Freeze-check-time",
+    }
+    assert decimales == {
+        "Ray-cast-height",
+        "Ray-cast-depth",
+        "Ray-cast-texture-width",
+        "Ray-cast-width",
+        "Ray-cast-width-multiplier",
+        "Overwrite-grass-distance",
+        "Overwrite-grass-fade-range",
+        "Overwrite-grass-fade-in-time",
+        "Global-grass-scale",
+    }
 
 
 def test_escribir_grasscontrol_es_atomico_sin_bak_y_roundtrip(tmp_path: pathlib.Path) -> None:
@@ -204,7 +344,7 @@ def test_escribir_grasscontrol_es_atomico_sin_bak_y_roundtrip(tmp_path: pathlib.
 
     leido = leer_grasscontrol_ini(destino)
     assert leido.use_grass_cache is True
-    assert leido.only_load_from_cache is True
+    assert leido.only_load_from_cache is False
     assert leido.dyndolod_grass_mode == "2"
     assert leido.asked_enable_raycast_warning is True
     assert leido.only_pregenerate_world_spaces == ("Tamriel", "WhiterunWorld")
@@ -249,7 +389,7 @@ def test_gate_sombra_rechaza_bytes_distintos_y_tamano_distinto(tmp_path: pathlib
     ini_ow.parent.mkdir(parents=True, exist_ok=True)
 
     # Mismo tamaño, bytes distintos.
-    distinto = contenido.replace(b"Use-grass-cache=True", b"Use-grass-cache=Fake", 1)
+    distinto = contenido.replace(b"Use-grass-cache=true", b"Use-grass-cache=fake", 1)
     assert len(distinto) == len(contenido)
     ini_ow.write_bytes(distinto)
     with pytest.raises(SombraEnOverwriteError, match=r"bytes diferentes"):
@@ -652,7 +792,7 @@ async def test_build_config_mod_sin_bak_y_con_claves_ngio_2_3_1(tmp_path: pathli
     assert cfg.asked_enable_raycast_warning is True
     assert cfg.ray_cast_error_message is False
     assert cfg.use_grass_cache is True
-    assert cfg.only_load_from_cache is True
+    assert cfg.only_load_from_cache is False
     assert cfg.only_pregenerate_world_spaces == ("Tamriel", "WhiterunWorld")
 
 
@@ -672,6 +812,8 @@ ESCRITORES_INI_GRASS: frozenset[str] = frozenset(
         "sky_claw/local/mo2/grass_profile.py",
         "sky_claw/local/tools/gch_ini.py",
         "sky_claw/local/tools/grass_ini.py",
+        # Asienta el INI de la DLL en el mod sólo si los bytes actuales son los previstos.
+        "sky_claw/local/tools/grass_ini_overwrite.py",
         "sky_claw/local/tools/seasons_ini.py",
         # PR-L grass cache: arma los bytes de los INIs de consumo (`Use-grass-cache`/`Only-load-from-cache` y
         # `SetGrassLoadCreate=0`) y verifica la sombra ANTES de mutar nada.
@@ -686,6 +828,10 @@ ESCRITORES_INI_GRASS: frozenset[str] = frozenset(
 LECTORES_O_ATESTADORES_INI_GRASS: frozenset[str] = frozenset(
     {
         "sky_claw/local/tools/grass_cache_runner.py",
+        # El servicio delega la escritura. La preparación vincula la huella y el pedido anuncia el cambio.
+        "sky_claw/local/tools/grass_cache_service.py",
+        "sky_claw/local/tools/grass_preparacion.py",
+        "sky_claw/app/orchestrator/tool_strategies/generate_grass_cache.py",
         # PR-C grass cache: lee po3_SeasonsOfSkyrim.ini en solo lectura para armar el plan estacional.
         "sky_claw/local/tools/grass_preflight.py",
         # PR-L grass cache: la política del embudo nombra los INIs de consumo sólo para saber si un mod de mayor
@@ -809,24 +955,25 @@ def test_ancla_i6_modulos_ini_de_grass_en_mypy_estricto() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_parsear_grasscontrol_recorta_comentarios_inline_fuera_de_comillas() -> None:
-    """Comentarios inline ``;`` y ``#`` se limpian fuera de comillas sin mutilar listas ``"A;B"``."""
-    texto = (
+def test_las_listas_sin_comillas_se_leen_enteras_como_las_escribe_ngio() -> None:
+    """NGIO escribe ``A;B;C`` sin comillas y su lector no tiene comentarios en línea: cortar en ``;`` perdía mundos."""
+    cfg = parsear_grasscontrol_ini(
         "[GrassConfig]\r\n"
-        "Extend-grass-distance = True ; distancia extendida\r\n"
-        "DynDOLOD-Grass-Mode = 2 # modo full\r\n"
-        "Smooth-grass-placement = False ; desactivado\r\n"
-        'Skip-pregenerate-world-spaces = "WorldA;WorldB" ; conservar separador interno\r\n'
-        'Only-pregenerate-world-spaces = "Tamriel;WhiterunWorld" # lista principal\r\n'
+        ";If this is not empty then skip every worldspace that isn't in this list.\r\n"
+        "Skip-pregenerate-world-spaces = DLC2ApocryphaWorld;DLC01Boneyard;WindhelmPitWorldspace\r\n"
+        'Only-pregenerate-world-spaces = "Tamriel;WhiterunWorld"\r\n'
+        "[RayCastConfig]\r\n"
+        "Ray-cast-texture-forms = 1812A:Skyrim.esm;1812D:Skyrim.esm\r\n"
     )
-    cfg = parsear_grasscontrol_ini(texto)
-
-    assert cfg.obtener("Extend-grass-distance") == "True"
-    assert cfg.obtener("DynDOLOD-Grass-Mode") == "2"
-    assert cfg.obtener("Smooth-grass-placement") == "False"
-    assert cfg.obtener("Skip-pregenerate-world-spaces") == '"WorldA;WorldB"'
-    assert cfg.skip_pregenerate_world_spaces == ("WorldA", "WorldB")
+    assert cfg.skip_pregenerate_world_spaces == ("DLC2ApocryphaWorld", "DLC01Boneyard", "WindhelmPitWorldspace")
     assert cfg.only_pregenerate_world_spaces == ("Tamriel", "WhiterunWorld")
+    assert cfg.obtener("Ray-cast-texture-forms") == "1812A:Skyrim.esm;1812D:Skyrim.esm"
+
+
+def test_un_entero_con_basura_atras_vale_cero_como_en_ngio() -> None:
+    """``GetLongValue`` descarta el valor entero si sobra texto: leerlo como ``2`` prometía un modo que no corre."""
+    assert parsear_grasscontrol_ini("[GrassConfig]\nDynDOLOD-Grass-Mode = 2 # full\n").dyndolod_grass_mode == "0"
+    assert parsear_grasscontrol_ini("[GrassConfig]\nDynDOLOD-Grass-Mode = 2\n").dyndolod_grass_mode == "2"
 
 
 def test_gate_sombra_rechaza_rutas_con_backslash(tmp_path: pathlib.Path) -> None:

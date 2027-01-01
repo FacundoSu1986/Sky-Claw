@@ -466,6 +466,42 @@ async def test_game_launch_timeout_en_ciclo_cero_es_spawn_failed(config: GrassCa
     assert resultado.success is False
 
 
+async def test_un_arranque_rechazado_le_cuenta_el_motivo_al_operador(config: GrassCacheConfig, mo2: AsyncMock) -> None:
+    """El motivo real (loader, perfil, Steam) quedaba sólo en el log y el operador leía «revisar SKSE/Steam/NGIO»."""
+    mo2.launch_game.side_effect = OSError("el loader de SKSE terminó con código 1 sin dejar a Skyrim abierto")
+    cfg = dataclasses.replace(config, spawn_window_s=0.05)
+
+    resultado = await _correr(_runner(cfg, mo2))
+
+    assert resultado.outcome == "spawn_failed"
+    assert "el loader de SKSE terminó con código 1" in resultado.message
+
+
+@pytest.mark.parametrize("corte", ["cancelled", "timeout"])
+async def test_cortar_mientras_se_abre_el_juego_no_se_informa_como_arranque_fallido(
+    config: GrassCacheConfig, mo2: AsyncMock, corte: str
+) -> None:
+    """Abrir la sesión puede tardar minutos. Si en ese rato se cancela o vence el plazo, el resultado dice eso."""
+    cancel = asyncio.Event()
+    cfg = dataclasses.replace(config, spawn_window_s=0.05)
+    runner = _runner(cfg, mo2)
+
+    async def _apertura_cortada(_profile: str) -> dict[str, Any]:
+        if corte == "cancelled":
+            cancel.set()
+        else:
+            runner._start_mono -= cfg.max_runtime_s + 1
+        raise OSError("la apertura se cortó y el broker confirmó el cierre")
+
+    mo2.launch_game.side_effect = _apertura_cortada
+
+    resultado = await _correr(runner, cancel)
+
+    assert resultado.outcome == corte
+    assert mo2.launch_game.await_count == 1
+    assert not (cfg.game_path / "PrecacheGrass.txt").exists()
+
+
 async def test_no_spawn_tras_ciclo_exitoso_cuenta_como_crash_y_reintenta(
     config: GrassCacheConfig, mo2: AsyncMock, mundo: _MundoProcesos
 ) -> None:
@@ -3747,6 +3783,36 @@ def _setup_brokered_runner_con_evidencia(
     return runner, game, modlist, broker
 
 
+@pytest.mark.parametrize("modo", ["new", "rebuild", "resume"])
+@pytest.mark.parametrize("con_broker", [False, True])
+@pytest.mark.parametrize("atribuido", [False, True])
+def test_la_auditoria_del_lanzamiento_conserva_la_cobertura_del_plan_sin_inferir_celdas(
+    tmp_path: pathlib.Path, modo: str, con_broker: bool, atribuido: bool
+) -> None:
+    """R0: un lanzamiento acreditado informaba siempre no_verificada aunque el plan hubiera exigido I-2."""
+    from sky_claw.local.tools.grass_cache_safety import inventariar_cache, planificar_arranque
+
+    runner, game, _, _ = _setup_brokered_runner_con_evidencia(
+        tmp_path, ack=not con_broker, con_broker=con_broker, mode=modo
+    )
+    cfg = runner._config
+    runner._plan = planificar_arranque(
+        modo=cfg.mode,
+        inventario=inventariar_cache(grass_dir=cfg.overwrite_grass_dir, flag_path=game / "PrecacheGrass.txt"),
+        aprobacion="REBUILD" if modo == "rebuild" else None,
+        progreso_archivado=b"Tamriel\n" if modo == "resume" else None,
+        ack_usvfs_no_verificado=cfg.ack_usvfs_no_verificado,
+        evidencia_usvfs=runner._evidencia_usvfs_efectiva(),
+        perfil=cfg.perfil_de_progreso,
+        perfil_clon=cfg.profile,
+    )
+    runner._lanzamiento = "atribuido" if atribuido else "rechazado"
+    datos = runner._evidencia_a_dict(runner._evidencia_ligera("timeout", (0, 0)))
+    acreditada = con_broker and atribuido and modo in {"new", "rebuild"}
+    assert datos["cobertura_usvfs"] == ("i2_broker_verificada" if acreditada else "no_verificada")
+    assert datos["completitud_de_celdas"] == "no_verificada"
+
+
 async def test_runner_sin_broker_ignora_evidencia_y_exige_ack(tmp_path: pathlib.Path) -> None:
     """M1: aunque config traiga EvidenciaI2Autenticada, sin vfs_broker sigue siendo usvfs_no_demostrado."""
     runner, game, _, _ = _setup_brokered_runner_con_evidencia(tmp_path, ack=False, con_broker=False)
@@ -3870,6 +3936,49 @@ async def test_runner_brokered_exige_section_digest_en_challenge_en_intento_0_y_
     with pytest.raises(OSError, match="section|sección|modlist"):
         await runner._lanzar_ngio_brokered()
     assert len(broker.aperturas) == 0
+
+
+@pytest.mark.parametrize("que_pasa", ["se_agota_el_plazo", "cancelan"])
+async def test_runner_brokered_mira_el_plazo_y_la_cancelacion_despues_de_la_ultima_verificacion(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, que_pasa: str
+) -> None:
+    """#1235 ítem 3: la última re-verificación lee disco y tarda. Si mientras tanto se agota el plazo o cancelan, el
+    juego no se abre: el tiempo restante que usa la sesión tiene que ser el de DESPUÉS."""
+    from sky_claw.local.tools.grass_cache_safety import PlanArranque, inventariar_cache
+
+    runner, game, _, broker = _setup_brokered_runner_con_evidencia(tmp_path)
+    (game / "PrecacheGrass.txt").write_bytes(b"")
+    inv = inventariar_cache(grass_dir=runner._config.overwrite_grass_dir, flag_path=game / "PrecacheGrass.txt")
+    runner._plan = PlanArranque(
+        modo="new", accion="escribir_vacio", contenido=b"", inventario=inv, cobertura_usvfs="i2_broker_verificada"
+    )
+    runner._intento_actual = 0
+    runner._flag_autorizado = b""
+    runner._cancel_evento = asyncio.Event()
+    leer_plugins, atestar = gcr_mod.read_enabled_plugins, gcr_mod.build_attestation_challenge_for_source
+    ya_leyo_los_plugins = threading.Event()  # desde acá, la próxima atestación es la última
+
+    def _leer(*args: Any, **kwargs: Any) -> Any:
+        ya_leyo_los_plugins.set()
+        return leer_plugins(*args, **kwargs)
+
+    def _atestar(*args: Any, **kwargs: Any) -> Any:
+        if ya_leyo_los_plugins.is_set():
+            if que_pasa == "cancelan":
+                runner._cancel_evento.set()
+            else:
+                runner._start_mono -= runner._config.max_runtime_s
+        return atestar(*args, **kwargs)
+
+    monkeypatch.setattr(gcr_mod, "read_enabled_plugins", _leer)
+    monkeypatch.setattr(gcr_mod, "build_attestation_challenge_for_source", _atestar)
+
+    tipo = gcr_mod._CancelacionAntesDeAbrirNgioError if que_pasa == "cancelan" else gcr_mod._PlazoGlobalNgioError
+    with pytest.raises(tipo, match="Cancelado" if que_pasa == "cancelan" else "plazo global"):
+        await runner._lanzar_ngio_brokered()
+
+    assert ya_leyo_los_plugins.is_set()
+    assert broker.aperturas == []
 
 
 async def test_runner_brokered_bloquea_si_aparece_data_grass_entre_corte_y_open_session(

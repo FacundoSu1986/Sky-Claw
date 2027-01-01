@@ -36,6 +36,7 @@ from typing import Any, Literal
 
 import psutil
 
+from sky_claw.app.core.vida_de_proceso import proceso_ya_termino
 from sky_claw.local.tools.grass_cache_safety import GrassCacheSafetyError, _escribir_json_atomico, _validar_raiz_fisica
 
 logger = logging.getLogger(__name__)
@@ -300,15 +301,11 @@ def adquirir_fence(
             )
         try:
             existente = leer_fence(ruta)
-        except FenceCorruptoError as exc:
+        except FenceCorruptoError:
             _compensar(creados, run_id)
             return Adquisicion(
                 ok=False,
-                bloqueo=(
-                    f"El fence del recurso {resource_id} ({valor}) es ILEGIBLE ({exc}). Se conserva "
-                    "como bloqueo: verificá manualmente que no queden procesos del precache, "
-                    "lanzamientos pendientes ni recursos del ritual anterior en uso."
-                ),
+                bloqueo=_aviso_de_bloqueo(raiz_estado, scope, propio=run_id) or _BLOQUEO_FUGAZ,
                 rutas=tuple(r for r, _ in creados),
                 recursos=tuple(i for _, i in creados),
             )
@@ -329,14 +326,7 @@ def adquirir_fence(
             _compensar(creados, run_id)
             return Adquisicion(
                 ok=False,
-                bloqueo=(
-                    f"Hay un ritual de grass previo SIN cierre demostrado sobre el recurso "
-                    f"{resource_id} ({valor}): run_id={existente.run_id}, intento={existente.intento}, "
-                    f"lanzamiento={existente.lanzamiento}, pid={existente.pid}. No se inicia otro "
-                    "ritual sobre recursos compartidos. Recuperación: cerrá el juego y verificá que no "
-                    "quede ningún SkyrimSE.exe del precache, ningún lanzamiento pendiente ni recursos "
-                    "del ritual anterior en uso antes de retirar el marcador."
-                ),
+                bloqueo=_aviso_de_bloqueo(raiz_estado, scope, propio=run_id) or _BLOQUEO_FUGAZ,
                 rutas=tuple(r for r, _ in creados),
                 recursos=tuple(i for _, i in creados),
             )
@@ -414,29 +404,57 @@ def bloqueo_por_fence_scope(raiz_estado: pathlib.Path, scope: FenceScope) -> str
     **Solo lectura**: no borra, no modifica, no renueva. Un marcador previo bloquea aunque su PID
     registrado esté muerto o reciclado: la desaparición de ese PID no demuestra el cierre integral.
     """
+    return _aviso_de_bloqueo(raiz_estado, scope)
+
+
+#: Lo que muestra el gestor de trabajos de un mensaje: lo que sobra se corta, y los nombres van al final.
+_TOPE_DEL_AVISO = 700
+#: Otro proceso retiró el marcador entre la creación exclusiva que falló y la lectura para el aviso.
+_BLOQUEO_FUGAZ = "Otra corrida de grass tenía reservados estos recursos y los acaba de soltar. Volvé a intentarlo."
+
+
+def _aviso_de_bloqueo(raiz_estado: pathlib.Path, scope: FenceScope, *, propio: str | None = None) -> str | None:
+    """Qué bloquea y qué archivos hay que retirar, o ``None`` si nada bloquea. ``propio`` no se bloquea a sí mismo.
+
+    Nombra TODOS los marcadores: una corrida cortada deja uno por recurso, y con sólo el primero el siguiente intento
+    volvía a bloquear. Para que entren en ``_TOPE_DEL_AVISO`` describe una corrida sola, y ninguna si la carpeta de
+    estado es larga: el detalle está dentro de cada marcador, los nombres no están en otro lado.
+    """
+    nombres: list[str] = []
+    corridas: dict[str, str] = {}
     for resource_id, valor in scope.recursos():
         ruta = ruta_de_recurso(raiz_estado, resource_id)
         try:
             fence = leer_fence(ruta)
         except FenceCorruptoError as exc:
-            return (
-                f"Hay un fence ILEGIBLE en {ruta} ({exc}). Se trata como bloqueo: verificá a mano que "
-                "no queden procesos SkyrimSE.exe del precache, lanzamientos pendientes ni recursos "
-                f"del ritual anterior en uso; recién entonces retirá {ruta.name}."
-            )
-        if fence is None:
+            logger.warning("Marcador ilegible de %s (%s): %s", resource_id, valor, exc)
+            nombres.append(ruta.name)
             continue
-        estado = estado_del_proceso(fence)
-        return (
-            f"Hay un ritual de grass previo SIN cierre demostrado sobre el recurso {resource_id} "
-            f"({valor}): run_id={fence.run_id}, intento={fence.intento}, "
-            f"lanzamiento={fence.lanzamiento}, pid={fence.pid}, estado_del_pid={estado}. No se inicia "
-            "otro ritual sobre recursos compartidos. Recuperación: cerrá el juego, verificá que no "
-            "quede ningún SkyrimSE.exe del precache, ningún lanzamiento pendiente y ningún recurso del "
-            "ritual anterior en uso, y recién entonces retirá el marcador. La muerte del PID "
-            "registrado NO alcanza como prueba."
-        )
-    return None
+        if fence is None or fence.run_id == propio:
+            continue
+        nombres.append(ruta.name)
+        if fence.run_id not in corridas:
+            corridas[fence.run_id] = (
+                f"run_id={fence.run_id}, lanzamiento={fence.lanzamiento}, pid={fence.pid}, "
+                f"estado_del_pid={estado_del_proceso(fence)}"
+            )
+    if not nombres:
+        return None
+    detalle = next(iter(corridas.values()), "marcadores ilegibles")
+    if len(corridas) > 1:
+        detalle += f" y {len(corridas) - 1} más"
+    retirar = f"sacá de '{raiz_estado / FENCE_DIR}': {', '.join(nombres)}"
+    completo = (
+        f"Hay un ritual de grass previo SIN cierre demostrado ({detalle}). Cerrá el juego y comprobá que no quede en "
+        "uso ningún SkyrimSE.exe, lanzamiento ni archivo suyo (que el PID haya terminado NO alcanza). Recién entonces "
+        f"{retirar}"
+    )
+    if len(completo) <= _TOPE_DEL_AVISO:
+        return completo
+    return (
+        "Ritual de grass previo SIN cierre demostrado. Comprobá que no quede en uso SkyrimSE.exe ni archivos suyos "
+        f"(que el PID termine NO alcanza); recién ahí {retirar}"
+    )
 
 
 def exigir_fence_propio(raiz_estado: pathlib.Path, scope: FenceScope, run_id: str) -> None:
@@ -524,6 +542,8 @@ def estado_del_proceso(fence: FenceProceso) -> EstadoProceso:
     """
     if fence.pid is None:
         return "indeterminado"
+    if proceso_ya_termino(fence.pid):
+        return "terminado"
     try:
         if not psutil.pid_exists(fence.pid):
             return "terminado"
