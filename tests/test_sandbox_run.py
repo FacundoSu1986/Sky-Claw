@@ -103,7 +103,7 @@ class TestRunRitualInSandbox:
             return {"success": True, "message": ""}
 
         resultado = await run_ritual_in_sandbox(sandbox=sandbox, ritual=ritual)
-        promocion = await sandbox.promote(resultado.clone)
+        promocion = await sandbox.promote(resultado.clone, approved_diff=resultado.diff)
 
         assert promocion.files_written == 1
         assert (tmp_path / "MO2" / "overwrite" / "Synthesis.esp").read_bytes() == b"TES4"

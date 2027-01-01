@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import filecmp
+import hashlib
 import logging
 import os
 import pathlib
@@ -72,7 +72,7 @@ class SandboxSymlinkError(ProfileSandboxError):
 
 
 class SandboxDriftError(ProfileSandboxError):
-    """El árbol real cambió desde el clonado — promover a ciegas es inseguro.
+    """Cambió el destino desde el clonado o la copia desde que se mostró el diff.
 
     En la ventana de aprobación MO2, el usuario u otro proceso pueden escribir
     en el perfil/overwrite reales. Esos cambios vivos NO son del ritual:
@@ -128,11 +128,13 @@ class FileChange:
             (estable entre Windows y POSIX para mostrar y testear).
         kind: ``added`` (el ritual lo creó), ``modified`` (bytes distintos) o
             ``removed`` (el ritual lo borró).
+        sha256: Huella de los bytes revisados para una alta o modificación.
     """
 
     area: Area
     relative_path: str
     kind: ChangeKind
+    sha256: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,13 +246,13 @@ class ProfileSandbox:
         changes = await asyncio.to_thread(self._compute_diff, clone)
         return SandboxDiff(changes=changes)
 
-    async def promote(self, clone: SandboxClone) -> PromoteResult:
+    async def promote(self, clone: SandboxClone, *, approved_diff: SandboxDiff) -> PromoteResult:
         """Aplica al estado real los cambios del clon (llamar SOLO tras aprobar).
 
-        Primero verifica que el real no haya cambiado desde el clonado (drift
-        gate, fail-closed) y que no aparezcan symlinks; después aplica el diff
-        recalculado acá mismo — se promueve exactamente lo que hay, no un diff
-        viejo del caller.
+        El caller debe pasar el diff que mostró al operador. Se verifica el
+        estado real contra el baseline y la copia contra ese diff, incluidos
+        los bytes de cada alta y modificación. Si algo cambió, hay que volver
+        a revisar la operación.
 
         La aplicación es transaccional (todo o nada): antes de mutar el árbol
         real se respalda cada target afectado y, si un cambio falla a mitad,
@@ -259,12 +261,12 @@ class ProfileSandbox:
 
         Raises:
             SandboxDriftError: Si el perfil/overwrite reales cambiaron desde
-                el clonado (promover pisaría cambios vivos).
+                el clonado o si la copia ya no coincide con lo aprobado.
             SandboxSymlinkError: Si hay symlinks en alguno de los árboles.
             SandboxRollbackError: Si el promote falló Y el rollback también;
                 el backup se preserva para restauración manual.
         """
-        written, deleted = await asyncio.to_thread(self._promote_sync, clone)
+        written, deleted = await asyncio.to_thread(self._promote_sync, clone, approved_diff)
         logger.info(
             "Sandbox promovido al perfil '%s': %d archivo(s) escritos, %d borrado(s)",
             self._profile,
@@ -273,7 +275,7 @@ class ProfileSandbox:
         )
         return PromoteResult(files_written=written, files_deleted=deleted)
 
-    def _promote_sync(self, clone: SandboxClone) -> tuple[int, int]:
+    def _promote_sync(self, clone: SandboxClone, approved_diff: SandboxDiff) -> tuple[int, int]:
         """F5 (auditoría 2026-07-18): drift-gate + diff + apply en UN solo hilo.
 
         Antes ``promote`` corría ``_check_drift`` / ``_compute_diff`` /
@@ -286,8 +288,9 @@ class ProfileSandbox:
         sync e intactas; solo dejan de ser awaited por separado.
         """
         self._check_drift(clone)
-        changes = self._compute_diff(clone)
-        return self._apply_changes(clone, changes)
+        if self._compute_diff(clone) != approved_diff.changes:
+            raise SandboxDriftError("La copia cambió durante la aprobación. Volvé a ejecutar y revisar los cambios.")
+        return self._apply_changes(clone, approved_diff.changes)
 
     async def discard(self, clone: SandboxClone) -> None:
         """Descarta el clon (borra su árbol completo)."""
@@ -340,13 +343,14 @@ class ProfileSandbox:
         new_files = cls._relative_files(new)
 
         for rel in sorted(new_files - old_files):
-            changes.append(FileChange(area=area, relative_path=rel, kind="added"))
+            changes.append(FileChange(area=area, relative_path=rel, kind="added", sha256=_huella(new / rel)))
         for rel in sorted(old_files - new_files):
             changes.append(FileChange(area=area, relative_path=rel, kind="removed"))
         for rel in sorted(old_files & new_files):
-            # Contenido, no mtime: filecmp con shallow=False lee por chunks.
-            if not filecmp.cmp(old / rel, new / rel, shallow=False):
-                changes.append(FileChange(area=area, relative_path=rel, kind="modified"))
+            # La caché de filecmp puede reutilizar un resultado si coinciden tamaño y mtime.
+            huella = _huella(new / rel)
+            if huella != _huella(old / rel):
+                changes.append(FileChange(area=area, relative_path=rel, kind="modified", sha256=huella))
         return tuple(changes)
 
     def _compute_diff(self, clone: SandboxClone) -> tuple[FileChange, ...]:
@@ -415,19 +419,12 @@ class ProfileSandbox:
                     else (clone.overwrite_source, clone.overwrite_copy)
                 )
                 target = source / change.relative_path
-                # Los árboles de mods suelen traer archivos read-only (Windows):
-                # limpiar el bit de escritura antes de tocar el target para no
-                # dejar la promoción a medias (review Copilot PR #245).
-                _make_writable(target)
                 if change.kind == "removed":
+                    _make_writable(target)
                     target.unlink(missing_ok=True)
                     deleted += 1
                 else:  # added | modified
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    if target.is_dir():
-                        # Reemplazo directorio→archivo: tras las removals el dir
-                        # solo conserva subdirectorios vacíos; despejarlo.
-                        _rmtree_force(target)
                     # Escritura atómica: copiar a un tmp del MISMO directorio y
                     # os.replace — un fallo a mitad de copia no trunca el archivo
                     # real (mismo patrón que las escrituras de load order del repo;
@@ -435,9 +432,22 @@ class ProfileSandbox:
                     tmp = target.parent / f"{target.name}.{uuid.uuid4().hex[:8]}.skyclaw-tmp"
                     try:
                         shutil.copy2(copy / change.relative_path, tmp)
+                        # El productor puede seguir escribiendo después del segundo diff.
+                        # Verificar los bytes que se van a publicar antes de tocar el destino.
+                        if _huella(tmp) != change.sha256:
+                            raise SandboxDriftError(
+                                f"Cambió {change.area}/{change.relative_path} al copiarlo. Volvé a revisar los cambios."
+                            )
+                        if target.is_dir():
+                            # Reemplazo directorio→archivo tras retirar sus archivos.
+                            _rmtree_force(target)
+                        else:
+                            _make_writable(target)
                         os.replace(tmp, target)
                     finally:
-                        tmp.unlink(missing_ok=True)
+                        if tmp.exists():
+                            _make_writable(tmp)
+                            tmp.unlink(missing_ok=True)
                     written += 1
                 applied.append(change)
         except Exception as original:
@@ -545,6 +555,12 @@ class ProfileSandbox:
     def _reject_symlinks(cls, root: pathlib.Path) -> None:
         """Corta con :class:`SandboxSymlinkError` si hay symlinks bajo ``root``."""
         cls._relative_files(root)
+
+
+def _huella(path: pathlib.Path) -> str:
+    """Lee el contenido en bloques y sin caché de metadatos."""
+    with path.open("rb") as archivo:
+        return hashlib.file_digest(archivo, "sha256").hexdigest()
 
 
 def _make_writable(path: pathlib.Path) -> None:

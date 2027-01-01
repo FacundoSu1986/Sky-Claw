@@ -217,7 +217,8 @@ async def test_promote_aplica_los_cambios_al_perfil_real(mo2_root: pathlib.Path)
     (clone.overwrite_copy / "SkyClaw_Patch.esp").write_bytes(b"TES4-fake")
     (clone.overwrite_copy / "SKSE" / "plugin.log").unlink()
 
-    resultado = await sandbox.promote(clone)
+    aprobado = await sandbox.diff(clone)
+    resultado = await sandbox.promote(clone, approved_diff=aprobado)
 
     assert resultado.files_written == 2  # plugins.txt + SkyClaw_Patch.esp
     assert resultado.files_deleted == 1  # SKSE/plugin.log
@@ -244,6 +245,7 @@ async def test_promote_corre_gate_y_apply_en_un_solo_to_thread(
     clone = await sandbox.clone()
     (clone.overwrite_copy / "SkyClaw_Patch.esp").write_bytes(b"TES4")
 
+    aprobado = await sandbox.diff(clone)
     real_to_thread = asyncio.to_thread
     zambullidas: list[str] = []
 
@@ -253,7 +255,7 @@ async def test_promote_corre_gate_y_apply_en_un_solo_to_thread(
 
     monkeypatch.setattr(asyncio, "to_thread", _spy)
 
-    resultado = await sandbox.promote(clone)
+    resultado = await sandbox.promote(clone, approved_diff=aprobado)
 
     assert resultado.files_written == 1
     # Una única zambullida al hilo para TODO el gate+apply (antes eran 3).
@@ -316,7 +318,8 @@ async def test_promote_sobreescribe_archivo_readonly(mo2_root: pathlib.Path) -> 
     nuevo = b"\xef\xbb\xbf*USSEP.esp\r\n*Skyrim.esm\r\n"
     (clone.profile_copy / "plugins.txt").write_bytes(nuevo)
 
-    resultado = await sandbox.promote(clone)
+    aprobado = await sandbox.diff(clone)
+    resultado = await sandbox.promote(clone, approved_diff=aprobado)
 
     assert resultado.files_written == 1
     assert real.read_bytes() == nuevo
@@ -432,11 +435,12 @@ async def test_promote_con_drift_del_real_se_rechaza(mo2_root: pathlib.Path) -> 
     clone = await sandbox.clone()
 
     (clone.overwrite_copy / "SkyClaw_Patch.esp").write_bytes(b"TES4-fake")
+    aprobado = await sandbox.diff(clone)
     vivo = mo2_root / "overwrite" / "creado_por_mo2.txt"
     vivo.write_bytes(b"vivo")  # drift en la ventana de aprobación
 
     with pytest.raises(SandboxDriftError):
-        await sandbox.promote(clone)
+        await sandbox.promote(clone, approved_diff=aprobado)
 
     # Nada se aplicó y el archivo vivo sobrevive.
     assert vivo.read_bytes() == b"vivo"
@@ -451,12 +455,13 @@ async def test_promote_con_symlink_en_el_real_se_rechaza(mo2_root: pathlib.Path,
     clone = await sandbox.clone()
 
     (clone.overwrite_copy / "SkyClaw_Patch.esp").write_bytes(b"TES4-fake")
+    aprobado = await sandbox.diff(clone)
     fuera = tmp_path / "target_externo.txt"
     fuera.write_bytes(b"externo")
     (mo2_root / "overwrite" / "link.txt").symlink_to(fuera)
 
     with pytest.raises(SandboxSymlinkError):
-        await sandbox.promote(clone)
+        await sandbox.promote(clone, approved_diff=aprobado)
 
     assert not (mo2_root / "overwrite" / "SkyClaw_Patch.esp").exists()
 
@@ -479,7 +484,8 @@ async def test_promote_reemplaza_archivo_por_directorio(mo2_root: pathlib.Path) 
     log.mkdir()
     (log / "nuevo.txt").write_bytes(b"hijo")
 
-    resultado = await sandbox.promote(clone)
+    aprobado = await sandbox.diff(clone)
+    resultado = await sandbox.promote(clone, approved_diff=aprobado)
 
     real = mo2_root / "overwrite" / "SKSE" / "plugin.log"
     assert real.is_dir()
@@ -495,7 +501,8 @@ async def test_promote_no_deja_temporales(mo2_root: pathlib.Path) -> None:
     clone = await sandbox.clone()
     (clone.profile_copy / "plugins.txt").write_bytes(b"\xef\xbb\xbf*USSEP.esp\r\n")
 
-    await sandbox.promote(clone)
+    aprobado = await sandbox.diff(clone)
+    await sandbox.promote(clone, approved_diff=aprobado)
 
     residuos = [p for p in (mo2_root / "profiles" / "Default").rglob("*") if "skyclaw-tmp" in p.name]
     assert residuos == []
@@ -531,6 +538,7 @@ async def test_promote_con_fallo_a_mitad_hace_rollback_completo(mo2_root: pathli
     foto_profile = _snapshot_tree(mo2_root / "profiles" / "Default")
     foto_overwrite = _snapshot_tree(mo2_root / "overwrite")
 
+    aprobado = await sandbox.diff(clone)
     # Falla SOLO la 2ª llamada a os.replace (el 1er modified ya se aplicó y el
     # removed también); las siguientes pasan para que el rollback pueda usarlas.
     replace_real = os_mod.replace
@@ -545,7 +553,7 @@ async def test_promote_con_fallo_a_mitad_hace_rollback_completo(mo2_root: pathli
     monkeypatch.setattr(os_mod, "replace", replace_con_fallo)
 
     with pytest.raises(OSError, match="disco falló"):
-        await sandbox.promote(clone)
+        await sandbox.promote(clone, approved_diff=aprobado)
 
     assert _snapshot_tree(mo2_root / "profiles" / "Default") == foto_profile
     assert _snapshot_tree(mo2_root / "overwrite") == foto_overwrite
@@ -562,6 +570,7 @@ async def test_promote_con_fallo_en_unlink_restaura_borrados(mo2_root: pathlib.P
 
     foto_overwrite = _snapshot_tree(mo2_root / "overwrite")
 
+    aprobado = await sandbox.diff(clone)
     # Falla SOLO el unlink del target real foo.dds (filtrado por ruta exacta:
     # los unlink de temporales y del clon deben seguir funcionando).
     objetivo = mo2_root / "overwrite" / "textures" / "foo.dds"
@@ -575,7 +584,7 @@ async def test_promote_con_fallo_en_unlink_restaura_borrados(mo2_root: pathlib.P
     monkeypatch.setattr(pathlib.Path, "unlink", unlink_con_fallo)
 
     with pytest.raises(OSError, match="disco falló"):
-        await sandbox.promote(clone)
+        await sandbox.promote(clone, approved_diff=aprobado)
 
     assert _snapshot_tree(mo2_root / "overwrite") == foto_overwrite
 
@@ -588,7 +597,8 @@ async def test_promote_exitoso_limpia_el_rollback(mo2_root: pathlib.Path) -> Non
     (clone.profile_copy / "plugins.txt").write_bytes(b"\xef\xbb\xbf*USSEP.esp\r\n")
     (clone.overwrite_copy / "SKSE" / "plugin.log").unlink()
 
-    await sandbox.promote(clone)
+    aprobado = await sandbox.diff(clone)
+    await sandbox.promote(clone, approved_diff=aprobado)
 
     assert list(clone.root.glob("rollback*")) == []
     residuos = [p for p in (mo2_root / "overwrite").rglob("*") if "skyclaw-tmp" in p.name]
@@ -607,6 +617,7 @@ async def test_promote_doble_fallo_lanza_rollback_error(mo2_root: pathlib.Path, 
     (clone.profile_copy / "modlist.txt").write_bytes(b"\xef\xbb\xbf+ModB\r\n-ModA\r\n")
     (clone.profile_copy / "plugins.txt").write_bytes(b"\xef\xbb\xbf*USSEP.esp\r\n*Skyrim.esm\r\n")
 
+    aprobado = await sandbox.diff(clone)
     # La 1ª llamada pasa (modlist.txt aplicado); todas las siguientes fallan:
     # falla el apply de plugins.txt Y el os.replace del rollback de modlist.txt.
     replace_real = os_mod.replace
@@ -621,7 +632,7 @@ async def test_promote_doble_fallo_lanza_rollback_error(mo2_root: pathlib.Path, 
     monkeypatch.setattr(os_mod, "replace", replace_con_fallo)
 
     with pytest.raises(SandboxRollbackError) as excinfo:
-        await sandbox.promote(clone)
+        await sandbox.promote(clone, approved_diff=aprobado)
 
     rollback_dirs = list(clone.root.glob("rollback*"))
     assert rollback_dirs, "el directorio de rollback debe preservarse para restauración manual"

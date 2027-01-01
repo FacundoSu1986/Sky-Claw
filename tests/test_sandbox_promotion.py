@@ -15,8 +15,12 @@ solo cambia tras una aprobación explícita.
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import inspect
+import os
 import pathlib
+import shutil
 from typing import Any
 
 import pytest
@@ -84,6 +88,126 @@ class _GuardFake:
 async def _ritual_escribe_esp(clone: SandboxClone) -> dict[str, Any]:
     (clone.overwrite_copy / "Synthesis.esp").write_bytes(b"TES4")
     return {"success": True, "message": ""}
+
+
+def test_toda_promocion_de_produccion_recibe_el_diff_revisado() -> None:
+    """Un único flujo de aprobación sirve al dispatcher de la GUI y al agente."""
+    parametro = inspect.signature(ProfileSandbox.promote).parameters["approved_diff"]
+    assert parametro.kind == inspect.Parameter.KEYWORD_ONLY and parametro.default is inspect.Parameter.empty
+    raiz = pathlib.Path(__file__).resolve().parents[1]
+    llamadas = []
+    for carpeta in ("sky_claw", "scripts"):
+        for archivo in (raiz / carpeta).rglob("*.py"):
+            codigo = archivo.read_text(encoding="utf-8-sig")
+            if "promote" not in codigo:
+                continue
+            for nodo in ast.walk(ast.parse(codigo)):
+                if isinstance(nodo, ast.Call) and isinstance(nodo.func, ast.Attribute) and nodo.func.attr == "promote":
+                    aprobados = [ast.unparse(k.value) for k in nodo.keywords if k.arg == "approved_diff"]
+                    llamadas.append((archivo.relative_to(raiz).as_posix(), aprobados))
+    assert llamadas == [("sky_claw/app/orchestrator/sandbox_promotion.py", ["diff"])]
+
+
+def _foto(raiz: pathlib.Path) -> dict[str, bytes]:
+    return {p.relative_to(raiz).as_posix(): p.read_bytes() for p in raiz.rglob("*") if p.is_file()}
+
+
+class TestPromocionDeLaCopiaRevisada:
+    @pytest.mark.parametrize("area", ["profile", "overwrite"])
+    @pytest.mark.parametrize("cambio", ["extra", "retiro", "contenido", "modificado", "repuesto", "sin_cambio_previo"])
+    async def test_cambio_mientras_se_aprueba_descarta_el_conjunto(
+        self, tmp_path: pathlib.Path, area: str, cambio: str
+    ) -> None:
+        """Una aprobación incluye los bytes de todos los cambios, también si nombre, tamaño y fecha coinciden."""
+        sandbox = _sandbox(tmp_path)
+        mo2 = tmp_path / "MO2"
+        destino = mo2 / "profiles" / "Default" if area == "profile" else mo2 / "overwrite"
+        (destino / "previo.txt").write_bytes(b"cero")
+        original = _foto(mo2)
+        copia: pathlib.Path | None = None
+
+        async def preparar(clone: SandboxClone) -> dict[str, Any]:
+            nonlocal copia
+            copia = clone.profile_copy if area == "profile" else clone.overwrite_copy
+            if cambio == "repuesto":
+                (copia / "previo.txt").unlink()
+            else:
+                nombre = "previo.txt" if cambio == "modificado" else "nuevo.txt"
+                (copia / nombre).write_bytes(b"uno!")
+            return {"success": True, "message": ""}
+
+        def al_decidir() -> None:
+            assert copia is not None
+            assert _foto(mo2) == original
+            if cambio == "extra":
+                (copia / "otro.txt").write_bytes(b"otro")
+            elif cambio == "retiro":
+                (copia / "nuevo.txt").unlink()
+            elif cambio == "repuesto":
+                (copia / "previo.txt").write_bytes(b"cero")
+            else:
+                archivo = copia / ("nuevo.txt" if cambio == "contenido" else "previo.txt")
+                info = archivo.stat()
+                archivo.write_bytes(b"dos!")
+                os.utime(archivo, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+        guard = _GuardFake(Decision.APPROVED, on_request=al_decidir)
+        flujo = SandboxPromotionFlow(sandbox=sandbox, hitl_guard=guard)
+        resultado = await flujo.run(ritual_name="prueba", ritual=preparar)
+
+        assert len(guard.requests) == 1 and "1 cambio" in guard.requests[0]["detail"]
+        assert resultado["success"] is False
+        assert resultado["reason"] == "SandboxDriftDetected"
+        assert resultado["sandbox"]["decision"] == "drift"
+        assert resultado["sandbox"]["promoted"] is False
+        assert len(resultado["sandbox"]["changes"]) == 1
+        assert resultado["sandbox"]["files_written"] == resultado["sandbox"]["files_deleted"] == 0
+        assert await flujo.desenlace_promocion() == "no_aplicada"
+        assert _foto(mo2) == original
+        assert _sin_clones_colgados(tmp_path)
+
+    @pytest.mark.parametrize("area", ["profile", "overwrite"])
+    async def test_si_cambian_los_bytes_al_copiarlos_revierte_lo_anterior(
+        self, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, area: str
+    ) -> None:
+        """Una escritura posterior al segundo diff tampoco debe llegar al destino real."""
+        sandbox = _sandbox(tmp_path)
+        mo2 = tmp_path / "MO2"
+        destino = mo2 / "profiles" / "Default" if area == "profile" else mo2 / "overwrite"
+        primero = destino / "a.txt"
+        segundo = destino / "b.txt"
+        primero.write_bytes(b"original")
+        segundo.write_bytes(b"anterior")
+        original = _foto(mo2)
+        copiar = shutil.copy2
+        inyectado = False
+
+        async def preparar(clone: SandboxClone) -> dict[str, Any]:
+            copia = clone.profile_copy if area == "profile" else clone.overwrite_copy
+            (copia / "a.txt").write_bytes(b"aprobado")
+            (copia / "b.txt").write_bytes(b"aprobado")
+
+            def copia_tardia(src: pathlib.Path, dst: pathlib.Path, **kwargs: Any) -> Any:
+                nonlocal inyectado
+                if src == copia / "b.txt":
+                    assert primero.read_bytes() == b"aprobado"
+                    inyectado = True
+                    src.write_bytes(b"posterior")
+                return copiar(src, dst, **kwargs)
+
+            monkeypatch.setattr(shutil, "copy2", copia_tardia)
+            return {"success": True, "message": ""}
+
+        guard = _GuardFake(Decision.APPROVED)
+        flujo = SandboxPromotionFlow(sandbox=sandbox, hitl_guard=guard)
+        resultado = await flujo.run(ritual_name="prueba", ritual=preparar)
+
+        assert inyectado
+        assert resultado["success"] is False and resultado["reason"] == "SandboxDriftDetected"
+        assert resultado["sandbox"]["promoted"] is False
+        assert await flujo.desenlace_promocion() == "no_aplicada"
+        assert _foto(mo2) == original
+        assert _sin_clones_colgados(tmp_path)
 
 
 class TestSandboxPromotionFlow:
@@ -237,7 +361,7 @@ class TestSandboxPromotionFlow:
             async def diff(self, clone: SandboxClone) -> SandboxDiff:
                 return await self._real.diff(clone)
 
-            async def promote(self, clone: SandboxClone) -> Any:
+            async def promote(self, clone: SandboxClone, *, approved_diff: SandboxDiff) -> Any:
                 raise SandboxRollbackError(f"Backup para restauración manual en: {clone.root / 'rollback-x'}")
 
             async def discard(self, clone: SandboxClone) -> None:
@@ -301,7 +425,7 @@ class TestCancelacionDurantePromote:
         async def diff(self, clone: SandboxClone) -> SandboxDiff:
             return await self._real.diff(clone)
 
-        async def promote(self, clone: SandboxClone) -> Any:
+        async def promote(self, clone: SandboxClone, *, approved_diff: SandboxDiff) -> Any:
             self.promote_iniciado.set()
             await self.liberar_promote.wait()
             self.promote_completado = True
