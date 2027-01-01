@@ -258,3 +258,64 @@ def test_en_esta_plataforma_la_api_no_inventa_rutas() -> None:
 
     if sys.platform != "win32":
         assert known_folders._resolver_por_api(known_folders.IDENTIFICADORES["Documents"]) is None
+
+
+@pytest.mark.parametrize("nombre", sorted(known_folders.KNOWN_FOLDERS_PROHIBIDOS))
+@pytest.mark.parametrize(
+    ("respuestas", "banderas", "resuelta"),
+    [
+        ([(0, r"R:\datos\sitio")], [0], True),
+        ([(0x80070002, None), (0, r"R:\datos\sitio")], [0, 0x4000], True),
+        ([(0x80070003, "parcial"), (0, r"R:\datos\sitio")], [0, 0x4000], True),
+        ([(0x80070002, None), (0x80070005, "parcial")], [0, 0x4000], False),
+        ([(0x80070002, None), (0, "relativa")], [0, 0x4000], False),
+        ([(0x80070002, None), (0, None)], [0, 0x4000], False),
+        ([(0x80070005, "parcial")], [0], False),
+        ([(0x80004005, None)], [0], False),
+    ],
+)
+def test_una_carpeta_redirigida_ausente_sigue_prohibida_sin_crearla(
+    nombre, respuestas, banderas, resuelta, monkeypatch
+):
+    """Una ubicación vigente no deja de estar prohibida cuando se borra la carpeta.
+
+    Se simula sólo el sistema. Se ejercita la resolución real por GUID para todo el conjunto.
+    La segunda consulta no puede crear ni pedir la ubicación de fábrica de Windows.
+    """
+    import ctypes
+    from types import SimpleNamespace
+
+    consultas = []
+    memoria = []
+    liberados = []
+    consultas_guid = []
+
+    def leer_guid(valor, destino):
+        consultas_guid.append(valor.value)
+        return 0
+
+    def resolver(rfid, flags, usuario, salida):
+        assert usuario is None
+        indice = len(consultas)
+        consultas.append(flags)
+        hr, texto = respuestas[indice]
+        if texto is not None:
+            buf = ctypes.create_unicode_buffer(texto)
+            memoria.append(buf)
+            ctypes.cast(salida, ctypes.POINTER(ctypes.c_void_p))[0] = ctypes.addressof(buf)
+        return ctypes.c_int32(hr).value
+
+    def liberar(puntero):
+        liberados.append(ctypes.cast(puntero, ctypes.c_void_p).value)
+
+    api = SimpleNamespace(
+        ole32=SimpleNamespace(CLSIDFromString=leer_guid, CoTaskMemFree=liberar),
+        shell32=SimpleNamespace(SHGetKnownFolderPath=resolver),
+    )
+    monkeypatch.setattr(known_folders, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(ctypes, "windll", api, raising=False)
+    ruta = known_folders.resolver_known_folder(nombre)
+    assert ruta == (pathlib.PureWindowsPath(r"R:\datos\sitio") if resuelta else None)
+    assert consultas == banderas
+    assert consultas_guid == [known_folders.IDENTIFICADORES[nombre]]
+    assert liberados == [ctypes.addressof(buf) for buf in memoria]
