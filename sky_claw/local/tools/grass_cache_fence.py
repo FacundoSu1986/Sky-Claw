@@ -36,6 +36,7 @@ from typing import Any, Literal
 
 import psutil
 
+from sky_claw.app.core.vida_de_proceso import proceso_ya_termino
 from sky_claw.local.tools.grass_cache_safety import GrassCacheSafetyError, _escribir_json_atomico, _validar_raiz_fisica
 
 logger = logging.getLogger(__name__)
@@ -541,6 +542,8 @@ def estado_del_proceso(fence: FenceProceso) -> EstadoProceso:
     """
     if fence.pid is None:
         return "indeterminado"
+    if proceso_ya_termino(fence.pid):
+        return "terminado"
     try:
         if not psutil.pid_exists(fence.pid):
             return "terminado"

@@ -21,8 +21,16 @@ import os
 import pathlib
 import shutil
 import subprocess
+import time
 
+import psutil
 import pytest
+
+from sky_claw.app.core.vida_de_proceso import proceso_ya_termino
+
+#: Cuánto puede tardar en irse un juego que Windows ya dio por terminado dentro del Job. Medido: 2 ms, y 125 ms con la
+#: máquina cargada. Los tests que cancelan abren un juego de 80 s o más: el margen no puede tapar uno que NADIE cerró.
+_MARGEN_DE_CIERRE_S = 2.0
 
 _LOADER = r"""
 using System; using System.Diagnostics; using System.IO;
@@ -110,3 +118,26 @@ def instalar(compilados: pathlib.Path, raiz: pathlib.Path, *, vive_ms: int = 600
 def instalar_plan(raiz: pathlib.Path, *, vive_ms: int, codigo: int) -> None:
     """Lo que va a hacer el PRÓXIMO juego que se abra en *raiz* (el que ya está abierto leyó el suyo al arrancar)."""
     (raiz / "juego.txt").write_text(f"{vive_ms}\n{codigo}\n", encoding="utf-8")
+
+
+def vivos(juego: pathlib.Path) -> list[int]:
+    """Los procesos en marcha de ESE ejecutable. Mirar por ruta alcanza: la carpeta es exclusiva del test."""
+    return [
+        proceso.info["pid"]
+        for proceso in psutil.process_iter(["pid", "exe"])
+        if proceso.info["exe"]
+        and pathlib.Path(proceso.info["exe"]) == juego
+        and not proceso_ya_termino(proceso.info["pid"])
+    ]
+
+
+def quedaron_abiertos(juego: pathlib.Path) -> list[int]:
+    """Los que siguen en marcha después de cerrarlos.
+
+    El Job informa que quedó vacío apenas Windows ordena terminarlos, un momento antes de que cada proceso termine de
+    irse (CI de #1377). En ese momento ya no escriben, pero todavía figuran: por eso se les da un margen corto.
+    """
+    limite = time.monotonic() + _MARGEN_DE_CIERRE_S
+    while (abiertos := vivos(juego)) and time.monotonic() < limite:
+        time.sleep(0.02)
+    return abiertos
