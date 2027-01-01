@@ -1,0 +1,627 @@
+{
+  "fecha": "2026-12-31",
+  "commit": "9d0d46615f2555f6ea87e781f0257ecea9dfeb4b",
+  "sha256_ejecutable": "067b532254518be268218242d4c67742c1977de3fc882303ae4dbde9d5fe06a9",
+  "sistema": "Windows",
+  "mo2": "2.5.2",
+  "pandora": "5.0.0-beta",
+  "perfil": "Val3012",
+  "sha256_mo2": "442b354a8f34754da0048654c44d27f51628feba54ce46c3187cf58d6c43e622",
+  "sha256_pandora": "3922d41e592ed31f3b12b05a003057dd3b91e24df4633b3dd8e20b7ddcbeef00",
+  "copia": {
+    "archivos": 685,
+    "cambios": [
+      "sky_claw/local/mo2/brokered_pandora.py"
+    ],
+    "sha_origen": "9d58309a41c2ceb42856dcba31fd4fdd1d89df968ab2fa730c0035355402c350",
+    "sha_prueba": "0c159a986e7a05d67bb89f6c1bee7e8ee27fc65e9930dd5ca0de38fd024827ab",
+    "sha256_censo": "2ef809dfda72d5a61bda647146900330be8fe42292460e6fb23a7cfe77aa2b1a"
+  },
+  "casos": {
+    "M0-GUI": {
+      "instancia": "inicial",
+      "barrera": false,
+      "inicio": "2026-12-31T13:32:25.071-03:00",
+      "fin": "2026-12-31T13:32:32.408-03:00",
+      "id": null,
+      "estado": null,
+      "motores": 0,
+      "perfil_estable": true,
+      "antes": {
+        "salida": "d5917e9db2a553507f3c886943c3ee7cfc980153a623f1615b812f4c7d0d14ee",
+        "ajustes": "620bca749f71555a4e996c0983635926f018911765c804073f469b71e3c4203d"
+      },
+      "despues": {
+        "salida": "d5917e9db2a553507f3c886943c3ee7cfc980153a623f1615b812f4c7d0d14ee",
+        "ajustes": "620bca749f71555a4e996c0983635926f018911765c804073f469b71e3c4203d"
+      },
+      "sha256_balance": "a8b9639a78926b0dd8fa260c1a6bc3067d6989be9a9ad6b4f4a89816eb72ab29",
+      "diferencias": {
+        "data": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        },
+        "mods": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        },
+        "overwrite": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        }
+      },
+      "respuesta": {
+        "success": false,
+        "return_code": null,
+        "mensaje": "correr Pandora dentro de MO2 todavía no está habilitado en esta versión (_CONTENCION_PANDORA_VERIFICADA). No se lanzó nada. Para correrla como siempre, poné pandora_backend = \"standalone\" en config.toml y reiniciá Sky-Claw."
+      }
+    },
+    "M0-Agente": {
+      "instancia": "inicial",
+      "barrera": false,
+      "inicio": "2026-12-31T13:32:39.552-03:00",
+      "fin": "2026-12-31T13:32:45.318-03:00",
+      "id": null,
+      "estado": null,
+      "motores": 0,
+      "perfil_estable": true,
+      "antes": {
+        "salida": "d5917e9db2a553507f3c886943c3ee7cfc980153a623f1615b812f4c7d0d14ee",
+        "ajustes": "620bca749f71555a4e996c0983635926f018911765c804073f469b71e3c4203d"
+      },
+      "despues": {
+        "salida": "d5917e9db2a553507f3c886943c3ee7cfc980153a623f1615b812f4c7d0d14ee",
+        "ajustes": "620bca749f71555a4e996c0983635926f018911765c804073f469b71e3c4203d"
+      },
+      "sha256_balance": "4d2bdb60a38deb7e5cbdc0eb1580c936ef94b27b6bb1c1f384b9165437a354c9",
+      "diferencias": {
+        "data": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        },
+        "mods": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        },
+        "overwrite": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        }
+      },
+      "respuesta": {
+        "success": false,
+        "return_code": -1,
+        "mensaje": "correr Pandora dentro de MO2 todavía no está habilitado en esta versión (_CONTENCION_PANDORA_VERIFICADA). No se lanzó nada. Para correrla como siempre, poné pandora_backend = \"standalone\" en config.toml y reiniciá Sky-Claw."
+      }
+    },
+    "M1": {
+      "instancia": "inicial",
+      "barrera": true,
+      "inicio": "2026-12-31T13:33:00.498-03:00",
+      "fin": "2026-12-31T13:33:09.856-03:00",
+      "id": 1,
+      "estado": "committed",
+      "motores": 1,
+      "perfil_estable": true,
+      "antes": {
+        "salida": "d5917e9db2a553507f3c886943c3ee7cfc980153a623f1615b812f4c7d0d14ee",
+        "ajustes": "620bca749f71555a4e996c0983635926f018911765c804073f469b71e3c4203d"
+      },
+      "despues": {
+        "salida": "8858bd61f4dadc176e7cd2f8bf3092ecb5edf491c81d10b4ee3b4119b21a360f",
+        "ajustes": "620bca749f71555a4e996c0983635926f018911765c804073f469b71e3c4203d"
+      },
+      "sha256_balance": "6666660f3421d5d4ab86907154f65c7eee3747294f5564600d251eb15aafd24d",
+      "diferencias": {
+        "data": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 1
+        },
+        "mods": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        },
+        "overwrite": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        }
+      },
+      "respuesta": {
+        "success": true,
+        "return_code": 0,
+        "mensaje": ""
+      },
+      "motor": {
+        "sha256": "1a264ca2a4d109d224cbffe41550611b1a4e2444c5e53a333bbfacac01074fa0",
+        "extracto": [
+          "INFO : Skyrim Patcher 5.0.0-beta",
+          "INFO : Pandora Mod 1 : Val3012 Behavior - v.1.0.0",
+          "INFO : Pandora Mod 2 : Pandora Base - v.1.0.0"
+        ]
+      }
+    },
+    "M2": {
+      "instancia": "inicial",
+      "barrera": true,
+      "inicio": "2026-12-31T13:33:34.913-03:00",
+      "fin": "2026-12-31T13:33:42.846-03:00",
+      "id": 2,
+      "estado": "rolled_back",
+      "motores": 1,
+      "perfil_estable": true,
+      "antes": {
+        "salida": "8858bd61f4dadc176e7cd2f8bf3092ecb5edf491c81d10b4ee3b4119b21a360f",
+        "ajustes": "620bca749f71555a4e996c0983635926f018911765c804073f469b71e3c4203d"
+      },
+      "despues": {
+        "salida": "8858bd61f4dadc176e7cd2f8bf3092ecb5edf491c81d10b4ee3b4119b21a360f",
+        "ajustes": "620bca749f71555a4e996c0983635926f018911765c804073f469b71e3c4203d"
+      },
+      "sha256_balance": "d7d9199cf43e86e4a8b0db4144a5c80d810b35dbb9050d15e8db07676ed45c31",
+      "diferencias": {
+        "data": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 1
+        },
+        "mods": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        },
+        "overwrite": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        }
+      },
+      "respuesta": {
+        "success": false,
+        "return_code": 0,
+        "mensaje": "Pandora terminó con código 0 pero Engine.log reporta 1 falla(s)."
+      },
+      "motor": {
+        "sha256": "66483307935b3f6412adeb4d5f1581f8ebb3cf3bd3c23bbec7fdd6fa9ffab94f",
+        "extracto": [
+          "ERROR : Pandora Assembler > Mod \"Val3012 Behavior\" > File \"<juego>/Data/Pandora_Engine/mod/scv3012/patches/magicbehavior.xml\" > Load > FAILED > Unexpected end of file has occurred. The following elements are not closed: hkcstring, Replace, patch. Line 1, position 80."
+        ]
+      }
+    },
+    "M3": {
+      "instancia": "inicial",
+      "barrera": true,
+      "inicio": "2026-12-31T13:33:53.871-03:00",
+      "fin": "2026-12-31T13:33:58.329-03:00",
+      "id": 3,
+      "estado": "rolled_back",
+      "motores": 0,
+      "perfil_estable": true,
+      "antes": {
+        "salida": "8858bd61f4dadc176e7cd2f8bf3092ecb5edf491c81d10b4ee3b4119b21a360f",
+        "ajustes": "620bca749f71555a4e996c0983635926f018911765c804073f469b71e3c4203d"
+      },
+      "despues": {
+        "salida": "8858bd61f4dadc176e7cd2f8bf3092ecb5edf491c81d10b4ee3b4119b21a360f",
+        "ajustes": "620bca749f71555a4e996c0983635926f018911765c804073f469b71e3c4203d"
+      },
+      "sha256_balance": "4ba28f62e54943941e79735eba77082b9756ceb83d2b17c20690955c7953ffa1",
+      "diferencias": {
+        "data": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 1
+        },
+        "mods": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        },
+        "overwrite": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        }
+      },
+      "respuesta": {
+        "success": false,
+        "return_code": null,
+        "mensaje": "Failed to execute Pandora: Dentro de MO2, Pandora leería otro Settings.json y no el que preparó Sky-Claw"
+      }
+    },
+    "Control-A": {
+      "instancia": "A",
+      "barrera": true,
+      "inicio": "2026-12-31T13:35:02.188-03:00",
+      "fin": "2026-12-31T13:35:12.842-03:00",
+      "id": 1,
+      "estado": "committed",
+      "motores": 1,
+      "perfil_estable": true,
+      "antes": {
+        "salida": "8858bd61f4dadc176e7cd2f8bf3092ecb5edf491c81d10b4ee3b4119b21a360f",
+        "ajustes": "620bca749f71555a4e996c0983635926f018911765c804073f469b71e3c4203d"
+      },
+      "despues": {
+        "salida": "bc0c23938b529cb5d373f53ddd3610eab773ffe057c6cd2d6c806894005e8ab6",
+        "ajustes": "620bca749f71555a4e996c0983635926f018911765c804073f469b71e3c4203d"
+      },
+      "sha256_balance": "f61c1f59776d1d0ffef3479c1efbdf302c3ff6e1087a09162ac0026bd50b0ebd",
+      "diferencias": {
+        "data": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 1
+        },
+        "mods": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        },
+        "overwrite": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        }
+      },
+      "respuesta": {
+        "success": true,
+        "return_code": 0,
+        "mensaje": ""
+      },
+      "motor": {
+        "sha256": "1a264ca2a4d109d224cbffe41550611b1a4e2444c5e53a333bbfacac01074fa0",
+        "extracto": [
+          "INFO : Skyrim Patcher 5.0.0-beta",
+          "INFO : Pandora Mod 1 : Val3012 Behavior - v.1.0.0",
+          "INFO : Pandora Mod 2 : Pandora Base - v.1.0.0"
+        ]
+      }
+    },
+    "M4-A": {
+      "instancia": "A",
+      "barrera": true,
+      "inicio": "2026-12-31T13:35:28.242-03:00",
+      "fin": "2026-12-31T13:35:39.358-03:00",
+      "id": 2,
+      "estado": "rolled_back",
+      "motores": 1,
+      "perfil_estable": true,
+      "antes": {
+        "salida": "e1e309061c699aa0709204ab8cf47a33f90a09b413e37b4ddcaf4ad2e2dd2ba6",
+        "ajustes": "620bca749f71555a4e996c0983635926f018911765c804073f469b71e3c4203d"
+      },
+      "despues": {
+        "salida": "e1e309061c699aa0709204ab8cf47a33f90a09b413e37b4ddcaf4ad2e2dd2ba6",
+        "ajustes": "620bca749f71555a4e996c0983635926f018911765c804073f469b71e3c4203d"
+      },
+      "sha256_balance": "e4555fd1c88f24d1929845bf18e789c351de9f3dd16b39b7e8c55290fb9e68ef",
+      "diferencias": {
+        "data": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 1
+        },
+        "mods": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        },
+        "overwrite": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        }
+      },
+      "respuesta": null,
+      "corte": {
+        "interrupcion": "2026-12-31T13:35:34.362-03:00",
+        "vivo_al_corte": true,
+        "residuos_pandora": 0,
+        "sha256_evento": "f789be03300672e2e68ee1cccd29310103374551b2c50792e409bec3ff0df8c1",
+        "cierre_ultima_conexion": "2026-12-31T16:35:34.391Z",
+        "fin_servidor": "2026-12-31T13:35:39.174-03:00"
+      }
+    },
+    "M5-A": {
+      "instancia": "A",
+      "barrera": true,
+      "inicio": "2026-12-31T13:36:16.678-03:00",
+      "fin": "2026-12-31T13:36:59.051-03:00",
+      "id": 3,
+      "estado": "pending",
+      "motores": 1,
+      "perfil_estable": true,
+      "antes": {
+        "salida": "e1e309061c699aa0709204ab8cf47a33f90a09b413e37b4ddcaf4ad2e2dd2ba6",
+        "ajustes": "620bca749f71555a4e996c0983635926f018911765c804073f469b71e3c4203d"
+      },
+      "despues": {
+        "salida": "ade26b382e858a00dc22b10a40979296df73fbe81428226cddae94b499e031f8",
+        "ajustes": "ae4f0b1c58ea600421c6441d6e9b104e99f123435b95ffb71a071962cd68711f"
+      },
+      "sha256_balance": "d712854c4b1d84af05813245af62a392684b5f26c3be926938f48fbeb25dde88",
+      "diferencias": {
+        "data": {
+          "nuevos": 1,
+          "faltantes": 0,
+          "alterados": 1
+        },
+        "mods": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        },
+        "overwrite": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        }
+      },
+      "respuesta": {
+        "success": false,
+        "return_code": null,
+        "mensaje": "Failed to execute Pandora: el teardown del worker no se pudo confirmar: el bridge MO2 no reconectó en 30.0s y nadie confirmó que el Job del worker quedó vacío"
+      },
+      "corte": {
+        "interrupcion": "2026-12-31T13:36:24.412-03:00",
+        "vivo_al_corte": true,
+        "residuos_pandora": 0,
+        "sha256_evento": "48d3e8e55604fbbd2ee7894ee8232a82e0ab9a55a4f9f401be140fe304cf1675",
+        "orden_cierre": "2026-12-31T13:36:24.412-03:00"
+      },
+      "cuarentena": {
+        "sha256": "7d48a280e0ea73144faa3cf49df6f13943907c1addb9b100dd69a953cc30d4fe",
+        "ambas_versiones_preservadas": true
+      }
+    },
+    "Control-B": {
+      "instancia": "B",
+      "barrera": true,
+      "inicio": "2026-12-31T13:44:24.967-03:00",
+      "fin": "2026-12-31T13:44:36.976-03:00",
+      "id": 1,
+      "estado": "committed",
+      "motores": 1,
+      "perfil_estable": true,
+      "antes": {
+        "salida": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+        "ajustes": "28f0dc6bbf67bd3f639439591c69696c01ca876f9d4b50d5f1fe272ac489d953"
+      },
+      "despues": {
+        "salida": "7a52592e3e7e5c39608b4f3ec30c9922f0a2175a393f6bba4381b55fcf639512",
+        "ajustes": "28f0dc6bbf67bd3f639439591c69696c01ca876f9d4b50d5f1fe272ac489d953"
+      },
+      "sha256_balance": "b2a3bab4cf2258ed9c511e1ae1a2c4ee7c3107b1988d70134f1a984ad5f02b96",
+      "diferencias": {
+        "data": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 1
+        },
+        "mods": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        },
+        "overwrite": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        }
+      },
+      "respuesta": {
+        "success": true,
+        "return_code": 0,
+        "mensaje": ""
+      },
+      "motor": {
+        "sha256": "1a264ca2a4d109d224cbffe41550611b1a4e2444c5e53a333bbfacac01074fa0",
+        "extracto": [
+          "INFO : Skyrim Patcher 5.0.0-beta",
+          "INFO : Pandora Mod 1 : Val3012 Behavior - v.1.0.0",
+          "INFO : Pandora Mod 2 : Pandora Base - v.1.0.0"
+        ]
+      }
+    },
+    "M4-B": {
+      "instancia": "B",
+      "barrera": true,
+      "inicio": "2026-12-31T13:44:50.999-03:00",
+      "fin": "2026-12-31T13:45:07.698-03:00",
+      "id": 2,
+      "estado": "rolled_back",
+      "motores": 1,
+      "perfil_estable": true,
+      "antes": {
+        "salida": "9d5654603b82b91e8181b0f8724fb3cac2791f4674c20ff55c471eba06dae735",
+        "ajustes": "28f0dc6bbf67bd3f639439591c69696c01ca876f9d4b50d5f1fe272ac489d953"
+      },
+      "despues": {
+        "salida": "9d5654603b82b91e8181b0f8724fb3cac2791f4674c20ff55c471eba06dae735",
+        "ajustes": "28f0dc6bbf67bd3f639439591c69696c01ca876f9d4b50d5f1fe272ac489d953"
+      },
+      "sha256_balance": "97e115303194b5dd48edef7a3c737d6e2516774b5349926a070d05788c4dc552",
+      "diferencias": {
+        "data": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 1
+        },
+        "mods": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        },
+        "overwrite": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        }
+      },
+      "respuesta": null,
+      "corte": {
+        "interrupcion": "2026-12-31T13:45:02.146-03:00",
+        "vivo_al_corte": true,
+        "residuos_pandora": 0,
+        "sha256_evento": "d10a0f9cbac63e7b1c2bf6abeb7872fc978165b43a0e4bbb614ad7ed25039f86",
+        "cierre_ultima_conexion": "2026-12-31T16:45:02.188Z",
+        "fin_servidor": "2026-12-31T13:45:07.644-03:00"
+      }
+    },
+    "M5-B": {
+      "instancia": "B",
+      "barrera": true,
+      "inicio": "2026-12-31T13:45:28.078-03:00",
+      "fin": "2026-12-31T13:45:40.260-03:00",
+      "id": 3,
+      "estado": "rolled_back",
+      "motores": 1,
+      "perfil_estable": true,
+      "antes": {
+        "salida": "9d5654603b82b91e8181b0f8724fb3cac2791f4674c20ff55c471eba06dae735",
+        "ajustes": "28f0dc6bbf67bd3f639439591c69696c01ca876f9d4b50d5f1fe272ac489d953"
+      },
+      "despues": {
+        "salida": "9d5654603b82b91e8181b0f8724fb3cac2791f4674c20ff55c471eba06dae735",
+        "ajustes": "28f0dc6bbf67bd3f639439591c69696c01ca876f9d4b50d5f1fe272ac489d953"
+      },
+      "sha256_balance": "8d0106903c317eaba27fa53ab535fb24005e16c29595955e7a6d34998010c090",
+      "diferencias": {
+        "data": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 1
+        },
+        "mods": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        },
+        "overwrite": {
+          "nuevos": 0,
+          "faltantes": 0,
+          "alterados": 0
+        }
+      },
+      "respuesta": {
+        "success": false,
+        "return_code": null,
+        "mensaje": "Failed to execute Pandora: No se pudo confirmar que MO2 siguiera abierto durante Pandora."
+      },
+      "corte": {
+        "interrupcion": "2026-12-31T13:45:36.156-03:00",
+        "vivo_al_corte": true,
+        "residuos_pandora": 0,
+        "sha256_evento": "1d755ad529aea99716c18d47bfa129098cd3c85f5f5b5c71bca10da055cf98a6",
+        "orden_cierre": "2026-12-31T13:45:36.162-03:00"
+      }
+    }
+  },
+  "archivos": {
+    "d5917e9db2a553507f3c886943c3ee7cfc980153a623f1615b812f4c7d0d14ee": {
+      "Engine.log": "7eecab87a990b53bceaf876dad15718502616b4cecda8dc516e4a239247f08c9",
+      "Pandora_Engine/ActiveMods.json": "b69ff9231e3d875d1128caf61f7f0dd7b2b0b2d5e22a805b79be4852920456a5",
+      "Pandora_Engine/PreviousOutput.txt": "9192931694fdd85a480224ea57b62c8bd2e861a9d188accbe9cca74557c23bbc",
+      "SKSE/Plugins/fnis_aa/config.json": "7865649f40b68c8bf90164b207113298a47ddc04e63fb28abf96448164ba6cc3",
+      "meshes/actors/character/Behaviors/0_Master.hkx": "bd3ba251f71b97a64907bde1447b42f8812e0e47942e371b64487bfae6677f27",
+      "meshes/actors/character/Behaviors/magicbehavior.hkx": "b7d3bc5ec4927894502ce0b384dd6827cd3a1a88781f53173630e6abac442ec9",
+      "meshes/actors/character/Behaviors/magicmountedbehavior.hkx": "11c63919b1bf955156e3a69be8bf6e3791e889762e3027137af4135d97cab06b",
+      "meshes/animationdatasinglefile.txt": "eb0db395ee48e894e5d3de2e3ebcb62294b3f3786a0265269251e3358dc765cb",
+      "meshes/animationsetdatasinglefile.txt": "2598b5a040f5d8f3478aa15613e19f810b61c977f2ef991748d11b75440b765d"
+    },
+    "8858bd61f4dadc176e7cd2f8bf3092ecb5edf491c81d10b4ee3b4119b21a360f": {
+      "Engine.log": "1a264ca2a4d109d224cbffe41550611b1a4e2444c5e53a333bbfacac01074fa0",
+      "Pandora_Engine/ActiveMods.json": "b69ff9231e3d875d1128caf61f7f0dd7b2b0b2d5e22a805b79be4852920456a5",
+      "Pandora_Engine/PreviousOutput.txt": "3b11475a466814941f7382f66673fd399d97d7ee2cd58a04dd10d766114af7c5",
+      "SKSE/Plugins/fnis_aa/config.json": "7865649f40b68c8bf90164b207113298a47ddc04e63fb28abf96448164ba6cc3",
+      "meshes/actors/character/Behaviors/0_Master.hkx": "bd3ba251f71b97a64907bde1447b42f8812e0e47942e371b64487bfae6677f27",
+      "meshes/actors/character/Behaviors/magicbehavior.hkx": "95dce250f951134691407161236bbcc82dcd32f240bafb6d9d6d8550db474604",
+      "meshes/actors/character/Behaviors/magicmountedbehavior.hkx": "11c63919b1bf955156e3a69be8bf6e3791e889762e3027137af4135d97cab06b",
+      "meshes/animationdatasinglefile.txt": "eb0db395ee48e894e5d3de2e3ebcb62294b3f3786a0265269251e3358dc765cb",
+      "meshes/animationsetdatasinglefile.txt": "2598b5a040f5d8f3478aa15613e19f810b61c977f2ef991748d11b75440b765d"
+    },
+    "bc0c23938b529cb5d373f53ddd3610eab773ffe057c6cd2d6c806894005e8ab6": {
+      "Engine.log": "1a264ca2a4d109d224cbffe41550611b1a4e2444c5e53a333bbfacac01074fa0",
+      "Pandora_Engine/ActiveMods.json": "b69ff9231e3d875d1128caf61f7f0dd7b2b0b2d5e22a805b79be4852920456a5",
+      "Pandora_Engine/PreviousOutput.txt": "3b11475a466814941f7382f66673fd399d97d7ee2cd58a04dd10d766114af7c5",
+      "SKSE/Plugins/fnis_aa/config.json": "7865649f40b68c8bf90164b207113298a47ddc04e63fb28abf96448164ba6cc3",
+      "meshes/actors/character/Behaviors/0_Master.hkx": "bd3ba251f71b97a64907bde1447b42f8812e0e47942e371b64487bfae6677f27",
+      "meshes/actors/character/Behaviors/magicbehavior.hkx": "b7d3bc5ec4927894502ce0b384dd6827cd3a1a88781f53173630e6abac442ec9",
+      "meshes/actors/character/Behaviors/magicmountedbehavior.hkx": "11c63919b1bf955156e3a69be8bf6e3791e889762e3027137af4135d97cab06b",
+      "meshes/animationdatasinglefile.txt": "eb0db395ee48e894e5d3de2e3ebcb62294b3f3786a0265269251e3358dc765cb",
+      "meshes/animationsetdatasinglefile.txt": "2598b5a040f5d8f3478aa15613e19f810b61c977f2ef991748d11b75440b765d"
+    },
+    "e1e309061c699aa0709204ab8cf47a33f90a09b413e37b4ddcaf4ad2e2dd2ba6": {
+      "Engine.log": "1a264ca2a4d109d224cbffe41550611b1a4e2444c5e53a333bbfacac01074fa0",
+      "Pandora_Engine/ActiveMods.json": "b69ff9231e3d875d1128caf61f7f0dd7b2b0b2d5e22a805b79be4852920456a5",
+      "Pandora_Engine/PreviousOutput.txt": "3b11475a466814941f7382f66673fd399d97d7ee2cd58a04dd10d766114af7c5",
+      "SKSE/Plugins/fnis_aa/config.json": "7865649f40b68c8bf90164b207113298a47ddc04e63fb28abf96448164ba6cc3",
+      "marca-sintetica-recuperacion-3012.txt": "5a5022514631dd2ae6bf4bcc99dcf176d8dfc5e408558a72ffcebad26b113004",
+      "meshes/actors/character/Behaviors/0_Master.hkx": "bd3ba251f71b97a64907bde1447b42f8812e0e47942e371b64487bfae6677f27",
+      "meshes/actors/character/Behaviors/magicbehavior.hkx": "b7d3bc5ec4927894502ce0b384dd6827cd3a1a88781f53173630e6abac442ec9",
+      "meshes/actors/character/Behaviors/magicmountedbehavior.hkx": "11c63919b1bf955156e3a69be8bf6e3791e889762e3027137af4135d97cab06b",
+      "meshes/animationdatasinglefile.txt": "eb0db395ee48e894e5d3de2e3ebcb62294b3f3786a0265269251e3358dc765cb",
+      "meshes/animationsetdatasinglefile.txt": "2598b5a040f5d8f3478aa15613e19f810b61c977f2ef991748d11b75440b765d"
+    },
+    "ade26b382e858a00dc22b10a40979296df73fbe81428226cddae94b499e031f8": {
+      "Engine.log": "13dce0020821e24234dda567b2c636bcae83825b6c75eff9a64469a6e11afbb9",
+      "Pandora_Engine/ActiveMods.json": "b69ff9231e3d875d1128caf61f7f0dd7b2b0b2d5e22a805b79be4852920456a5",
+      "Pandora_Engine/PreviousOutput.txt": "9192931694fdd85a480224ea57b62c8bd2e861a9d188accbe9cca74557c23bbc",
+      "SKSE/Plugins/fnis_aa/config.json": "7865649f40b68c8bf90164b207113298a47ddc04e63fb28abf96448164ba6cc3",
+      "meshes/actors/character/Behaviors/0_Master.hkx": "bd3ba251f71b97a64907bde1447b42f8812e0e47942e371b64487bfae6677f27",
+      "meshes/actors/character/Behaviors/magicbehavior.hkx": "b7d3bc5ec4927894502ce0b384dd6827cd3a1a88781f53173630e6abac442ec9",
+      "meshes/actors/character/Behaviors/magicmountedbehavior.hkx": "11c63919b1bf955156e3a69be8bf6e3791e889762e3027137af4135d97cab06b",
+      "meshes/animationdatasinglefile.txt": "eb0db395ee48e894e5d3de2e3ebcb62294b3f3786a0265269251e3358dc765cb",
+      "meshes/animationsetdatasinglefile.txt": "2598b5a040f5d8f3478aa15613e19f810b61c977f2ef991748d11b75440b765d"
+    },
+    "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a": {},
+    "7a52592e3e7e5c39608b4f3ec30c9922f0a2175a393f6bba4381b55fcf639512": {
+      "Engine.log": "1a264ca2a4d109d224cbffe41550611b1a4e2444c5e53a333bbfacac01074fa0",
+      "Pandora_Engine/ActiveMods.json": "b69ff9231e3d875d1128caf61f7f0dd7b2b0b2d5e22a805b79be4852920456a5",
+      "Pandora_Engine/PreviousOutput.txt": "b82c3f18a91cab80ca1f950c3dfe16fbbcf51d4ca92c3fad5166241e00e9139b",
+      "SKSE/Plugins/fnis_aa/config.json": "7865649f40b68c8bf90164b207113298a47ddc04e63fb28abf96448164ba6cc3",
+      "meshes/actors/character/Behaviors/0_Master.hkx": "bd3ba251f71b97a64907bde1447b42f8812e0e47942e371b64487bfae6677f27",
+      "meshes/actors/character/Behaviors/magicbehavior.hkx": "b7d3bc5ec4927894502ce0b384dd6827cd3a1a88781f53173630e6abac442ec9",
+      "meshes/actors/character/Behaviors/magicmountedbehavior.hkx": "11c63919b1bf955156e3a69be8bf6e3791e889762e3027137af4135d97cab06b",
+      "meshes/animationdatasinglefile.txt": "eb0db395ee48e894e5d3de2e3ebcb62294b3f3786a0265269251e3358dc765cb",
+      "meshes/animationsetdatasinglefile.txt": "2598b5a040f5d8f3478aa15613e19f810b61c977f2ef991748d11b75440b765d"
+    },
+    "9d5654603b82b91e8181b0f8724fb3cac2791f4674c20ff55c471eba06dae735": {
+      "Engine.log": "1a264ca2a4d109d224cbffe41550611b1a4e2444c5e53a333bbfacac01074fa0",
+      "Pandora_Engine/ActiveMods.json": "b69ff9231e3d875d1128caf61f7f0dd7b2b0b2d5e22a805b79be4852920456a5",
+      "Pandora_Engine/PreviousOutput.txt": "b82c3f18a91cab80ca1f950c3dfe16fbbcf51d4ca92c3fad5166241e00e9139b",
+      "SKSE/Plugins/fnis_aa/config.json": "7865649f40b68c8bf90164b207113298a47ddc04e63fb28abf96448164ba6cc3",
+      "marca-sintetica-recuperacion-3012.txt": "5a5022514631dd2ae6bf4bcc99dcf176d8dfc5e408558a72ffcebad26b113004",
+      "meshes/actors/character/Behaviors/0_Master.hkx": "bd3ba251f71b97a64907bde1447b42f8812e0e47942e371b64487bfae6677f27",
+      "meshes/actors/character/Behaviors/magicbehavior.hkx": "b7d3bc5ec4927894502ce0b384dd6827cd3a1a88781f53173630e6abac442ec9",
+      "meshes/actors/character/Behaviors/magicmountedbehavior.hkx": "11c63919b1bf955156e3a69be8bf6e3791e889762e3027137af4135d97cab06b",
+      "meshes/animationdatasinglefile.txt": "eb0db395ee48e894e5d3de2e3ebcb62294b3f3786a0265269251e3358dc765cb",
+      "meshes/animationsetdatasinglefile.txt": "2598b5a040f5d8f3478aa15613e19f810b61c977f2ef991748d11b75440b765d"
+    }
+  },
+  "regresiones": {
+    "M4": {
+      "commit": "7e9a09679c6813f2d3c14b8d04a244f862740359",
+      "estado": "committed",
+      "id": 5,
+      "salida_igual": false,
+      "sha256_balance": "839bd76e3e5669cfbd6d72b004f674e7224b024a69bd17e0f13e1dc853dc9dc5"
+    },
+    "M5": {
+      "commit": "7e9a09679c6813f2d3c14b8d04a244f862740359",
+      "estado": "committed",
+      "id": 3,
+      "salida_igual": false,
+      "sha256_balance": "33162ca573ab69212fe030926c72b2d321c51c676a0f93e8143176926ad9ba27"
+    }
+  }
+}
