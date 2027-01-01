@@ -44,7 +44,10 @@ def texto_de_plugins(datos: bytes) -> str:
 def texto_de_plugins_tolerante(datos: bytes) -> str:
     """Como :func:`texto_de_plugins`, para quien prefiere un nombre roto antes que perder la lista entera."""
     sin_bom = datos.removeprefix(codecs.BOM_UTF8)
-    como_utf8 = sin_bom.decode("utf-8", errors="replace")
+    try:
+        return sin_bom.decode("utf-8")
+    except UnicodeDecodeError:
+        como_utf8 = sin_bom.decode("utf-8", errors="replace")
     rotos = como_utf8.count("\ufffd")
     enteros = sum(not letra.isascii() for letra in como_utf8) - rotos
     # Es una lista UTF-8 dañada, y leerla como cp1252 rompería todos los acentos sanos, si trae BOM, una letra
