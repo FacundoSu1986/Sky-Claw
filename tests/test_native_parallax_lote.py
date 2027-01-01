@@ -268,6 +268,26 @@ async def test_el_exportador_recibe_la_altura_normalizada_a_0_1(escenario: Escen
     assert altura.shape == (64, 64) and float(altura.min()) == 0.0 and float(altura.max()) == 1.0
 
 
+@pytest.mark.parametrize("filtro", list(FiltroDeIntegracion))
+async def test_una_salida_anterior_al_cambio_numerico_se_regenera_una_sola_vez(
+    escenario: Escenario, monkeypatch: pytest.MonkeyPatch, filtro: FiltroDeIntegracion
+) -> None:
+    normal = escenario.normal("muro01")
+    parametros = ParametrosDelLote(filtro=filtro, escribir_revision=True)
+    entorno = lote._entorno()
+    with monkeypatch.context() as anterior:
+        anterior.setattr(lote, "_entorno", lambda: tuple(par for par in entorno if par[0] != "integrador"))
+        await escenario.lote([normal], parametros=parametros)
+    clave_anterior = escenario.manifiesto().entradas[0].clave_de_cache
+    regenerada = await escenario.lote([normal], parametros=parametros)
+    assert regenerada.archivos[0].efecto is EfectoDeSalida.REEMPLAZADA
+    actual = escenario.manifiesto().entradas[0]
+    assert actual.clave_de_cache != clave_anterior
+    assert dict(actual.procedencia.entorno)["integrador"] == "pcg-rfft2-v1"
+    repetida = await escenario.lote([normal], parametros=parametros)
+    assert repetida.archivos[0].efecto is EfectoDeSalida.OMITIDA
+
+
 async def test_los_parametros_que_cambian_los_bytes_cambian_la_clave_y_los_que_no_la_dejan(
     escenario: Escenario,
 ) -> None:
@@ -602,15 +622,127 @@ async def test_un_archivo_ilegible_no_frena_a_los_demas(escenario: Escenario) ->
     assert not informe.completo
 
 
+@pytest.mark.parametrize("convencion", list(ConvencionNormal))
+@pytest.mark.parametrize("filtro", list(FiltroDeIntegracion))
+async def test_neutra_uniforme_con_alfa_variable_no_tapa_una_salida_anterior(
+    escenario: Escenario, convencion: ConvencionNormal, filtro: FiltroDeIntegracion
+) -> None:
+    previa = escenario.normal("muro01")
+    await escenario.lote([previa])
+    destino = escenario.disco(previa.ruta_de_salida)
+    original = destino.read_bytes()
+    pixeles = np.full((64, 64, 4), (128, 127, 255, 0), dtype=np.uint8)
+    pixeles[1::2, :, 3] = 255  # En RGBA el alfa de otra señal no es dirección.
+    imagen.fromarray(pixeles).save(previa.ruta_absoluta)
+    inclinada = escenario.normal("muro02")
+    pixeles[:, :, 0] = 173
+    imagen.fromarray(pixeles).save(inclinada.ruta_absoluta)
+    parametros = ParametrosDelLote(convencion=convencion, filtro=filtro, bordes=Bordes.NEUMANN, escribir_revision=True)
+    informe = await escenario.lote([previa, inclinada], parametros=parametros)
+    assert _estados(informe) == {
+        previa.ruta_de_salida: EstadoDeArchivo.EN_REVISION,
+        inclinada.ruta_de_salida: EstadoDeArchivo.ESCRITA,
+    }
+    assert informe.completo and "rango" in informe.archivos[0].detalle
+    assert informe.archivos[0].motivos == (lote.MOTIVO_SIN_CONTENIDO,)
+    assert informe.archivos[0].salida_anterior is not None
+    assert destino.read_bytes() == original
+    assert len(escenario.exportador.alturas) == 2
+
+
 async def test_una_textura_plana_no_tiene_relieve_que_exportar(escenario: Escenario) -> None:
     plana = escenario.normal("muro01")
     imagen.fromarray(np.full((64, 64, 3), (128, 128, 255), dtype=np.uint8), mode="RGB").save(plana.ruta_absoluta)
 
     informe = await escenario.lote([plana])
 
-    assert informe.archivos[0].estado is EstadoDeArchivo.NO_PROCESADA
+    assert informe.completo and informe.archivos[0].estado is EstadoDeArchivo.EN_REVISION
+    assert informe.archivos[0].motivos == (lote.MOTIVO_SIN_CONTENIDO,)
     assert "rango" in informe.archivos[0].detalle
     assert escenario.exportador.alturas == []
+    assert not escenario.raiz.exists()
+
+
+@pytest.mark.parametrize("bordes", list(Bordes))
+@pytest.mark.parametrize("escribir", [False, True])
+async def test_la_neutra_no_publica_nada_pero_permite_retirar_otras_salidas_solo_si_se_pidio(
+    escenario: Escenario, bordes: Bordes, escribir: bool
+) -> None:
+    plana = escenario.normal("incluida")
+    fuera = escenario.normal("anterior")
+    await escenario.lote([plana, fuera])
+    anterior = escenario.disco(plana.ruta_de_salida).read_bytes()
+    escenario.exportador.alturas.clear()
+    imagen.new("RGB", (64, 64), (127, 128, 255)).save(plana.ruta_absoluta)
+    for retirar in (False, True):
+        parametros = ParametrosDelLote(bordes=bordes, escribir_revision=escribir, retirar_no_incluidas=retirar)
+        informe = await escenario.lote([plana], parametros=parametros, decisor=lambda _: _AUTOACEPTAR)
+        (r,) = informe.archivos
+        assert informe.completo
+        assert r.estado is EstadoDeArchivo.EN_REVISION and r.veredicto is Veredicto.REVIEW
+        assert r.motivos == (lote.MOTIVO_SIN_CONTENIDO,)
+        assert r.metricas is None and r.amplitud is None
+        assert r.efecto is None and r.sha256_salida is None
+        assert not escenario.exportador.alturas
+        assert escenario.disco(plana.ruta_de_salida).read_bytes() == anterior
+        assert informe.retiradas == ((fuera.ruta_de_salida,) if retirar else ())
+        assert escenario.disco(fuera.ruta_de_salida).exists() is not retirar
+        assert "anterior" in r.detalle
+        if retirar:
+            assert r.salida_anterior is not None
+            assert r.salida_anterior.sha256_salida == hashlib.sha256(anterior).hexdigest()
+        else:
+            # La corrida de solo revisión no abre el escritor ni certifica un DDS sin comprobarlo.
+            assert r.salida_anterior is None and informe.conservadas == ()
+
+
+async def test_una_neutra_no_oculta_otra_entrada_rota_ni_autoriza_retiros_en_ese_caso(escenario: Escenario) -> None:
+    previa = escenario.normal("previa")
+    await escenario.lote([previa])
+    anterior = escenario.disco(previa.ruta_de_salida).read_bytes()
+    neutra = escenario.normal("plana")
+    imagen.new("RGB", (64, 64), (128, 127, 255)).save(neutra.ruta_absoluta)
+    rota = escenario.normal("ilegible")
+    rota.ruta_absoluta.write_bytes(b"roto")
+    informe = await escenario.lote([neutra, rota], parametros=ParametrosDelLote(retirar_no_incluidas=True))
+    assert not informe.completo and not informe.retiradas
+    assert _estados(informe) == {
+        neutra.ruta_de_salida: EstadoDeArchivo.EN_REVISION,
+        rota.ruta_de_salida: EstadoDeArchivo.NO_PROCESADA,
+    }
+    assert escenario.disco(previa.ruta_de_salida).read_bytes() == anterior
+
+
+@pytest.mark.parametrize("preparar", ["retiro", "otra_textura"])
+async def test_una_neutra_conserva_el_aviso_si_se_interrumpe_la_escritura(escenario: Escenario, preparar: str) -> None:
+    previa = escenario.normal("previa")
+    await escenario.lote([previa])
+    destino = escenario.disco(previa.ruta_de_salida)
+    original = destino.read_bytes()
+    imagen.new("RGB", (64, 64), (127, 128, 255)).save(previa.ruta_absoluta)
+
+    def interrumpir() -> None:
+        raise OSError("falló la comprobación de origen")
+
+    entradas = [previa] if preparar == "retiro" else [previa, escenario.normal("otra")]
+    informe = await escenario.lote(
+        entradas,
+        parametros=ParametrosDelLote(retirar_no_incluidas=preparar == "retiro", escribir_revision=True),
+        antes_de_escribir=interrumpir,
+    )
+    assert informe.interrupcion and not informe.completo
+    assert destino.read_bytes() == original
+    retenida = informe.archivos[0]
+    assert retenida.estado is EstadoDeArchivo.EN_REVISION and retenida.salida_anterior is None
+    assert "puede seguir en uso" in retenida.detalle
+
+
+async def test_la_pendiente_periodica_sin_altura_no_se_disfraza_de_neutra(escenario: Escenario) -> None:
+    inclinada = escenario.normal("inclinada")
+    imagen.new("RGB", (64, 64), (172, 128, 247)).save(inclinada.ruta_absoluta)
+    informe = await escenario.lote([inclinada])
+    assert not informe.completo and informe.archivos[0].estado is EstadoDeArchivo.NO_PROCESADA
+    assert lote.MOTIVO_SIN_CONTENIDO not in informe.archivos[0].motivos
 
 
 async def test_un_lado_que_no_es_potencia_de_2_falla_su_ruta_con_el_motivo_del_exportador(escenario: Escenario) -> None:
@@ -1097,7 +1229,7 @@ async def test_una_salida_previa_ausente_no_se_intenta_reconstruir_sin_fuente(es
     assert not escenario.disco(previa.ruta_de_salida).exists()
 
 
-@pytest.mark.parametrize("problema", ["sin_contenido", "ilegible", "revision"])
+@pytest.mark.parametrize("problema", ["sin_contenido", "neutra", "ilegible", "revision"])
 async def test_la_salida_previa_de_una_entrada_retenida_no_duplica_la_ruta_en_el_informe(
     escenario: Escenario, problema: str
 ) -> None:
@@ -1117,6 +1249,8 @@ async def test_la_salida_previa_de_una_entrada_retenida_no_duplica_la_ruta_en_el
     anterior = escenario.disco(previa.ruta_de_salida).read_bytes()
     if problema == "sin_contenido":
         _escribir_normal_casi_plana(previa.ruta_absoluta)
+    elif problema == "neutra":
+        imagen.new("RGB", (64, 64), (128, 127, 255)).save(previa.ruta_absoluta)
     elif problema == "ilegible":
         previa.ruta_absoluta.write_bytes(b"normal rota")
 
@@ -1358,6 +1492,7 @@ def test_los_parametros_de_procedencia_estan_congelados_por_igualdad_literal() -
         "version_del_lote": "np-a0a.v1",
         "convencion": "opengl",
         "bordes": "neumann",
+        "neutro": "balance-por-eje-v1",
         "escala_x": 2.0,
         "escala_y": -0.5,
         "normalizacion": "percentiles",
@@ -1384,6 +1519,8 @@ def test_los_valores_del_lote_son_inmutables_y_con_slots() -> None:
     [
         ({"escala_x": 0.0}, "escala_x"),
         ({"escala_y": 0.0}, "escala_y"),
+        ({"escala_x": 1e155}, "escala_x"),
+        ({"escala_y": -1e-170}, "escala_y"),
         ({"percentil_bajo": 5.0}, "MIN_MAX no usa percentiles"),  # uno solo de los dos, con MIN_MAX
         ({"percentil_alto": 95.0}, "MIN_MAX no usa percentiles"),
         ({"normalizacion": ModoNormalizacion.PERCENTILES, "percentil_bajo": 5.0}, "percentil"),
@@ -1662,7 +1799,8 @@ def test_sin_la_version_de_una_dependencia_el_entorno_no_se_inventa(monkeypatch:
 def test_el_entorno_tiene_las_versiones_instaladas_ordenadas_por_nombre() -> None:
     entorno = dict(lote._entorno())
 
-    assert list(entorno) == ["numpy", "pillow", "plataforma", "python"]
+    assert list(entorno) == ["integrador", "numpy", "pillow", "plataforma", "python"]
+    assert entorno["integrador"] == "pcg-rfft2-v1"
     assert entorno["numpy"] == importlib.metadata.version("numpy")
     assert entorno["pillow"] == importlib.metadata.version("pillow")
     assert entorno["plataforma"] == sys.platform and entorno["python"] == platform.python_version()

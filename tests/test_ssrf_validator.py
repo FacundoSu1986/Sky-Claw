@@ -6,6 +6,8 @@ se fuerza la IP resuelta para cada hostname y se verifica el bloqueo.
 
 from __future__ import annotations
 
+import socket
+
 import pytest
 
 from sky_claw.app.core.validators.ssrf import SSRFValidator
@@ -51,3 +53,17 @@ def test_ipv4_mapped_de_ip_publica_pasa() -> None:
 def test_ip_publica_pasa() -> None:
     result = _validator_for("93.184.216.34").validate("https://example.com/")
     assert result.is_valid is True
+
+
+def test_una_direccion_que_no_es_ip_bloquea_aunque_haya_otra_publica(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Un Python sin IPv6 entrega ``(familia, bytes)`` en vez de una IP: no se puede validar, no pasa.
+
+    Convertirla a texto la volvería ``"10"``, que no parsea como IP y se saltearía.
+    """
+    publica = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))
+    cruda = (socket.AF_INET6, socket.SOCK_STREAM, 6, "", (10, b"\x00\x00"))
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_args, **_kwargs: [publica, cruda])
+
+    result = SSRFValidator().validate("https://example.com/")
+
+    assert result.is_valid is False

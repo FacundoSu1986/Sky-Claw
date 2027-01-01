@@ -13,6 +13,28 @@ Los `AGENTS.md` de subárbol son punteros de alcance y no reemplazan esta guía.
 
 Gestión de mods de Skyrim SE/AE vía Mod Organizer 2 (LOOT, xEdit, DynDOLOD…).
 
+## Operar Sky-Claw en un rig
+
+1. Esperá a que terminen los trabajos y usá solo el botón «Cerrar Sky-Claw».
+   Nunca uses `Stop-Process` ni `taskkill`. Un cierre brusco puede dejar un lock huérfano
+   y poner la instancia de MO2 en cuarentena al reiniciar.
+2. Antes de liberar la cuarentena, comprobá en el Administrador de tareas que no quedan
+   Sky-Claw de la sesión anterior, workers (`--vfs-worker`), MO2, LOOT ni otros procesos
+   del trabajo. Revisá el perfil y los archivos afectados. Si hay dudas, no liberes.
+   Registrá qué verificaste y cómo, sin copiar los marcadores de ejemplo.
+   - En la GUI actual, usá «Liberar cuarentena» en la etapa 9 solo si se ofrece
+     para un lock huérfano sin trabajo registrado ni trabajos activos.
+   - Por CLI, cerrá también la GUI y verificá que no quede ningún Sky-Claw. Usá la
+     raíz de la misma instancia y reemplazá ambos valores entre ángulos:
+     `.\SkyClawApp.exe --mode vfs-quarantine --vfs-quarantine-action release --mo2-root "<MO2>" --vfs-evidence "<qué verificaste y cómo>"`
+3. Si falta `mo2_root` en la configuración, pasá `--mo2-root "<MO2>"` con la carpeta
+   de `ModOrganizer.exe`. En Windows el valor por defecto es `C:\MO2Portable`.
+   Si no se encuentra el ejecutable, no arranca el broker y la guarda F8 bloquea LOOT.
+4. Con `plugin_python` en la lista negra de MO2 o un puente desactualizado, LOOT
+   puede quedar bloqueado. Avisá al usuario antes de modificar MO2, el plugin o el puente.
+   Si autoriza reinstalar el puente, cerrá MO2, ejecutá
+   `.\SkyClawApp.exe --mode install-vfs-bridge --mo2-root "<MO2>"` y volvé a abrir MO2.
+
 ## Convenciones
 
 - **Tests y comentarios de código en español** (convención del repo).
@@ -27,16 +49,17 @@ Gestión de mods de Skyrim SE/AE vía Mod Organizer 2 (LOOT, xEdit, DynDOLOD…)
   `ruff check sky_claw/ scripts/ tests/` **y**
   `ruff format --check sky_claw/ scripts/ tests/`.
   `mypy sky_claw/ scripts/` corre bloqueante **pero no cubre todo**: `pyproject.toml`
-  tiene `ignore_errors = true` para una **lista explícita** de módulos que todavía
-  tienen errores. No usa comodines, así que un módulo nuevo nace chequeado, y con los
-  flags estrictos: `strict = true` en un override se aplica a todo el proyecto. La lista
-  solo se achica (ancla: `tests/test_mypy_exencion_explicita.py`). Las versiones de
+  tiene un bloque de deuda (`disable_error_code`) por cada módulo que todavía tiene
+  errores, con los códigos que calla. Ningún módulo sale entero sin type-check y no hay
+  comodines, así que un módulo nuevo nace chequeado, y con los flags estrictos:
+  `strict = true` en un override se aplica a todo el proyecto. La deuda solo se
+  achica (ancla: `tests/test_mypy_exencion_explicita.py`). Las versiones de
   ruff y mypy están fijadas con `==` y son las mismas en el extra `dev`, `uv.lock` y
   el hook de pre-commit: para subir una se cambian los tres juntos (ancla:
   `tests/test_gates_version_fijada.py`). `BLE001` de ruff,
   en cambio, sigue exento en todo `sky_claw/app/**`. Antes de confiar en que un gate te
-  cubre, verificá que tu archivo no esté en la lista de exentos — si lo está, ese
-  código sale a producción sin type-check.
+  cubre, fijate si tu archivo tiene un bloque de deuda: los códigos que nombra salen a
+  producción sin chequear en ese módulo.
 - Una rama + un PR por cambio; no commitear directo a `main`. El revisor
   automático (`qodo-merge-adversarial.yml`) corre **solo** en `pull_request`:
   un push directo saltea el único control que empíricamente ataja defectos acá.

@@ -36,7 +36,6 @@ from sky_claw.app.gui.controllers.loot_resultado import extraer_resumen_loot
 from sky_claw.app.gui.controllers.ritual_runner import summarize_ritual_result
 from sky_claw.local.tools import cierre_historial
 from sky_claw.local.tools.cierre_historial import AVISO_HISTORIAL, commitear_o_avisar
-from sky_claw.local.tools.grass_cache_service import GrassCacheService
 from sky_claw.local.tools.synthesis_runner import SynthesisResult, SynthesisRunner
 from sky_claw.local.tools.synthesis_service import SynthesisPipelineService
 from sky_claw.local.tools.tool_result import aviso_de_historial, normalize_tool_result
@@ -46,7 +45,6 @@ from tests import test_loot_service as _loot
 from tests import test_pandora_service as _pandora
 from tests import test_synthesis_rollback_honesto as _synthesis
 from tests import test_xedit_service as _xedit
-from tests._loot_evidencia import sembrar_sort_loot_commiteado
 from tests.test_synthesis_rollback_honesto import mock_path_resolver as resolver_de_synthesis  # noqa: F401 — fixture
 
 _RAIZ = pathlib.Path(__file__).resolve().parents[1] / "sky_claw"
@@ -108,6 +106,10 @@ _COMMITS_DIRECTOS: dict[tuple[str, str], str] = {
     ),
     ("app/orchestrator/sync_engine.py::SyncEngine._check_and_update_mod", "commit_transaction"): (
         "propaga; producción construye SyncEngine sin rollback_manager (ver el test de abajo)"
+    ),
+    ("local/mo2/wb315_activacion.py::_Operacion.ejecutar", "commit_transaction"): (
+        "Sin commit no hay recibo. Tras despachar a MO2 se preservan el respaldo y la reserva "
+        "para reconciliar, sin anunciar éxito (test_wb315_activacion_transaccion.py, cortes commit y flight)."
     ),
     ("local/mo2/wrye_bash_binding.py::PreparedWryeBackend._bajo_reserva", "commit_transaction"): (
         "propaga y retiene la reserva: la etapa exige la transacción COMMITTED"
@@ -387,12 +389,7 @@ async def _receta_quick_auto_clean(e: _Entorno) -> _Corrida:
 
 
 async def _receta_grass(e: _Entorno) -> _Corrida:
-    await sembrar_sort_loot_commiteado(
-        e.journal,
-        e.tmp_path / "mo2" / "profiles" / "Default" / "loadorder.txt",
-        agent_id=GrassCacheService.LOOT_AGENT_ID,
-    )
-    servicio, _colab = _grass._servicio(e.tmp_path, journal=e.journal)
+    servicio, _colab = await _grass._servicio_con_loot_vigente(e.tmp_path, e.journal)
     return lambda: servicio.generate(_grass._PAYLOAD)
 
 
@@ -434,6 +431,10 @@ async def _receta_synthesis_promovida(e: _Entorno) -> _Corrida:
     """El clon ya se promovió al perfil real cuando se confirma la transacción diferida."""
     clon = _synthesis_promocion._fake_clone(e.tmp_path)
     estrategia = _synthesis_promocion._strategy(e.journal, clon, promoted=True)
+    # Este escenario aísla el aviso del historial de una etapa cuya activación ya se verificó.
+    estrategia._inspeccionar_activacion = MagicMock(
+        return_value={"disponible": True, "perfil_listo": True, "cambios_requeridos": []}
+    )
     return lambda: estrategia.execute({"patcher_ids": ["a"]})
 
 

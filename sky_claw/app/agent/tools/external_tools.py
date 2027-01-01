@@ -23,6 +23,7 @@ from sky_claw.app.agent.tools.aprobacion_corridas import PLAZO_APROBACION_EN_ROU
 from sky_claw.app.security.network_gateway import GatewayTCPConnector, NetworkGateway
 from sky_claw.app.security.sanitize import sanitize_for_prompt
 from sky_claw.local.mo2.candado_de_mods import SIN_CANDADO, CandadoDeModsError, candado_de_mods
+from sky_claw.local.tools.synthesis_cableado import SUBCARPETA_DEL_CLI_DE_SYNTHESIS
 
 logger = logging.getLogger(__name__)
 
@@ -70,14 +71,9 @@ _AVISO_PERSISTENCIA = (
 # todo `sky_claw/app/**` (review #455).
 _FALLOS_DE_PERSISTENCIA = (OSError, ValueError, TypeError)
 
-# Subcarpeta de `install_dir` donde vive el Synthesis CLI compilado (PR-4b2).
-SUBCARPETA_DEL_CLI_DE_SYNTHESIS = "SynthesisCLI"
-
-# Limitación declarada de PR-4b2: SYNTHESIS_EXE se fija sólo en la sesión viva. La siembra
-# al arranque vive en app_context.py (zona D-01) y queda para un PR coordinado.
 _AVISO_SYNTHESIS_EXE = (
-    "SYNTHESIS_EXE quedó fijado sólo en esta sesión: tras reiniciar, volvé a correr "
-    "setup_tools con synthesis (idempotente, sin red) o declará SYNTHESIS_EXE."
+    "Se guardó la ruta del CLI de Synthesis. Al reiniciar se verifica la instalación. "
+    "Si configurás SYNTHESIS_EXE, esa ruta tiene prioridad."
 )
 
 
@@ -189,15 +185,15 @@ def _marcar_grass_cache_helper(mods: list[Any]) -> list[bool]:
     return marcas
 
 
-def _estado_de_consumo_de_pasto(mo2: Any | None, profile: str | None) -> tuple[tuple[str, ...] | None, list[str]]:
-    """Mods con Grass Cache Helper NG habilitados en el perfil (detectados por contenido) y advertencias.
+def _estado_de_consumo_de_pasto(mo2: Any | None, profile: str | None) -> tuple[bool | None, list[str]]:
+    """Participación efectiva de Grass Cache Helper NG (mods o DLL física) y advertencias.
 
     ``None`` si el perfil no se pudo leer. Avisa si GCH YA está habilitado sin caché de pasto
     visible. Solo lectura: no lo deshabilita (decidirlo es del operador). Cubre los perfiles que
     quedaron así antes del guard del embudo, cuando ``setup_tools`` activaba GCH en AE.
     """
     from sky_claw.local.mo2.grass_consumo import mods_habilitados_con_gch
-    from sky_claw.local.mo2.grass_overlay import hay_cache_de_pasto_visible
+    from sky_claw.local.mo2.grass_overlay import capas_gch_fisicas, hay_cache_de_pasto_visible
 
     data_root = getattr(mo2, "data_root", None)
     mods_dir = getattr(mo2, "mods_dir", None)
@@ -205,23 +201,34 @@ def _estado_de_consumo_de_pasto(mo2: Any | None, profile: str | None) -> tuple[t
         return None, []
     modlist = data_root / "profiles" / profile / "modlist.txt"
     try:
-        con_gch = mods_habilitados_con_gch(modlist.read_text(encoding="utf-8-sig").splitlines(), mods_dir)
-    except FileNotFoundError:
-        return (), []
+        juego = getattr(mo2, "game_path", None)
+        fisicas = capas_gch_fisicas(data_root, juego if isinstance(juego, pathlib.Path) else None)
+        try:
+            lineas = modlist.read_text(encoding="utf-8-sig").splitlines()
+        except FileNotFoundError:
+            lineas = []
+        con_gch = mods_habilitados_con_gch(lineas, mods_dir)
     except (OSError, UnicodeError) as exc:
         return None, [f"No pude verificar si Grass Cache Helper NG está habilitado sin caché en '{profile}': {exc}"]
+    if fisicas:
+        aviso = f"Grass Cache Helper NG está en {', '.join(fisicas)}. El modlist no apaga esa DLL."
+        if not hay_cache_de_pasto_visible(
+            modlist_txt=modlist, mods_dir=mods_dir, overwrite_dir=data_root / "overwrite"
+        ):
+            aviso += " No hay caché de pasto (*.cgid) visible."
+        return True, [aviso]
     if not con_gch or hay_cache_de_pasto_visible(
         modlist_txt=modlist, mods_dir=mods_dir, overwrite_dir=data_root / "overwrite"
     ):
-        return con_gch, []
-    return con_gch, [
+        return bool(con_gch), []
+    return bool(con_gch), [
         f"Grass Cache Helper NG está habilitado en el perfil '{profile}' ({', '.join(con_gch)}) y no hay "
         "caché de pasto (*.cgid) visible: Skyrim va a quedar sin pasto. Deshabilitalo en MO2 hasta "
         "generar la caché."
     ]
 
 
-def _estado_de_gch_en_el_perfil(gch_habilitados: tuple[str, ...] | None) -> str:
+def _estado_de_gch_en_el_perfil(gch_habilitados: bool | None) -> str:
     """Estado EFECTIVO de Grass Cache Helper NG en el perfil, para el campo ``gch`` del resultado.
 
     Nunca «inactivo» si el perfil ya tenía un GCH habilitado (con cualquier nombre de carpeta:
@@ -266,7 +273,7 @@ async def _instalar_synthesis(
     exe = str(resultado.exe_path)
     if local_cfg:
         escribir_campo(local_cfg, "synthesis_exe", exe)
-    # `SynthesisPipelineService` resuelve el CLI SOLO desde SYNTHESIS_EXE. Se pisa (como
+    # La sesión viva usa SYNTHESIS_EXE. Se pisa (como
     # `run_ritual_install` de la GUI): la instalación recién verificada manda sobre un valor
     # previo. `install_dir` ya es raíz del sandbox, así que el exe es alcanzable en esta sesión.
     os.environ["SYNTHESIS_EXE"] = exe
@@ -274,7 +281,6 @@ async def _instalar_synthesis(
         "status": "already_installed" if resultado.already_existed else "installed",
         "exe_path": exe,
         "version": resultado.version,
-        "aviso": _AVISO_SYNTHESIS_EXE,
         "success": True,
         "message": "",
     }
@@ -292,6 +298,8 @@ async def _instalar_synthesis(
     if not persistencia_ok:
         entrada["success"] = False
         entrada["message"] = _AVISO_PERSISTENCIA
+    else:
+        entrada["aviso"] = _AVISO_SYNTHESIS_EXE
     return entrada
 
 

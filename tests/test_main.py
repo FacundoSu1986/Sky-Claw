@@ -40,6 +40,7 @@ _MODOS_Y_SU_POSICIONAL: dict[str, bool] = {
     "bodyslide-recovery": False,
     "load-order-cutover": False,
     "stage6": True,
+    "wb315-copia": True,
 }
 
 
@@ -684,6 +685,7 @@ _MODOS_Y_SI_SU_FALLO_ABRE_EL_DIALOGO: dict[str, bool] = {
     "bodyslide-recovery": False,
     "load-order-cutover": False,
     "stage6": False,  # campaña desatendida de laboratorio: sin operador mirando, sale con código y traceback
+    "wb315-copia": False,  # quien mira es el asistente, que lee la respuesta en un archivo
 }
 
 
@@ -705,6 +707,8 @@ def _fallar_en(main_module, modo: str, excepcion: BaseException):  # noqa: ANN00
 
     if modo == "gui":
         return patch("sky_claw.app.modes.gui_mode.run_gui_mode", side_effect=excepcion)
+    if modo == "wb315-copia":
+        return patch("sky_claw.app.modes.wb315_copia_mode.run_copia", side_effect=excepcion)
     return patch.object(main_module.asyncio, "run", side_effect=_run)
 
 

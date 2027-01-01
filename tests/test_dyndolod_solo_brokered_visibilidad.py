@@ -105,7 +105,7 @@ async def test_todo_spawn_brokered_de_dyndolod_lleva_el_conjunto_completo_de_plu
 async def test_las_dos_rutas_piden_la_misma_evidencia_de_visibilidad(tmp_path: pathlib.Path) -> None:
     """Sin handoff no se pide MENOS que con handoff: el conjunto es el mismo (no depende del artifact gateado)."""
     sin, _ = await _spawn_dyndolod(tmp_path / "sin", con_handoff=False)
-    con, _ = await _spawn_dyndolod(tmp_path / "con", con_handoff=True)
+    con, _ = await _spawn_dyndolod(tmp_path / "con_traspaso", con_handoff=True)
 
     assert sorted(sin.payload["expected_plugins"]) == sorted(con.payload["expected_plugins"])  # type: ignore[arg-type]
 

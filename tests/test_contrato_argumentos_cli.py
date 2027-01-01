@@ -174,14 +174,18 @@ LANZADORES_ESPERADOS = {
     # handler ALLOWLISTED declara en el payload firmado (no flags propios de
     # ninguna herramienta acá: el argv lo construye el daemon y este módulo solo
     # lo ejecuta). Synthesis, BodySlide y xEdit Fase A comparten el tercer
-    # lanzador: ejecutan el argv validado y heredan el Job del worker.
-    "sky_claw/local/mo2/vfs_worker.py": 3,
+    # lanzador: ejecutan el argv validado y heredan el Job del worker. El cuarto
+    # (NGIO) abre el cargador de SKSE del juego verificado, sin argumentos.
+    "sky_claw/local/mo2/vfs_worker.py": 4,
     # Stage 6 arranca la copia admitida de MO2 con sólo ModOrganizer.exe como argv.
     "sky_claw/local/mo2/wb315_candidate_lab.py": 1,
     # G54 abre el ejecutable original sin argumentos. El motor de copia tiene su propio contrato.
     "sky_claw/local/mo2/wb315_stock.py": 1,
     # G58 relanza la GUI congelada propia (--mode gui ... --wait-pid) en la copia verificada.
     "sky_claw/local/mo2/wb315_sesion.py": 1,
+    # Corre dentro de un Job lo que le pasan otros dos módulos, el compilador del auxiliar y el instalador del
+    # puente (--mode install-vfs-bridge de este mismo ejecutable). No arma ningún argumento.
+    "sky_claw/local/mo2/wb315_taller.py": 1,
     "sky_claw/local/tools/_process.py": 3,
     # T5-v2.1: el ejecutor del gate UIA lanza el HELPER de observación (mismo
     # intérprete, módulo propio) para poder matar y reapear una llamada COM
@@ -229,6 +233,7 @@ LANZADORES_ESPERADOS = {
     # Lanzadores de herramienta: cada uno debe tener entrada en PROCEDENCIA_DE_FLAGS.
     # Edge o Chrome en modo aplicación: la ventana donde se ve la GUI.
     "sky_claw/app/gui/ventana.py": 1,
+    "sky_claw/app/gui/controllers/voz.py": 1,
     "sky_claw/local/loot/cli.py": 1,
     # M1: `local/loot/version.py` ya no lanza `LOOT.exe --version` (tomaba el mutex
     # global de LOOT); lee el VERSIONINFO del PE (`binary_version`).
@@ -245,6 +250,8 @@ LANZADORES_ESPERADOS = {
     "sky_claw/local/tools/synthesis_fuentes_git.py": 1,
     "sky_claw/local/tools/texconv_runner.py": 1,
     "sky_claw/local/tools/vramr_service.py": 1,
+    # Le pregunta a cada Python instalado qué es. También arma el pedido al compilador GPL, que corre `wb315_taller`.
+    "sky_claw/local/mo2/wb315_compilacion.py": 1,
     # ADR 0018: un único `run_capture` lanza el xEdit Bridge (run_mcp.py / run_admit.py).
     "sky_claw/local/tools/xedit_bridge_client.py": 1,
     "sky_claw/local/xedit/runner.py": 1,
@@ -259,8 +266,10 @@ LANZADORES_ESPERADOS = {
 LANZADORES_DE_HERRAMIENTA = frozenset(
     {
         "sky_claw/app/gui/ventana.py",
+        "sky_claw/app/gui/controllers/voz.py",
         "sky_claw/local/loot/cli.py",
         "sky_claw/local/mo2/vfs.py",
+        "sky_claw/local/mo2/wb315_compilacion.py",
         "sky_claw/local/tools/bodyslide_runner.py",
         "sky_claw/local/tools/dyndolod_runner.py",
         "sky_claw/local/tools/pandora_runner.py",
@@ -283,6 +292,11 @@ LANZADORES_DE_HERRAMIENTA = frozenset(
 #: cita verificable. Lo único que resolvió las disputas fue leer el parser de cada
 #: herramienta. Un runner sin procedencia es un runner que nadie verificó.
 PROCEDENCIA_DE_FLAGS = {
+    "sky_claw/app/gui/controllers/voz.py": (
+        "ggml-org/whisper.cpp b5907 — examples/cli/cli.cpp, whisper_params_parse y salida a stdout. "
+        "Verificados -m, -l, -np, -nt, -ng, -sns, --prompt, -otxt, -of - y el WAV por stdin (-). "
+        "Ejecutado en Linux y con el binario oficial de Windows x64 bajo Wine."
+    ),
     "sky_claw/app/gui/ventana.py": (
         "Chromium — cada interruptor buscado en los binarios oficiales de Edge 159.0.4402.72 y Chrome for Testing "
         "159.0.8154.112 (Linux, 2026-12-22). Están en los dos salvo --no-default-browser-check (sólo Chrome) y la "
@@ -304,6 +318,11 @@ PROCEDENCIA_DE_FLAGS = {
     # SIN VERIFICAR — pendientes de contrastar contra fuente. Se declaran
     # explícitamente para que la deuda sea visible en vez de silenciosa.
     "sky_claw/local/mo2/vfs.py": "SIN VERIFICAR — MO2 `-p` / `moshortcut://`",
+    "sky_claw/local/mo2/wb315_compilacion.py": (
+        "CPython 3.11 — docs.python.org/3.11/using/cmdline.html (-I, -B, -X utf8, -c), EJECUTADOS en Linux por "
+        "tests/test_wb315_compilacion.py. auxiliares/wb315/compilar.py del commit que fija wb315_receta (--lectura, "
+        "--descargar, --pypi, --destino), leídos por su propio parser en esa misma prueba. Pendiente en Windows"
+    ),
     "sky_claw/local/tools/dyndolod_runner.py": (
         "DynDOLOD — dyndolod.info/Help/Command-Line-Argument + Docs/DynDOLOD-Shortcut.txt "
         "del paquete + strings del binario (Subsystem=2, GUI); verificado por efecto en los "
@@ -483,6 +502,21 @@ def test_lanzadores_de_subproceso_estan_congelados() -> None:
         "declarando contra qué fuente verificaste sus argumentos — no contra un "
         "informe ni contra lo que hacía el runner de al lado."
     )
+
+
+def test_el_worker_abre_el_cargador_de_skse_sin_argumentos() -> None:
+    """Un flag acá pasaría sin fuente que lo respalde: el módulo no está en PROCEDENCIA_DE_FLAGS."""
+    arbol = ast.parse((PAQUETE / "local/mo2/vfs_worker.py").read_text(encoding="utf-8"))
+    (cargador,) = [
+        n
+        for n in ast.walk(arbol)
+        if isinstance(n, ast.Call)
+        and ast.unparse(n.func) == "asyncio.create_subprocess_exec"
+        and n.args
+        and ast.unparse(n.args[0]) == "str(loader)"
+    ]
+    assert len(cargador.args) == 1
+    assert {kw.arg for kw in cargador.keywords} == {"cwd", "creationflags"}
 
 
 def test_mo2_original_se_abre_sin_flags_y_el_auxiliar_recibe_solo_la_copia() -> None:

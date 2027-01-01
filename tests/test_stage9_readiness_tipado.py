@@ -52,6 +52,7 @@ from sky_claw.local.validators.etapas_previas_lods import (
     marcar_override_hitl,
     verificar_etapas_previas_de_lods,
 )
+from tests._perfil_mo2_sintetico import sembrar_synthesis
 
 
 def _evidencia(
@@ -197,6 +198,7 @@ def _perfil_completo(tmp_path: pathlib.Path) -> dict[str, pathlib.Path]:
     (perfil / "modlist.txt").write_bytes(b"+Base\n")
     overwrite = mo2 / "overwrite"
     (overwrite / "Grass").mkdir(parents=True)
+    sembrar_synthesis(overwrite)
     (overwrite / "Grass" / "Tamrielx0001y0002.cgid").write_bytes(b"cgid")
     return {
         "perfil": perfil,

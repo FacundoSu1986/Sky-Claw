@@ -25,6 +25,7 @@ from typing import Any
 from urllib.parse import ParseResult, urlparse
 
 import aiohttp
+from aiohttp.abc import ResolveResult
 
 from sky_claw.config import (
     ALLOWED_HOSTS,
@@ -116,7 +117,7 @@ class EgressPolicy:
 class GatewayTCPConnector(aiohttp.TCPConnector):
     """Custom TCPConnector that enforces strict SSL and uses a safe resolver to prevent SSRF."""
 
-    def __init__(self, gateway: NetworkGateway, **kwargs):
+    def __init__(self, gateway: NetworkGateway, **kwargs: Any) -> None:
         # Comparte el pin cache DNS del gateway → todos los connectors del mismo
         # gateway pinean juntos (cierra el rebinding app-wide, no per-connector).
         resolver = SafeResolver(gateway._policy, gateway._dns_pins)
@@ -192,17 +193,17 @@ class SafeResolver(aiohttp.abc.AbstractResolver):
     def __init__(
         self,
         policy: EgressPolicy,
-        dns_pins: OrderedDict[tuple[str, int, int], list[dict[str, Any]]] | None = None,
+        dns_pins: OrderedDict[tuple[str, int, int], list[ResolveResult]] | None = None,
     ) -> None:
         self._policy = policy
         # Caché compartida (del gateway) cuando se inyecta; propia si no. ``_owns_pins``
         # decide si ``close()`` puede limpiarla (nunca wipear la del gateway).
         self._owns_pins = dns_pins is None
-        self._pinned: OrderedDict[tuple[str, int, int], list[dict[str, Any]]] = (
+        self._pinned: OrderedDict[tuple[str, int, int], list[ResolveResult]] = (
             dns_pins if dns_pins is not None else OrderedDict()
         )
 
-    async def resolve(self, host: str, port: int = 0, family: int = socket.AF_INET) -> list[dict[str, Any]]:
+    async def resolve(self, host: str, port: int = 0, family: int = socket.AF_INET) -> list[ResolveResult]:
         # ``family`` es parte de la clave: con la caché compartida entre connectors,
         # un pin IPv4 no debe servirse a un connector que pidió AF_INET6 (rompería a
         # callers IPv6-only y enrutaría por una familia que el caller deshabilitó).
@@ -229,9 +230,12 @@ class SafeResolver(aiohttp.abc.AbstractResolver):
         if not infos:
             raise OSError(f"DNS resolution failed for '{host}'")
 
-        result: list[dict[str, Any]] = []
+        result: list[ResolveResult] = []
         for info in infos:
-            ip_str = info[4][0]
+            ip_str, puerto = info[4][0], info[4][1]
+            if not isinstance(ip_str, str) or not isinstance(puerto, int):
+                # Un Python sin IPv6 da (familia, bytes crudos): no hay una IP que validar.
+                raise EgressViolationError(f"Resolved address for '{host}' is not an IP address — SSRF block")
             addr = ipaddress.ip_address(ip_str)  # ValueError → reject unparseable IPs
             if self._policy.block_private_ips and _is_blocked_ip(addr):
                 raise EgressViolationError(
@@ -243,7 +247,7 @@ class SafeResolver(aiohttp.abc.AbstractResolver):
                 {
                     "hostname": host,
                     "host": ip_str,
-                    "port": info[4][1],
+                    "port": puerto,
                     "family": info[0],
                     "proto": info[2],
                     "flags": socket.AI_NUMERICHOST,
@@ -281,7 +285,7 @@ class NetworkGateway:
         # Pin cache DNS ÚNICO por gateway: todos los SafeResolver de sus connectors
         # lo comparten (vía GatewayTCPConnector) → el rebinding queda cerrado para
         # todo el egress que use este gateway, no solo dentro de un connector.
-        self._dns_pins: OrderedDict[tuple[str, int, int], list[dict[str, Any]]] = OrderedDict()
+        self._dns_pins: OrderedDict[tuple[str, int, int], list[ResolveResult]] = OrderedDict()
 
     # ------------------------------------------------------------------
     # Public API

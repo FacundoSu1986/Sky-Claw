@@ -65,6 +65,7 @@ from __future__ import annotations
 
 import enum
 import math
+import sys
 from dataclasses import dataclass
 from types import ModuleType
 from typing import TYPE_CHECKING, cast
@@ -88,6 +89,7 @@ __all__ = [
     "NZ_PISO_NUMERICO",
     "PONDERACION_DEL_PRODUCTO",
     "TOLERANCIA_RELATIVA",
+    "VERSION_DEL_INTEGRADOR",
     "AlturaIntegrada",
     "AlturaPlanaError",
     "Bordes",
@@ -104,6 +106,8 @@ __all__ = [
     "normalizar_altura",
 ]
 
+# Tanto el lote como las mediciones deben identificar la misma aritmética, incluso en las grillas impares.
+VERSION_DEL_INTEGRADOR = "pcg-rfft2-v1"
 ALGORITMO_PERIODICO = "normal_fft_periodic_v1"
 ALGORITMO_NEUMANN = "normal_fft_neumann_v1"
 ALGORITMO_PONDERADO_PERIODICO = "normal_wls_nz_periodic_v1"
@@ -262,11 +266,15 @@ def _exigir_campo(_np: ModuleType, valor: object, nombre: str) -> NDArray[np.flo
     return cast("NDArray[np.float64]", valor)
 
 
-def _exigir_escala(nombre: str, valor: object) -> float:
+def _exigir_escala(nombre: str, valor: object, *, ponderacion: Ponderacion = Ponderacion.UNIFORME) -> float:
     # sx = 0 haría indefinida la inversa p = -nx / (sx · nz): se rechaza y no se inventa un épsilon.
     if not _es_real_finito(valor) or valor == 0:
         raise EntradaInvalidaError(f"{nombre} debe ser un real finito distinto de cero, no {valor!r}")
-    return float(cast("float", valor))
+    escala = float(cast("float", valor))
+    # El sistema ponderado también necesita su cuadrado. Si se pierde a cero se elimina un eje entero.
+    if ponderacion is Ponderacion.NZ and not sys.float_info.min <= escala * escala < math.inf:
+        raise EntradaInvalidaError(f"el cuadrado de {nombre} queda fuera del rango normal de float64: {valor!r}")
+    return escala
 
 
 def _exigir_piso(valor: object) -> float:
@@ -322,6 +330,17 @@ def _extender_p_por_espejo(_np: ModuleType, p: NDArray[np.float64]) -> NDArray[n
 def _extender_q_por_espejo(_np: ModuleType, q: NDArray[np.float64]) -> NDArray[np.float64]:
     """``∂h/∂y`` de la extensión par de ``h`` a ``2H × 2W``: par en x e impar en y."""
     return cast("NDArray[np.float64]", _np.block([[q, q[:, ::-1]], [-q[::-1, :], -q[::-1, ::-1]]]))
+
+
+def _derivada_horizontal_nula(datos: NDArray[np.float64]) -> bool:
+    """Cada fila consta solo de DC y, para un ancho par, del modo de Nyquist."""
+    # Es el núcleo de la derivada de ejes_de_frecuencia. Caso sintético reproducible:
+    # test_las_franjas_transversales_no_filtran_redondeo_a_la_altura_periodica.
+    salto = 2 if datos.shape[1] % 2 == 0 else 1
+    # La primera fila basta para descartar el caso habitual sin comparar dos imágenes enteras.
+    if not (datos[0, salto:] == datos[0, :-salto]).all():
+        return False
+    return bool((datos[1:, salto:] == datos[1:, :-salto]).all())
 
 
 def _poisson(
@@ -389,13 +408,18 @@ def _poisson_ponderado(
     n_filas, n_cols = p.shape
     if bordes is Bordes.NEUMANN:
         p, q = _extender_p_por_espejo(_np, p), _extender_q_por_espejo(_np, q)
-        peso_de_los_datos = _extender_peso_por_espejo(_np, peso_de_los_datos)
+        pesos_comunes = peso_de_los_datos is peso
         peso = _extender_peso_por_espejo(_np, peso)
+        peso_de_los_datos = peso if pesos_comunes else _extender_peso_por_espejo(_np, peso_de_los_datos)
     forma = p.shape
     wy, wx_completo = ejes_de_frecuencia(_np, forma[0], forma[1], n_filas, n_cols)
     # Las FFT reales usan la mitad no negativa del eje de columnas: son las primeras frecuencias del eje completo.
     wx = wx_completo[:, : forma[1] // 2 + 1]
-    altura, iteraciones = _resolver_ponderado(_np, p, q, peso_de_los_datos, peso, sx2, sy2, wx, wy)
+    try:
+        with _np.errstate(over="raise", invalid="raise", divide="raise"):
+            altura, iteraciones = _resolver_ponderado(_np, p, q, peso_de_los_datos, peso, sx2, sy2, wx, wy)
+    except FloatingPointError as exc:
+        raise SinConvergenciaError("la integración ponderada excedió el rango numérico") from exc
     # Ya se liberaron los vectores del gradiente conjugado. El filtro usa la misma grilla
     # (incluida la extensión de Neumann) y el mismo relleno que el sistema que acaba de converger.
     if filtro is FiltroDeIntegracion.COHERENCIA and iteraciones:
@@ -414,63 +438,81 @@ def _resolver_ponderado(
     wx: NDArray[np.float64],
     wy: NDArray[np.float64],
 ) -> tuple[NDArray[np.float64], int]:
+    """Mantiene las iteraciones en el semiespectro de una señal real.
+
+    D y el precondicionador son diagonales en esta base. Solo la multiplicación por el
+    peso espacial requiere una ida y vuelta por eje. Se aplica un eje por vez para no
+    tener que conservar simultáneamente las dos derivadas a la resolución completa.
+    """
     forma = p.shape
     peso_medio = float(peso.mean())
-    denominador = sx2 * peso_medio * wx * wx + sy2 * peso_medio * wy * wy
-    nulo = denominador == 0.0
-    denominador[nulo] = 1.0
-
-    def adjunta(u: NDArray[np.float64], v: NDArray[np.float64]) -> NDArray[np.float64]:
-        """``Dxᵀ u + Dyᵀ v`` (``Dᵀ = −D``)."""
-        espectro = _np.fft.rfft2(u)
-        espectro *= -1j * wx
-        espectro -= 1j * wy * _np.fft.rfft2(v)
-        return cast("NDArray[np.float64]", _np.fft.irfft2(espectro, s=forma))
-
-    def operador(h: NDArray[np.float64]) -> NDArray[np.float64]:
-        """``Dᵀ W D h``."""
-        espectro = _np.fft.rfft2(h)
-        gx = _np.fft.irfft2(1j * wx * espectro, s=forma)
-        gy = _np.fft.irfft2(1j * wy * espectro, s=forma)
-        del espectro
-        gx *= peso
-        gx *= sx2
-        gy *= peso
-        gy *= sy2
-        return adjunta(gx, gy)
-
-    def precondicionar(r: NDArray[np.float64]) -> NDArray[np.float64]:
-        espectro = _np.fft.rfft2(r)
-        espectro /= denominador
-        espectro[nulo] = 0.0
-        return cast("NDArray[np.float64]", _np.fft.irfft2(espectro, s=forma))
-
-    altura = _np.zeros(forma)
     if peso_medio == 0.0:
-        return altura, 0
-    # El lado derecho ``Dᵀ W g``: ``W · g = nz · (−nx / (s · nz))`` queda acotado por ``nx`` aunque ``g`` no lo esté.
-    residuo = adjunta(peso_de_los_datos * sx2 * p, peso_de_los_datos * sy2 * q)
-    norma_del_lado_derecho = float(_np.linalg.norm(residuo))
-    if norma_del_lado_derecho == 0.0:
-        return altura, 0
-    direccion = precondicionar(residuo)
-    rz = float(_np.vdot(residuo, direccion))
+        return _np.zeros(forma), 0
+
+    inverso = sx2 * peso_medio * wx * wx + sy2 * peso_medio * wy * wy
+    # Los modos nulos quedan a cero. No se divide por ellos ni se añade regularización.
+    _np.reciprocal(inverso, out=inverso, where=inverso != 0.0)
+
+    # Parseval: solo falta la mitad conjugada de las columnas interiores. En un ancho
+    # impar la última también es interior. El factor global 1/(H·W) se cancela en PCG.
+    multiplicidad = _np.full(wx.shape[1], 2.0)
+    multiplicidad[0] = 1.0
+    if forma[1] % 2 == 0:
+        multiplicidad[-1] = 1.0
+
+    def producto(a: NDArray[np.complex128], b: NDArray[np.complex128]) -> float:
+        columnas = _np.einsum("ij,ij->j", a.real, b.real)
+        columnas += _np.einsum("ij,ij->j", a.imag, b.imag)
+        return float(columnas @ multiplicidad)
+
+    def componente(h: NDArray[np.complex128], w: NDArray[np.float64], escala2: float) -> NDArray[np.complex128]:
+        """Un término de Dᵀ W D h. Por antisimetría Dᵀ usa el signo contrario."""
+        gradiente = _np.fft.irfft2(1j * w * h, s=forma)
+        gradiente *= peso
+        gradiente *= escala2
+        termino = _np.fft.rfft2(gradiente)
+        termino *= -1j * w
+        return cast("NDArray[np.complex128]", termino)
+
+    # Dᵀ W g. Bajo el piso no hay contribución, incluso en la extensión por espejo.
+    residuo = _np.fft.rfft2(peso_de_los_datos * sx2 * p)
+    residuo *= -1j * wx
+    segundo = _np.fft.rfft2(peso_de_los_datos * sy2 * q)
+    segundo *= -1j * wy
+    residuo += segundo
+    del segundo
+    norma2_inicial = producto(residuo, residuo)
+    if norma2_inicial == 0.0:
+        return _np.zeros(forma), 0
+    if not math.isfinite(norma2_inicial):
+        raise SinConvergenciaError("el lado derecho de la integración ponderada no tiene norma finita")
+
+    solucion = _np.zeros_like(residuo)
+    direccion = residuo * inverso
+    rz = producto(residuo, direccion)
+    norma2 = norma2_inicial
     for iteracion in range(1, MAX_ITERACIONES + 1):
-        imagen = operador(direccion)
-        paso = rz / float(_np.vdot(direccion, imagen))
-        altura += paso * direccion
+        imagen = componente(direccion, wx, sx2)
+        imagen += componente(direccion, wy, sy2)
+        curvatura = producto(direccion, imagen)
+        if not (0.0 < curvatura < math.inf and 0.0 < rz < math.inf):
+            raise SinConvergenciaError("la integración ponderada perdió una dirección de descenso finita")
+        paso = rz / curvatura
+        solucion += paso * direccion
         residuo -= paso * imagen
         del imagen
-        if float(_np.linalg.norm(residuo)) <= TOLERANCIA_RELATIVA * norma_del_lado_derecho:
+        norma2 = producto(residuo, residuo)
+        if norma2 <= TOLERANCIA_RELATIVA**2 * norma2_inicial:
+            altura = _np.fft.irfft2(solucion, s=forma)
             altura -= altura.mean()
-            return altura, iteracion
-        precondicionado = precondicionar(residuo)
-        rz_nuevo = float(_np.vdot(residuo, precondicionado))
+            return cast("NDArray[np.float64]", altura), iteracion
+        precondicionado = residuo * inverso
+        rz_nuevo = producto(residuo, precondicionado)
         direccion *= rz_nuevo / rz
         direccion += precondicionado
         del precondicionado
         rz = rz_nuevo
-    relativo = float(_np.linalg.norm(residuo)) / norma_del_lado_derecho
+    relativo = math.sqrt(norma2 / norma2_inicial)
     raise SinConvergenciaError(
         f"la integración ponderada no convergió en {MAX_ITERACIONES} iteraciones "
         f"(residuo relativo {relativo:.3g}, se exige {TOLERANCIA_RELATIVA})"
@@ -515,8 +557,8 @@ def integrar(
     if not isinstance(bordes, Bordes):
         raise EntradaInvalidaError(f"bordes debe ser un miembro de Bordes, no {bordes!r}")
     _exigir_ejes_representables(campo.shape, bordes)
-    sx = _exigir_escala("escala_x", escala_x)
-    sy = _exigir_escala("escala_y", escala_y)
+    sx = _exigir_escala("escala_x", escala_x, ponderacion=ponderacion)
+    sy = _exigir_escala("escala_y", escala_y, ponderacion=ponderacion)
     piso = _exigir_piso(nz_piso)
     if not isinstance(ponderacion, Ponderacion):
         raise EntradaInvalidaError(f"ponderacion debe ser un miembro de Ponderacion, no {ponderacion!r}")
@@ -530,21 +572,41 @@ def integrar(
     n_filas, n_cols = p.shape
     iteraciones = 0
     if ponderacion is Ponderacion.UNIFORME:
-        altura, residuo = _poisson(_np, p, q, bordes)
         periodico, neumann = ALGORITMO_PERIODICO, ALGORITMO_NEUMANN
+    elif filtro is FiltroDeIntegracion.COHERENCIA:
+        periodico, neumann = ALGORITMO_COHERENCIA_PERIODICO, ALGORITMO_COHERENCIA_NEUMANN
+    else:
+        periodico, neumann = ALGORITMO_PONDERADO_PERIODICO, ALGORITMO_PONDERADO_NEUMANN
+
+    def aporte(eje: int) -> NDArray[np.float64]:
+        if ponderacion is Ponderacion.UNIFORME:
+            return p if eje == 0 else q
+        # En Dᵀ W g se cancela nz. Las escalas constantes no cambian qué derivadas son nulas.
+        componente = campo[..., eje]
+        if bajo_piso:
+            return cast("NDArray[np.float64]", _np.where(campo[..., 2] >= piso, componente, 0.0))
+        return componente
+
+    # Si ambas derivadas se anulan exactamente, normalizar el redondeo de la FFT inventaría
+    # relieve de rango completo. Con Neumann una pendiente constante sí describe inclinación.
+    if bordes is Bordes.PERIODICOS and _derivada_horizontal_nula(aporte(0)) and _derivada_horizontal_nula(aporte(1).T):
+        altura = _np.zeros(p.shape)
+        residuo = 0.0
+    elif ponderacion is Ponderacion.UNIFORME:
+        altura, residuo = _poisson(_np, p, q, bordes)
     else:
         nz = campo[..., 2]
-        definido = nz >= piso
-        peso_de_los_datos = cast("NDArray[np.float64]", _np.where(definido, nz, 0.0))
-        # Bajo el piso el gradiente no está definido: el píxel pide pendiente nula con el peso medio de los definidos
-        # (relleno suave) en vez de pesar su inversa. Sin ningún píxel definido no hay altura que reconstruir.
-        relleno = float(peso_de_los_datos[definido].mean()) if bool(definido.any()) else 0.0
-        peso = cast("NDArray[np.float64]", _np.where(definido, nz, relleno))
+        if bajo_piso == 0:
+            # Sin huecos ambos pesos son el mismo campo, incluso al extenderlo por espejo.
+            peso = peso_de_los_datos = _np.ascontiguousarray(nz)
+        else:
+            definido = nz >= piso
+            peso_de_los_datos = _np.where(definido, nz, 0.0)
+            # Bajo el piso se pide pendiente nula con el peso medio de los definidos (relleno suave).
+            relleno = float(nz[definido].mean()) if bool(definido.any()) else 0.0
+            peso = _np.where(definido, nz, relleno)
         altura, iteraciones = _poisson_ponderado(_np, p, q, peso_de_los_datos, peso, sx * sx, sy * sy, bordes, filtro)
         residuo = 0.0
-        periodico, neumann = ALGORITMO_PONDERADO_PERIODICO, ALGORITMO_PONDERADO_NEUMANN
-        if filtro is FiltroDeIntegracion.COHERENCIA:
-            periodico, neumann = ALGORITMO_COHERENCIA_PERIODICO, ALGORITMO_COHERENCIA_NEUMANN
     if bordes is Bordes.PERIODICOS:
         algoritmo = periodico
     else:

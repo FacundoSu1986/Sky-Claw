@@ -27,6 +27,7 @@ from sky_claw.app.core.bootstrap_lock import BootstrapLockError, async_bootstrap
 from sky_claw.app.core.db_lifecycle import (
     BUSY_TIMEOUT_POR_DEFECTO_MS,
     DatabaseConnectionQuarantinedError,
+    DatabaseLifecycleManager,
     DatabaseLifecycleShuttingDownError,
     DatabaseWalRecoveryError,
     convertir_a_wal,
@@ -482,6 +483,14 @@ _MIG655_COLUMNAS_ESPERADAS: tuple[tuple[str, str, int, int], ...] = (
 )
 
 
+async def _leer_conteo(cur: aiosqlite.Cursor) -> int:
+    """El valor de un ``SELECT COUNT(*)``, que siempre trae una fila; sin ella, la migración se revierte."""
+    fila = await cur.fetchone()
+    if fila is None:
+        raise JournalTransactionError("Un SELECT COUNT(*) de la migración #655 no devolvió filas")
+    return int(fila[0])
+
+
 async def _migrar_esquema_resoluciones_655_en_conn(conn: aiosqlite.Connection) -> None:
     """Migra el esquema de ``artifact_evidence_resolutions`` al DDL vigente
     (que admite ``restored_byte_exact``) de forma transaccional e idempotente
@@ -561,9 +570,9 @@ async def _migrar_esquema_resoluciones_655_en_conn(conn: aiosqlite.Connection) -
     async with conn.execute(
         f"SELECT COUNT(*) FROM {_MIG655_TABLA_LEGACY}"  # nosec B608 — constante de módulo
     ) as cur:
-        (antes,) = await cur.fetchone()
+        antes = await _leer_conteo(cur)
     async with conn.execute("SELECT COUNT(*) FROM artifact_evidence_resolutions") as cur:
-        (despues,) = await cur.fetchone()
+        despues = await _leer_conteo(cur)
     if antes != despues:
         raise JournalTransactionError(
             f"Copia de la migración #655 no equivalente: {antes} filas históricas vs {despues} copiadas"
@@ -585,7 +594,7 @@ async def _migrar_esquema_resoluciones_655_en_conn(conn: aiosqlite.Connection) -
         "      AND n.resolved_at = o.resolved_at\n"
         ")\n"
     ) as cur:
-        (discrepancias,) = await cur.fetchone()
+        discrepancias = await _leer_conteo(cur)
     if discrepancias:
         raise JournalTransactionError(
             f"Copia de la migración #655 no equivalente: {discrepancias} fila(s) histórica(s) "
@@ -599,7 +608,7 @@ async def _migrar_esquema_resoluciones_655_en_conn(conn: aiosqlite.Connection) -
 async def _ejecutar_migraciones_en_transaccion_propia(
     conn: aiosqlite.Connection,
     *,
-    completar: Callable[[Awaitable[None]], Awaitable[None]],
+    completar: Callable[[Awaitable[object]], Awaitable[None]],
     cancelacion: asyncio.CancelledError | None,
     migraciones_extra: Sequence[Callable[[aiosqlite.Connection], Awaitable[None]]] = (),
 ) -> BaseException | None:
@@ -756,7 +765,7 @@ async def _ejecutar_migraciones_en_transaccion_propia(
     return cancelacion
 
 
-async def _completar_blindado(awaitable: Awaitable[None]) -> None:
+async def _completar_blindado(awaitable: Awaitable[object]) -> None:
     """Completa ``awaitable`` aunque el llamador reciba cancelaciones repetidas.
 
     ``asyncio.shield`` sólo absorbe la PRIMERA: al segundo ``cancel()`` vuelve a
@@ -793,7 +802,7 @@ async def _completar_blindado(awaitable: Awaitable[None]) -> None:
 async def _finalizar_sin_confundir_cancelacion(
     conn: aiosqlite.Connection,
     *,
-    completar: Callable[[Awaitable[None]], Awaitable[None]],
+    completar: Callable[[Awaitable[object]], Awaitable[None]],
 ) -> asyncio.CancelledError | None:
     """Commitea; devuelve la cancelación del llamador, o ``None``.
 
@@ -1144,7 +1153,7 @@ class OperationJournal:
         self,
         db_path: pathlib.Path | None = None,
         *,
-        lifecycle=None,  # DatabaseLifecycleManager | None — evita import circular en runtime
+        lifecycle: DatabaseLifecycleManager | None = None,
     ) -> None:
         """
         Inicializa el journal.
@@ -1164,7 +1173,7 @@ class OperationJournal:
             raise ValueError(f"Path traversal detected in journal path '{raw_path}': {result.error_message}")
 
         self._db_path = pathlib.Path(raw_path)
-        self._lifecycle = lifecycle  # DatabaseLifecycleManager | None
+        self._lifecycle = lifecycle
         self._owns_conn: bool = False  # True when we opened the connection directly (no lifecycle)
         self._db: aiosqlite.Connection | None = None
         self._conn_lock = asyncio.Lock()
@@ -3857,7 +3866,7 @@ class OperationJournal:
     # =========================================================================
 
     @staticmethod
-    def _row_to_entry(row: tuple[Any, ...]) -> JournalEntry:
+    def _row_to_entry(row: aiosqlite.Row | tuple[Any, ...]) -> JournalEntry:
         """Convierte una fila de BD a JournalEntry."""
         return JournalEntry(
             id=row[0],
@@ -3913,10 +3922,12 @@ class NoOpJournal(OperationJournal):
 
     async def begin_operation(
         self,
-        transaction_id: int,
-        operation_type: Any,
-        target_path: str,
         agent_id: str,
+        operation_type: OperationType,
+        target_path: str,
+        transaction_id: int | None = None,
+        snapshot_path: str | None = None,
+        checksum: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> int:
         return 999999
@@ -3929,22 +3940,18 @@ class NoOpJournal(OperationJournal):
 
     async def log_operation(
         self,
-        transaction_id: int,
-        operation_type: Any,
-        target_path: str,
         agent_id: str,
-        status: Any = "started",
-        snapshot_path: str | None = None,
-        checksum: str | None = None,
-        metadata: dict[str, Any] | None = None,
+        operation_type: str,
+        file_path: str,
+        details: dict[str, Any] | None = None,
     ) -> int:
         return 999999
 
-    async def persist_action_manifest(self, transaction_id: int, action_manifest: Any) -> None:
-        pass
+    async def persist_action_manifest(self, manifest: Any, *, agent_id: str, transaction_id: int) -> int:
+        return 999999
 
-    async def persist_flight_report(self, transaction_id: int, flight_report: Any) -> None:
-        pass
+    async def persist_flight_report(self, report: Any, *, agent_id: str, transaction_id: int) -> int:
+        return 999999
 
     async def mark_rolled_back(self, entry_id: int, details: str | None = None) -> None:
         pass
@@ -3978,7 +3985,11 @@ class NoOpJournal(OperationJournal):
         return True
 
     async def registrar_handoff_indeterminado(
-        self, *, registro: DeploymentHandoff, consumir_receipts_de: Iterable[int] = ()
+        self,
+        *,
+        registro: DeploymentHandoff,
+        consumir_receipts_de: Iterable[int] = (),
+        absorber_evidencia_de: Iterable[int] | None = None,
     ) -> None:
         return None
 
@@ -4065,14 +4076,53 @@ class StagingJournal(OperationJournal):
     async def log_operation(self, *args: Any, **kwargs: Any) -> int:
         return await self._real_journal.log_operation(*args, **kwargs)
 
-    async def persist_action_manifest(self, *args: Any, **kwargs: Any) -> None:
-        await self._real_journal.persist_action_manifest(*args, **kwargs)
+    async def persist_action_manifest(self, *args: Any, **kwargs: Any) -> int:
+        return await self._real_journal.persist_action_manifest(*args, **kwargs)
 
-    async def persist_flight_report(self, *args: Any, **kwargs: Any) -> None:
-        await self._real_journal.persist_flight_report(*args, **kwargs)
+    async def persist_flight_report(self, *args: Any, **kwargs: Any) -> int:
+        return await self._real_journal.persist_flight_report(*args, **kwargs)
 
     async def mark_rolled_back(self, *args: Any, **kwargs: Any) -> None:
         await self._real_journal.mark_rolled_back(*args, **kwargs)
+
+    # Las lecturas también. El guard de la etapa 7 acredita operaciones de OTRAS
+    # corridas (LOOT, cálculo y activación de la etapa 6), que ya son durables. Esta
+    # clase no tiene conexión propia: heredarlas fallaba con ``AttributeError``.
+
+    @property
+    def swept_pending_transaction_ids_this_open(self) -> frozenset[int]:
+        return self._real_journal.swept_pending_transaction_ids_this_open
+
+    async def get_transaction(self, *args: Any, **kwargs: Any) -> Transaction | None:
+        return await self._real_journal.get_transaction(*args, **kwargs)
+
+    async def list_recent_transactions(self, *args: Any, **kwargs: Any) -> list[Transaction]:
+        return await self._real_journal.list_recent_transactions(*args, **kwargs)
+
+    async def get_operations_by_transaction(self, *args: Any, **kwargs: Any) -> list[JournalEntry]:
+        return await self._real_journal.get_operations_by_transaction(*args, **kwargs)
+
+    async def get_last_operation(
+        self,
+        agent_id: str,
+        statuses: list[OperationStatus] | None = None,
+        *,
+        bajo_raiz: pathlib.Path | None = None,
+        excluir_kind: str | None = None,
+    ) -> JournalEntry | None:
+        # Firma explícita: el límite de instalación que pide el llamador no puede perderse acá.
+        return await self._real_journal.get_last_operation(
+            agent_id, statuses, bajo_raiz=bajo_raiz, excluir_kind=excluir_kind
+        )
+
+    async def get_operation_by_id(self, *args: Any, **kwargs: Any) -> JournalEntry | None:
+        return await self._real_journal.get_operation_by_id(*args, **kwargs)
+
+    async def get_operations_by_agent(self, *args: Any, **kwargs: Any) -> list[JournalEntry]:
+        return await self._real_journal.get_operations_by_agent(*args, **kwargs)
+
+    async def get_operations_by_path(self, *args: Any, **kwargs: Any) -> list[JournalEntry]:
+        return await self._real_journal.get_operations_by_path(*args, **kwargs)
 
     # D2 (PR #493): el handoff durable vive en el journal REAL — el sandbox no
     # crea identidad durable hasta la promoción. Las lecturas se delegan sin

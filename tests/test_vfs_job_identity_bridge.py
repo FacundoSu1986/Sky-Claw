@@ -105,7 +105,12 @@ def _escenario(tmp_path: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path, path
 
 
 def _controlador(
-    tmp_path: pathlib.Path, bitacora: list[str], eventos: list[dict[str, object]], *, fabrica: object = None
+    tmp_path: pathlib.Path,
+    bitacora: list[str],
+    eventos: list[dict[str, object]],
+    *,
+    fabrica: object = None,
+    cierre_mo2: threading.Event | None = None,
 ) -> tuple[BridgeLaunchController, _Organizer, pathlib.Path]:
     jobs, manifiesto, worker = _escenario(tmp_path)
     organizer = _Organizer(bitacora)
@@ -116,6 +121,7 @@ def _controlador(
         descriptor_path=tmp_path / "descriptor.json",
         jobs_root=jobs,
         send_event=eventos.append,
+        cierre_mo2=cierre_mo2,
         job_factory=fabrica or (lambda nombre: _Job(nombre, bitacora)),  # type: ignore[arg-type]
         process_waiter=lambda handle: organizer.waitForApplication(handle, False),
         process_handle_closer=lambda _handle: None,
@@ -379,3 +385,32 @@ def test_solicitud_temprana_no_ejecuta_refresh_ni_start_application_y_cliente_ar
     assert bitacora == ["refresh:False", f"job:{NOMBRE}", "startApplication"]
     organizer.liberar.set()
     controlador.wait_for_monitors(timeout=1)
+
+
+def test_el_cierre_de_mo2_se_acredita_por_lanzamiento_sin_falsear_la_salida(tmp_path: pathlib.Path) -> None:
+    """M5. Qt puede esperar la salida natural del worker antes de emitir aboutToQuit."""
+    eventos: list[dict[str, object]] = []
+    aviso = threading.Event()
+    controlador, organizer, manifiesto = _controlador(tmp_path, [], eventos, cierre_mo2=aviso)
+    for solicitar in (True, False):
+        organizer.liberar.clear()
+        controlador.launch(_mensaje(manifiesto))
+        if solicitar:
+            aviso.set()
+        organizer.liberar.set()
+        assert controlador.wait_for_monitors(timeout=2)
+        salida = eventos[-1]
+        assert salida["event"] == "worker_exit"
+        assert salida["mo2_close_requested"] is solicitar
+        assert salida["job_empty"] is True and salida["wait_ok"] is True
+        assert salida["job_empty_without_termination"] is True and salida["exit_code"] == 0
+
+
+def test_sin_observador_no_se_inventa_que_mo2_siguio_abierto(tmp_path: pathlib.Path) -> None:
+    eventos: list[dict[str, object]] = []
+    controlador, organizer, manifiesto = _controlador(tmp_path, [], eventos)
+    controlador.launch(_mensaje(manifiesto))
+    organizer.liberar.set()
+    assert controlador.wait_for_monitors(timeout=2)
+    assert eventos[-1]["event"] == "worker_exit"
+    assert eventos[-1].get("mo2_close_requested") is None

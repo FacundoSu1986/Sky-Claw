@@ -12,12 +12,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import logging
 import pathlib
 import stat
 import time
-from collections.abc import Callable, Iterable
-from typing import Any
+from collections.abc import Callable, Coroutine, Iterable
+from typing import Any, TypeVar
 
 from sky_claw.app.db.rollback_veto import exception_forbids_rollback
 from sky_claw.app.security.links import (
@@ -140,6 +141,8 @@ def _fs_op_with_retry_sync(op: Callable[..., Any], *args: Any, **kwargs: Any) ->
     raise last_exc
 
 
+_T = TypeVar("_T")
+
 #: Referencias fuertes a las tasks en vuelo tras una cancelación: el loop solo
 #: guarda referencias DÉBILES, así que sin esto el GC podría recolectar la task
 #: del rename —o la de su deshacer— antes de que termine (mismo motivo que
@@ -154,7 +157,7 @@ def _track(task: asyncio.Task[Any]) -> asyncio.Task[Any]:
     return task
 
 
-async def _esperar_hasta_terminal(task: asyncio.Task[Any]) -> bool:
+async def _esperar_hasta_terminal(task: asyncio.Future[Any]) -> bool:
     """Espera ``task`` hasta terminal pese a cancelaciones repetidas del caller.
 
     Devuelve ``True`` si llegó alguna cancelación mientras esperaba. ``shield``
@@ -183,12 +186,14 @@ async def mutar_hasta_terminal(funcion: Callable[..., Any], /, *args: Any) -> An
     terminar su rollback y soltar la lease mientras la mutación todavía corre, y
     el dueño siguiente vería el disco cambiar bajo sus pies (review Codex P1,
     PR #993: un ``rmdir`` tardío borraba la carpeta vacía que la corrida siguiente
-    acababa de recrear). Mismo mecanismo que el move-aside de este módulo: la
-    task se ancla contra GC, se espera hasta terminal pese a cancelaciones
-    repetidas y recién entonces se propaga la cancelación. Sin cancelación, el
-    resultado y la excepción del hilo pasan tal cual.
+    acababa de recrear). Al cerrar, ``asyncio.run`` cancela directamente todas las
+    tareas, incluso una que envuelva ``to_thread`` bajo ``shield``. El Future del
+    executor no es una tarea: sólo se completa cuando termina el trabajo.
+    Se preserva el contexto de ``to_thread`` y se propaga la cancelación del
+    llamador después de drenar el hilo.
     """
-    tarea = _track(asyncio.ensure_future(asyncio.to_thread(funcion, *args)))
+    contexto = contextvars.copy_context()
+    tarea = asyncio.get_running_loop().run_in_executor(None, contexto.run, funcion, *args)
     cancelado = await _esperar_hasta_terminal(tarea)
     if cancelado:
         if not tarea.cancelled() and (falla := tarea.exception()) is not None:
@@ -199,6 +204,21 @@ async def mutar_hasta_terminal(funcion: Callable[..., Any], /, *args: Any) -> An
             )
         raise asyncio.CancelledError
     return tarea.result()
+
+
+async def completar_hasta_terminal(corrutina: Coroutine[Any, Any, _T]) -> _T:
+    """Corre ``corrutina`` y retiene al caller hasta que termina, aunque lo cancelen.
+
+    Hermana de :func:`mutar_hasta_terminal` para una secuencia de varios pasos: el router corta una tool por
+    tiempo CANCELÁNDOLA, y cortarla entre dos escrituras soltaría el candado con el trabajo por la mitad.
+    """
+    tarea = _track(asyncio.ensure_future(corrutina))
+    if await _esperar_hasta_terminal(tarea):
+        if not tarea.cancelled() and (falla := tarea.exception()) is not None:
+            logger.error("La operación terminó con error mientras el caller estaba cancelado", exc_info=falla)
+        raise asyncio.CancelledError
+    resultado: _T = tarea.result()
+    return resultado
 
 
 async def _deshacer_rename_cancelado(
@@ -677,7 +697,7 @@ class DirectoryRollback:
             # ventana y el fail-closed no lo vería — exactamente el escenario que
             # existe para prevenir. Fusionarlo con la mutación es la misma razón
             # por la que rmdir+rename ya iban juntos (ver el docstring del método).
-            restaurado = await _fs_op_with_retry(self._restaurar_target_vacio_sync)
+            restaurado: bool = await _fs_op_with_retry(self._restaurar_target_vacio_sync)
             if restaurado:
                 logger.info(
                     "'%s' no fue regenerado por la herramienta; se conserva el contenido previo.",

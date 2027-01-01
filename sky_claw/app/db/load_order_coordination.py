@@ -804,7 +804,7 @@ class LoadOrderTransaction(SnapshotTransactionLock):
         return await super()._safe_release(acquired_at=acquired_at)
 
     async def __aexit__(
-        self, exc_type: type[BaseException] | None, exc_val: BaseException | None, exc_tb: TracebackType | None
+        self, exc_type: type[BaseException] | None, exc_val: BaseException | None, exc_tb: object
     ) -> None:
         await super().__aexit__(exc_type, exc_val, exc_tb)
         if exc_type is None:

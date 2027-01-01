@@ -128,6 +128,8 @@ MECANISMO_DE_ROLLBACK: dict[str, str] = {
     # RC6: la etapa 6 headless toma el lock con target_files=[] porque su rollback es el snapshot ESPECÍFICO de la
     # corrida (reports/<run_id>/snapshot.json) que restaura el laboratorio, vetado si la terminalidad no se confirmó.
     "sky_claw/local/mo2/wrye_bash_binding.py": "snapshot-de-corrida",
+    # Respaldo de listas y ausencias. Desde el envío al gestor se retiene la reserva ante incertidumbre.
+    "sky_claw/local/mo2/wb315_activacion.py": "alta-con-reserva",
 }
 
 #: Motivo, para los que no revierten su salida. Escribir el racional NO cuenta como
@@ -161,6 +163,28 @@ def test_la_enumeracion_cubre_todos_los_mutadores() -> None:
     """Guard de completitud: un mutador nuevo obliga a declarar CÓMO revierte su
     salida, en vez de heredar en silencio el ``target_files=[]``."""
     assert _modulos_que_toman_el_lock() == set(MECANISMO_DE_ROLLBACK)
+
+
+def test_el_alta_de_wb315_solo_se_deshace_antes_del_despacho_a_mo2() -> None:
+    ruta = "sky_claw/local/mo2/wb315_activacion.py"
+    assert {m for m, v in MECANISMO_DE_ROLLBACK.items() if v == "alta-con-reserva"} == {ruta}
+    arbol = ast.parse((_PAQUETE.parent / ruta).read_text(encoding="utf-8"))
+    (metodo,) = [n for n in ast.walk(arbol) if isinstance(n, ast.AsyncFunctionDef) and n.name == "ejecutar"]
+    (deshacer,) = [n for n in ast.walk(arbol) if isinstance(n, ast.Attribute) and n.attr == "deshacer"]
+    (cierre,) = [n for n in ast.walk(metodo) if isinstance(n, ast.If) and ast.unparse(n.test) == "not self.enviada"]
+    assert any(deshacer in ast.walk(s) for s in cierre.body)
+    pasos = [n.lineno for n in ast.walk(metodo) if isinstance(n, ast.Call) and ast.unparse(n.func) == "copias.guardar"]
+    (respaldo,) = pasos
+    (creacion,) = [
+        n.lineno for n in ast.walk(metodo) if isinstance(n, ast.Attribute) and ast.unparse(n) == "alta.crear"
+    ]
+    (envio,) = [
+        n.lineno for n in ast.walk(metodo) if isinstance(n, ast.Assign) and ast.unparse(n) == "self.enviada = True"
+    ]
+    (despacho,) = [
+        n.lineno for n in ast.walk(metodo) if isinstance(n, ast.Call) and ast.unparse(n.func) == "_comprobar_despacho"
+    ]
+    assert respaldo < creacion < envio < despacho < deshacer.lineno
 
 
 def test_todo_mutador_sin_rollback_nombra_su_motivo() -> None:

@@ -1,7 +1,8 @@
 # AGENTS.md — MO2, perfiles y USVFS
 
 Aplican [`../AGENTS.md`](../AGENTS.md), que es el SOP canónico, y las reglas
-raíz.
+raíz. Para el cierre y la recuperación, seguí
+[Operar Sky-Claw en un rig](../../../AGENTS.md#operar-sky-claw-en-un-rig).
 
 ## Fuentes obligatorias
 
@@ -70,6 +71,17 @@ raíz.
   LOOT brokered usa la misma contención sin barrera propia y su rig (2026-12-12) también es anterior a #1246: le falta
   la misma re-verificación. Volver cualquiera de los dos literales a
   `False` reimpone su HOLD (ver `docs/audits/2026-11-01_e3r3_job_object_supervision_fence.md` y PR #1142).
+- **A Skyrim se lo reconoce por un HANDLE abierto dentro del Job; un PID sólo sirve para pedir ese handle** (NGIO,
+  `vfs_proceso_del_job.py`). `skse64_loader.exe` crea al juego y termina, así que el worker nunca lo tiene como hijo
+  propio. El kernel lista los miembros del Job y, sobre el handle de cada uno, se comprueban pertenencia, imagen y hora
+  de creación; ese handle se conserva hasta leer la salida, de modo que un PID reciclado o el Skyrim que abrió el usuario
+  no se pueden confundir. Dos juegos, otra instalación o un Job ilegible fallan cerrado; un miembro que no se pudo leer
+  deja la foto incompleta y no acredita a nadie. El worker no termina procesos: el árbol lo cierra el Job, y por eso el
+  handle del Job se suelta en cada foto. `ATRIBUCION_DE_SKYRIM_VERIFICADA` (`vfs_contracts.py`) es el único interruptor:
+  en `False` reimpone el rechazo de #1246 en broker, worker, servicio, runner y aprobación. Anclas:
+  `tests/test_vfs_proceso_del_job.py` (decisiones y nombres prohibidos por AST),
+  `tests/test_vfs_proceso_del_job_windows.py` y `tests/test_vfs_ngio_e2e_windows.py` (procesos y Job reales) y
+  `tests/test_grass_generacion_e2e_windows.py` (el servicio completo, con una caída y su relanzamiento).
 - **La cuarentena del broker se libera con UNA sola pieza y con evidencia** (H-4). La cuarentena persiste de tres
   formas (marcador `.<instancia>.quarantine`, lock envenenado `quarantined: true` y lock de un broker que murió sin
   cerrar) y borrar solo una no alcanza: el próximo arranque reclama el lock huérfano y la reimpone.

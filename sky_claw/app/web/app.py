@@ -365,9 +365,7 @@ class WebApp:
             await ws.send_json(
                 {
                     "type": "response",
-                    "payload": {
-                        "response": "⚠️ Error del Agente. Revisa tu API Key en la config inicial y consulta los logs del servidor."
-                    },
+                    "payload": {"response": "⚠️ Error del Agente. Consulta los logs del servidor."},
                 }
             )
             return
@@ -421,6 +419,6 @@ class WebApp:
         except Exception as exc:
             logger.exception("Chat error: %s", exc)
             return web.json_response(
-                {"error": "Error del Agente. Revisa tu API Key en la config inicial y consulta los logs del servidor."},
+                {"error": "Error del Agente. Consulta los logs del servidor."},
                 status=500,
             )

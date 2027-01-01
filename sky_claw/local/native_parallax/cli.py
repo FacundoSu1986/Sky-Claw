@@ -281,7 +281,11 @@ def _linea_de_archivo(a: ResultadoDeArchivo) -> str:
         )
     if a.veredicto is not None:
         linea += f"\n      gate: {a.veredicto.name}" + (f" ({', '.join(a.motivos)})" if a.motivos else "")
-    if a.detalle and a.estado is not EstadoDeArchivo.EN_REVISION:
+    if a.detalle and (
+        a.estado is not EstadoDeArchivo.EN_REVISION
+        or MOTIVO_SIN_CONTENIDO in a.motivos
+        or a.salida_anterior is not None
+    ):
         linea += f"\n      {a.detalle}"
     return linea
 

@@ -25,6 +25,15 @@ import pathlib
 import stat
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    import aiosqlite
+
+    from sky_claw.app.db.journal import OperationJournal
+    from sky_claw.local.tools.artifact_digest import TreeDigest
 
 # =============================================================================
 # ESQUEMA
@@ -484,7 +493,7 @@ _INSERT_HANDOFF_SQL = """
 """
 
 
-def handoff_desde_fila(fila: tuple[object, ...]) -> DeploymentHandoff:
+def handoff_desde_fila(fila: aiosqlite.Row | tuple[Any, ...]) -> DeploymentHandoff:
     """Mapea una fila de ``deployment_handoffs`` al dataclass, en el orden de
     :data:`_COLUMNAS_HANDOFF`."""
     (
@@ -558,13 +567,13 @@ def fila_de_registro(registro: DeploymentHandoff) -> tuple[object, ...]:
 
 async def reconciliar_orphan_de_artifact(
     *,
-    journal: object,
+    journal: OperationJournal,
     mod_texgen: pathlib.Path,
     game_key: str,
     mods_root_key: str,
     data_key: str,
     expected_profile: str,
-    digest_arbol: object,
+    digest_arbol: Callable[[pathlib.Path], TreeDigest],
 ) -> DeploymentHandoff | OrphanEvidenceUnresolved | None:
     """UNA sola primitive de detección/reconciliación de orphan — consumida por
     el reconciler de arranque Y por el hot path del resume (F-002). No hay una
@@ -592,11 +601,11 @@ async def reconciliar_orphan_de_artifact(
     NO_ARTIFACT.
     """
     clave = clave_de_artifact(mod_texgen)
-    activo = await journal.consultar_handoff_activo(clave)  # type: ignore[attr-defined]
+    activo = await journal.consultar_handoff_activo(clave)
     textures = mod_texgen / "textures"
 
     if activo is not None and activo.state is HandoffState.SUPERSEDING:
-        observado = None
+        observado: TreeDigest | None = None
         try:
             observado = await asyncio.to_thread(digest_arbol, textures)
         except OSError:
@@ -608,14 +617,14 @@ async def reconciliar_orphan_de_artifact(
             == (activo.expected_digest, activo.expected_files, activo.expected_bytes)
         )
         if coincide:
-            await journal.transicionar_handoff(  # type: ignore[attr-defined]
+            await journal.transicionar_handoff(
                 activo.handoff_id,
                 desde=HandoffState.SUPERSEDING,
                 hacia=HandoffState.AWAITING_DEPLOYMENT,
             )
         else:
             await _degradar_a_indeterminate(journal, activo, observado)
-        return await journal.consultar_handoff_activo(clave)  # type: ignore[attr-defined]
+        return await journal.consultar_handoff_activo(clave)
 
     if activo is not None:
         if activo.state is HandoffState.AWAITING_DEPLOYMENT and not textures.is_dir():
@@ -632,7 +641,7 @@ async def reconciliar_orphan_de_artifact(
     # La evidencia se consulta ANTES del gate del filesystem: sin ella no hay
     # nada que resolver, y con ella la decisión de ausencia pasa por la probe
     # tri-state (F-01, patch 0007) — jamás por un booleano ``is_dir()``.
-    candidatas = await journal.transacciones_que_nombran(clave)  # type: ignore[attr-defined]
+    candidatas = await journal.transacciones_que_nombran(clave)
     if not candidatas:
         return None
 
@@ -647,7 +656,7 @@ async def reconciliar_orphan_de_artifact(
         # Ausencia DEMOSTRADA (contenedor accesible y válido + target
         # realmente ausente): no queda mutación física preservada que
         # proteger — la evidencia queda resuelta como NO_ARTIFACT para este artifact.
-        await journal.resolver_evidencia_como_no_artifact(clave, candidatas)  # type: ignore[attr-defined]
+        await journal.resolver_evidencia_como_no_artifact(clave, candidatas)
         return None
 
     # PRESENT (contrato 7-4 C): el mod existe aunque ``textures`` esté a
@@ -667,7 +676,7 @@ async def reconciliar_orphan_de_artifact(
         candidatas[0],
         mod_texgen,
     )
-    handoff_id = await journal.registrar_handoff_indeterminado(  # type: ignore[attr-defined]
+    handoff_id = await journal.registrar_handoff_indeterminado(
         registro=_registro_indeterminado(
             source_tx_id=candidatas[0],
             artifact_path=clave,
@@ -690,19 +699,19 @@ async def reconciliar_orphan_de_artifact(
     )
     if handoff_id is None:
         # Perdió contra un owner concurrente: devolver el estado real.
-        return await journal.consultar_handoff_activo(clave)  # type: ignore[attr-defined]
-    return await journal.consultar_handoff_activo(clave)  # type: ignore[attr-defined]
+        return await journal.consultar_handoff_activo(clave)
+    return await journal.consultar_handoff_activo(clave)
 
 
 async def reconciliar_handoffs_de_deployment(
     *,
-    journal: object,
+    journal: OperationJournal,
     mod_texgen: pathlib.Path,
     game_key: str,
     mods_root_key: str,
     data_key: str,
     expected_profile: str,
-    digest_arbol: object,
+    digest_arbol: Callable[[pathlib.Path], TreeDigest],
 ) -> None:
     """Reconcilia el estado durable del handoff con el filesystem al arrancar.
 
@@ -742,8 +751,10 @@ async def reconciliar_handoffs_de_deployment(
         )
 
 
-async def _degradar_a_indeterminate(journal: object, activo: DeploymentHandoff, observado: object) -> None:
-    await journal.transicionar_handoff(  # type: ignore[attr-defined]
+async def _degradar_a_indeterminate(
+    journal: OperationJournal, activo: DeploymentHandoff, observado: TreeDigest | None
+) -> None:
+    await journal.transicionar_handoff(
         activo.handoff_id,
         desde=HandoffState.SUPERSEDING,
         hacia=HandoffState.INDETERMINATE,
@@ -764,7 +775,7 @@ def _registro_indeterminado(
     mods_root_key: str,
     data_key: str,
     expected_profile: str,
-    observado: object,
+    observado: TreeDigest | None,
 ) -> DeploymentHandoff:
     return DeploymentHandoff(
         handoff_id=0,

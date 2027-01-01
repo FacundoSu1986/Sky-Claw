@@ -22,6 +22,7 @@ path).
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import mimetypes
 import os
@@ -86,6 +87,7 @@ from sky_claw.app.gui.controllers.ritual_runner import (
     run_diagnostico_crash,
     run_diagnostico_parallax,
     run_eleccion_bodyslide,
+    run_grass,
     run_guardar_ganador_bodyslide,
     run_ritual,
     run_ritual_install,
@@ -126,7 +128,8 @@ from sky_claw.app.gui.views.forge_dashboard import (
     modo_local_enabled,
 )
 from sky_claw.app.gui.views.sections.arranque import aviso_del_cierre, contenido_del_arranque, pantalla_de_arranque
-from sky_claw.config import Config
+from sky_claw.app.gui.views.sections.voz import BORRADOR, LEER
+from sky_claw.config import Config, clave_generica_es_de, hay_clave_en_perfil_aislado
 from sky_claw.local.mo2.version_de_mod import MOTIVO_SIN_COMPARAR
 
 if TYPE_CHECKING:
@@ -159,6 +162,8 @@ RUTA_ICONO = _ASSETS_PATH / "sky_claw.ico"
 # sirve el emblema y las fuentes como application/octet-stream donde el sistema no los
 # registra (registro de Windows del .exe congelado, contenedores sin /etc/mime.types).
 _MIME_DE_ASSETS: dict[str, str] = {
+    ".js": "text/javascript",
+    ".ps1": "application/octet-stream",
     ".svg": "image/svg+xml",
     ".webp": "image/webp",
     ".woff2": "font/woff2",
@@ -194,10 +199,13 @@ def set_runtime_context(
     supervisor: Any | None = None,
 ) -> None:
     """Publish the live AppContext + config path into the reactive store."""
+    from sky_claw.app.gui.controllers.mo2_wb315 import ajustes_de_este_panel
+
+    ajustes = ajustes_de_este_panel(app_context, config_path)
     store = get_store()
     store.set(
         _RUNTIME_KEY,
-        RuntimeContext(app_context=app_context, config_path=config_path, supervisor=supervisor),
+        RuntimeContext(app_context=app_context, config_path=ajustes, supervisor=supervisor),
     )
 
 
@@ -443,9 +451,16 @@ class ReactiveState:
         self.is_agent_connected.set(connected)
 
     def _handle_llm_notification(self, event: SkyClawEvent) -> None:
-        # Rig MVP 2026-12-07 (P13): sin toast «AI:»; la respuesta ya se ve en el chat. Se mantiene la suscripción para
-        # que el ancla de handlers siga enumerándola.
-        return None
+        # Sólo eventos nuevos, nunca el saludo ni el historial al repintar el panel.
+        texto = event.data.get("response", event.data.get("text"))
+        if not isinstance(texto, str) or not texto.strip():
+            return
+        for cliente in list(Client.instances.values()):
+            if cliente_con_socket_vivo(cliente) and cliente.storage.get(LEER) is True:
+                try:
+                    cliente.run_javascript(f"window.skyClawVoz?.leer({json.dumps(texto)})")
+                except RuntimeError:
+                    logger.debug("Se cerró la ventana antes de leer la respuesta.")
 
     def _handle_agent_status(self, event: SkyClawEvent) -> None:
         self.is_loading.set(event.data.get("is_thinking", False))
@@ -526,6 +541,14 @@ def _handle_daemon_message(data: dict[str, Any]) -> None:
             )
         )
     elif msg_type == "chat_reset":
+        # Tanto el botón como /nueva pasan por la confirmación del daemon.
+        for cliente in list(Client.instances.values()):
+            cliente.storage.pop(BORRADOR, None)
+            if cliente_con_socket_vivo(cliente):
+                try:
+                    cliente.run_javascript("window.skyClawVoz?.cancelar()")
+                except RuntimeError:
+                    logger.debug("Se cerró la ventana al cambiar de charla.")
         event_bus.publish(SkyClawEvent(type=EventType.CHAT_RESET, data={}, source="daemon"))
     elif msg_type == "broadcast":
         event_bus.publish(
@@ -692,16 +715,20 @@ def save_settings(
         except Exception:
             has_slot = False
         if not has_slot:
+            guardada: Config | None = None
+            current_provider = ""
             try:
-                current_provider = str(Config(config_path)._data.get("llm_provider") or "")
+                guardada = Config(config_path)
+                current_provider = str(guardada._data.get("llm_provider") or "")
             except Exception:
                 logger.exception("No se pudo leer el provider actual desde %s", config_path)
-                current_provider = ""
             try:
                 has_generic = bool(keyring.get_password("sky_claw", "llm_api_key"))
             except Exception:
                 has_generic = False
-            if not (provider == current_provider and has_generic):
+            if not (
+                has_generic and clave_generica_es_de(provider, current_provider)
+            ) and not hay_clave_en_perfil_aislado(provider, guardada):
                 return f"Ingresá la API Key de {provider}: no hay una clave guardada para ese proveedor"
 
     # Secretos → keyring, solo si el usuario tipeó algo (vacío = conservar).
@@ -950,6 +977,18 @@ def main_page() -> None:
 
     callbacks: dict[str, Any] = {}
 
+    gestor_grass = getattr(runtime.app_context, "grass_jobs", None)
+    if gestor_grass is not None:
+        callbacks["leer_grass"] = gestor_grass.resumen
+        callbacks["on_grass"] = lambda nombre, payload: run_grass(
+            nombre,
+            payload,
+            gestor=gestor_grass,
+            supervisor=runtime.supervisor,
+            store=get_store(),
+            tab_id=current_tab_id(),
+        )
+
     cofre = getattr(runtime.app_context, "cofre", None)
     if cofre is not None:
         callbacks["on_cofre_estado"] = cofre.estado
@@ -1039,17 +1078,49 @@ def main_page() -> None:
     # para el handoff de DynDOLOD, ``fase="verificar"`` + testigo para la etapa 6
     # asistida), y esta función sólo lo transporta. La validación durable del
     # handoff queda en el servicio de cada etapa.
-    callbacks["on_ritual_resume"] = lambda tool_key, payload: create_tracked_task(
-        run_ritual_resume(
-            tool_key,
-            payload=payload,
-            supervisor=runtime.supervisor,
-            store=get_store(),
-            auto_approve=modo_local_enabled(),
-            tab_id=current_tab_id(),
-        ),
-        name="gui-ritual-resume",
-    )
+    from sky_claw.app.gui.controllers import activacion_wb315_panel as activacion
+    from sky_claw.app.gui.controllers import asistente_wb315, mo2_wb315
+    from sky_claw.app.gui.views import activacion_wb315_dialogos as dialogos
+
+    servicio_wb = getattr(runtime.app_context, "activacion_wb315", None)
+
+    def reanudar(tool_key: str, payload: dict[str, Any]) -> Any:
+        tab_id = current_tab_id()
+        store = get_store()
+
+        def verificar() -> Any:
+            return run_ritual_resume(
+                tool_key,
+                payload=payload,
+                supervisor=runtime.supervisor,
+                store=store,
+                auto_approve=modo_local_enabled(),
+                tab_id=tab_id,
+            )
+
+        if tool_key == "wrye_bash" and servicio_wb is not None and "run_id_esperado" in payload:
+            ventana = activacion.Ventana.capturar(ui.context.client)
+            return create_tracked_task(
+                activacion.verificar_y_ofrecer(ventana, store, servicio_wb, payload, verificar, dialogos.confirmar),
+                name="gui-wb315-verificar",
+            )
+        return create_tracked_task(verificar(), name="gui-ritual-resume")
+
+    callbacks["on_ritual_resume"] = reanudar
+    if servicio_wb is not None:
+        callbacks["on_comprobar_wb315"] = lambda: create_tracked_task(
+            activacion.comprobar(
+                activacion.Ventana.capturar(ui.context.client),
+                servicio_wb,
+                runtime.supervisor,
+                dialogos.mostrar_control,
+            ),
+            name="gui-wb315-comprobar",
+        )
+    if mo2_wb315.copia_de_este_panel(runtime.app_context) is not None:
+        callbacks["on_abrir_mo2_wb315"] = lambda: create_tracked_task(
+            mo2_wb315.abrir_mo2(runtime.app_context, get_store()), name="gui-wb315-mo2"
+        )
 
     # Follow-up C: the "Instalar" button (Ritual in "No instalado" state) downloads
     # the tool via ToolsInstaller. Download approval is parked in the GUI modal
@@ -1185,6 +1256,17 @@ def main_page() -> None:
             get_store(),
             cerrar=_cerrar_sky_claw,
             puede_cerrar=_operacion_externa_en_curso,
+        )
+
+    if asistente_wb315.disponible():
+        callbacks["on_asistente_wb315"] = lambda: asistente_wb315.obtener(
+            get_store(),
+            lambda: asistente_wb315.Asistente(
+                get_store(),
+                instaladas=lambda: asistente_wb315.habitual(runtime.app_context),
+                ocupado=_operacion_externa_en_curso,
+                cerrar=_cerrar_sky_claw,
+            ),
         )
 
     callbacks["on_cerrar"] = _cerrar_sky_claw
@@ -1610,6 +1692,15 @@ def setup_app() -> None:
         (productor aguas arriba, que publica en el bus), después el bus (join de
         su hilo despachador) y recién entonces el drenado.
         """
+        # El segundo handler cierra AppContext después del drenado. Para entonces
+        # una Pandora en curso ya podría haber publicado un éxito durante el apagado.
+        try:
+            contexto = store.get(_APP_CONTEXT_KEY)
+            if contexto is not None:
+                contexto.avisar_cierre_de_sky_claw()
+        except Exception:
+            logger.exception("Apagado: falló el aviso de cierre al contexto, se continúa")
+
         client = agent_client
         if client is not None:
             try:

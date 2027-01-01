@@ -1113,7 +1113,9 @@ class TestDownloadModSchema:
         # Papelera de mods: restore_mod (deshacer de uninstall_mod): 32 -> 33.
         # diagnosticar_crash (por qué se cerró Skyrim, solo lee): 33 -> 34.
         # xEdit Bridge 1.6: 16 herramientas MCP y la captura del perfil activo.
-        assert len(tool_registry.tools) == 51
+        # xEdit Bridge 2.0: 16 herramientas nuevas del catálogo: 51 -> 67.
+        # Etapa 8, estado, análisis, generación y ambos cambios de consumo.
+        assert len(tool_registry.tools) == 72
 
 
 # ---------------------------------------------------------------------------

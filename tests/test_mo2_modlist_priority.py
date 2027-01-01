@@ -345,6 +345,8 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
     "FAMILY_A_PRIORITY_READERS": {
         # G54 lee el orden canónico y compara los ganadores con la API de MO2 original.
         "sky_claw/local/mo2/wb315_vista.py",
+        # Prioridad efectiva del parche y de las entradas. Usa parsear_modlist_bytes.
+        "sky_claw/local/mo2/wb315_salida.py",
         "sky_claw/local/mo2/vfs_attestation.py",
         "sky_claw/local/assets/asset_scanner.py",
         "sky_claw/local/mo2/brokered_dyndolod.py",
@@ -359,6 +361,8 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # P0-B: `evaluar_etapa6` parsea la captura con `parsear_modlist_bytes` y delega en
         # `bashed_patch_en_overlay` para verificar el parche ganador. Solo lectura, sensible a prioridad.
         "sky_claw/local/tools/stage_readiness.py",
+        # Synthesis usa la captura canónica en orden de prioridad para verificar el ESP que recibe MO2.
+        "sky_claw/local/validators/synthesis_perfil.py",
         # BodySlide 2d-2c-2b: `published_shadowed` lee el perfil con `read_enabled_mods` y `indexar_ganadores`
         # resuelve qué mod de MAYOR prioridad tapa cada malla publicada. Interpreta la prioridad ⇒ Family A;
         # es solo lectura e informativo (no bloquea la publicación).
@@ -389,6 +393,8 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
     },
     # Family B: Writers (mutadores autorizados de modlist.txt)
     "FAMILY_B_WRITERS": {
+        # Solicita a MO2 escribir la selección mediante su API. Sólo compara las listas en disco.
+        "sky_claw/local/mo2/plugin_bundle/skyclaw_bridge/activar_wb315.py",
         # El asistente duplica modlist.txt byte a byte en un perfil nuevo. La lectura de
         # prioridad queda en wb315_vista.habilitados, registrada en la familia A.
         "sky_claw/local/mo2/wb315_preparacion.py",
@@ -408,6 +414,11 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
     },
     # Family C: Non-Priority I/O (operaciones sobre modlist.txt sin interpretar jerarquía/orden)
     "FAMILY_C_NON_PRIORITY_IO": {
+        # Respalda bytes y ausencias, sin interpretar prioridad ni reescribir modlist.
+        "sky_claw/local/mo2/wb315_respaldo.py",
+        # Compara las filas del recibo con las vigentes y usa las habilitadas sólo como CONJUNTO. La prioridad la
+        # interpreta `wb315_salida` (familia A), que exige los mismos ganadores para todas las fuentes.
+        "sky_claw/local/mo2/wb315_posteriores.py",
         "sky_claw/local/fomod/plugin_state.py",
         "sky_claw/local/mo2/vfs.py",
         "sky_claw/local/mo2/vfs_attestation.py",
@@ -432,7 +443,7 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # El control de vigencia de LOOT compara los bytes de modlist.txt sin interpretar prioridades.
         # Su única escritura de conciliación corresponde a loadorder.txt.
         "sky_claw/local/tools/loot_perfil.py",
-        # PR-2b3 (ADR 0019 §2.3): diff de activación de Synthesis en SOLO LECTURA. Usa `read_enabled_mods` sólo
+        # PR-2b3 (ADR 0019 §2.3): diff de activación de Synthesis en SOLO LECTURA. Usa `parsear_modlist_bytes` sólo
         # para saber si `+Sky-Claw Synthesis Output` está habilitado (más `-Nombre` para distinguir deshabilitado
         # de ausente); no interpreta la prioridad. Ninguna primitiva de escritura (ancla en test_synthesis_activacion).
         "sky_claw/local/tools/synthesis_activacion.py",
@@ -447,6 +458,9 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # se lee ni se escribe (mismo caso que `etapas_previas_lods`). No escribe el modlist: la activación de PR-L
         # (`grass_activacion`, Family B) es la única que lo hace (anclado en tests/test_grass_publicacion.py).
         "sky_claw/local/tools/grass_publicacion.py",
+        # PR-M: huella_del_perfil registra los bytes de modlist.txt y enumera todas las capas habilitadas
+        # con read_enabled_mods para detectar cambios durante la aprobación. No resuelve ganadores.
+        "sky_claw/local/tools/grass_preparacion.py",
         # PR-E grass cache: `es_cobertura_usvfs_verificada` recibe `EvidenciaI2Autenticada` (`modlist_bytes`/
         # `modlist_digest`) como bytes opacos y re-verifica el digest delegando en `vfs_attestation.digest_seccion_modlist`,
         # sin leer ni escribir `modlist.txt` ni interpretar prioridad (análogo a `wrye_bash_asistida.py` y

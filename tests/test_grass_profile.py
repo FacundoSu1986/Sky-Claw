@@ -274,7 +274,7 @@ async def test_overwrite_grasscontrol_diferente_bloquea_sin_mutar_modlist(
     """GrassControl conflictivo falla con error de dominio y conserva modlist byte a byte."""
     generated, modlist_before, modlist = await _capturar_configs_generadas(manager, mo2_root)
     relative = "SKSE/Plugins/GrassControl.ini"
-    conflicting = generated[relative].replace(b"Use-grass-cache=True", b"Use-grass-cache=Fake", 1)
+    conflicting = generated[relative].replace(b"Use-grass-cache=true", b"Use-grass-cache=fake", 1)
     assert len(conflicting) == len(generated[relative]) and conflicting != generated[relative]
     path = mo2_root / "overwrite" / "SKSE" / "Plugins" / "GrassControl.ini"
     path.parent.mkdir(parents=True)
@@ -450,10 +450,9 @@ async def test_grasscontrol_ini_worldspaces_y_flags(manager: GrassProfileManager
     assert "[GrassConfig]" in grass_ini
     assert grass_ini.index("[GrassConfig]") < grass_ini.index("Use-grass-cache")
     # En modo-sección el IniEditor escribe key=value (sin espacios, estilo INT
-    # clásico); CSimpleIniA trimea al leer, así que el plugin lo acepta. El valor
-    # "True" también: GetBoolValue de SimpleIni mira solo el 1er char ('T'→true).
-    assert "Use-grass-cache=True" in grass_ini
-    assert "Only-load-from-cache=True" in grass_ini
+    # clásico); CSimpleIniA trimea al leer, así que el plugin lo acepta.
+    assert "Use-grass-cache=true" in grass_ini
+    assert "Only-load-from-cache=false" in grass_ini
     # Clave NGIO-NG con guiones, worldspaces entre comillas separados por ';'.
     assert 'Only-pregenerate-world-spaces="Tamriel;DLC2SolstheimWorld"' in grass_ini
 
@@ -485,14 +484,14 @@ async def test_ssedisplaytweaks_baja_resolucion(manager: GrassProfileManager) ->
 async def test_params_override_gana_sobre_default(manager: GrassProfileManager) -> None:
     await manager.create_clone_profile()
 
-    mod_dir = await manager.build_config_mod(["Tamriel"], params={"Use-grass-cache": "False", "Extra-flag": "1"})
+    mod_dir = await manager.build_config_mod(["Tamriel"], params={"Use-grass-cache": "false", "Extra-flag": "1"})
 
     grass_ini = (mod_dir / "SKSE" / "Plugins" / "GrassControl.ini").read_text(encoding="utf-8")
     # Modo-sección: el IniEditor escribe key=value (sin espacios).
-    assert "Use-grass-cache=False" in grass_ini  # override
+    assert "Use-grass-cache=false" in grass_ini  # override
     assert "Extra-flag=1" in grass_ini  # clave nueva
     # Los defaults no pisados siguen presentes.
-    assert "Only-load-from-cache=True" in grass_ini
+    assert "Asked-Enable-Raycast-Warning=true" in grass_ini
 
 
 async def test_build_config_mod_requiere_clon_primero(manager: GrassProfileManager) -> None:
@@ -1004,7 +1003,7 @@ async def test_regresion_d2_el_mod_de_config_conserva_las_claves_actuales_del_us
     await pm.excluir_proveedores_de_grass(game_path=juego)
     mod_dir = await pm.build_config_mod(["Tamriel"])
     ini = (mod_dir / "SKSE" / "Plugins" / "GrassControl.ini").read_text(encoding="utf-8")
-    assert "Smooth-grass-placement=False" in ini
+    assert "Smooth-grass-placement=false" in ini
 
 
 async def test_build_config_mod_sin_excluir_conserva_el_valor_congelado(
@@ -1015,7 +1014,7 @@ async def test_build_config_mod_sin_excluir_conserva_el_valor_congelado(
     await pm.create_clone_profile()
     mod_dir = await pm.build_config_mod(["Tamriel"])
     ini = (mod_dir / "SKSE" / "Plugins" / "GrassControl.ini").read_text(encoding="utf-8")
-    assert "Smooth-grass-placement=True" in ini
+    assert "Smooth-grass-placement=true" in ini
 
 
 @pytest.mark.parametrize(
@@ -1059,6 +1058,57 @@ async def test_sin_gch_habilitado_no_se_exige_set_grass_load_create(
     await pm.create_clone_profile()
     evidencia = await pm.excluir_proveedores_de_grass(game_path=juego)
     assert (evidencia.gch_habilitado, evidencia.set_grass_load_create) == (False, None)
+
+
+async def test_la_evidencia_dice_que_mundos_fuerza_y_apaga_gch(
+    activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager],
+) -> None:
+    """GCH aplica sus listas también al generar: el alcance que se le pide a NGIO tiene que salir de ACÁ.
+
+    Las del mod de caché son una copia congelada y quedan apagadas en el clon: mandan las del mod de GCH.
+    """
+    root, juego, pm = activado
+    _ini(
+        root / "mods" / _GCH / "SKSE" / "Plugins" / "GrassCacheHelperNG.ini",
+        b"[Settings]\r\nSetGrassLoadCreate = 1\r\nForceGrassWorlds = WhiterunWorld,OtroMundo\r\n"
+        b"ForceNoGrassWorlds = KatariahWorld\r\n",
+    )
+    _ini(
+        root / "mods" / _MOD_P / "SKSE" / "Plugins" / "GrassCacheHelperNG.ini",
+        b"[Settings]\r\nSetGrassLoadCreate = 0\r\nForceGrassWorlds = Congelado\r\n",
+    )
+    await pm.create_clone_profile()
+    evidencia = await pm.excluir_proveedores_de_grass(game_path=juego)
+    assert evidencia.mundos_forzados == ("WhiterunWorld", "OtroMundo")
+    assert evidencia.mundos_apagados == ("KatariahWorld",)
+
+
+async def test_los_mundos_salteados_son_los_que_va_a_llevar_el_mod_de_config(
+    activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager],
+) -> None:
+    """Mismo lector que ``build_config_mod``: lo que se descuenta del alcance es lo que el usuario pidió saltear."""
+    root, juego, pm = activado
+    ini_del_usuario = root / "mods" / _NGIO / "SKSE" / "Plugins" / "GrassControl.ini"
+    ini_del_usuario.write_bytes(
+        b"[GrassConfig]\r\nSkip-pregenerate-world-spaces = DLC01Boneyard;WindhelmPitWorldspace\r\n"
+    )
+    await pm.create_clone_profile()
+    await pm.excluir_proveedores_de_grass(game_path=juego)
+
+    assert await pm.mundos_salteados_por_ngio() == ("DLC01Boneyard", "WindhelmPitWorldspace")
+    mod_dir = await pm.build_config_mod(["Tamriel"])
+    escrito = (mod_dir / "SKSE" / "Plugins" / "GrassControl.ini").read_text(encoding="utf-8")
+    assert "Skip-pregenerate-world-spaces=DLC01Boneyard;WindhelmPitWorldspace" in escrito
+
+
+async def test_sin_grasscontrol_se_saltean_los_mundos_de_fabrica(
+    activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager],
+) -> None:
+    root, juego, pm = activado
+    (root / "mods" / _NGIO / "SKSE" / "Plugins" / "GrassControl.ini").unlink()
+    await pm.create_clone_profile()
+    await pm.excluir_proveedores_de_grass(game_path=juego)
+    assert await pm.mundos_salteados_por_ngio() == ("DLC2ApocryphaWorld", "DLC01Boneyard", "WindhelmPitWorldspace")
 
 
 async def test_un_mod_solo_cache_tambien_se_apaga_en_el_clon(
@@ -1275,7 +1325,7 @@ async def test_el_mod_de_cache_propio_sin_cache_se_apaga_en_el_clon_y_no_reabre_
     assert f"-{_MOD_P}" in _modlist_del_clon(root)
     mod_dir = await pm.build_config_mod(["Tamriel"])
     ini = (mod_dir / "SKSE" / "Plugins" / "GrassControl.ini").read_text(encoding="utf-8")
-    assert "Smooth-grass-placement=False" in ini
+    assert "Smooth-grass-placement=false" in ini
 
 
 @pytest.mark.parametrize("estado", ["grass_vacio", "grass_ausente"])
@@ -1356,7 +1406,8 @@ async def test_gch_del_clon_no_relee_modlist_si_disco_diverge_de_bytes_autentica
     bytes_con_gch = modlist_clon.read_bytes().replace(f"+{_MOD_P}".encode(), f"-{_MOD_P}".encode())
     modlist_clon.write_bytes(f"-{_GCH}\n".encode())
 
-    gch_habilitado, set_create = pm._gch_del_clon(modlist_clon, juego, modlist_bytes=bytes_con_gch)
+    gch = pm._gch_del_clon(modlist_clon, juego, modlist_bytes=bytes_con_gch)
+    gch_habilitado, set_create = gch is not None, gch.set_grass_load_create if gch is not None else None
     assert (gch_habilitado, set_create) == (True, 1)
 
 
@@ -1406,3 +1457,99 @@ async def test_evidencia_i2_autenticada_distingue_strasse_de_strase_con_lower(
 
     with pytest.raises(GrassProfileError, match="OTRO perfil"):
         await pm.excluir_proveedores_de_grass(game_path=juego)
+
+
+@pytest.mark.parametrize("valor", [0, 1])
+@pytest.mark.parametrize("sombra", [False, True])
+async def test_gch_fisico_en_data_respeta_el_ini_ganador(
+    activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager], valor: int, sombra: bool
+) -> None:
+    root, juego, pm = activado
+    modlist = root / "profiles" / _P / "modlist.txt"
+    modlist.write_bytes(modlist.read_bytes().replace(f"+{_GCH}".encode(), f"-{_GCH}".encode()))
+    plugins = juego / "Data" / "skse" / "PLUGINS"
+    _ini(plugins / "grasscachehelperng.DLL", b"MZ")
+    ini = "GrassCacheHelperNG.ini"
+    _ini(plugins / ini, f"[Settings]\r\nSetGrassLoadCreate = {valor}\r\n".encode())
+    if sombra:
+        valor = 1 - valor
+        (root / "overwrite").rmdir()
+        _ini(
+            root / "OVERWRITE" / "SKSE" / "Plugins" / ini,
+            f"[Settings]\r\nSetGrassLoadCreate = {valor}\r\n".encode(),
+        )
+    await pm.create_clone_profile()
+    if not valor:
+        with pytest.raises(GrassProfileError, match="SetGrassLoadCreate"):
+            await pm.excluir_proveedores_de_grass(game_path=juego)
+    else:
+        evidencia = await pm.excluir_proveedores_de_grass(game_path=juego)
+        assert (evidencia.gch_habilitado, evidencia.set_grass_load_create) == (True, 1)
+
+
+@pytest.mark.parametrize("capa", ["Data", "overwrite"])
+async def test_gch_fisico_aporta_sus_listas_de_mundos(
+    activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager], capa: str
+) -> None:
+    """Una DLL suelta también le saca y le pone pasto a los mundos: sin sus listas, el alcance pedido sería otro."""
+    root, juego, pm = activado
+    modlist = root / "profiles" / _P / "modlist.txt"
+    modlist.write_bytes(modlist.read_bytes().replace(f"+{_GCH}".encode(), f"-{_GCH}".encode()))
+    plugins = (juego if capa == "Data" else root) / capa / "SKSE" / "Plugins"
+    _ini(plugins / "GrassCacheHelperNG.dll", b"MZ")
+    _ini(
+        plugins / "GrassCacheHelperNG.ini",
+        b"[Settings]\r\nSetGrassLoadCreate = 1\r\nForceGrassWorlds = WhiterunWorld\r\n"
+        b"ForceNoGrassWorlds = KatariahWorld\r\n",
+    )
+    await pm.create_clone_profile()
+    evidencia = await pm.excluir_proveedores_de_grass(game_path=juego)
+    assert (evidencia.mundos_forzados, evidencia.mundos_apagados) == (("WhiterunWorld",), ("KatariahWorld",))
+    final = await pm.autenticar_evidencia_i2(evidencia=evidencia, game_path=juego, broker_activo=True)
+    assert (final.gch_habilitado, final.set_grass_load_create) == (True, 1)
+
+
+@pytest.mark.parametrize("primero", [0, 1])
+async def test_gch_rechaza_ini_ambiguo_en_cualquier_orden(
+    activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager], primero: int
+) -> None:
+    root, juego, pm = activado
+    await pm.create_clone_profile()
+    plugins = root / "overwrite" / "SKSE" / "Plugins"
+    for nombre, valor in (("GrassCacheHelperNG.ini", primero), ("GRASSCACHEHELPERNG.INI", 1 - primero)):
+        if (plugins / nombre).exists():
+            pytest.skip("El volumen no distingue mayúsculas")
+        _ini(plugins / nombre, f"[Settings]\nSetGrassLoadCreate = {valor}\n".encode())
+    with pytest.raises(GrassProfileError, match="ambigua"):
+        await pm.excluir_proveedores_de_grass(game_path=juego)
+
+
+@pytest.mark.parametrize("cambio", ["dll_0", "dll_1", "ini_0", "modlist"])
+async def test_autenticar_i2_revalida_gch_con_captura_final(
+    activado: tuple[pathlib.Path, pathlib.Path, GrassProfileManager], cambio: str
+) -> None:
+    root, juego, pm = activado
+    await pm.create_clone_profile()
+    modlist = root / "profiles" / "SkyClaw-GrassCache" / "modlist.txt"
+    apagado = f"-{_GCH}\n+{_NGIO}\n".encode()
+    if cambio.startswith("dll"):
+        modlist.write_bytes(apagado)
+    previa = await pm.excluir_proveedores_de_grass(game_path=juego)
+    plugins = juego / "Data" / "SKSE" / "Plugins"
+    if cambio.startswith("dll"):
+        _ini(plugins / "GrassCacheHelperNG.dll", b"MZ")
+        _ini(plugins / "GrassCacheHelperNG.ini", f"[Settings]\nSetGrassLoadCreate = {cambio[-1]}\n".encode())
+    elif cambio == "ini_0":
+        _ini(
+            root / "overwrite" / "SKSE" / "Plugins" / "GrassCacheHelperNG.ini", b"[Settings]\nSetGrassLoadCreate = 0\n"
+        )
+    else:
+        modlist.write_bytes(apagado)
+    if cambio.endswith("_0"):
+        with pytest.raises(GrassProfileError, match="SetGrassLoadCreate"):
+            await pm.autenticar_evidencia_i2(evidencia=previa, game_path=juego, broker_activo=True)
+    else:
+        final = await pm.autenticar_evidencia_i2(evidencia=previa, game_path=juego, broker_activo=True)
+        assert (final.gch_habilitado, final.set_grass_load_create) == (
+            (True, 1) if cambio == "dll_1" else (False, None)
+        )

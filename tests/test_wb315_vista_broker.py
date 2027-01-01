@@ -23,7 +23,11 @@ async def conexion(broker, proveedor="late_assign_v1"):
     clave = base64.urlsafe_b64decode(descriptor["token"])
     entrada, salida = await asyncio.open_connection(descriptor["host"], descriptor["port"])
 
-    async def leer():
+    async def leer(*, escucha_continua=False):
+        # El doble residente espera también mientras no hay ninguna solicitud en curso.
+        # Cada petición sigue limitada por el broker. El dueño cancela la escucha al salir.
+        if escucha_continua:
+            return await read_authenticated_message(entrada, clave)
         return await asyncio.wait_for(read_authenticated_message(entrada, clave), timeout=4)
 
     async def enviar(evento):

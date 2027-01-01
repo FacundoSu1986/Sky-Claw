@@ -16,7 +16,7 @@ from typing import Any
 import keyring
 import keyring.errors
 
-from sky_claw.aislamiento import aplicar_aislamiento
+from sky_claw.aislamiento import aplicar_aislamiento, perfil_aislado
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +30,32 @@ _CLAVES_SENSIBLES = (
     "telegram_bot_token",
     "ws_auth_token",
 )
+
+
+def clave_generica_es_de(proveedor: str, guardado: object) -> bool:
+    """¿La clave genérica ``llm_api_key`` sirve para ``proveedor``?
+
+    La genérica no dice de quién es: pertenece al proveedor guardado en la config. Usarla para otro le mandaría a
+    una empresa la clave de otra. Toda superficie que elige proveedor consulta esta regla antes de guardar el
+    cambio (ancla: ``tests/test_clave_generica_por_proveedor.py``).
+    """
+    nombre = proveedor.strip().lower()
+    return bool(nombre) and isinstance(guardado, str) and nombre == guardado.strip().lower()
+
+
+def hay_clave_en_perfil_aislado(proveedor: str, config: object) -> bool:
+    """¿El ``config.toml`` del perfil aislado tiene una clave que ``proveedor`` pueda usar?
+
+    Con el perfil aislado el keyring falla siempre y las claves van en el TOML. Fuera de él devuelve ``False``: la
+    recarga en caliente solo lee el keyring y, sin la clave propia ahí, tomaría la genérica de otro proveedor.
+    """
+    if not perfil_aislado():
+        return False
+    if getattr(config, f"{proveedor}_api_key", ""):
+        return True
+    return clave_generica_es_de(proveedor, getattr(config, "llm_provider", None)) and bool(
+        getattr(config, "llm_api_key", "")
+    )
 
 
 # ----------------------------------------------------------------------------
@@ -531,7 +557,7 @@ class Config:
             "pandora_backend": "standalone",
             "synthesis_dotnet_path": "",
             "synthesis_git_path": "",
-            # Ruta del Synthesis CLI que deja `setup_tools` (PR-4b2). El servicio lo lee de SYNTHESIS_EXE.
+            # Ruta del CLI instalado por setup_tools. Un SYNTHESIS_EXE explícito tiene prioridad.
             "synthesis_exe": "",
             "llm_provider": "deepseek",
             "llm_model": "",  # legacy global model — migrated to {provider}_model on load

@@ -30,6 +30,8 @@ PENDIENTE = None
 #: lectura sobre parche/perfil/load order.
 MAPA_SOP_ACCEPTANCE: dict[str, str | None] = {
     "generate_grass_cache": "features/sop_modding/generacion_grass_cache.feature",
+    "activate_grass_cache": "features/sop_modding/generacion_grass_cache.feature",
+    "deactivate_grass_cache": "features/sop_modding/generacion_grass_cache.feature",
     "execute_loot_sorting": PENDIENTE,
     "generate_lods": PENDIENTE,
     "generate_animations": PENDIENTE,
@@ -40,6 +42,7 @@ MAPA_SOP_ACCEPTANCE: dict[str, str | None] = {
     "xedit_admit_snapshot": PENDIENTE,
     "xedit_refresh": PENDIENTE,
     "xedit_patch_create": PENDIENTE,
+    "xedit_patch_commit": PENDIENTE,
     # PR 4b2a (D-L): BodySlide desde la GUI. Sin acceptance hasta que exista la vista (4b2b) y la barrera
     # de contención se levante.
     "run_bodyslide": PENDIENTE,

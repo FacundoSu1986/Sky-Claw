@@ -23,6 +23,7 @@ Cómo se ancla, enumerando y no muestreando:
 from __future__ import annotations
 
 import ast
+import dataclasses
 import pathlib
 import struct
 from collections.abc import Callable
@@ -169,6 +170,127 @@ _RECETAS: dict[str, Callable[[pathlib.Path], None]] = {
 }
 
 
+@pytest.mark.parametrize("modo", list(ModoNormalizacion))
+@pytest.mark.parametrize("formato", [*sorted(_RECETAS), "DXT5", "BC3"])
+def test_neutra_uniforme_no_se_convierte_en_una_rampa_con_neumann(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, formato: str, modo: ModoNormalizacion
+) -> None:
+    """Un cero cuantizado se lee como una pendiente pequeña. Estirarla a [0,1] inventaba un relieve entero."""
+    import sys
+
+    from sky_claw.local.native_parallax import lote
+
+    assert {"DXT5", "BC3"} == decode._FORMATOS_DXT5
+    ruta = tmp_path / "sin_relieve.dds"
+    # El modo 6 de esta fixture BC7 produce los valores impares 127 y 255.
+    plano = np.full((16, 16, 3), (127, 127, 255), dtype=np.uint8)
+    monkeypatch.setattr(sys.modules[__name__], "_rgb_por_bloque", lambda: plano.copy())
+    canales = [decode.CanalesDXT5.RECHAZAR]
+    if formato in decode._FORMATOS_DXT5:
+        bloque = struct.pack("<B7x", 128) + _bloque_bc1((128, 128, 255))
+        dx10 = formato == "BC3"
+        ruta.write_bytes(_dds(4, 4, bloque, fourcc=b"DX10" if dx10 else b"DXT5", dxgi=77 if dx10 else None))
+        canales = [decode.CanalesDXT5.RGB, decode.CanalesDXT5.AG]
+    elif formato == "DDS_BC5":
+        ruta.write_bytes(_dds(4, 4, _bloque_bc5(128, 127), fourcc=b"ATI2"))
+    else:
+        _RECETAS[formato](ruta)
+    for distribucion in canales:
+        parametros = dataclasses.replace(_parametros(modo, Bordes.NEUMANN), dxt5=distribucion)
+        medida = _medir(ruta, parametros, decidir)
+        assert isinstance(medida, lote._NormalNeutra)
+        assert medida.huella_de_la_normal == lote._huella_acotada(ruta)
+
+
+@pytest.mark.parametrize("forma", [(7, 7), (31, 64), (33, 37), (30, 38)])
+@pytest.mark.parametrize("ponderacion", list(Ponderacion))
+def test_una_pendiente_constante_en_el_toro_no_introduce_relieve_por_redondeo(
+    forma: tuple[int, int], ponderacion: Ponderacion
+) -> None:
+    v = np.array([0.3, -0.4, 1.0])
+    normal = np.broadcast_to(v / np.linalg.norm(v), (*forma, 3))
+    periodica = integrar(normal, bordes=Bordes.PERIODICOS, ponderacion=ponderacion)
+    assert not periodica.altura.any()
+    assert not periodica.altura.flags.writeable
+    assert periodica.iteraciones == 0
+    # Con bordes libres una pendiente constante intencional sí describe un plano inclinado.
+    libre = integrar(normal, bordes=Bordes.NEUMANN, ponderacion=ponderacion)
+    assert np.ptp(libre.altura) > 0.2
+
+
+@pytest.mark.parametrize("canal", [0, 1, 2])
+def test_una_variacion_de_un_codigo_no_se_borra_como_si_fuera_una_normal_uniforme(
+    tmp_path: pathlib.Path, canal: int
+) -> None:
+    ruta = tmp_path / "detalle.png"
+    pixeles = np.full((9, 7, 3), (128, 127, 255), dtype=np.uint8)
+    pixeles[3, 4, canal] -= 1
+    imagen.fromarray(pixeles).save(ruta)
+    assert not decode.NormalDecoder().decode(ruta).neutra_uniforme
+
+
+def test_en_bc7_el_bit_compartido_puede_representar_el_azul_maximo_como_254(tmp_path: pathlib.Path) -> None:
+    ruta = tmp_path / "bc7.dds"
+    ruta.write_bytes(_dds(4, 4, _bloque_bc7_modo6(64, 64, 127, p=0), fourcc=b"DX10", dxgi=98))
+    assert decode.NormalDecoder().decode(ruta).neutra_uniforme
+
+
+def test_dxt5nm_solo_usa_alfa_y_verde_para_distinguir_una_normal_neutra(tmp_path: pathlib.Path) -> None:
+    ruta = tmp_path / "dos_bloques.dds"
+    bloque = _bloque_bc1((255, 127, 0))
+    alfa = struct.pack("<B7x", 128)
+    ruta.write_bytes(_dds(8, 4, alfa + bloque + alfa + _bloque_bc1((0, 127, 255)), fourcc=b"DXT5"))
+    ag = decode.NormalDecoder(dxt5=decode.CanalesDXT5.AG)
+    assert ag.decode(ruta).neutra_uniforme
+    assert not decode.NormalDecoder(dxt5=decode.CanalesDXT5.RGB).decode(ruta).neutra_uniforme
+    ruta.write_bytes(_dds(8, 4, alfa + bloque + struct.pack("<B7x", 127) + bloque, fourcc=b"DXT5"))
+    assert not ag.decode(ruta).neutra_uniforme
+
+
+@pytest.mark.parametrize("forma", [(13, 28), (31, 37), (60, 92)])
+@pytest.mark.parametrize("transponer", [False, True])
+def test_las_franjas_transversales_no_filtran_redondeo_a_la_altura_periodica(
+    tmp_path: pathlib.Path, forma: tuple[int, int], transponer: bool
+) -> None:
+    # Cada fila solo aporta una constante o una alternancia de período dos (Nyquist).
+    y, x = np.mgrid[: forma[0], : forma[1]]
+    franjas = y % 3 == 1
+    if forma[1] % 2 == 0:
+        franjas ^= x % 2 == 1
+    rgba = np.full((*forma, 4), (0, 128, 255, 255), dtype=np.uint8)
+    rgba[..., 0] = np.where(franjas, 255, 0)
+    if transponer:
+        rgba = rgba.transpose(1, 0, 2)[..., [1, 0, 2, 3]]
+    ruta = tmp_path / "franjas.dds"
+    imagen.fromarray(rgba).save(ruta, format="DDS")
+    with pytest.raises(integrate.AlturaPlanaError, match="rango"):
+        _medir(ruta, ParametrosDelLote(), decidir)
+    campo = decode.NormalDecoder().decode(ruta).normal
+    for ponderacion in Ponderacion:
+        r = integrar(campo, bordes=Bordes.PERIODICOS, ponderacion=ponderacion)
+        assert r.iteraciones == 0 and not r.altura.any()
+
+
+def test_el_aporte_ponderado_nulo_respeta_los_huecos_y_el_detalle_pequeno() -> None:
+    y, x = np.mgrid[:31, :37]
+    nx = 0.33 * np.sin(4.0 * np.pi * y / 31)
+    ny = 0.51 * np.cos(2.0 * np.pi * x / 37)
+    normal = np.stack((nx, ny, np.sqrt(1.0 - nx**2 - ny**2)), axis=-1)
+
+    def medir(n: np.ndarray) -> np.ndarray:
+        return integrar(n, bordes=Bordes.PERIODICOS, ponderacion=Ponderacion.NZ).altura
+
+    # En la ponderada la contribución es proporcional a nx y ny, incluso si nz varía.
+    assert not medir(normal).any()
+    con_detalle = normal.copy()
+    con_detalle[..., 0] += 1e-10 * np.sin(2.0 * np.pi * x / 37)
+    con_detalle[..., 2] = np.sqrt(1.0 - con_detalle[..., 0] ** 2 - ny**2)
+    assert np.ptp(medir(con_detalle)) > 1e-12
+    # La misma dirección en XY deja de cancelarse si se quita la contribución de un píxel.
+    normal[4, 5, 2] *= -1.0
+    assert np.ptp(medir(normal)) > 1e-5
+
+
 def test_hay_una_receta_por_cada_formato_que_el_decodificador_acepta() -> None:
     # Si decode.py acepta un formato nuevo, este test rompe hasta que se le escribe su receta (y entra abajo).
     assert set(_RECETAS_DE_BLOQUES) == decode._FORMATOS_DDS_DE_BLOQUES_VERIFICADOS
@@ -214,6 +336,156 @@ def test_un_bloque_fuera_del_dominio_no_borra_la_altura_en_ningun_formato_acepta
     assert medida.algoritmo == _ALGORITMO_DEL_PRODUCTO[bordes]
     # Con min-max los extremos del dipolo dejaban todo en un hilo alrededor de 0.5 (el _p "plano" del rig).
     assert float(np.percentile(medida.altura, 98) - np.percentile(medida.altura, 2)) > 0.5
+
+
+# ---------------------------------------------------------------------------
+# Pendientes y fondos cuantizados con bordes de Neumann
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("convencion", list(decode.ConvencionNormal))
+@pytest.mark.parametrize("codigo", [127, 128])
+@pytest.mark.parametrize("filtro", list(integrate.FiltroDeIntegracion))
+def test_neumann_quita_la_rampa_de_las_mesetas_sin_aplanar_los_ladrillos(
+    tmp_path: pathlib.Path, convencion: decode.ConvencionNormal, codigo: int, filtro: integrate.FiltroDeIntegracion
+) -> None:
+    # Tres píxeles de relieve en una textura de 1024. La grilla chica mantiene la escala de textura.
+    y, x = (np.indices((144, 144)) + 0.5) / 144
+
+    def junta(t: np.ndarray, ancho: float) -> tuple[np.ndarray, np.ndarray]:
+        s = (5 * t + 0.5) % 1 - 0.5
+        a = np.pi * np.clip(s / ancho, -1, 1)
+        return (1 + np.cos(a)) / 2, np.where(np.abs(s) < ancho, -2.5 * np.pi / ancho * np.sin(a), 0)
+
+    a, da = junta(x, 0.085)
+    b, db = junta(y, 0.09)
+    amp = 3 / 1024
+    verdad = -amp * (a + b - a * b)
+    signo = 1 if convencion is decode.ConvencionNormal.DIRECTX else -1
+    v = np.stack((amp * da * (1 - b), signo * amp * db * (1 - a), np.ones_like(x)), axis=-1)
+    v /= np.linalg.norm(v, axis=2, keepdims=True)
+    rgb = np.rint((v + 1.0) * 127.5).astype(np.uint8)
+    rgb[v == 0.0] = codigo
+    ruta = tmp_path / "ladrillos.png"
+    imagen.fromarray(rgb).save(ruta)
+    parametros = ParametrosDelLote(bordes=Bordes.NEUMANN, convencion=convencion, filtro=filtro)
+    medida = _medir(ruta, parametros, decidir)
+    assert _correlacion(medida.altura, verdad) > 0.98
+
+
+@pytest.mark.parametrize("formato", [*sorted(_RECETAS), "DXT5", "BC3"])
+def test_neumann_corrige_el_codigo_dominante_en_los_canales_de_cada_formato(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, formato: str
+) -> None:
+    import sys
+
+    ruta = tmp_path / "meseta.dds"
+    rgb = np.full((16, 16, 3), (127, 127, 255), dtype=np.uint8)
+    rgb[0, 0] = (181, 157, 241)
+    monkeypatch.setattr(sys.modules[__name__], "_rgb_por_bloque", lambda: rgb.copy())
+    canales = [decode.CanalesDXT5.RECHAZAR]
+    if formato in decode._FORMATOS_DXT5:
+        dx10 = formato == "BC3"
+
+        def bloque(c: tuple[int, ...]) -> bytes:
+            return struct.pack("<B7x", c[0]) + _bloque_bc1(c)
+
+        ruta.write_bytes(
+            _dds(64, 64, _bloques(rgb, bloque), fourcc=b"DX10" if dx10 else b"DXT5", dxgi=77 if dx10 else None)
+        )
+        canales = [decode.CanalesDXT5.RGB, decode.CanalesDXT5.AG]
+    else:
+        _RECETAS[formato](ruta)
+    for distribucion in canales:
+        bruto = decode.NormalDecoder(dxt5=distribucion).decode(ruta)
+        ajustado = decode.NormalDecoder(dxt5=distribucion, centrar_neutro=True).decode(ruta)
+        assert not ajustado.neutra_uniforme
+        assert (bruto.normal[-1, -1, :2] != 0.0).all()
+        np.testing.assert_array_equal(ajustado.normal[-1, -1], [0.0, 0.0, 1.0])
+        np.testing.assert_array_equal(ajustado.normal[0, 0], bruto.normal[0, 0])
+        np.testing.assert_allclose(np.linalg.norm(ajustado.normal, axis=2), 1.0, atol=1e-14)
+        np.testing.assert_array_equal(ajustado.confidence, np.clip(ajustado.normal[..., 2], 0.0, 1.0))
+
+
+@pytest.mark.parametrize("eje", [0, 1])
+@pytest.mark.parametrize("desvio", [-0.025, 0.025])
+def test_una_mayoria_pequena_no_introduce_una_rampa_en_una_onda_tenue(
+    tmp_path: pathlib.Path, eje: int, desvio: float
+) -> None:
+    # El segundo armónico hace que el reparto de los códigos 127 y 128 sea 66 a 62, no 64 a 64.
+    y, x = (np.indices((128, 128)) + 0.5) * (6 * np.pi / 128)
+    h = 0.00024 * (np.cos(x) + np.cos(y) + desvio * np.sin(2 * x))
+    p = 0.00024 * 6 * np.pi * (-np.sin(x) + 2 * desvio * np.cos(2 * x))
+    q = -0.00024 * 6 * np.pi * np.sin(y)
+    if eje == 1:
+        h, p, q = h.T, q.T, p.T
+    v = np.stack((-p, -q, np.ones_like(p)), axis=-1)
+    v /= np.linalg.norm(v, axis=-1, keepdims=True)
+    rgb = np.rint((v + 1) * 127.5).astype(np.uint8)
+    assert sorted(np.unique(rgb[..., eje], return_counts=True)[1]) == [62 * 128, 66 * 128]
+    ruta = tmp_path / "onda.png"
+    imagen.fromarray(rgb).save(ruta)
+    medida = _medir(ruta, ParametrosDelLote(bordes=Bordes.NEUMANN), decidir)
+    assert _correlacion(medida.altura, h) > 0.95
+
+
+def test_el_empate_de_codigos_conserva_la_onda_tenue_y_una_inclinacion_real_no_se_recentra(
+    tmp_path: pathlib.Path,
+) -> None:
+    ruta = tmp_path / "pared.png"
+    v = np.full((32, 32, 3), (127, 128, 255), dtype=np.uint8)
+    v[:, 16:, 0] = 128
+    imagen.fromarray(v).save(ruta)
+    ajustado = decode.NormalDecoder(centrar_neutro=True)
+    n = ajustado.decode(ruta).normal
+    assert (n[:, :16, 0] < 0).all() and (n[:, 16:, 0] > 0).all()
+    assert not n[..., 1].any()
+    # El centro no se infiere de la media. Una pared inclinada de verdad conserva su dirección.
+    for valor in ((163, 149, 247), (128, 163, 250)):
+        v[:] = valor
+        imagen.fromarray(v).save(ruta)
+        np.testing.assert_array_equal(ajustado.decode(ruta).normal, decode.NormalDecoder().decode(ruta).normal)
+
+
+@pytest.mark.parametrize("bordes", list(Bordes))
+def test_solo_neumann_versiona_el_tratamiento_del_neutro_y_lo_aplica_al_lote(
+    tmp_path: pathlib.Path, bordes: Bordes
+) -> None:
+    ruta = tmp_path / "fondo.png"
+    pixeles = np.full((32, 32, 3), (128, 128, 255), dtype=np.uint8)
+    pixeles[:, 3:6, 0] = 138
+    pixeles[:, 26:29, 0] = 117
+    imagen.fromarray(pixeles).save(ruta)
+    parametros = ParametrosDelLote(bordes=bordes)
+    modo = bordes is Bordes.NEUMANN
+    assert parametros.a_parametros_de_procedencia().get("neutro") == ("balance-por-eje-v1" if modo else None)
+    n = decode.NormalDecoder(centrar_neutro=modo).decode(ruta).normal
+    z = integrar(n, bordes=bordes, ponderacion=integrate.PONDERACION_DEL_PRODUCTO).altura
+    np.testing.assert_allclose(_medir(ruta, parametros, decidir).altura, (z - z.min()) / np.ptp(z), atol=1e-12)
+
+
+@pytest.mark.parametrize("centro", [(123, 125), (132, 130), (123, 130), (132, 125)])
+@pytest.mark.parametrize("formato", ["BC1", "DXT1", "BC3", "DXT5"])
+def test_en_rgb565_el_detalle_tambien_inclinado_distingue_una_pendiente_real_del_neutro(
+    tmp_path: pathlib.Path, centro: tuple[int, int], formato: str
+) -> None:
+    # Los códigos 123/132 y 125/130 sirven tanto para el cero como para una pendiente apreciable.
+    # En este caso las juntas son simétricas alrededor de la misma inclinación que la pared.
+    rgb = np.full((16, 16, 3), (*centro, 255), dtype=np.uint8)
+    rgb[0, :, :2] -= np.array([32, 16], dtype=np.uint8)
+    rgb[-1, :, :2] += np.array([32, 16], dtype=np.uint8)
+    bc3 = formato in decode._FORMATOS_DXT5
+    dx10 = formato in {"BC1", "BC3"}
+    cuatrocc = b"DX10" if dx10 else formato.encode("ascii")
+    canales = decode.CanalesDXT5.RGB if bc3 else decode.CanalesDXT5.RECHAZAR
+    ruta = tmp_path / "pendiente.dds"
+    alfa = struct.pack("<B7x", 255) if bc3 else b""
+    bloques = _bloques(rgb, lambda c: alfa + _bloque_bc1(c))
+    ruta.write_bytes(_dds(64, 64, bloques, fourcc=cuatrocc, dxgi=(77 if bc3 else 71) if dx10 else None))
+    bruto = decode.NormalDecoder(dxt5=canales).decode(ruta)
+    corregido = decode.NormalDecoder(dxt5=canales, centrar_neutro=True).decode(ruta)
+    assert not bruto.neutra_uniforme
+    np.testing.assert_array_equal(corregido.normal, bruto.normal)
 
 
 # ---------------------------------------------------------------------------
@@ -298,6 +570,57 @@ def test_la_ponderada_respeta_las_escalas_como_la_uniforme(escalas: tuple[float,
     assert float(np.abs(ponderada.altura - (verdad - verdad.mean())).max()) < 1e-5 * escala
 
 
+@pytest.mark.parametrize("bordes", list(Bordes))
+@pytest.mark.parametrize("forma", [(13, 18), (16, 19), (15, 17), (12, 14)])
+def test_el_residuo_del_sistema_ponderado_cumple_la_tolerancia_en_el_espacio_real(
+    bordes: Bordes, forma: tuple[int, int]
+) -> None:
+    """Rehace las ecuaciones normales con FFT completas, sin el precondicionador ni los productos del solver."""
+    sx, sy = -2.0, 0.75
+    normal = np.random.default_rng(205).normal(size=(*forma, 3))
+    normal[..., 2] = np.abs(normal[..., 2]) + 0.25
+    normal /= np.linalg.norm(normal, axis=2, keepdims=True)
+    normal[3:7, 2:6] = (0.0, -1.0, 0.0)
+    r = integrar(normal, bordes=bordes, escala_x=sx, escala_y=sy, ponderacion=Ponderacion.NZ)
+    assert r.nz_bajo_piso == 16
+    h = r.altura
+    if bordes is Bordes.NEUMANN:
+        filas, columnas = forma
+        h = np.pad(h, ((0, filas), (0, columnas)), mode="symmetric")
+        normal = np.pad(normal, ((0, filas), (0, columnas), (0, 0)), mode="symmetric")
+        normal[:, columnas:, 0] *= -1.0
+        normal[filas:, :, 1] *= -1.0
+
+    nx, ny, nz = np.moveaxis(normal, -1, 0)
+    definido = nz >= integrate.NZ_PISO_NUMERICO
+    peso = np.where(definido, nz, nz[definido].mean())
+
+    def divergencia(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        return gradientes_espectrales(np, x, *forma)[0] + gradientes_espectrales(np, y, *forma)[1]
+
+    dx, dy = gradientes_espectrales(np, h, *forma)
+    objetivo = divergencia(-sx * nx * definido, -sy * ny * definido)
+    observado = divergencia(sx**2 * peso * dx, sy**2 * peso * dy)
+    assert np.linalg.norm(observado - objetivo) <= integrate.TOLERANCIA_RELATIVA * np.linalg.norm(objetivo)
+
+
+@pytest.mark.parametrize("bordes", list(Bordes))
+def test_el_gradiente_conjugado_evita_transformadas_redundantes(
+    monkeypatch: pytest.MonkeyPatch, bordes: Bordes
+) -> None:
+    from unittest.mock import Mock
+
+    ida = Mock(wraps=np.fft.rfft2)
+    vuelta = Mock(wraps=np.fft.irfft2)
+    monkeypatch.setattr(np.fft, "rfft2", ida)
+    monkeypatch.setattr(np.fft, "irfft2", vuelta)
+    r = integrar(_normal_con_un_pixel(-0.2), bordes=bordes, ponderacion=Ponderacion.NZ)
+    assert r.iteraciones > 1
+    # Dos derivadas por paso y sus adjuntas. Aparte solo se transforma el lado derecho y la altura final.
+    assert ida.call_count <= 2 * r.iteraciones + 2
+    assert vuelta.call_count <= 2 * r.iteraciones + 1
+
+
 def test_los_nombres_de_los_algoritmos_ponderados_estan_congelados_y_se_informan() -> None:
     assert ALGORITMO_PONDERADO_PERIODICO == "normal_wls_nz_periodic_v1"
     assert ALGORITMO_PONDERADO_NEUMANN == "normal_wls_nz_neumann_v1"
@@ -305,6 +628,18 @@ def test_los_nombres_de_los_algoritmos_ponderados_estan_congelados_y_se_informan
     vistos = {b: integrar(normal, bordes=b, ponderacion=Ponderacion.NZ).algoritmo for b in Bordes}
     assert vistos == {Bordes.PERIODICOS: ALGORITMO_PONDERADO_PERIODICO, Bordes.NEUMANN: ALGORITMO_PONDERADO_NEUMANN}
     assert {p.value for p in Ponderacion} == {"uniforme", "nz"}
+
+
+@pytest.mark.parametrize("escala", [1e-308, -1e-170, 1e-160, 1e155, 1e308])
+@pytest.mark.parametrize("eje", ["escala_x", "escala_y"])
+def test_la_ponderada_rechaza_una_escala_cuyo_cuadrado_no_es_representable(eje: str, escala: float) -> None:
+    with np.errstate(all="raise"), pytest.raises(EntradaInvalidaError, match=eje):
+        integrar(_normal_con_un_pixel(-0.2), bordes=Bordes.PERIODICOS, ponderacion=Ponderacion.NZ, **{eje: escala})
+
+
+def test_el_desborde_del_operador_se_avisa_sin_devolver_una_altura_parcial() -> None:
+    with np.errstate(all="raise"), pytest.raises(SinConvergenciaError):
+        integrar(_normal_con_un_pixel(-0.2), escala_x=1e153, bordes=Bordes.PERIODICOS, ponderacion=Ponderacion.NZ)
 
 
 def test_la_ponderacion_por_defecto_es_la_uniforme_del_oraculo() -> None:

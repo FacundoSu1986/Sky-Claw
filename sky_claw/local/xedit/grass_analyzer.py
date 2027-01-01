@@ -109,16 +109,7 @@ class GrassWorldspaceReport:
     @property
     def alcance_w(self) -> tuple[str, ...]:
         """Conjunto efectivo W: worldspaces con pasto excluyendo ``No Grass`` por FormID."""
-        excluidos_form_ids = {ws.form_id.upper() for ws in self.no_grass_worldspaces}
-        vistos: set[str] = set()
-        resultado: list[str] = []
-        for ws in self.worldspaces:
-            if ws.form_id.upper() in excluidos_form_ids:
-                continue
-            if ws.editor_id and ws.editor_id not in vistos:
-                vistos.add(ws.editor_id)
-                resultado.append(ws.editor_id)
-        return tuple(resultado)
+        return calcular_alcance(self).mundos
 
     def to_dict(self) -> dict[str, Any]:
         """Serialización para GUI/LLM (JSON-safe)."""
@@ -136,13 +127,84 @@ class GrassWorldspaceReport:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class AlcanceDeGeneracion:
+    """Los mundos que se le piden a NGIO (W) y, de los que tienen pasto o el flag, por qué quedó afuera cada uno.
+
+    Certificar exige artefactos de CADA mundo pedido: pedir uno que el juego va a saltear deja la corrida —de
+    horas— sin certificado. Por eso el alcance descuenta todo lo que hace que NGIO no lo recorra.
+
+    Attributes:
+        mundos: W, en el orden del script y sin repetidos.
+        sin_pasto_por_plugin: Mundos con ``No Grass`` en el WRLD ganador que nadie vuelve a habilitar.
+        sin_pasto_por_gch: Mundos que ``ForceNoGrassWorlds`` de Grass Cache Helper NG apaga.
+        salteados_por_ngio: Mundos en ``Skip-pregenerate-world-spaces``. Se respeta acá: con una lista de mundos
+            pedidos NGIO 2.3 ignora la de salteados, así que dejarla en el INI no alcanza.
+    """
+
+    mundos: tuple[str, ...]
+    sin_pasto_por_plugin: tuple[str, ...] = ()
+    sin_pasto_por_gch: tuple[str, ...] = ()
+    salteados_por_ngio: tuple[str, ...] = ()
+
+
+def calcular_alcance(
+    informe: GrassWorldspaceReport,
+    *,
+    forzados: Sequence[str] = (),
+    apagados: Sequence[str] = (),
+    salteados: Sequence[str] = (),
+) -> AlcanceDeGeneracion:
+    """W = {con pasto y sin ``No Grass``} ∪ ({``No Grass``} ∩ *forzados*) − *apagados* − *salteados*.
+
+    Args:
+        informe: Lo que leyó xEdit del load order.
+        forzados: ``ForceGrassWorlds`` de GCH (le saca ``No Grass`` al mundo). Vacío si GCH no participa.
+        apagados: ``ForceNoGrassWorlds`` de GCH (se lo pone). Vacío si GCH no participa.
+        salteados: ``Skip-pregenerate-world-spaces`` del ``GrassControl.ini`` efectivo.
+    """
+    con_flag = {ws.form_id.upper() for ws in informe.no_grass_worldspaces}
+    por_forzado, por_apagado, por_salteado = (
+        {nombre.lower() for nombre in lista} for lista in (forzados, apagados, salteados)
+    )
+    mundos: list[str] = []
+    destinos: dict[str, list[str]] = {"plugin": [], "gch": [], "ngio": []}
+    vistos: set[str] = set()
+
+    def _anotar(editor_id: str, *, flag: bool) -> None:
+        if not editor_id or editor_id in vistos:
+            return
+        vistos.add(editor_id)
+        clave = editor_id.lower()
+        if clave in por_apagado:
+            destinos["gch"].append(editor_id)
+        elif flag and clave not in por_forzado:
+            destinos["plugin"].append(editor_id)
+        elif clave in por_salteado:
+            destinos["ngio"].append(editor_id)
+        else:
+            mundos.append(editor_id)
+
+    for ws in informe.worldspaces:
+        if ws.form_id.upper() not in con_flag:
+            _anotar(ws.editor_id, flag=False)
+    for ws in informe.no_grass_worldspaces:
+        _anotar(ws.editor_id, flag=True)
+    return AlcanceDeGeneracion(
+        mundos=tuple(mundos),
+        sin_pasto_por_plugin=tuple(destinos["plugin"]),
+        sin_pasto_por_gch=tuple(destinos["gch"]),
+        salteados_por_ngio=tuple(destinos["ngio"]),
+    )
+
+
 @dataclass(frozen=True)
 class ZeroBoundGrass:
     """Un record GRAS cuya versión ganadora tiene bounds nulos o ausentes."""
 
     form_id: str
     editor_id: str
-    winner_plugin: str  # la version con los bounds rotos — lo que NGIO ve, el mod a purgar (SOP §2.8)
+    winner_plugin: str  # la version con los bounds rotos: la que carga el juego
     origin_plugin: str  # el master que introdujo el record originalmente (contexto; NO asumir que es el culpable)
     reason: str  # "zeros" | "missing"
 
@@ -156,8 +218,11 @@ class ZeroBoundReport:
 
     @property
     def has_findings(self) -> bool:
-        """``True`` explica el fallo silencioso de NGIO (cache vacío); si eso
-        bloquea el ritual lo decide la capa superior."""
+        """Hay pastos con bounds nulos. Es un aviso, NO un bloqueo.
+
+        El Skyrim original trae ocho (seis en ``Update.esm`` y dos en ``Dragonborn.esm``) y NGIO los coloca igual:
+        en un caché real de NGIO 2.3.1, ``SnowGrass01Light`` (000F17FD) aparece en 105 de 315 ``.cgid``.
+        """
         return bool(self.findings)
 
     def to_dict(self) -> dict[str, Any]:
@@ -327,14 +392,14 @@ class GrassAnalyzer:
     ) -> ZeroBoundReport:
         """Detecta records GRAS con Object Bounds nulos/ausentes (versión ganadora).
 
-        Cero hallazgos con SUMMARY consistente es ÉXITO (reporte vacío); los
-        hallazgos explican el fallo silencioso de NGIO y requieren Recalc
-        Bounds manual en Creation Kit (delegación HITL en capas superiores).
+        Cero hallazgos con SUMMARY consistente es ÉXITO (reporte vacío). Los
+        hallazgos son informativos (ver :attr:`ZeroBoundReport.has_findings`):
+        ni impiden generar ni explican por sí solos un caché vacío.
 
-        La remediación apunta a ``winner_plugin`` (la versión con los bounds
-        rotos, lo que NGIO ve) — NUNCA a ``origin_plugin``: un override tardío
-        puede romper un record cuyo master original tenía bounds válidos, y
-        purgar el master no arregla nada.
+        Si alguien los quiere corregir (Recalc Bounds en Creation Kit), el
+        plugin es ``winner_plugin`` (la versión que carga el juego) y NUNCA
+        ``origin_plugin``: un override tardío puede romper un record cuyo
+        master original tenía bounds válidos.
         """
         result = await self._run(SCRIPT_ZERO_BOUNDS, plugins, xedit_runner, timeout)
         findings = parse_zero_bound_lines(result.raw_stdout)
@@ -390,11 +455,13 @@ __all__ = [
     "SCRIPT_ZERO_BOUNDS",
     "WSGRASS_PREFIX",
     "ZEROBOUND_PREFIX",
+    "AlcanceDeGeneracion",
     "GrassAnalyzer",
     "GrassWorldspace",
     "GrassWorldspaceReport",
     "ZeroBoundGrass",
     "ZeroBoundReport",
+    "calcular_alcance",
     "parse_worldspace_lines",
     "parse_zero_bound_lines",
 ]

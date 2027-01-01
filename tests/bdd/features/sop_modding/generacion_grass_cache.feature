@@ -27,7 +27,7 @@ Feature: Generación de Grass Cache después de estabilizar el load order
     And que LOOT no tiene un FlightReport commiteado en el journal
     When el dispatcher despacha "generate_grass_cache" para el worldspace "Tamriel"
     Then el contrato normalizado responde con fallo
-    And se solicita aprobación HITL para "generate_grass_cache"
+    And se rechaza antes de pedir aprobación HITL
     And el mensaje normalizado indica ejecutar "execute_loot_sorting"
     And el ritual no alcanza ninguna mutación
 
@@ -53,10 +53,23 @@ Feature: Generación de Grass Cache después de estabilizar el load order
     And que LOOT no tiene un FlightReport commiteado en el journal
     When el dispatcher despacha "generate_grass_cache" para "Tamriel" con force_stage_guard
     Then el contrato normalizado responde con fallo
-    And se solicita aprobación HITL para "generate_grass_cache"
+    And se rechaza antes de pedir aprobación HITL
     And el mensaje normalizado indica ejecutar "execute_loot_sorting"
     And se registra que el bypass force_stage_guard está deshabilitado
     And el ritual no alcanza ninguna mutación
+
+  Scenario Outline: Con MO2 abierto se rechaza <operacion> antes de pedir aprobación
+    Given que el observador de procesos detecta ModOrganizer.exe
+    When el dispatcher recibe la operación de consumo "<operacion>"
+    Then el contrato normalizado responde con fallo
+    And el mensaje identifica el proceso que bloquea el cambio
+    And se rechaza antes de pedir aprobación HITL
+    And el servicio no intenta activar ni desactivar la caché
+
+    Examples:
+      | operacion              |
+      | activate_grass_cache   |
+      | deactivate_grass_cache |
 
   # Estos escenarios afirman el contrato de orquestación con el runner mockeado.
   # El smoke real de NGIO/Skyrim permanece fuera de CI.

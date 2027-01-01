@@ -890,3 +890,37 @@ def test_todo_constructor_de_produccion_del_controlador_pasa_breakaway_checker()
     # Igualdad literal sobre el VALOR: un segundo constructor de producción, uno sin checker o uno con un no-op
     # (``lambda: None``) rompe el test hasta revisarlo.
     assert sitios == {"sky_claw/local/mo2/plugin_bundle/skyclaw_bridge/plugin.py": ["verify_mo2_breakaway_allowed"]}
+
+
+def test_solo_el_cierre_de_la_ventana_principal_de_mo2_deja_marca() -> None:
+    """Se usan el filtro y la instalación reales con dobles de Qt, sin importar mobase."""
+    ruta = pathlib.Path(bridge_runtime.__file__).with_name("plugin.py")
+    clase = next(
+        n
+        for n in ast.parse(ruta.read_text(encoding="utf-8")).body
+        if isinstance(n, ast.ClassDef) and n.name == "_QtCommandDispatcher"
+    )
+    metodos = [n for n in clase.body if isinstance(n, ast.FunctionDef) and n.name in {"observar_cierre", "eventFilter"}]
+    assert {n.name for n in metodos} == {"observar_cierre", "eventFilter"}
+    cierre = object()
+    entorno = {
+        "threading": threading,
+        "QEvent": SimpleNamespace(Type=SimpleNamespace(Close=cierre)),
+        "QObject": object,
+        "_qt_warning": Mock(),
+        "_qt_info": Mock(),
+    }
+    exec(compile(ast.Module(body=metodos, type_ignores=[]), str(ruta), "exec"), entorno)
+    hilo = object()
+    dispatcher = SimpleNamespace(cierre_mo2=None, _ventana=None, thread=lambda: hilo)
+    ventana = Mock()
+    ventana.thread.return_value = hilo
+    entorno["observar_cierre"](dispatcher, ventana)
+    ventana.installEventFilter.assert_called_once_with(dispatcher)
+    filtro = entorno["eventFilter"]
+    evento = SimpleNamespace(type=lambda: cierre)
+    assert filtro(dispatcher, object(), evento) is False
+    assert filtro(dispatcher, ventana, SimpleNamespace(type=object)) is False
+    assert not dispatcher.cierre_mo2.is_set()
+    assert filtro(dispatcher, ventana, evento) is False
+    assert dispatcher.cierre_mo2.is_set()

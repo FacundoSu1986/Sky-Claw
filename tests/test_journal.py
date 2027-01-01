@@ -9,6 +9,7 @@ import logging
 import pathlib
 import sqlite3
 import textwrap
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -698,13 +699,13 @@ def _escribir_metadata_cruda(journal, entry_id, valor):
         con.close()
 
 
-async def _entrada(journal, metadata=None):
+async def _entrada(journal, metadata=None, *, destino="/mods/objetivo.esp"):
     """Una operación STARTED lista para fallar."""
     tx_id = await journal.begin_transaction(description="tx de evidencia", mod_id=None)
     return await journal.begin_operation(
         agent_id="agente_evidencia",
         operation_type=OperationType.FILE_MODIFY,
-        target_path="/mods/objetivo.esp",
+        target_path=str(destino),
         transaction_id=tx_id,
         metadata=metadata,
     )
@@ -1553,6 +1554,32 @@ class TestFailOperationHermanos:
                 metadata={"k": "v"},
             )
 
+    def test_ancla_toda_subclase_acepta_las_llamadas_de_la_base(self):
+        """Lo mismo para TODOS los métodos públicos redefinidos, no solo ``fail_operation``.
+
+        Se liga la firma completa de la base, por posición y por nombre: así la usan
+        los servicios, que llaman a ``persist_action_manifest`` por keyword.
+        """
+        rechazadas: list[str] = []
+        for clase in OperationJournal.__subclasses__():
+            for nombre, propio in vars(clase).items():
+                base = vars(OperationJournal).get(nombre)
+                if nombre.startswith("_") or not inspect.isfunction(base):
+                    continue
+                parametros = [
+                    p
+                    for p in list(inspect.signature(base).parameters.values())[1:]
+                    if p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
+                ]
+                por_posicion = [object() for p in parametros if p.kind is not p.KEYWORD_ONLY]
+                solo_nombre = {p.name: object() for p in parametros if p.kind is p.KEYWORD_ONLY}
+                try:
+                    inspect.signature(propio).bind(object(), *por_posicion, **solo_nombre)
+                    inspect.signature(propio).bind(object(), **{p.name: object() for p in parametros})
+                except TypeError as exc:
+                    rechazadas.append(f"{clase.__name__}.{nombre}: {exc}")
+        assert rechazadas == []
+
     @pytest.mark.asyncio
     async def test_rollback_manager_fachada_persiste_el_error(self, tmp_path):
         """El camino REAL de `sync_engine`: la fachada no expone `metadata`, así
@@ -1644,3 +1671,84 @@ class TestFailOperationHermanos:
         """Firma idéntica y sin efecto: un `fail_operation` con metadata no puede
         tirar `TypeError` en el modo no-op."""
         await NoOpJournal().fail_operation(1, error="boom", metadata={"k": "v"})
+
+
+class TestStagingJournalConsultaElJournalReal:
+    """`StagingJournal` sólo difiere su commit. Todo lo demás vive en el journal real.
+
+    No tiene conexión propia, así que una lectura heredada falla con `AttributeError`
+    al tocar `_db`. Los guards que la usan no la capturan como un rechazo.
+    """
+
+    # Lo que se hereda a propósito, con el motivo por el que no se reenvía.
+    HEREDADOS = {
+        "transaction": "compone begin, commit y rollback, que ya están redefinidos",
+        "sweep_stale_pending": "mantenimiento al abrir el journal real; un sandbox no barre",
+    }
+
+    def test_ancla_ningun_metodo_publico_se_hereda_sin_decidirlo(self):
+        """Un método nuevo de `OperationJournal` rompe acá hasta que se reenvíe o se anote."""
+        publicos = {n for n in vars(OperationJournal) if not n.startswith("_")}
+        assert publicos - set(vars(StagingJournal)) == set(self.HEREDADOS)
+
+    @pytest.mark.asyncio
+    async def test_persistir_devuelve_el_id_de_la_entrada_real(self, tmp_path):
+        """La base promete el id de la entrada; reenviar sin devolverlo entregaba ``None``."""
+        documento = SimpleNamespace(
+            files_touched=["plugins.txt"], ritual_id="r", tool="t", model_dump=lambda mode: {"kind": mode}
+        )
+        real = OperationJournal(tmp_path / "persistir.db")
+        await real.open()
+        try:
+            staging = StagingJournal(real)
+            tx_id = await staging.begin_transaction("corrida")
+            persistidores = sorted(n for n in vars(OperationJournal) if n.startswith("persist_"))
+            assert persistidores == ["persist_action_manifest", "persist_flight_report"]
+            for nombre in persistidores:
+                devuelto = await getattr(staging, nombre)(documento, agent_id="a", transaction_id=tx_id)
+                guardada = (await real.get_operations_by_transaction(tx_id))[-1]
+                assert devuelto == guardada.id, nombre
+        finally:
+            await real.close()
+
+    @pytest.mark.asyncio
+    async def test_todas_las_lecturas_ven_lo_que_guardo_otra_corrida(self, tmp_path):
+        lifecycle = DatabaseLifecycleManager(
+            db_paths=[],
+            config=DatabaseLifecycleConfig(enable_signal_handlers=False),
+        )
+        real = OperationJournal(tmp_path / "lecturas.db", lifecycle=lifecycle)
+        await real.open()
+        try:
+            entry_id = await _entrada(real, destino=tmp_path / "mia" / "mods" / "objetivo.esp")
+            await real.complete_operation(entry_id)
+            (tx,) = await real.list_recent_transactions()
+            await real.commit_transaction(tx.transaction_id)
+            guardada = await real.get_operation_by_id(entry_id)
+            lecturas = {
+                "get_operation_by_id": ((entry_id,), {}),
+                "get_transaction": ((tx.transaction_id,), {}),
+                "get_operations_by_transaction": ((tx.transaction_id,), {}),
+                "get_operations_by_agent": ((guardada.agent_id,), {"limit": 5}),
+                "get_operations_by_path": ((guardada.target_path,), {"limit": 5}),
+                "get_last_operation": (
+                    (guardada.agent_id,),
+                    {"statuses": [OperationStatus.COMPLETED], "excluir_kind": "flight_report"},
+                ),
+                "list_recent_transactions": ((), {"status": TransactionStatus.COMMITTED}),
+            }
+            assert set(lecturas) == {n for n in vars(OperationJournal) if n.startswith(("get_", "list_"))}
+            staging = StagingJournal(real)
+            for nombre, (args, kwargs) in lecturas.items():
+                esperado = await getattr(real, nombre)(*args, **kwargs)
+                assert esperado, nombre
+                assert await getattr(staging, nombre)(*args, **kwargs) == esperado, nombre
+            assert staging.swept_pending_transaction_ids_this_open == real.swept_pending_transaction_ids_this_open
+            # El journal lo comparten varias instalaciones: el límite del llamador no se pierde al reenviar.
+            propia = await staging.get_last_operation(guardada.agent_id, bajo_raiz=tmp_path / "mia")
+            ajena = await staging.get_last_operation(guardada.agent_id, bajo_raiz=tmp_path / "otra")
+            assert propia is not None and propia.id == entry_id
+            assert ajena is None
+        finally:
+            await real.close()
+            await lifecycle.shutdown_all()

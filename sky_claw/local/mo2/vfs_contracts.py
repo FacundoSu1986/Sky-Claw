@@ -39,6 +39,11 @@ ALLOWED_VFS_SESSION_TOOL_IDS = frozenset({"texgen", "dyndolod", "ngio", "wrye_ba
 #: Herramientas que sólo se admiten con contención por CREACIÓN dentro del Job (``job_list_v1``): Wrye Bash headless
 #: (RC6, laboratorio). El resto admite también la asignación por handle de MO2 stock (``late_assign_v1``).
 TOOL_IDS_QUE_EXIGEN_JOB_LIST = frozenset({"wrye_bash"})
+#: Si el worker acredita, con un handle abierto dentro del Job, qué proceso es Skyrim y cómo terminó
+#: (``vfs_proceso_del_job.py``). Es el ÚNICO interruptor del lanzamiento brokered de NGIO: broker, worker, servicio,
+#: runner y aprobación lo consultan. En ``False`` vuelve el rechazo de #1246 en todos ellos a la vez, así que si una
+#: prueba real de Skyrim lo desmiente alcanza con cambiar esta línea.
+ATRIBUCION_DE_SKYRIM_VERIFICADA = True
 NGIO_BROKERED_UNAVAILABLE = (
     "NGIO brokered no está disponible: no se puede acreditar para B4 la identidad ni la salida de Skyrim "
     "a través del loader SKSE bajo el Job."

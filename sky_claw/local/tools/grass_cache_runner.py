@@ -394,6 +394,18 @@ class GrassCacheRunResult:
     evidencia: dict[str, Any] = field(default_factory=dict)
 
 
+class _PerfilNgioRechazadoError(OSError):
+    """La atestación o el respaldo ya no describen el perfil autorizado. Nunca se reintenta."""
+
+
+class _CancelacionAntesDeAbrirNgioError(OSError):
+    """El operador canceló durante el escaneo final, antes de remitir el job NGIO."""
+
+
+class _PlazoGlobalNgioError(TimeoutError):
+    """El escaneo final consumió el plazo global antes de remitir el job NGIO."""
+
+
 class _AperturaNgioVencidaError(Exception):
     """La apertura NGIO superó su plazo de arranque y se canceló.
 
@@ -979,6 +991,7 @@ class GrassCacheRunner:
                 self._spawn_solicitado[intento] = True
                 min_create_epoch = time.time() - _CREATE_TIME_EPSILON
                 self._epoch_del_intento[intento] = min_create_epoch
+                motivo_sin_juego = ""
                 try:
                     mo2_pid: int | None = await self._drenar_mutacion(
                         self._lanzar(intento), descripcion="lanzar_mo2_grass"
@@ -992,12 +1005,24 @@ class GrassCacheRunner:
                     if self._vfs_broker is None and spawn_no_creado(exc):
                         self._spawn_solicitado[intento] = False
                     raise
-                except (GameLaunchTimeoutError, OSError):
+                except _PerfilNgioRechazadoError as exc:
+                    # El motivo de seguridad prevalece aunque durante el escaneo se haya agotado el plazo
+                    # o cancelado el pedido. Tampoco se relanza si divergió en un intento posterior.
+                    await self._cerrar_y_verificar(None, cancel)
+                    return self._resultado("spawn_failed", str(exc), crash_count, await self._snapshot_cache())
+                except _CancelacionAntesDeAbrirNgioError as exc:
+                    await self._cerrar_y_verificar(None, cancel)
+                    return self._resultado("cancelled", str(exc), crash_count, await self._snapshot_cache())
+                except _PlazoGlobalNgioError as exc:
+                    await self._cerrar_y_verificar(None, cancel)
+                    return self._resultado("timeout", str(exc), crash_count, await self._snapshot_cache())
+                except (GameLaunchTimeoutError, OSError) as exc:
                     # PermissionError/OSError del spawn = mismo trato que un
                     # no-spawn: outcome estructurado, no excepción cruda
                     # (auditoría #287).
                     logger.warning("El lanzamiento de MO2 falló; se trata como no-spawn.", exc_info=True)
                     mo2_pid = None
+                    motivo_sin_juego = str(exc)
                 t_spawn_mono = time.monotonic()
 
                 # ---- Ventana de spawn: localizar SkyrimSE.exe (D1) ----
@@ -1060,11 +1085,26 @@ class GrassCacheRunner:
                     # Ventana agotada sin juego localizado.
                     await self._cerrar_y_verificar(None, cancel)
                     if not game_ever_seen:
+                        # Abrir la sesión puede tardar minutos: si en ese rato lo cortaron (o
+                        # venció el plazo), el resultado es ése y no un arranque roto.
+                        if cancel.is_set():
+                            return self._resultado(
+                                "cancelled", "Cancelado durante el arranque.", crash_count, await self._snapshot_cache()
+                            )
+                        if time.monotonic() - self._start_mono >= self._config.max_runtime_s:
+                            return self._resultado(
+                                "timeout",
+                                f"Deadline global de {self._config.max_runtime_s:.0f}s alcanzado mientras se abría "
+                                "el juego; el cache parcial se conserva.",
+                                crash_count,
+                                await self._snapshot_cache(),
+                            )
                         # Ciclo 0: entorno roto (Steam sin login, SKSE mal
                         # instalado) — reintentar quema la ventana en vano (D7).
+                        mensaje = "SkyrimSE.exe no apareció en la ventana de spawn: revisar SKSE/Steam/NGIO."
                         return self._resultado(
                             "spawn_failed",
-                            "SkyrimSE.exe no apareció en la ventana de spawn: revisar SKSE/Steam/NGIO.",
+                            f"{mensaje} Motivo: {motivo_sin_juego}" if motivo_sin_juego else mensaje,
                             crash_count,
                             await self._snapshot_cache(),
                         )
@@ -1301,7 +1341,7 @@ class GrassCacheRunner:
             autorizado = await asyncio.to_thread(challenge_config)
         except (VfsAttestationError, OSError) as exc:
             self._apertura_ngio_cerrada = True
-            raise OSError(str(exc)) from exc
+            raise _PerfilNgioRechazadoError(str(exc)) from exc
         restante = self._config.max_runtime_s - (time.monotonic() - self._start_mono)
         if restante <= 0:
             self._apertura_ngio_cerrada = True
@@ -1316,10 +1356,10 @@ class GrassCacheRunner:
             challenge = await asyncio.to_thread(challenge_config)
         except (VfsAttestationError, OSError) as exc:
             self._apertura_ngio_cerrada = True
-            raise OSError(str(exc)) from exc
+            raise _PerfilNgioRechazadoError(str(exc)) from exc
         if challenge != autorizado:
             self._apertura_ngio_cerrada = True
-            raise OSError("MO2 modificó el perfil autorizado de NGIO durante el arranque del bridge")
+            raise _PerfilNgioRechazadoError("MO2 modificó el perfil autorizado de NGIO durante el arranque del bridge")
         await self._comprobar_reserva()
         identidad = vfs_instance_id(self._mo2.install_root)
         probe = VfsJob.create(
@@ -1358,10 +1398,12 @@ class GrassCacheRunner:
             challenge_post = await asyncio.to_thread(challenge_config)
         except (VfsAttestationError, OSError) as exc:
             self._apertura_ngio_cerrada = True
-            raise OSError(str(exc)) from exc
+            raise _PerfilNgioRechazadoError(str(exc)) from exc
         if not estado.success or challenge_post != challenge:
             self._apertura_ngio_cerrada = True
-            raise OSError(estado.message or "MO2 modificó el perfil NGIO durante el probe de sincronización")
+            raise _PerfilNgioRechazadoError(
+                estado.message or "MO2 modificó el perfil NGIO durante el probe de sincronización"
+            )
         await self._comprobar_reserva()
         await self._config.reserva_operacional.assert_owned(verify_db=True)
         restante = self._config.max_runtime_s - (time.monotonic() - self._start_mono)
@@ -1392,8 +1434,8 @@ class GrassCacheRunner:
                 )
             except GrassCacheSafetyError as exc:
                 self._apertura_ngio_cerrada = True
-                raise OSError(str(exc)) from exc
-        # Último chequeo, DESPUÉS de toda la preparación (lectura de plugins.txt
+                raise _PerfilNgioRechazadoError(str(exc)) from exc
+        # Chequeo tras la preparación (lectura de plugins.txt
         # y verificación del respaldo): cualquiera de esas esperas puede
         # coincidir con una cancelación o consumir el presupuesto restante.
         if self._cancel_evento is not None and self._cancel_evento.is_set():
@@ -1409,10 +1451,17 @@ class GrassCacheRunner:
                 challenge_final = await asyncio.to_thread(challenge_config)
             except (VfsAttestationError, OSError) as exc:
                 self._apertura_ngio_cerrada = True
-                raise OSError(str(exc)) from exc
+                raise _PerfilNgioRechazadoError(str(exc)) from exc
             if challenge_final != challenge:
                 self._apertura_ngio_cerrada = True
-                raise OSError("MO2 modificó el perfil NGIO antes de abrir la sesión NGIO")
+                raise _PerfilNgioRechazadoError("MO2 modificó el perfil NGIO antes de abrir la sesión NGIO")
+            if self._cancel_evento is not None and self._cancel_evento.is_set():
+                self._apertura_ngio_cerrada = True
+                raise _CancelacionAntesDeAbrirNgioError("Cancelado antes de abrir la sesión NGIO.")
+            restante = self._config.max_runtime_s - (time.monotonic() - self._start_mono)
+            if restante <= 0:
+                self._apertura_ngio_cerrada = True
+                raise _PlazoGlobalNgioError("Se agotó el plazo global antes del lanzamiento NGIO.")
         # El job y la espera del arranque usan el presupuesto VIGENTE al admitir,
         # no el calculado antes de la preparación: la apertura nunca excede el
         # deadline global (el teardown confirmado se espera igual).
@@ -2719,7 +2768,12 @@ class GrassCacheRunner:
             "fence_run_id": self._run_id,
             "progreso_detenido_s": self._progreso_detenido_s,
             "terminalidad": evidencia.terminalidad,
-            "cobertura_usvfs": "no_verificada",
+            # I-2 acredita el aislamiento del clon al lanzar, independientemente de cuántas celdas genere NGIO.
+            "cobertura_usvfs": (
+                self._plan.cobertura_usvfs
+                if self._plan is not None and self._vfs_broker is not None and evidencia.lanzamiento == "atribuido"
+                else "no_verificada"
+            ),
             "completitud_de_celdas": "no_verificada",
         }
 

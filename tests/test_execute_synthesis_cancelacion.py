@@ -23,6 +23,7 @@ import pytest
 from sky_claw.app.orchestrator.tool_strategies.execute_synthesis import (
     ExecuteSynthesisPipelineStrategy,
 )
+from sky_claw.local.tools.synthesis_configuracion import PerfilDeSynthesis
 
 
 def _fake_clone(tmp_path: pathlib.Path) -> SimpleNamespace:
@@ -53,12 +54,15 @@ class _FlowCanceladoEnPromote:
         return self._desenlace
 
 
-def _tx_staging_factory() -> Any:
+def _tx_staging_factory(*perfiles: PerfilDeSynthesis) -> Any:
     """service_factory fake: execute_pipeline abre la TX en el staging journal y
     la comitea (diferido), como el servicio real en éxito."""
 
+    selecciones = iter(perfiles)
+
     def _factory(output_path: pathlib.Path, staging_journal: Any) -> MagicMock:
         service = MagicMock()
+        service.perfil_ejecutado = next(selecciones, None)
 
         async def _execute_pipeline(**_kwargs: Any) -> dict[str, Any]:
             tx_id = await staging_journal.begin_transaction(
@@ -229,12 +233,84 @@ async def test_cancelar_durante_el_commit_posterior_al_promote_igual_lo_registra
     journal.commit_transaction = _se_queda_esperando  # type: ignore[method-assign]
     try:
         flujo = _FlowQuePromueve(_fake_clone(tmp_path), desenlace="aplicada")
-        corrida = asyncio.create_task(_strategy(journal, flujo).execute({}))  # type: ignore[arg-type]
+        perfil = PerfilDeSynthesis("Default", "Alpha", tmp_path / "PipelineSettings.json")
+        registrar = MagicMock()
+
+        estrategia = ExecuteSynthesisPipelineStrategy(
+            flow_provider=lambda: flujo,
+            service_factory=_tx_staging_factory(perfil),
+            real_journal_provider=lambda: journal,
+            registrar_publicacion=registrar,
+        )
+        corrida = asyncio.create_task(estrategia.execute({}))
         await asyncio.wait_for(en_el_commit.wait(), timeout=10)
         corrida.cancel()
         with pytest.raises(asyncio.CancelledError):
             await corrida
         (tx,) = await journal.list_recent_transactions(limit=5)
         assert tx.status is TransactionStatus.COMMITTED
+        registrar.assert_called_once_with(perfil)
     finally:
         await journal.close()
+
+
+@pytest.mark.parametrize("desenlace", ["aplicada", "no_aplicada", "rollback_fallido"])
+async def test_cancelar_promocion_transfiere_solo_el_perfil_aplicado(tmp_path, desenlace):
+
+    perfil = PerfilDeSynthesis("Default", "Alpha", tmp_path / "PipelineSettings.json")
+    journal = _real_journal_mock()
+    registrar = MagicMock()
+
+    estrategia = ExecuteSynthesisPipelineStrategy(
+        flow_provider=lambda: _FlowCanceladoEnPromote(_fake_clone(tmp_path), desenlace=desenlace),
+        real_journal_provider=lambda: journal,
+        service_factory=_tx_staging_factory(perfil),
+        registrar_publicacion=registrar,
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await estrategia.execute({})
+    if desenlace == "aplicada":
+        registrar.assert_called_once_with(perfil)
+        journal.commit_transaction.assert_awaited_once_with(7)
+    else:
+        registrar.assert_not_called()
+        journal.mark_transaction_rolled_back.assert_awaited_once_with(7)
+
+
+async def test_doble_cancelacion_no_pisa_una_publicacion_posterior(tmp_path):
+
+    esperando, liberar = asyncio.Event(), asyncio.Event()
+
+    class Lento(_FlowCanceladoEnPromote):
+        async def desenlace_promocion(self):
+            esperando.set()
+            await liberar.wait()
+            return "aplicada"
+
+    clone = _fake_clone(tmp_path)
+    flujos = iter([Lento(clone, desenlace="aplicada"), _FlowQuePromueve(clone, desenlace="aplicada")])
+    anterior, nuevo = (PerfilDeSynthesis("Default", grupo, tmp_path / grupo) for grupo in ("Alpha", "Beta"))
+    journal = _real_journal_mock()
+    journal.begin_transaction.side_effect = [7, 8]
+    registrar = MagicMock()
+
+    estrategia = ExecuteSynthesisPipelineStrategy(
+        flow_provider=lambda: next(flujos),
+        real_journal_provider=lambda: journal,
+        service_factory=_tx_staging_factory(anterior, nuevo),
+        registrar_publicacion=registrar,
+    )
+    estrategia._emit_flight_report = AsyncMock()
+    primera = asyncio.create_task(estrategia.execute({}))
+    try:
+        await asyncio.wait_for(esperando.wait(), timeout=5)
+        primera.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await primera
+        await estrategia.execute({})
+    finally:
+        liberar.set()
+        await asyncio.wait_for(estrategia.drain_pendientes(), timeout=5)
+    registrar.assert_called_once_with(nuevo)
+    journal.commit_transaction.assert_any_await(7)
+    journal.commit_transaction.assert_any_await(8)

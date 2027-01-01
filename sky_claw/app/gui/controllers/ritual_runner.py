@@ -26,6 +26,7 @@ from sky_claw.app.orchestrator.sync_engine import CambiosDeModsCerradosError, ca
 from sky_claw.app.security.hitl import (
     CATEGORIA_DYNDOLOD_CONFIGURACION_LISTA,
     CATEGORIA_DYNDOLOD_ETAPAS_PREVIAS_ASISTIDO,
+    CATEGORIA_GRASS_CACHE,
 )
 from sky_claw.app.security.modo_local_del_pedido import pedido_del_chat_gui
 from sky_claw.config import GUI_MAX_PENDING_HITL
@@ -47,6 +48,7 @@ from sky_claw.local.tools.xedit_bridge_catalogo import CATEGORIA_ESCRITURA_XEDIT
 from sky_claw.local.tools_installer import InstallVerification
 
 if TYPE_CHECKING:
+    from sky_claw.app.agent.tools.grass_tools import GestorDeTrabajosDeGrass
     from sky_claw.app.gui.state.reactive_store import ReactiveStore
 
 logger = logging.getLogger(__name__)
@@ -521,7 +523,9 @@ def _seleccionar_resultado_owned(
     return owner_seleccionado, envelope
 
 
-def resolve_ritual_resume_action(store: ReactiveStore, tab_id: str | None) -> dict[str, Any] | None:
+def resolve_ritual_resume_action(
+    store: ReactiveStore, tab_id: str | None, *, exigir_propietario: bool = False
+) -> dict[str, Any] | None:
     """La acción de Resume que ESTA pestaña puede resolver/consumir, o ``None``.
 
     R-004: espeja :func:`resolve_pending_hitl` — una acción DESTRUCTIVA no
@@ -558,6 +562,8 @@ def resolve_ritual_resume_action(store: ReactiveStore, tab_id: str | None) -> di
     if seleccion is None:
         return None
     _owner_seleccionado, envelope = seleccion
+    if exigir_propietario and (not tab_id or _owner_seleccionado != tab_id):
+        return None
     tool_key = envelope.get(RITUAL_RESULT_TOOL_KEY)
     resultado = envelope.get(RITUAL_RESULT_PAYLOAD_KEY)
     if not isinstance(tool_key, str) or not isinstance(resultado, dict):
@@ -763,19 +769,7 @@ def summarize_ritual_result(tool_key: str, result: dict[str, Any], *, fase: obje
     if es_etapa_pendiente(result):
         # Ambas fases devuelven el mismo comprobante. Distinguir el segundo clic
         # en la presentación sin reinterpretar un resultado parcial como éxito.
-        if (
-            tool_key == "wrye_bash"
-            and fase == FASE_VERIFICAR
-            and result.get("reason") == "Stage6ActivacionPendiente"
-            and result.get("stage6_mode") == "headless_experimental"
-            and result.get("build_success") is True
-            and result.get("artifact_verified") is True
-            and result.get("patch_inactive") is True
-            and result.get("terminal_state") == "confirmed"
-            and result.get("confirmed_terminal") is True
-            and result.get("terminality_unknown") is False
-            and result.get("rollback_forbidden") is False
-        ):
+        if tool_key == "wrye_bash" and fase == FASE_VERIFICAR and es_parche_privado_verificado(result):
             return (
                 "Parche verificado e inactivo, sin volver a construirlo. La activación requiere otra aprobación.",
                 "warning",
@@ -907,13 +901,17 @@ def make_gui_hitl_notify(
                 )
                 _gui_pending_request_id.set(req.request_id)
             return
-        if category == CATEGORIA_ESCRITURA_XEDIT and tab_id is None and not pedido_del_chat_gui():
+        if (
+            category in (CATEGORIA_ESCRITURA_XEDIT, CATEGORIA_GRASS_CACHE)
+            and tab_id is None
+            and not pedido_del_chat_gui()
+        ):
             if delegate is None:
                 await respond(req.request_id, False)
             else:
                 await delegate(req)
             return
-        if category in ("sandbox_promotion", CATEGORIA_ESCRITURA_XEDIT):
+        if category in ("sandbox_promotion", CATEGORIA_ESCRITURA_XEDIT, CATEGORIA_GRASS_CACHE):
             # Una escritura del bridge puede reemplazar un parche o retirar copias anteriores.
             # Promoción post-run del sandbox (T-27b·2): siempre modal, nunca
             # auto-aprobada — el operador decide sobre el diff real.
@@ -1136,6 +1134,22 @@ async def run_ritual(
     return resultado
 
 
+def es_parche_privado_verificado(result: dict[str, Any]) -> bool:
+    return (
+        es_etapa_pendiente(result)
+        and result.get("success") is False
+        and result.get("reason") == "Stage6ActivacionPendiente"
+        and result.get("stage6_mode") == "headless_experimental"
+        and result.get("build_success") is True
+        and result.get("artifact_verified") is True
+        and result.get("patch_inactive") is True
+        and result.get("terminal_state") == "confirmed"
+        and result.get("confirmed_terminal") is True
+        and result.get("terminality_unknown") is False
+        and result.get("rollback_forbidden") is False
+    )
+
+
 async def run_ritual_resume(
     tool_key: str,
     *,
@@ -1144,7 +1158,7 @@ async def run_ritual_resume(
     store: ReactiveStore,
     auto_approve: bool = False,
     tab_id: str | None = None,
-) -> None:
+) -> dict[str, Any] | None:
     """Intención EXPLÍCITA de continuación de un ritual (F-001, ADR 0016 §6).
 
     Es la MISMA implementación que :func:`run_ritual` —mismo single-flight,
@@ -1168,7 +1182,7 @@ async def run_ritual_resume(
     histórico (``run_texgen=True`` como vía de regeneración/supersede; fase
     ``preparar`` como vía de la etapa 6).
     """
-    await run_ritual(
+    return await run_ritual(
         tool_key,
         supervisor=supervisor,
         store=store,
@@ -1930,6 +1944,45 @@ def _precondiciones_de_lanzamiento(supervisor: Any, store: ReactiveStore, tab_id
     return True
 
 
+async def run_grass(
+    nombre: str,
+    payload: dict[str, Any],
+    *,
+    gestor: GestorDeTrabajosDeGrass | None,
+    supervisor: Any,
+    store: ReactiveStore,
+    tab_id: str | None,
+) -> dict[str, Any]:
+    """La operación sobrevive al refresco del panel. La aprobación pertenece siempre a la pestaña de origen."""
+    from sky_claw.app.agent.tools.grass_tools import ENTRADAS_GRASS, ESTADO
+
+    if gestor is None or supervisor is None or not tab_id:
+        return {"success": False, "message": "Esperá a que Sky-Claw conecte esta ventana con el supervisor."}
+    if nombre not in ENTRADAS_GRASS or (nombre == ESTADO and payload):
+        return {"success": False, "message": "Pedido de caché de pasto inválido."}
+
+    dueno = tab_id
+    ocupado = {"success": False, "message": "Esperá a que termine el ritual que está en curso."}
+
+    async def _entrada(tool: str, datos: dict[str, Any]) -> dict[str, Any]:
+        if tool != nombre:
+            return {"success": False, "message": "Cambió la operación de pasto solicitada."}
+        if tool == ESTADO:
+            return await _despachar_con_dueno(supervisor, store, dueno, tool, datos, de="caché de pasto")
+        if not tomar_single_flight_de_rituales(store, "grass_cache"):
+            return ocupado
+        try:
+            return await _despachar_con_dueno(supervisor, store, dueno, tool, datos, de="caché de pasto")
+        finally:
+            soltar_single_flight_de_rituales(store)
+
+    if nombre == ESTADO:
+        return await gestor.consultar(entrada_gui=_entrada)
+    if ritual_en_curso(store) is not None:
+        return ocupado
+    return gestor.iniciar(nombre, payload, entrada_gui=_entrada)
+
+
 async def _despachar_bodyslide(
     supervisor: Any, store: ReactiveStore, tab_id: str, nombre: str, payload: dict[str, Any]
 ) -> dict[str, Any]:
@@ -1941,9 +1994,8 @@ async def _despachar_con_dueno(
 ) -> dict[str, Any]:
     """Despacha una tool de ``de`` con el dueño de pestaña armado; devuelve ``success``/``message``. Nunca levanta.
 
-    Mismo trato que todo lanzador de este módulo (P1-7): la identidad de pestaña y el seguimiento de la aprobación
-    pendiente se arman por task. Hoy estas tools no piden aprobación, pero si algún día se las gateara, la aprobación
-    quedaría scoped a ESTA pestaña y el ``finally`` solo limpiaría la propia.
+    Como en los demás lanzadores (P1-7), la tarea conserva la identidad de la pestaña que inició la operación.
+    Si se pide una aprobación, el bloque de salida sólo limpia el pedido de esa pestaña.
     """
     cid_token = _ritual_tab_id.set(tab_id)
     pending_token = _gui_pending_request_id.set(None)

@@ -528,3 +528,30 @@ async def test_no_publica_un_exito_en_un_archivo_legacy(tmp_path):
     assert await apariencia.guardar_tema(ruta, "hielo_fuego", store)
     assert ruta.read_text(encoding="utf-8") == "{}"
     assert store.get("tema_gui") == "forja"
+
+
+async def test_refrescar_rituales_conserva_confirmacion_grass(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from nicegui import Client, core, ui
+
+    from sky_claw.app.gui.views import forge_dashboard as vista
+
+    store = ReactiveStore({"tema_gui": "enterprise"})
+    monkeypatch.setattr(vista, "get_store", lambda: store)
+    monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+    pedir = AsyncMock()
+    with Client(ui.page("/grass-empresa"), request=None) as cliente:
+        try:
+            callbacks = {"on_grass": pedir, "leer_grass": lambda: None}
+            vista.render_forge_dashboard({}, [], [], False, callbacks)
+            (campo,) = [e for e in cliente.elements.values() if "REBUILD" in str(e.props.get("label", ""))]
+            campo.set_value("REB")
+            tarjeta = next(e for e in cliente.elements.values() if "sc-ritual" in e.classes)
+            await vista._rituales.refresh()
+            assert tarjeta.is_deleted
+            assert not campo.is_deleted and campo.value == "REB"
+            pedir.assert_not_called()
+        finally:
+            cliente.delete()

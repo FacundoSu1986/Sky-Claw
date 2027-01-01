@@ -41,6 +41,7 @@ import base64
 import binascii
 import contextlib
 import errno
+import hashlib
 import json
 import logging
 import os
@@ -52,8 +53,9 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from typing import Protocol, runtime_checkable
 
@@ -311,6 +313,51 @@ class TestigoDurable:
 
 
 @dataclass(frozen=True, slots=True)
+class ReservaWB315:
+    """Proveniencia y época de un único intento. No sirve de testigo asistido."""
+
+    generacion: str
+    corrida: str
+    tx_loot: int
+    tx_calculo: int
+    tx_activacion: int
+    sha256_salida: str
+    informe: str
+    contexto_loot: str
+    entradas: str
+    respaldo: str
+
+    def __post_init__(self) -> None:
+        _validar_generacion_explicita(self.generacion)
+        if not isinstance(self.corrida, str) or str(uuid.UUID(self.corrida, version=4)) != self.corrida:
+            raise ValueError("Identificador de cálculo WB315 inválido.")
+        operaciones = (self.tx_loot, self.tx_calculo, self.tx_activacion)
+        if any(type(n) is not int for n in operaciones) or not 0 < self.tx_loot < self.tx_calculo < self.tx_activacion:
+            raise ValueError("Se requieren tres transacciones consecutivas en el tiempo.")
+        if not all(
+            es_huella_valida(s)
+            for s in (self.sha256_salida, self.informe, self.contexto_loot, self.entradas, self.respaldo)
+        ):
+            raise ValueError("La activación requiere huellas SHA-256 verificables.")
+
+
+def _sellado(clave: ClaveDeTestigo, datos: dict[str, object]) -> dict[str, object]:
+    """Incluye posición del ESP y clave. La huella DAG por sí sola omite el ESP."""
+    cuerpo = json.dumps([clave.como_texto(), datos], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return {**datos, "sello_wb315": hashlib.sha256(cuerpo.encode("utf-8")).hexdigest()}
+
+
+def _pendiente(clave: ClaveDeTestigo, reserva: ReservaWB315) -> dict[str, object]:
+    return _sellado(clave, {"wb315_pendiente": asdict(reserva)})
+
+
+def _exigir_slot_asistido(clave: ClaveDeTestigo, datos: dict[str, object]) -> None:
+    entrada = datos.get(_clave_recibo(clave))
+    if isinstance(entrada, dict) and entrada.keys() & {"wb315", "wb315_pendiente", "sello_wb315"}:
+        raise AlmacenDeTestigosIlegibleError("Este perfil ya pertenece a una activación de la copia WB315.")
+
+
+@dataclass(frozen=True, slots=True)
 class ReciboEtapa6:
     """Evidencia durable; la captura permite excluir salidas explícitas posteriormente."""
 
@@ -318,11 +365,18 @@ class ReciboEtapa6:
     sha256_salida: str
     generacion: str
     captura: dict[str, bytes | None] | None = None
+    wb315: ReservaWB315 | None = None
 
     def __post_init__(self) -> None:
         if not es_huella_valida(self.huella_contexto) or not es_huella_valida(self.sha256_salida):
             raise ValueError("el recibo requiere dos huellas SHA-256 válidas")
         _validar_generacion_explicita(self.generacion)
+        if self.wb315 is not None and (
+            self.captura is None
+            or self.generacion != self.wb315.generacion
+            or self.sha256_salida != self.wb315.sha256_salida
+        ):
+            raise ValueError("El recibo no coincide con la activación WB315.")
         if self.captura is not None:
             from sky_claw.local.tools.stage_readiness import huella_de_captura
 
@@ -335,18 +389,29 @@ class ReciboEtapa6:
             if self.captura is None
             else {k: None if v is None else base64.b64encode(v).decode("ascii") for k, v in self.captura.items()}
         )
-        return {
+        datos: dict[str, object] = {
             "huella_contexto": self.huella_contexto,
             "sha256_salida": self.sha256_salida,
             "generacion": self.generacion,
             "captura": captura,
         }
+        if self.wb315 is not None:
+            datos["wb315"] = asdict(self.wb315)
+        return datos
 
     @classmethod
-    def desde_dict(cls, crudo: object) -> ReciboEtapa6 | None:
-        if not isinstance(crudo, dict) or set(crudo) != {"huella_contexto", "sha256_salida", "generacion", "captura"}:
+    def desde_dict(cls, crudo: object, *, clave: ClaveDeTestigo | None = None) -> ReciboEtapa6 | None:
+        if not isinstance(crudo, dict):
             return None
+        campos = {"huella_contexto", "sha256_salida", "generacion", "captura"}
         try:
+            reserva = None
+            if set(crudo) == campos | {"wb315", "sello_wb315"}:
+                reserva = ReservaWB315(**crudo["wb315"])
+                if clave is None or crudo != _sellado(clave, {k: v for k, v in crudo.items() if k != "sello_wb315"}):
+                    return None
+            elif set(crudo) != campos:
+                return None
             codificada = crudo["captura"]
             if codificada is None:
                 captura = None
@@ -354,7 +419,7 @@ class ReciboEtapa6:
                 captura = {k: None if v is None else base64.b64decode(v, validate=True) for k, v in codificada.items()}
             else:
                 return None
-            return cls(crudo["huella_contexto"], crudo["sha256_salida"], crudo["generacion"], captura)
+            return cls(crudo["huella_contexto"], crudo["sha256_salida"], crudo["generacion"], captura, reserva)
         except (TypeError, ValueError, binascii.Error):
             return None
 
@@ -627,6 +692,7 @@ class AlmacenJSON:
         ruta = self.ruta
         with self._seccion_critica(ruta, escritura=True):
             datos = self._cargar_objeto(ruta)
+            _exigir_slot_asistido(clave, datos)
             datos[clave.como_texto()] = durable.como_dict()
             self._escribir_atomico(ruta, datos)
         return durable
@@ -655,6 +721,7 @@ class AlmacenJSON:
         ruta = self.ruta
         with self._seccion_critica(ruta, escritura=True):
             datos = self._cargar_objeto(ruta)
+            _exigir_slot_asistido(clave, datos)
             actual = self._interpretar_entrada(ruta, clave, datos)
             observado_ahora = observar()
             decision, vigente, persistir = _resolver_preparacion_durable(
@@ -681,6 +748,7 @@ class AlmacenJSON:
         ruta = self.ruta
         with self._seccion_critica(ruta, escritura=True):
             datos = self._cargar_objeto(ruta)
+            _exigir_slot_asistido(clave, datos)
             actual = self._interpretar_entrada(ruta, clave, datos)
             if actual is None or not actual.coincide_con(testigo=testigo, generacion=generacion):
                 return False
@@ -700,7 +768,7 @@ class AlmacenJSON:
             # os.replace publica un JSON completo: leer el descriptor no crea un
             # lockfile y observa una versión íntegra aun si hay un escritor activo.
             datos = self._cargar_objeto(ruta)
-            return ReciboEtapa6.desde_dict(datos.get(_clave_recibo(clave)))
+            return ReciboEtapa6.desde_dict(datos.get(_clave_recibo(clave)), clave=clave)
         except OSError:
             return None
 
@@ -718,6 +786,7 @@ class AlmacenJSON:
         ruta = self.ruta
         with self._seccion_critica(ruta, escritura=True):
             datos = self._cargar_objeto(ruta)
+            _exigir_slot_asistido(clave, datos)
             actual = self._interpretar_entrada(ruta, clave, datos)
             if actual is None or not actual.coincide_con(testigo=testigo, generacion=generacion):
                 return False
@@ -725,6 +794,62 @@ class AlmacenJSON:
                 return False
             del datos[clave.como_texto()]
             datos[_clave_recibo(clave)] = recibo.como_dict()
+            self._escribir_atomico(ruta, datos)
+            return True
+
+    def disponible_wb315(self, clave: ClaveDeTestigo) -> bool:
+        """Consulta sin crear ni siquiera el lock. La decisión final es reservar_wb315."""
+        datos = self._cargar_objeto(self.ruta)
+        return clave.como_texto() not in datos and _clave_recibo(clave) not in datos
+
+    def pendiente_wb315(self, clave: ClaveDeTestigo) -> ReservaWB315 | None:
+        entrada = self._cargar_objeto(self.ruta).get(_clave_recibo(clave))
+        if not isinstance(entrada, dict) or "wb315_pendiente" not in entrada:
+            return None
+        try:
+            reserva = ReservaWB315(**entrada["wb315_pendiente"])
+        except (ValueError, TypeError) as exc:
+            raise AlmacenDeTestigosIlegibleError("Reserva de activación inválida.") from exc
+        if entrada != _pendiente(clave, reserva):
+            raise AlmacenDeTestigosIlegibleError("La reserva no corresponde a este perfil.")
+        return reserva
+
+    def reservar_wb315(self, clave: ClaveDeTestigo, reserva: ReservaWB315) -> bool:
+        """CAS de ausencia a pendiente. Nunca sustituye una entrada, ni siquiera ilegible."""
+        ruta = self.ruta
+        with self._seccion_critica(ruta, escritura=True):
+            datos = self._cargar_objeto(ruta)
+            if clave.como_texto() in datos or _clave_recibo(clave) in datos:
+                return False
+            datos[_clave_recibo(clave)] = _pendiente(clave, reserva)
+            self._escribir_atomico(ruta, datos)
+            return True
+
+    def cancelar_wb315(self, clave: ClaveDeTestigo, reserva: ReservaWB315) -> bool:
+        """Sólo tras comprobar la restauración y el rollback de esta operación."""
+        return self._cerrar_wb315(clave, reserva, None)
+
+    def confirmar_wb315(self, clave: ClaveDeTestigo, reserva: ReservaWB315, captura: dict[str, bytes | None]) -> bool:
+        """Última publicación, después del commit del journal y la verificación."""
+        from sky_claw.local.tools.stage_readiness import huella_de_captura
+
+        foto = dict(captura)
+        recibo = ReciboEtapa6(
+            huella_de_captura(foto, outputs_plugins=()), reserva.sha256_salida, reserva.generacion, foto, reserva
+        )
+        return self._cerrar_wb315(clave, reserva, recibo)
+
+    def _cerrar_wb315(self, clave: ClaveDeTestigo, reserva: ReservaWB315, recibo: ReciboEtapa6 | None) -> bool:
+        ruta = self.ruta
+        with self._seccion_critica(ruta, escritura=True):
+            datos = self._cargar_objeto(ruta)
+            k = _clave_recibo(clave)
+            if clave.como_texto() in datos or datos.get(k) != _pendiente(clave, reserva):
+                return False
+            if recibo is None:
+                del datos[k]
+            else:
+                datos[k] = _sellado(clave, recibo.como_dict())
             self._escribir_atomico(ruta, datos)
             return True
 
@@ -1003,6 +1128,7 @@ __all__ = [
     "AlmacenEnMemoria",
     "AlmacenJSON",
     "ClaveDeTestigo",
+    "ReservaWB315",
     "ResultadoDePreparacionDurable",
     "TestigoDurable",
     "almacen_por_defecto",
