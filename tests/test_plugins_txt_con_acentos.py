@@ -146,6 +146,12 @@ def test_el_lector_tolerante_no_pierde_la_lista_por_un_byte() -> None:
     assert "*Synthesis.esp" in texto_de_plugins_tolerante(ILEGIBLES["byte que no existe"]).splitlines()
 
 
+@pytest.mark.parametrize("roto", [b"*Roto\x81.esp\r\n", b"\0"], ids=["byte que no existe", "NUL"])
+def test_el_lector_tolerante_conserva_los_acentos_del_resto(roto: bytes) -> None:
+    lineas = texto_de_plugins_tolerante(CODIFICACIONES["Windows (MO2 y LOOT)"] + roto).splitlines()
+    assert [f"*{p}" for p in PLUGINS] == lineas[1:4]
+
+
 # ── Censo ────────────────────────────────────────────────────────────────────────
 #: Quién interpreta una lista de plugins y cómo resuelve la codificación. Un módulo nuevo rompe el censo a propósito.
 CENSO = {

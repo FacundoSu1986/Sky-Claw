@@ -45,4 +45,9 @@ def texto_de_plugins_tolerante(datos: bytes) -> str:
     try:
         return texto_de_plugins(datos)
     except UnicodeDecodeError:
-        return datos.decode("utf-8-sig", errors="replace")
+        datos = datos.removeprefix(codecs.BOM_UTF8)
+    try:
+        return datos.decode("utf-8")
+    except UnicodeDecodeError:
+        # Sólo se pierde el byte ilegible: como UTF-8 se romperían también todos los acentos sanos.
+        return datos.decode("cp1252", errors="replace")
