@@ -185,15 +185,15 @@ def _marcar_grass_cache_helper(mods: list[Any]) -> list[bool]:
     return marcas
 
 
-def _estado_de_consumo_de_pasto(mo2: Any | None, profile: str | None) -> tuple[tuple[str, ...] | None, list[str]]:
-    """Mods con Grass Cache Helper NG habilitados en el perfil (detectados por contenido) y advertencias.
+def _estado_de_consumo_de_pasto(mo2: Any | None, profile: str | None) -> tuple[bool | None, list[str]]:
+    """Participación efectiva de Grass Cache Helper NG (mods o DLL física) y advertencias.
 
     ``None`` si el perfil no se pudo leer. Avisa si GCH YA está habilitado sin caché de pasto
     visible. Solo lectura: no lo deshabilita (decidirlo es del operador). Cubre los perfiles que
     quedaron así antes del guard del embudo, cuando ``setup_tools`` activaba GCH en AE.
     """
     from sky_claw.local.mo2.grass_consumo import mods_habilitados_con_gch
-    from sky_claw.local.mo2.grass_overlay import hay_cache_de_pasto_visible
+    from sky_claw.local.mo2.grass_overlay import capas_gch_fisicas, hay_cache_de_pasto_visible
 
     data_root = getattr(mo2, "data_root", None)
     mods_dir = getattr(mo2, "mods_dir", None)
@@ -201,23 +201,34 @@ def _estado_de_consumo_de_pasto(mo2: Any | None, profile: str | None) -> tuple[t
         return None, []
     modlist = data_root / "profiles" / profile / "modlist.txt"
     try:
-        con_gch = mods_habilitados_con_gch(modlist.read_text(encoding="utf-8-sig").splitlines(), mods_dir)
-    except FileNotFoundError:
-        return (), []
+        juego = getattr(mo2, "game_path", None)
+        fisicas = capas_gch_fisicas(data_root, juego if isinstance(juego, pathlib.Path) else None)
+        try:
+            lineas = modlist.read_text(encoding="utf-8-sig").splitlines()
+        except FileNotFoundError:
+            lineas = []
+        con_gch = mods_habilitados_con_gch(lineas, mods_dir)
     except (OSError, UnicodeError) as exc:
         return None, [f"No pude verificar si Grass Cache Helper NG está habilitado sin caché en '{profile}': {exc}"]
+    if fisicas:
+        aviso = f"Grass Cache Helper NG está en {', '.join(fisicas)}. El modlist no apaga esa DLL."
+        if not hay_cache_de_pasto_visible(
+            modlist_txt=modlist, mods_dir=mods_dir, overwrite_dir=data_root / "overwrite"
+        ):
+            aviso += " No hay caché de pasto (*.cgid) visible."
+        return True, [aviso]
     if not con_gch or hay_cache_de_pasto_visible(
         modlist_txt=modlist, mods_dir=mods_dir, overwrite_dir=data_root / "overwrite"
     ):
-        return con_gch, []
-    return con_gch, [
+        return bool(con_gch), []
+    return bool(con_gch), [
         f"Grass Cache Helper NG está habilitado en el perfil '{profile}' ({', '.join(con_gch)}) y no hay "
         "caché de pasto (*.cgid) visible: Skyrim va a quedar sin pasto. Deshabilitalo en MO2 hasta "
         "generar la caché."
     ]
 
 
-def _estado_de_gch_en_el_perfil(gch_habilitados: tuple[str, ...] | None) -> str:
+def _estado_de_gch_en_el_perfil(gch_habilitados: bool | None) -> str:
     """Estado EFECTIVO de Grass Cache Helper NG en el perfil, para el campo ``gch`` del resultado.
 
     Nunca «inactivo» si el perfil ya tenía un GCH habilitado (con cualquier nombre de carpeta:

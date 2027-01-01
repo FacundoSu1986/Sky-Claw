@@ -2088,6 +2088,105 @@ async def test_cancelar_reversion_con_apartado_pendiente(
     assert ("sin lease" if perder_lease else "fallo de restauración simulado") in caplog.text
 
 
+@pytest.mark.parametrize("capa", ["Data", "overwrite"])
+@pytest.mark.parametrize("activado", [False, True])
+async def test_gch_fisico_no_se_controla_con_el_modlist(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, capa: str, activado: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    juego = rig.tmp / "Skyrim"
+    juego.mkdir()
+    if capa == "Data":
+        rig.mo2 = MO2Controller(rig.raiz, path_validator=PathValidator(roots=[rig.tmp]), game_path=juego)
+    if activado:
+        await _activado(rig, almacen, lock_manager)
+    else:
+        rig.certificar()
+    dll = (juego if capa == "Data" else rig.raiz) / capa / "skse" / "PLUGINS" / "grasscachehelperng.DLL"
+    dll.parent.mkdir(parents=True)
+    dll.write_bytes(b"MZ")
+    antes = rig.modlist.read_bytes()
+    estado = await _estado(rig, almacen)
+    assert estado.gch_habilitado and estado.bloquea_la_activacion
+    assert not estado.admite_intentar_activar  # el panel no ofrece un intento que no puede corregirlo
+    assert not (await _activar(rig, almacen, lock_manager))["success"]
+    resultado = await _desactivar(rig, lock_manager)
+    assert not resultado["success"] and capa in resultado["message"]
+    assert rig.modlist.read_bytes() == antes
+    assert dll.read_bytes() == b"MZ"
+    if activado:
+        await rig.mo2.toggle_mod_in_modlist(GCH, PERFIL, enable=False)
+        antes = rig.modlist.read_bytes()
+        with pytest.raises(GrassCacheHelperSinCacheError):
+            await rig.mo2.toggle_mod_in_modlist(MOD, PERFIL, enable=False)
+        (rig.mods / "Pasto Ajeno" / "grass").mkdir(parents=True)
+        with pytest.raises(GrassCacheHelperSinCacheError):
+            await rig.mo2.add_mod_to_modlist("Pasto Ajeno", PERFIL, highest_priority=True)
+        monkeypatch.setattr("sky_claw.local.mo2.vfs._procesos_de_modding_abiertos", frozenset)
+        with pytest.raises(GrassCacheHelperSinCacheError):
+            await rig.mo2.inspeccionar_desinstalacion(MOD)
+        assert rig.modlist.read_bytes() == antes
+
+
+@pytest.mark.parametrize("activar", [True, False])
+async def test_gch_fisico_que_aparece_tras_escribir_impide_acreditar(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch, activar: bool
+) -> None:
+    if activar:
+        rig.certificar()
+    else:
+        await _activado(rig, almacen, lock_manager)
+    dll = rig.overwrite / "SKSE" / "Plugins" / "GrassCacheHelperNG.dll"
+    original = rig.mo2.aplicar_transicion_grass
+
+    async def _con_dll(**kwargs: Any) -> list[str]:
+        lineas = await original(**kwargs)
+        dll.parent.mkdir(parents=True, exist_ok=True)
+        dll.write_bytes(b"MZ")
+        return lineas
+
+    monkeypatch.setattr(rig.mo2, "aplicar_transicion_grass", _con_dll)
+    resultado = await _activar(rig, almacen, lock_manager) if activar else await _desactivar(rig, lock_manager)
+    assert not resultado["success"]
+    assert "overwrite" in resultado["message"]
+    assert dll.read_bytes() == b"MZ"
+
+
+@pytest.mark.parametrize("paso", ["marcar_confirmado", "descartar"])
+async def test_gch_durante_cierre_no_acredita_ni_revierte(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch, paso: str
+) -> None:
+    rig.certificar()
+    original = getattr(ga.Apartado, paso)
+    dll = rig.overwrite / "SKSE" / "Plugins" / "GrassCacheHelperNG.dll"
+
+    def _con_dll(self: ga.Apartado) -> None:
+        original(self)
+        dll.parent.mkdir(parents=True, exist_ok=True)
+        dll.write_bytes(b"MZ")
+
+    monkeypatch.setattr(ga.Apartado, paso, _con_dll)
+    resultado = await _activar(rig, almacen, lock_manager)
+    assert dll.read_bytes() == b"MZ"
+    assert not resultado["success"] and resultado["estado"] == "BLOCKED"
+    assert "confirmado" in resultado["message"] and "overwrite" in resultado["message"]
+    assert not ga.journals_de_apartado(rig.raiz) and not rig.cgid_en_overwrite()
+    assert f"+{MOD}" in rig.lineas() and f"+{GCH}" in rig.lineas()
+    assert not _reserva_load_order()
+
+
+async def test_estado_gch_ilegible_conserva_diagnosticos(
+    rig: Rig, almacen: AlmacenDeJournal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _ilegible(*args: Any) -> None:
+        raise PermissionError("SKSE ilegible")
+
+    monkeypatch.setattr(ga, "capas_gch_fisicas", _ilegible)
+    informe = await _estado(rig, almacen)
+    assert informe.bloquea_la_activacion
+    assert ga.EstadoGrass.NO_CERTIFICADA in {d.estado for d in informe.diagnosticos}
+    assert any(d.estado == ga.EstadoGrass.SOMBREADA and "SKSE ilegible" in d.detalle for d in informe.diagnosticos)
+
+
 # --------------------------------------------------------------------------- Riesgos de #1219
 
 

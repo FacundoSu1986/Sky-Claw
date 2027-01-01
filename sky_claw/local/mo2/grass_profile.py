@@ -44,13 +44,14 @@ from sky_claw.app.security.links import (
     link_kind_or_raise_with_retry,
 )
 from sky_claw.app.security.path_validator import assert_safe_component
-from sky_claw.local.mo2.grass_consumo import contiene_grass_cache_helper, mods_habilitados_con_gch
+from sky_claw.local.mo2.grass_consumo import mods_habilitados_con_gch
 from sky_claw.local.mo2.grass_overlay import (
     _SIN_MODLIST as _SIN_MODLIST_OVERLAY,
 )
 from sky_claw.local.mo2.grass_overlay import (
     ProveedorClasificado,
     VeredictoI2,
+    capas_gch_fisicas,
     clasificar_proveedores_de_grass,
     ganador_del_overlay,
 )
@@ -498,13 +499,14 @@ class GrassProfileManager:
                 + "; ".join(f"{p.mod or p.ruta} ({p.clase.value})" for p in sobrantes)
                 + ". No se genera: NGIO podría borrar esa caché."
             )
+        gch = await asyncio.to_thread(self._gch_del_clon, modlist_clon, game_path, modlist_bytes=bytes_final)
         return EvidenciaI2Autenticada(
             perfil_origen=evidencia.perfil_origen,
             perfil_clon=evidencia.perfil_clon,
             mods_excluidos=evidencia.mods_excluidos,
             proveedores=restantes,
-            gch_habilitado=evidencia.gch_habilitado,
-            set_grass_load_create=evidencia.set_grass_load_create,
+            gch_habilitado=gch is not None,
+            set_grass_load_create=gch.set_grass_load_create if gch is not None else None,
             modlist_bytes=bytes_final,
             modlist_digest=digest_seccion_modlist(bytes_final),
             broker_activo=broker_activo,
@@ -537,10 +539,8 @@ class GrassProfileManager:
             captura = modlist_bytes if modlist_bytes is not None else capturar_modlist_bytes_seguro(modlist_clon)
             activos_clon = parsear_modlist_bytes(captura)
             lineas_activas = [f"+{nombre}" for nombre in activos_clon]
-            # MO2 también monta el overwrite: un GrassCacheHelperNG.dll suelto ahí participa igual.
-            if not mods_habilitados_con_gch(lineas_activas, self._mods_dir) and not contiene_grass_cache_helper(
-                self._data_root / "overwrite"
-            ):
+            fisicas = capas_gch_fisicas(self._data_root, game_path)
+            if not mods_habilitados_con_gch(lineas_activas, self._mods_dir) and not fisicas:
                 return None
             ini = ganador_del_overlay(
                 GCH_INI_REL,
