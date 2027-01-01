@@ -745,6 +745,11 @@ class FrontendBridge:
         Returns:
             True if reload succeeded, False if error during restart
         """
+        router, session, gateway = self.ctx.router, self.ctx.session, self.ctx.network.gateway
+        if router is None or session is None or gateway is None:
+            # Antes de detener el polling vivo: sin router, el bot nuevo escucharía y fallaría en cada mensaje.
+            logger.error("No se puede recargar Telegram: la sesión no tiene router, sesión HTTP o gateway.")
+            return False
         try:
             # Stop existing polling if active
             if self.ctx.polling is not None:
@@ -757,8 +762,8 @@ class FrontendBridge:
 
             self.ctx.sender = TelegramSender(
                 bot_token=token,
-                gateway=self.ctx.network.gateway,
-                session=self.ctx.session,
+                gateway=gateway,
+                session=session,
             )
 
             # Recreate polling
@@ -793,9 +798,9 @@ class FrontendBridge:
                 authorized_user_id=authorized_user_id,
             )
             webhook_handler = TelegramWebhook(
-                router=self.ctx.router,
+                router=router,
                 sender=self.ctx.sender,
-                session=self.ctx.session,
+                session=session,
                 hitl=self.ctx.hitl,
                 authorized_user_id=authorized_user_id,
                 hitl_registry=self.ctx.telegram_hitl_registry,
@@ -804,8 +809,8 @@ class FrontendBridge:
             self.ctx.polling = TelegramPolling(
                 token=token,
                 webhook_handler=webhook_handler,
-                gateway=self.ctx.network.gateway,
-                session=self.ctx.session,
+                gateway=gateway,
+                session=session,
                 authorized_chat_id=authorized_user_id,
             )
             await self.ctx.polling.start()

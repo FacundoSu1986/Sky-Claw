@@ -13,7 +13,7 @@ import asyncio
 import contextlib
 import logging
 from dataclasses import dataclass
-from typing import Final
+from typing import Any, Final
 
 import psutil
 
@@ -59,7 +59,7 @@ class TelemetryMetrics:
     ram_percent: float
     gpu: float | None = None
 
-    def as_payload(self) -> dict:
+    def as_payload(self) -> dict[str, Any]:
         """Serializa las métricas al dict publicado en el CoreEventBus."""
         return {
             "cpu": self.cpu,

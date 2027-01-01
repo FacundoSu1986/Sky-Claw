@@ -4,11 +4,10 @@ import asyncio
 import logging
 import pathlib
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sky_claw.app.comandos.construir_bashed_patch import aprobador_de_la_gui
 from sky_claw.app.comms.interface import InterfaceAgent
-from sky_claw.app.core.contracts import PathValidatorProtocol
 from sky_claw.app.core.cutover_admission import AdmisionCutover, evaluar_admision
 from sky_claw.app.core.database import DatabaseAgent
 from sky_claw.app.core.event_bus import CoreEventBus, Event, create_bus_with_dlq
@@ -35,9 +34,13 @@ from sky_claw.app.orchestrator.watcher_daemon import WatcherDaemon
 from sky_claw.app.scraper.scraper_agent import ScraperAgent
 from sky_claw.app.security.hitl import HITLGuard
 from sky_claw.app.security.network_gateway import NetworkGateway
+from sky_claw.app.security.path_validator import PathValidator
 from sky_claw.local.ai.patch_advisor_llm import LLMCallable
 from sky_claw.local.assets import AssetConflictDetector, AssetConflictReport
 from sky_claw.local.xedit.conflict_analyzer import ConflictReport
+
+if TYPE_CHECKING:
+    from sky_claw.app.core.db_lifecycle import DatabaseLifecycleManager
 
 logger = logging.getLogger(__name__)
 
@@ -95,10 +98,11 @@ class SupervisorAgent:
         profile_name: str | None = None,
         *,
         hitl_guard: HITLGuard | None = None,
-        lifecycle=None,  # DatabaseLifecycleManager | None — evita import circular en runtime
-        path_validator: PathValidatorProtocol | None = None,
+        lifecycle: DatabaseLifecycleManager | None = None,
+        path_validator: PathValidator | None = None,
         gateway: NetworkGateway | None = None,
-        loot_runner: object | None = None,
+        # ``Any``, como los demás objetos de dominio de esta firma (ver ``stage9_coordination``).
+        loot_runner: Any | None = None,
         require_vfs: bool = False,
         # Fase 1 AI-assisted: callable (system, user) -> respuesta para el
         # PatchAdvisorLLM. Lo arma AppContext.make_patch_advisor_llm() (resuelve
@@ -127,43 +131,43 @@ class SupervisorAgent:
         # el camino con dueño es éste. El supervisor sólo la pasa: no puede
         # construirla sin cruzar la frontera de dominio que
         # `tests/test_supervisor_architecture_boundary.py` custodia.
-        # Sin anotar, igual que `lifecycle`: el tipo vive en `sky_claw.local`, y
+        # Anotado ``Any``: el tipo vive en `sky_claw.local`, y
         # nombrarlo acá —aun bajo TYPE_CHECKING— cruzaría la frontera que el
         # guardrail de arquitectura bloquea por AST sobre el árbol completo.
-        stage9_coordination=None,  # Stage9Coordination | None
+        stage9_coordination: Any | None = None,  # Stage9Coordination | None
         # P2.2 (ADR 0011): `WorkspaceResuelto` del arranque — root admitido + lease
         # de ownership vivo. `AppContext` es el dueño de la lease; el supervisor
         # sólo lo enhebra al composition root para que el pipeline administrado
-        # mute el root correcto y su fence viva. Sin anotar por la misma frontera
+        # mute el root correcto y su fence viva. ``Any`` por la misma frontera
         # de dominio que `stage9_coordination`.
-        dyndolod_workspace=None,  # WorkspaceResuelto | None
+        dyndolod_workspace: Any | None = None,  # WorkspaceResuelto | None
         # E3-R3: strategy de spawn de TexGen/DynDOLOD que `AppContext` resolvió
         # desde la configuración explícita (`dyndolod_backend`). `None` conserva
         # standalone; un guard fail-closed llega como cualquier otra strategy y
         # NO se reemplaza. El supervisor sólo la enhebra al composition root: no
-        # la construye ni la inspecciona. Sin anotar por la misma frontera de
+        # la construye ni la inspecciona. ``Any`` por la misma frontera de
         # dominio que `stage9_coordination`/`dyndolod_workspace`.
-        dyndolod_spawn_strategy=None,  # DynDOLODSpawnStrategy | None
-        stage6_service=None,  # El composition root conserva la frontera de dominio.
+        dyndolod_spawn_strategy: Any | None = None,  # DynDOLODSpawnStrategy | None
+        stage6_service: Any | None = None,  # El composition root conserva la frontera de dominio.
         # PR-4a (ADR 0019): cableado del backend de Synthesis que `AppContext` resolvió
         # desde la config. `None` conserva standalone. El supervisor sólo lo desarma en los
-        # kwargs del composition root: no lo construye ni lo reinterpreta. Sin anotar por la
+        # kwargs del composition root: no lo construye ni lo reinterpreta. ``Any`` por la
         # misma frontera de dominio que `stage9_coordination`.
-        synthesis_cableado=None,  # CableadoDeSynthesis | None
-        grass_vfs_broker=None,
+        synthesis_cableado: Any | None = None,  # CableadoDeSynthesis | None
+        grass_vfs_broker: Any | None = None,  # VfsExecutionBroker | None
         # PR 4b2a (D-L): el cableado de BodySlide que publica el registry del agente LLM. El supervisor solo
         # lo pasa al composition root, igual que ``synthesis_cableado``. ``None`` = sin BodySlide en la GUI.
-        bodyslide_cableado=None,  # CableadoDeBodySlide | None
+        bodyslide_cableado: Any | None = None,  # CableadoDeBodySlide | None
         # T-27: quién lanza a Pandora; el supervisor solo lo pasa. ``None`` = suelta.
-        pandora_lanzador=None,  # LanzadorDePandora | None
+        pandora_lanzador: Any | None = None,  # LanzadorDePandora | None
         # Servicio ÚNICO de LOOT que `AppContext` construye y comparte con el agente
         # LLM: el Ritual de la GUI usa ESA instancia (mismo lock, journal, snapshots,
         # preflight y guardia VFS). El supervisor sólo lo enhebra al composition root.
         # `None` (standalone/tests) deja que la composition arme su respaldo con
-        # `loot_runner`/`require_vfs`. Sin anotar por la misma frontera de dominio que
+        # `loot_runner`/`require_vfs`. ``Any`` por la misma frontera de dominio que
         # `stage9_coordination`. Ancla: tests/test_loot_servicio_unico.py.
-        loot_service=None,  # LootSortingService | None
-    ):
+        loot_service: Any | None = None,  # LootSortingService | None
+    ) -> None:
         self.db = DatabaseAgent()
         # C2: reutilizar el NetworkGateway del AppContext cuando se inyecta, para
         # NO duplicar caché DNS pinning ni reglas de egress (dos políticas que
@@ -351,7 +355,7 @@ class SupervisorAgent:
 
     def _make_path_resolver(
         self,
-        sandbox_validator: PathValidatorProtocol | None,
+        sandbox_validator: PathValidator | None,
         mo2_install_dir: pathlib.Path | None = None,
         skyrim_install_dir: pathlib.Path | None = None,
         synthesis_exe: pathlib.Path | None = None,
@@ -619,12 +623,12 @@ class SupervisorAgent:
                     exc,
                     exc_info=exc,
                 )
-        except* Exception as eg:
-            for exc in eg.exceptions:
+        except* Exception as inesperados:
+            for error in inesperados.exceptions:
                 logger.critical(
                     "Supervisor interface — unexpected error (re-raising): %s",
-                    exc,
-                    exc_info=exc,
+                    error,
+                    exc_info=error,
                 )
             raise
 
