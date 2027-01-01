@@ -16,3 +16,14 @@ jobs:
           cache: pip
       - run: pip install -e ".[dev]"
       - run: python -m pytest tests/test_proceso_ya_termino.py -v -rs
+  sonda:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - run: pip install psutil==7.2.2
+      - run: python scripts/_tmp/sonda_job.py 150 0
+      - run: python scripts/_tmp/sonda_job.py 60 8
