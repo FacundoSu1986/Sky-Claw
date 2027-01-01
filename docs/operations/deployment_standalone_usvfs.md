@@ -298,10 +298,11 @@ trabajo esté en la lista no significa que se use: TexGen/DynDOLOD, Synthesis y
 Pandora corren standalone salvo que `config.toml` pida `dyndolod_backend`,
 `synthesis_backend` o `pandora_backend` = `"brokered"`.
 
-El de **Pandora** está cableado pero apagado hasta su corrida real
-(`_CONTENCION_PANDORA_VERIFICADA`): pedirlo hoy no lanza nada y lo dice. Su salida
-no cambia, sigue siendo `<juego resuelto>/Pandora_Output`, que está fuera de `Data`
-y por eso MO2 no la redirige.
+Para usar **Pandora** con el perfil de MO2, guardá `pandora_backend = "brokered"`
+y reiniciá Sky-Claw. Si falta el puente o la identidad del perfil, el pedido se rechaza.
+La salida sigue en `<juego resuelto>/Pandora_Output`, fuera de `Data`.
+El [ensayo M0–M5](../validation/2026-12-31_pandora_smoke_rig/RESULTADOS.md)
+verificó la contención. `standalone` sigue siendo el valor predeterminado.
 
 ## Ver también
 

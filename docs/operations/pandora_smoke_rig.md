@@ -153,16 +153,17 @@ de la columna correspondiente; cualquier otra observación es un hallazgo y se r
 
 El protocolo original para validar `pandora_backend = "brokered"` usa un perfil de
 prueba de MO2 con al menos un mod de animación que sólo exista en `mods` (no en el `Data` físico) y una copia
-de Pandora aparte. La barrera `_CONTENCION_PANDORA_VERIFICADA` se cambia a `True` sólo en la copia de trabajo
-del rig; en el repo sigue en `False` hasta que estos casos estén aprobados.
+de Pandora aparte. La opción se habilitó tras aprobar M0–M5. El valor predeterminado sigue
+siendo `standalone`. Para reproducir el control negativo M0, usá una copia de prueba con
+`_CONTENCION_PANDORA_VERIFICADA = False`. Para M1–M5 usá la versión con el valor `True`.
 
-Sky-Claw decide cómo lanzar Pandora **al arrancar**: después de cambiar `pandora_backend` o la barrera hay que
-cerrarlo y volver a abrirlo. Sin eso, M0 correría Pandora suelta y M1 seguiría bloqueado.
+Sky-Claw elige el lanzador **al arrancar**. Después de cambiar `pandora_backend` o la barrera,
+cerrá Sky-Claw y volvé a abrirlo.
 
 | Caso | Qué se hace | Qué tiene que pasar |
 |---|---|---|
-| M0 | Con el código del repo sin tocar, poner `pandora_backend = "brokered"`, reiniciar Sky-Claw y correr Pandora desde la GUI y desde el agente | No se lanza nada y el mensaje dice cómo volver a `standalone`. `Pandora_Output` y `Settings.json` sin cambios |
-| M1 | Levantar la barrera en la copia del rig, reiniciar Sky-Claw y correr Pandora | `Engine.log` nombra el mod que sólo está en `mods`, y no sólo «Pandora Base». La salida queda en `<juego>/Pandora_Output`; `Data`, `mods` y `overwrite` sin archivos nuevos |
+| M0 | En la copia de control con la barrera en `False`, poner `pandora_backend = "brokered"`, reiniciar Sky-Claw y correr Pandora desde la GUI y desde el agente | No se lanza nada y el mensaje dice cómo volver a `standalone`. `Pandora_Output` y `Settings.json` sin cambios |
+| M1 | Con la barrera en `True` y `pandora_backend = "brokered"`, reiniciar Sky-Claw y correr Pandora | `Engine.log` nombra el mod que sólo está en `mods`, y no sólo «Pandora Base». La salida queda en `<juego>/Pandora_Output`; `Data`, `mods` y `overwrite` sin archivos nuevos |
 | M2 | Archivo de animación inválido en un mod del perfil | `success = false` por `Engine.log`; `Pandora_Output` idéntica a la anterior y `Settings.json` como estaba |
 | M3 | Poner otra copia de `Settings.json` en `overwrite`, tapando la de Pandora (sólo si Pandora está dentro de `Data`) | No se lanza y el mensaje nombra el archivo. Si Pandora está fuera de `Data`, anotar «no aplica» |
 | M4 | Cerrar Sky-Claw con Pandora corriendo | No queda ningún proceso de Pandora. **Final confirmado:** salida y `Settings.json` como antes, transacción `ROLLED_BACK`. **Final sin confirmar:** no se restaura nada; siguen en su lugar la salida parcial y el `Settings.json` preparado, quedan las copias `Pandora_Output.rollback-*` y `Settings.json.antes-de-sky-claw`, y la transacción queda `PENDING`. Se recupera a mano recién cuando no haya ningún proceso de Pandora vivo. Anotar cuál de los dos se dio |
