@@ -399,3 +399,41 @@ async def test_escritura_en_vuelo_aterriza_antes_de_cerrar_la_db(tmp_path, monke
         assert await verificador.get_memory("clave_test") == "valor_guardado"
     finally:
         await verificador.close()
+
+
+async def test_el_apagado_avisa_antes_de_esperar_a_los_rituales(monkeypatch, tmp_path) -> None:
+    """M4. Si Pandora responde durante el drenado, ya debe saber que la sesión está cerrando."""
+    import sky_claw.app.gui.sky_claw_gui as gui
+    from sky_claw.app.gui.state import ReactiveStore
+    from sky_claw.app_context import AppContext
+
+    handlers: list[Callable[[], Any]] = []
+    pasos = []
+    app = MagicMock()
+    app.on_shutdown.side_effect = handlers.append
+    cliente = MagicMock()
+    cliente.stop = AsyncMock(side_effect=lambda: pasos.append("cliente"))
+    contexto = AppContext(MagicMock(db_path=tmp_path / "estado.db"))
+    contexto.vfs_broker = MagicMock()
+    contexto.vfs_broker.avisar_cierre_de_sky_claw.side_effect = lambda: pasos.append("aviso")
+    almacen = ReactiveStore({gui._APP_CONTEXT_KEY: contexto})
+    monkeypatch.setattr(gui, "app", app)
+    monkeypatch.setattr(gui, "event_bus", MagicMock())
+    monkeypatch.setattr(gui, "agent_client", cliente)
+    monkeypatch.setattr(gui, "get_app_state_instance", MagicMock())
+    monkeypatch.setattr(gui, "get_store", lambda: almacen)
+    monkeypatch.setattr(gui, "drain_tracked_tasks", AsyncMock(side_effect=lambda: pasos.append("drenar")))
+    gui.setup_app()
+    await handlers[0]()
+    assert pasos == ["aviso", "cliente", "drenar"]
+
+
+async def test_el_cierre_sin_gui_tambien_avisa_al_broker(tmp_path) -> None:
+    """El agente y la GUI comparten el broker aunque no se haya llegado a abrir el panel."""
+    from sky_claw.app_context import AppContext
+
+    contexto = AppContext(MagicMock(db_path=tmp_path / "estado.db"))
+    broker = MagicMock()
+    contexto.vfs_broker = broker
+    await contexto.stop()
+    broker.avisar_cierre_de_sky_claw.assert_called_once_with()

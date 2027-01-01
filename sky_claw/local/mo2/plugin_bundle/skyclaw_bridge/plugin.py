@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable, Iterator
 
 import mobase
-from PyQt6.QtCore import QCoreApplication, QObject, Qt, pyqtSignal, pyqtSlot, qInfo, qWarning
+from PyQt6.QtCore import QCoreApplication, QEvent, QObject, Qt, pyqtSignal, pyqtSlot, qInfo, qWarning
 
 from . import activar_wb315, orden_loot, vista_activa, vista_stock
 from .kernel_launch import (
@@ -71,8 +71,27 @@ class _QtCommandDispatcher(QObject):
     def __init__(self, handler) -> None:
         super().__init__()
         self._handler = handler
+        self._ventana: QObject | None = None
+        self.cierre_mo2: threading.Event | None = None
         self.command_ready.connect(self._dispatch, Qt.ConnectionType.QueuedConnection)
         self.listas_actualizadas.connect(self._verificar_orden, Qt.ConnectionType.QueuedConnection)
+
+    def observar_cierre(self, ventana: object) -> None:
+        """MO2 puede postergar aboutToQuit hasta que termine el proceso lanzado."""
+        if self._ventana is not None:
+            return
+        if not isinstance(ventana, QObject) or ventana.thread() != self.thread():
+            _qt_warning("Sky-Claw no puede observar el cierre de la ventana principal de MO2")
+            return
+        ventana.installEventFilter(self)
+        self._ventana = ventana
+        self.cierre_mo2 = threading.Event()
+
+    def eventFilter(self, observado: QObject, evento: QEvent) -> bool:  # noqa: N802 - API de Qt
+        if observado is self._ventana and evento.type() == QEvent.Type.Close and self.cierre_mo2 is not None:
+            self.cierre_mo2.set()
+            _qt_info("Sky-Claw VFS Bridge: solicitud de cierre de la ventana principal de MO2")
+        return False  # MO2 conserva la decisión sobre el cierre.
 
     @pyqtSlot(object)
     def _verificar_orden(self, comprobar: Callable[[], None]) -> None:
@@ -371,6 +390,11 @@ class SkyClawBridgePlugin(mobase.IPlugin):
         return JOB_LIST_V1
 
     def _on_ui_ready(self, main_window: object = None) -> None:
+        if self._dispatcher is not None:
+            try:
+                self._dispatcher.observar_cierre(main_window)
+            except (AttributeError, RuntimeError, TypeError) as exc:
+                _qt_warning(f"Sky-Claw no pudo instalar el observador de cierre de MO2: {exc}")
         if self._startup_gate is not None:
             self._startup_gate.mark_ui_ready(main_window)
 
@@ -476,6 +500,7 @@ class SkyClawBridgePlugin(mobase.IPlugin):
                         ready_checker=self._startup_gate.require_ready if self._startup_gate is not None else None,
                         log_info=lambda msg: qInfo(ascii_safe_message(msg)),
                         native_launcher=self._native_launcher,
+                        cierre_mo2=self._dispatcher.cierre_mo2 if self._dispatcher is not None else None,
                     )
                 message_type = message.get("type")
                 if message_type == "launch_worker":

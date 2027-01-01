@@ -3349,6 +3349,11 @@ class AppContext:
             "como_liberar": como_liberar(self.mo2_install_dir, sin_trabajo=liberable),
         }
 
+    def avisar_cierre_de_sky_claw(self) -> None:
+        """Publica el apagado al broker común de la GUI y del agente antes de drenar."""
+        if self.vfs_broker is not None:
+            self.vfs_broker.avisar_cierre_de_sky_claw()
+
     def operacion_externa_en_curso(self) -> str | None:
         """Qué operación de esta instancia no puede cortarse al cerrar, o ``None`` (rig MVP P21).
 
@@ -3579,6 +3584,7 @@ class AppContext:
         async with self._stop_lock:
             self._active_stop_task = task
             self._stopping = True
+            self.avisar_cierre_de_sky_claw()
             if self.sync_engine is not None:
                 self.sync_engine.cerrar_admision_de_mods()
             self._full_start_committed = False
