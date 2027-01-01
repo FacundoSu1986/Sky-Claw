@@ -54,19 +54,36 @@ punta a punta en el rig, con un solo mod de prueba y la evidencia fuera del repo
 `DONE_WITH_LIMITATIONS`). Es una corrida, no una garantía: usá Sky-Claw sobre un
 **perfil descartable** de MO2 con backup.
 
+**Pruebas posteriores en Windows.** Probamos etapas por separado con distintas
+revisiones del código fuente. Estas pruebas no validan el paquete publicado
+`v0.3.0` ni un recorrido desatendido hasta el juego.
+
+- **LOOT y Wrye Bash (WB315).** En [G70 y G71](docs/validation/2026-12-27_wb315_mo2_loot.md),
+  LOOT ordenó dos perfiles con **92 y 89 mods habilitados** (86 y 83 plugins activos,
+  respectivamente). Ambos incluían mods sintéticos. En cuatro construcciones desde
+  el Panel, los parches de 392 y 389 registros quedaron verificados e inactivos.
+  No iniciamos Skyrim.
+- **Activación del parche.** En [G73](docs/validation/2026-12-29_nexus_loot_wb315.md#activación-y-lectura-posterior),
+  tras aprobar la activación y reabrir MO2 y Sky-Claw, el control de entrada de
+  Synthesis aceptó la etapa 6. En [G74](docs/validation/2026-12-31_wb315_asistente_local.md),
+  probamos una compilación local del asistente en dos copias independientes de
+  Skyrim con la misma muestra
+  de 92 mods habilitados (60 sintéticos) y 86 plugins activos. En cada copia,
+  LOOT ordenó los plugins y WB315 generó un parche de 392 registros. Aprobamos
+  la activación por separado y comprobamos que el parche seguía vigente al reabrir.
+  En G73 y G74 no ejecutamos Synthesis ni Skyrim.
+- **[Nexus Mods](docs/validation/2026-12-29_nexus_loot_wb315.md#descargas-de-nexus-mods).**
+  Descargamos e instalamos **3 mods** con confirmación humana (G41). Después
+  verificamos con Nexus **10 descargas de 10 mods distintos** en dos tandas
+  (G73). Entre ellos estaban los tres de G41. Ocho paquetes
+  pasaron el filtro de datos simples y dos incluían FOMOD. Los diez quedaron
+  comprimidos, sin instalar.
+
 ### Wrye Bash con MO2 original
 
 El modo asistido sigue disponible. Para probar la construcción desatendida de listas niveladas en una **copia independiente**, elegí **Preparar parche automático** en el Panel del programa de Windows. El asistente revisa la copia, compila en tu PC la [edición de lectura](auxiliares/wb315_lectura/README.md) y abre el Panel de esa copia, sin comandos. Ahí aprobás la construcción y verificás el parche sin activarlo. La [guía de uso](docs/user/wb315.md) explica cada paso. El paquete de la aplicación no incluye el auxiliar, MO2 ni archivos del juego.
 
-**[Validación G74 en Windows](docs/validation/2026-12-31_wb315_asistente_local.md).** Probamos el asistente en dos copias independientes de Skyrim con MO2 original y LOOT. Ambas usaron la misma muestra mixta de **92 mods habilitados y 86 plugins activos**, con mods sintéticos incluidos. En cada copia, LOOT ordenó los plugins y Wrye Bash generó un parche inactivo de **392 registros**. Tras una aprobación separada, activamos el parche y verificamos que seguía vigente al reabrir. Usamos una compilación local, sin iniciar el juego. Falta probar un paquete publicado.
-
 El [ensayo anterior en GitHub](docs/validation/2026-12-30_asistente_wb315_windows.md) usó un juego de prueba. En los siguientes ensayos de construcción se prepararon las copias [por consola](docs/user/wb315_consola.md).
-
-**Pruebas en Windows.** En [cuatro construcciones desde el Panel](docs/validation/2026-12-27_wb315_mo2_loot.md), LOOT ordenó dos perfiles de **92 y 89 mods habilitados** (86 y 83 plugins activos). Las muestras incluían mods sintéticos. WB315 generó parches de 392 y 389 registros. Se verificaron sin activarlos ni iniciar el juego.
-
-**Nexus Mods.** En [dos tandas con Sky-Claw](docs/validation/2026-12-29_nexus_loot_wb315.md) Nexus confirmó **10 descargas de 10 mods distintos**. Ocho paquetes pasaron además el filtro de datos simples del laboratorio y dos incluían FOMOD. Se dejaron comprimidos. En una prueba anterior se habían instalado tres con confirmación.
-
-**Activación de WB315.** En otra copia, después de una aprobación independiente, MO2 usó el parche verificado. El [control de entrada de Synthesis](docs/validation/2026-12-29_nexus_loot_wb315.md#activación-y-lectura-posterior) aceptó la etapa 6 tras reabrir las aplicaciones. No se ejecutó el motor de Synthesis.
 
 El inventario completo de pendientes, verificado contra el código, está en
 [`docs/pending_ooda_status.md`](docs/pending_ooda_status.md).
