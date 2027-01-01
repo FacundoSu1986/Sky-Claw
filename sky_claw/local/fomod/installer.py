@@ -159,10 +159,13 @@ _ENCODING_DECLARADO = re.compile(rb"""<\?xml\s[^>]*?\sencoding\s*=\s*["']([A-Za-
 def _codificacion_del_xml(datos: bytes) -> str:
     """La marca de orden de bytes y, si no hay, la declarada en el encabezado.
 
-    Un ``utf-16`` declarado en un texto de 8 bits se contradice a sí mismo: se lee como UTF-8.
+    Un XML en UTF-16 sin marca se reconoce por el byte nulo de su primera letra. Un ``utf-16`` declarado en un texto
+    de 8 bits se contradice a sí mismo: se lee como UTF-8.
     """
     if datos.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         return "utf-16"
+    if b"\0" in datos[:2]:
+        return "utf-16-be" if datos[0] == 0 else "utf-16-le"
     declarada = _ENCODING_DECLARADO.match(datos)
     if declarada is None or declarada[1].lower() in (b"utf-8", b"utf-16", b"utf-16le", b"utf-16be"):
         return "utf-8-sig"
