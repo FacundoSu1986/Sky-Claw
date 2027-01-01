@@ -3271,12 +3271,13 @@ def _funciones_con_set_result_none(arbol: ast.AST) -> list[str]:
 def test_f1_ningun_camino_del_broker_resuelve_el_fence_asumiendo_el_worker_muerto() -> None:
     """Censo de ``set_result(None)``: resolver un futuro de salida sin código es «asumir el worker muerto».
 
-    Queda uno solo, y no es un fence: el ``bridge_error`` de ``launch_worker`` (el bridge no lanzó). Una resolución
-    nueva sin ``worker_exit`` rompe el ancla hasta que se decida su política.
+    Solo si no hubo lanzamiento: el broker lo rechaza antes de escribir la trama (ancla de Pandora
+    en cola, también con cierre concurrente) o el bridge acredita que no lanzó en ``bridge_error``.
+    Una resolución nueva sin ``worker_exit`` rompe el ancla hasta que se decida su política.
     """
     arbol = ast.parse(pathlib.Path(vfs_broker.__file__).read_text(encoding="utf-8"))
 
-    assert _funciones_con_set_result_none(arbol) == ["_handle_bridge_message"]
+    assert _funciones_con_set_result_none(arbol) == ["_handle_bridge_message", "_send_bridge"]
 
 
 # ------------------------------------------------------------------------------

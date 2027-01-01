@@ -280,7 +280,11 @@ class VfsBridgeLaunchError(VfsBrokerError):
     """MO2 rechazó el launch antes de iniciar un worker utilizable."""
 
 
-class VfsBridgeProviderError(VfsBridgeLaunchError):
+class _LanzamientoNoRemitidoError(VfsBridgeLaunchError):
+    """El broker rechazó el lanzamiento localmente, antes de intentar escribir la trama."""
+
+
+class VfsBridgeProviderError(_LanzamientoNoRemitidoError):
     """El broker rechazó un launch antes de enviar la trama por falta de capacidad."""
 
 
@@ -1492,6 +1496,10 @@ class VfsExecutionBroker:
         """M4. El drenado puede dejar que Pandora termine mientras se apaga la aplicación."""
         self._apagado_anunciado = True
 
+    def _exigir_pandora_admitida(self, job: VfsJob) -> None:
+        if job.tool_id == "pandora" and (self._apagado_anunciado or self._admissions_closed):
+            raise _LanzamientoNoRemitidoError("Sky-Claw se está cerrando. No se inicia Pandora.")
+
     def _precondiciones(self, job: VfsJob, challenge: VfsAttestationChallenge) -> asyncio.AbstractServer:
         """Validaciones comunes de ``submit``/``open_session`` (una sola copia)."""
         server = self._server
@@ -1502,8 +1510,7 @@ class VfsExecutionBroker:
             raise VfsBrokerError("el job apunta a otra instancia MO2")
         if job.profile != challenge.profile or job.expected_fingerprint != challenge.profile_fingerprint:
             raise VfsBrokerError("job y attestation no comparten perfil/fingerprint")
-        if job.tool_id == "pandora" and self._apagado_anunciado:
-            raise VfsBrokerError("Sky-Claw se está cerrando. No se inicia Pandora.")
+        self._exigir_pandora_admitida(job)
         if job.tool_id == "ngio" and not self.admite_ngio:
             raise VfsBrokerError(NGIO_BROKERED_UNAVAILABLE)
         return server
@@ -1737,7 +1744,7 @@ class VfsExecutionBroker:
 
                     mark_confirmed_terminality(exc)
                     raise
-                except VfsBridgeProviderError as exc:
+                except _LanzamientoNoRemitidoError as exc:
                     marcar_job_no_remitido(exc)
                     raise
                 except Exception as exc:
@@ -1952,7 +1959,7 @@ class VfsExecutionBroker:
                     raise canc from td_err
                 sesion._confirmar_terminalidad()
                 raise
-            except VfsBridgeProviderError as exc:
+            except _LanzamientoNoRemitidoError as exc:
                 marcar_job_no_remitido(exc)
                 raise
             except Exception as exc:
@@ -2091,8 +2098,12 @@ class VfsExecutionBroker:
             raise VfsResultValidationError(f"resultado exitoso contradice salida real del worker: {worker_exit_code}")
         # M4/M5. Un cierre invalida el éxito de Pandora, pero no sustituye a la prueba de
         # terminalidad. Recién con el Job vacío se le puede devolver el control al rollback.
+        if not result.success:
+            return result
         contexto = self._pending_context.get(job_id) if job_id is not None else None
-        if result.success and contexto is not None and contexto[0].tool_id == "pandora":
+        if contexto is None:
+            raise VfsResultValidationError("No se puede validar un éxito sin el contexto del trabajo.")
+        if contexto[0].tool_id == "pandora":
             if self._apagado_anunciado or self._admissions_closed:
                 raise VfsResultValidationError("Se pidió cerrar Sky-Claw durante la ejecución de Pandora.")
             if job_id not in self._pandora_sin_cierre_mo2:
@@ -2679,8 +2690,23 @@ class VfsExecutionBroker:
             if self._bridge_writer is not writer or writer.is_closing():
                 raise _BridgeSinEscrituraError("MO2 bridge cambió durante la espera de escritura")
             if message.get("type") == "launch_worker":
-                contexto = self._pending_context.get(str(message.get("job_id")))
-                self._exigir_proveedor(contexto[0] if contexto is not None else None)
+                # El aviso puede haber llegado mientras se esperaba este lock. La última
+                # comprobación y la escritura no deben ceder el control entre sí.
+                job_id = str(message.get("job_id"))
+                contexto = self._pending_context.get(job_id)
+                try:
+                    if contexto is None:
+                        raise _LanzamientoNoRemitidoError("Falta el contexto del trabajo que se intenta lanzar.")
+                    self._exigir_proveedor(contexto[0])
+                    self._exigir_pandora_admitida(contexto[0])
+                except _LanzamientoNoRemitidoError:
+                    # close() puede estar esperando este mismo futuro. No hay worker:
+                    # todavía no se invocó write_authenticated_message. Tras intentarlo,
+                    # incluso si drain falla, sigue siendo obligatorio el fence real.
+                    salida = self._worker_exit.get(job_id)
+                    if salida is not None and not salida.done():
+                        salida.set_result(None)
+                    raise
             elif message.get("type") == "cancel":
                 # Antes de escribir: la trama puede llegar al bridge aunque ``drain`` falle o se cancele.
                 self._anotar_cierre_tras_resultado(str(message.get("job_id")))
