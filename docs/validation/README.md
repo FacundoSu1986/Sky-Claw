@@ -36,4 +36,5 @@ runner.
 - [MO2, LOOT y WB315 con 92 y 89 mods — 2026-12-27](2026-12-27_wb315_mo2_loot.md) — cuatro construcciones con el parche inactivo.
 - [QuickAutoClean con SSEEdit 4.1.5f — 2026-12-31](2026-12-31_quickautoclean.md) — cinco pasadas sobre cuatro masters en copias independientes. Queda revisión manual.
 - [Nexus, LOOT y WB315 — 2026-12-29](2026-12-29_nexus_loot_wb315.md) — descargas verificadas, activación aprobada y entrada de Synthesis tras reabrir.
-- [Asistente de WB315 en el Windows de GitHub — 2026-12-30](2026-12-30_asistente_wb315_windows.md) — recorrido completo dos veces con MO2 y LOOT oficiales, un juego de prueba y un Sky-Claw con tres huellas cambiadas para admitirlo. **Parcial**: falta el programa sin ese cambio con un Skyrim real.
+- [Asistente de WB315 en el Windows de GitHub — 2026-12-30](2026-12-30_asistente_wb315_windows.md) — recorrido completo dos veces con MO2 y LOOT oficiales, un juego de prueba y un Sky-Claw con tres huellas cambiadas para admitirlo.
+- [G74 · WB315 en Windows con archivos reales de Skyrim — 2026-12-31](2026-12-31_wb315_asistente_local.md) — compilación local, asistente, MO2 original, LOOT, activación en copia y vigencia con salidas simuladas.
