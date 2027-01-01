@@ -72,7 +72,10 @@ async def test_guardar_y_reabrir_sin_pisar_preferencias(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     ("codigo", "titulo", "guardar"), [("es", "Ajustes", "Guardar Ajustes"), ("en", "Settings", "Save settings")]
 )
-async def test_ajustes_de_la_pagina_sin_perder_borrador(tmp_path, monkeypatch, tema, codigo, titulo, guardar):
+@pytest.mark.parametrize("copia_wb315", [False, True])
+async def test_ajustes_de_la_pagina_sin_perder_borrador(
+    tmp_path, monkeypatch, tema, codigo, titulo, guardar, copia_wb315
+):
     from types import SimpleNamespace
 
     from nicegui import Client, core, ui
@@ -87,7 +90,14 @@ async def test_ajustes_de_la_pagina_sin_perder_borrador(tmp_path, monkeypatch, t
     monkeypatch.setattr(reactive_store, "_store", None)
     monkeypatch.setattr(gui, "_state", None)
     monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
-    gui.set_runtime_context(SimpleNamespace(mo2_profile="Default"), ruta)
+    contexto = SimpleNamespace(mo2_profile="Default")
+    original = ruta.read_bytes()
+    if copia_wb315:
+        (tmp_path / "WB315").mkdir()
+        (tmp_path / "WB315/sesion.json").write_text("{}")
+        contexto.mo2_install_dir = tmp_path / "MO2"
+        contexto.auxiliar_lectura_wb315 = object()
+    gui.set_runtime_context(contexto, ruta)
     store = gui.get_store()
     idioma.iniciar(ruta, store)
     store.set("active_section", "Settings")
@@ -111,8 +121,18 @@ async def test_ajustes_de_la_pagina_sin_perder_borrador(tmp_path, monkeypatch, t
                 for prefijo in ("nav.", "titulo.", "bajada."):
                     assert prefijo + item["key"] in idioma.ES
                 assert idioma.texto("nav." + item["key"]) in html
+            controles = [e for e in elementos if isinstance(e, ui.toggle)]
+            assert any(set(e.options) == set(apariencia.TEMAS) for e in controles)
+            assert any(set(e.options) == set(apariencia.MODOS_ENTERPRISE) for e in controles)
+            idiomas = [e for e in controles if e.options == idioma.IDIOMAS]
+            if copia_wb315:
+                assert not idiomas
+                assert idioma.texto("idioma.aviso") not in html
+                assert store.get("idioma_activo") == codigo
+                assert ruta.read_bytes() == original
+                return
             assert "reabrir" in html and "reopen" in html
-            (selector,) = [e for e in elementos if isinstance(e, ui.toggle) and e.options == idioma.IDIOMAS]
+            (selector,) = idiomas
             campo = next(e for e in elementos if isinstance(e, ui.input) and "sc-campo" in e.classes)
             campo.set_value("Borrador")
             otro = "en" if codigo == "es" else "es"
@@ -123,6 +143,9 @@ async def test_ajustes_de_la_pagina_sin_perder_borrador(tmp_path, monkeypatch, t
             assert store.get("idioma_activo") == codigo
             assert not campo.is_deleted and campo.value == "Borrador"
             assert "Borrador" not in ruta.read_text()
+            reabierto = ReactiveStore()
+            idioma.iniciar(ruta, reabierto)
+            assert reabierto.get("idioma_activo") == otro
         finally:
             cliente.delete()
 

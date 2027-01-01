@@ -6,6 +6,9 @@ y volver a abrir Sky-Claw cuando sea conveniente. Recargar la pestaña no basta.
 El selector refleja la preferencia guardada en todas las ventanas. Si falla la
 escritura, vuelve a la selección anterior.
 
+La copia temporal WB315 hereda el idioma del perfil y oculta el selector porque
+sus ajustes se descartan al cerrar.
+
 Al arrancar, `idioma.iniciar` fija `idioma_activo` y el locale de NiceGUI/Quasar
 (`es` o `en-US`) para la misma ejecución. Sin perfil, con un valor desconocido o
 un TOML ilegible se usa español. Esta preferencia nunca configura Skyrim, MO2,

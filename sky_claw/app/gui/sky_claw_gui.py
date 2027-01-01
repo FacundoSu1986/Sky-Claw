@@ -1123,6 +1123,9 @@ def main_page() -> None:
         callbacks["on_abrir_mo2_wb315"] = lambda: create_tracked_task(
             mo2_wb315.abrir_mo2(runtime.app_context, get_store()), name="gui-wb315-mo2"
         )
+    else:
+        # El idioma se aplica al reabrir, cuando la copia ya descartó sus ajustes.
+        callbacks["on_idioma"] = lambda codigo: guardar_idioma(runtime.config_path, codigo, get_store())
 
     # Follow-up C: the "Instalar" button (Ritual in "No instalado" state) downloads
     # the tool via ToolsInstaller. Download approval is parked in the GUI modal
@@ -1479,7 +1482,6 @@ def main_page() -> None:
             )
 
     callbacks["on_settings_save"] = _on_settings_save
-    callbacks["on_idioma"] = lambda codigo: guardar_idioma(runtime.config_path, codigo, get_store())
     callbacks["on_tema"] = lambda tema: guardar_tema(runtime.config_path, tema, get_store())
     callbacks["on_modo_enterprise"] = lambda modo: guardar_modo_enterprise(runtime.config_path, modo, get_store())
 
