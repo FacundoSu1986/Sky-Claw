@@ -631,7 +631,7 @@ def test_un_fomod_en_utf8_se_sigue_leyendo_igual(encabezado: str) -> None:
     assert fomod_installer._decodificar_xml_fomod(xml.encode()) == xml
 
 
-@pytest.mark.parametrize("codificacion", ["klingon", "rot13"])
+@pytest.mark.parametrize("codificacion", ["klingon", "rot13", "utf-8-bogus"])
 def test_una_codificacion_que_no_existe_es_un_error_de_fomod(codificacion: str) -> None:
     datos = f'<?xml version="1.0" encoding="{codificacion}"?><config/>'.encode()
     with pytest.raises(FomodParseError, match="desconocida"):

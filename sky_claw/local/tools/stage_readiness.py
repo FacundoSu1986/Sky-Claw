@@ -123,8 +123,9 @@ def huella_de_captura(
     nombres = ("plugins.txt", "loadorder.txt", "modlist.txt")
     if set(captura) != set(nombres) or not isinstance(captura["plugins.txt"], bytes):
         raise ValueError("captura de perfil incompleta")
-    excluidos = {nombre.casefold() for nombre in outputs_plugins}
-    excluidos.add(BASHED_PATCH_NAME.casefold())
+    # ``lower`` y no ``casefold``: éste iguala ``ß`` con ``ss`` y sacaría de la huella un plugin ajeno.
+    excluidos = {nombre.lower() for nombre in outputs_plugins}
+    excluidos.add(BASHED_PATCH_NAME.lower())
     mods_excluidos = {nombre.casefold() for nombre in outputs_mods}
     digest = hashlib.sha256(b"skyclaw/dag/perfil/v1\n")
     for nombre in nombres:
@@ -144,7 +145,7 @@ def huella_de_captura(
             except UnicodeDecodeError:
                 codificacion = "utf-8"  # la huella identifica cualquier captura, también una ilegible
             for entrada, activo in parse_load_order_bytes(datos):
-                if entrada.strip().decode(codificacion, errors="replace").casefold() not in excluidos:
+                if entrada.strip().decode(codificacion, errors="replace").lower() not in excluidos:
                     entradas.append((b"+" if activo else b"-") + entrada.strip())
             datos = b"\n".join(entradas)
         elif mods_excluidos:

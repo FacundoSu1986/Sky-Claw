@@ -154,9 +154,18 @@ def test_el_lector_tolerante_conserva_los_acentos_del_resto(roto: bytes) -> None
 
 
 @pytest.mark.parametrize("bom", [b"", codecs.BOM_UTF8], ids=["sin BOM", "con BOM"])
-def test_una_lista_utf8_con_un_byte_roto_no_se_lee_como_cp1252(bom: bytes) -> None:
-    lineas = texto_de_plugins_tolerante(bom + b"# roto \x81\n" + TEXTO.encode("utf-8")).splitlines()
+@pytest.mark.parametrize(
+    "roto", [b"\x81", b"\xff", b"\xc3"], ids=["sin letra en cp1252", "con letra", "acento cortado"]
+)
+def test_una_lista_utf8_con_un_byte_roto_no_se_lee_como_cp1252(bom: bytes, roto: bytes) -> None:
+    lineas = texto_de_plugins_tolerante(bom + b"# roto " + roto + b"\n" + TEXTO.encode("utf-8")).splitlines()
     assert [f"*{p}" for p in PLUGINS] == lineas[2:5]
+
+
+def test_una_lista_sana_de_windows_con_bytes_que_parecen_utf8_se_lee_igual_que_la_estricta() -> None:
+    """``É…`` en cp1252 es un par UTF-8 válido: el tolerante no puede romper por eso la ``ñ`` de al lado."""
+    datos = "*CAFÉ….esp\r\n*España.esp\r\n".encode("cp1252")
+    assert texto_de_plugins_tolerante(datos) == texto_de_plugins(datos) == "*CAFÉ….esp\r\n*España.esp\r\n"
 
 
 @pytest.mark.parametrize("codificacion", ["utf-8", "cp1252"])

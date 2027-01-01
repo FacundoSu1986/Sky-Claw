@@ -164,7 +164,7 @@ def _codificacion_del_xml(datos: bytes) -> str:
     if datos.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
         return "utf-16"
     declarada = _ENCODING_DECLARADO.match(datos)
-    if declarada is None or declarada[1].lower().startswith((b"utf-8", b"utf-16")):
+    if declarada is None or declarada[1].lower() in (b"utf-8", b"utf-16", b"utf-16le", b"utf-16be"):
         return "utf-8-sig"
     return declarada[1].decode("ascii")
 
