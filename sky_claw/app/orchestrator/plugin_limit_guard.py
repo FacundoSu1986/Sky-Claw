@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from sky_claw.app.orchestrator.active_plugins import PluginListSource, parse_active_plugins
 from sky_claw.local.mo2.plugin_sources import fuentes_de_plugins_del_entorno
+from sky_claw.local.mo2.plugins_txt import texto_de_plugins_tolerante
 from sky_claw.local.xedit.conflict_analyzer import ConflictAnalyzer
 
 if TYPE_CHECKING:
@@ -61,7 +62,7 @@ def _read_active_plugins_blocking(modlist_path: pathlib.Path) -> list[str]:
         try:
             if load_order_path.is_file():
                 return parse_active_plugins(
-                    load_order_path.read_text(encoding="utf-8-sig", errors="replace"),
+                    texto_de_plugins_tolerante(load_order_path.read_bytes()),
                     source=source,
                 )
         except OSError as exc:

@@ -41,6 +41,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Any
 
+from sky_claw.local.mo2.plugins_txt import texto_de_plugins
 from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, read_enabled_mods
 from sky_claw.local.tools.dyndolod_presets import PresetError, leer_contenido_de_preset, valor_de_clave
 from sky_claw.local.tools.dyndolod_uia_contrato import CONTRATOS_DE_UI, ContratoDeUIHerramienta
@@ -484,7 +485,7 @@ def chequear_salida_vieja(*, plugins_txt: object, brokered: bool) -> ResultadoDe
     if not isinstance(plugins_txt, pathlib.PurePath):
         return resultado(ficha_id, Estado.NO_VERIFICABLE, detalle="no hay plugins.txt del perfil activo")
     try:
-        lineas = pathlib.Path(plugins_txt).read_text(encoding="utf-8-sig", errors="strict").splitlines()
+        lineas = texto_de_plugins(pathlib.Path(plugins_txt).read_bytes()).splitlines()
     except (OSError, UnicodeError) as exc:
         return resultado(ficha_id, Estado.NO_VERIFICABLE, detalle=f"no se pudo leer {plugins_txt}: {exc}")
     buscados = {nombre.lower(): nombre for nombre in PLUGINS_DE_SALIDA_DE_DYNDOLOD}

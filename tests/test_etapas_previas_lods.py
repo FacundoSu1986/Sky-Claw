@@ -178,7 +178,7 @@ def test_sin_perfil_no_hay_forma_de_probar_las_etapas_6_y_7(tmp_path):
 
 def test_un_plugins_txt_ilegible_es_faltante_no_vacio(tmp_path):
     rutas = _perfil(tmp_path, plugins=_COMPLETO, grass_en_overwrite=True)
-    rutas["plugins_txt"].write_bytes(b"*Bashed Patch, 0.esp\n\xff\xfe*Synthesis.esp\n")
+    rutas["plugins_txt"].write_bytes(b"*Bashed Patch, 0.esp\n\x81*Synthesis.esp\n")
     evidencia = verificar_etapas_previas_de_lods(**rutas)
     assert len(evidencia.faltantes) == 1
     assert "plugins.txt" in evidencia.faltantes[0]

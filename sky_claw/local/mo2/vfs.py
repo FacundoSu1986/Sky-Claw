@@ -363,9 +363,10 @@ class MO2Controller:
             self._mods_dir = path_validator.validate(mods_dir)
 
         if game_path is not None:
-            path_validator.validate(game_path)
-            # Absoluta pero SIN resolver: la inspección de GCH físico rechaza una raíz relativa y comprueba los enlaces.
-            game_path = pathlib.Path(os.path.abspath(game_path))
+            # Resuelta UNA vez, como las demás raíces: tener Skyrim en una carpeta enlazada a otro disco es
+            # normal y el sandbox ya la admitió. Un enlace que aparezca DESPUÉS sobre la ruta real se rechaza
+            # igual al inspeccionar el GCH físico.
+            game_path = path_validator.validate(game_path)
         self._game_path = game_path
 
         self._root = self._install_root  # alias legacy para self.root

@@ -24,7 +24,8 @@ if TYPE_CHECKING:
     from sky_claw.local.tools.etapa6_testigos import ReciboEtapa6
 
 from sky_claw.app.security.links import link_kind_or_raise
-from sky_claw.local.loot.outcome import parse_load_order_bytes
+from sky_claw.local.loot.outcome import entradas_de_plugins, parse_load_order_bytes
+from sky_claw.local.mo2.plugins_txt import codificacion_de_plugins
 from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
 
 logger = logging.getLogger(__name__)
@@ -138,8 +139,12 @@ def huella_de_captura(
         datos = datos.removeprefix(b"\xef\xbb\xbf").replace(b"\r\n", b"\n")
         if nombre != "modlist.txt":
             entradas = []
+            try:
+                codificacion = codificacion_de_plugins(datos)
+            except UnicodeDecodeError:
+                codificacion = "utf-8"  # la huella identifica cualquier captura, también una ilegible
             for entrada, activo in parse_load_order_bytes(datos):
-                if entrada.strip().decode("utf-8", errors="replace").casefold() not in excluidos:
+                if entrada.strip().decode(codificacion, errors="replace").casefold() not in excluidos:
                     entradas.append((b"+" if activo else b"-") + entrada.strip())
             datos = b"\n".join(entradas)
         elif mods_excluidos:
@@ -231,10 +236,9 @@ def evaluar_etapa6(
         plugins = actual["plugins.txt"]
         if plugins is None:
             return StageReadinessState.STALE
-        plugins.decode("utf-8-sig")
         if not any(
-            activo and entrada.strip().decode("utf-8").casefold() == BASHED_PATCH_NAME.casefold()
-            for entrada, activo in parse_load_order_bytes(plugins.removeprefix(b"\xef\xbb\xbf"))
+            activo and nombre.casefold() == BASHED_PATCH_NAME.casefold()
+            for nombre, activo in entradas_de_plugins(plugins)
         ):
             return StageReadinessState.STALE
         mods = () if actual["modlist.txt"] is None else parsear_modlist_bytes(actual["modlist.txt"])
@@ -350,8 +354,7 @@ def nombres_de_salida_synthesis(
             datos = captura.get(archivo)
             if not isinstance(datos, bytes):
                 continue
-            for entrada, _ in parse_load_order_bytes(datos.removeprefix(b"\xef\xbb\xbf")):
-                nombre = entrada.strip().decode("utf-8")
+            for nombre, _ in entradas_de_plugins(datos):
                 if any(es_output_de_grupo(nombre, grupo) for grupo in grupos):
                     nombres.add(nombre)
     return nombres

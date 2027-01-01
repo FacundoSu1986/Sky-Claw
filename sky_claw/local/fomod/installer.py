@@ -15,6 +15,7 @@ import contextlib
 import logging
 import os
 import pathlib
+import re
 import shutil
 import tempfile
 import uuid
@@ -151,12 +152,31 @@ def _serialize_dependency(dependency: CompositeDependency | None) -> dict[str, A
     }
 
 
+#: La codificación que declara el encabezado ``<?xml … encoding="…"?>``: sólo vale en el primer byte del archivo.
+_ENCODING_DECLARADO = re.compile(rb"""<\?xml\s[^>]*?\sencoding\s*=\s*["']([A-Za-z][A-Za-z0-9._-]*)["']""")
+
+
+def _codificacion_del_xml(datos: bytes) -> str:
+    """La que usaría el instalador: la marca de orden de bytes y, si no hay, la declarada en el encabezado.
+
+    Un ``utf-16`` declarado en un texto de 8 bits se contradice a sí mismo: se lee como UTF-8.
+    """
+    if datos.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return "utf-16"
+    declarada = _ENCODING_DECLARADO.match(datos)
+    if declarada is None or declarada[1].lower().startswith((b"utf-8", b"utf-16")):
+        return "utf-8-sig"
+    return declarada[1].decode("ascii")
+
+
 def _decodificar_xml_fomod(datos: bytes) -> str:
-    """Usa la marca de orden de bytes también al leer sin instalar (p. ej. Mysticism)."""
-    codificacion = "utf-16" if datos.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else "utf-8-sig"
+    """Lee el texto igual que al instalar: UTF-16 (p. ej. Mysticism) y los FOMOD viejos en ``iso-8859-1`` o similar."""
+    codificacion = _codificacion_del_xml(datos)
     try:
         return datos.decode(codificacion)
-    except UnicodeDecodeError as exc:
+    except LookupError as exc:
+        raise FomodParseError(f"fomod/ModuleConfig.xml declara una codificación desconocida: {codificacion}.") from exc
+    except UnicodeError as exc:
         raise FomodParseError(f"El texto de fomod/ModuleConfig.xml no es válido en {codificacion}.") from exc
 
 

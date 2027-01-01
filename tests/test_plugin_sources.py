@@ -344,14 +344,14 @@ def test_estado_unreadable_no_se_confunde_con_vacio(tmp_path: pathlib.Path, monk
     data = _data_con_oficiales(tmp_path, ("Skyrim.esm",))
     plugins = tmp_path / "plugins.txt"
     plugins.write_text("*A.esp\n", encoding="utf-8")
-    original = pathlib.Path.read_text
+    original = pathlib.Path.read_bytes
 
     def _falla(self: pathlib.Path, *args, **kwargs):
         if self == plugins:
             raise OSError("permiso denegado")
         return original(self, *args, **kwargs)
 
-    monkeypatch.setattr(pathlib.Path, "read_text", _falla)
+    monkeypatch.setattr(pathlib.Path, "read_bytes", _falla)
 
     sources = resolve_plugin_sources(game_data_dir=data, mo2_mods_dir=None, plugins_file=plugins)
 
@@ -367,14 +367,14 @@ def test_estado_unreadable_sin_plugins_con_loadorder_ilegible(tmp_path: pathlib.
     desconocida en vez de aparentar "no hay nada activo"."""
     orden = tmp_path / "loadorder.txt"
     orden.write_text("A.esp\n", encoding="utf-8")
-    original = pathlib.Path.read_text
+    original = pathlib.Path.read_bytes
 
     def _falla(self: pathlib.Path, *args, **kwargs):
         if self == orden:
             raise OSError("permiso denegado")
         return original(self, *args, **kwargs)
 
-    monkeypatch.setattr(pathlib.Path, "read_text", _falla)
+    monkeypatch.setattr(pathlib.Path, "read_bytes", _falla)
 
     sources = resolve_plugin_sources(game_data_dir=None, mo2_mods_dir=None, order_file=orden)
 

@@ -106,6 +106,7 @@ from sky_claw.local.loot.outcome import (
 from sky_claw.local.loot.parser import LOOTResult
 from sky_claw.local.mo2.candado_de_mods import CandadoDeModsError, candado_de_mods
 from sky_claw.local.mo2.load_order import LoadOrderFileResolver, LoadOrderPaths
+from sky_claw.local.mo2.plugins_txt import texto_de_plugins
 from sky_claw.local.tools.cierre_historial import commitear_o_avisar
 from sky_claw.local.tools.loot_perfil import PerfilLoot
 from sky_claw.local.tools.stage_readiness import capturar_perfil
@@ -318,7 +319,7 @@ def _read_plugin_order(path: pathlib.Path | None) -> list[str]:
     if path is None:
         return []
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        text = texto_de_plugins(path.read_bytes())
     except (OSError, ValueError):
         return []
     plugins: list[str] = []

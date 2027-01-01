@@ -35,6 +35,7 @@ from sky_claw.local.loot.cli import (
     LOOTRunner,
     LOOTTimeoutError,
 )
+from sky_claw.local.mo2.plugins_txt import texto_de_plugins_tolerante
 from sky_claw.local.mo2.vfs_arranque import abortar_por_identidad, nombre_de_log_del_worker
 from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, verify_vfs_attestation
 from sky_claw.local.mo2.vfs_contracts import (
@@ -616,7 +617,7 @@ def _active_input_plugins_from_load_order(
 ) -> tuple[str, ...]:
     """Lee plugins activos en ``plugins.txt``, excluyendo outputs propios del grupo."""
     try:
-        raw_text = load_order_path.read_text(encoding="utf-8-sig", errors="replace")
+        raw_text = texto_de_plugins_tolerante(load_order_path.read_bytes())
     except OSError as exc:
         raise ValueError(f"no se pudo leer {load_order_path}: {exc}") from exc
     plugins: list[str] = []

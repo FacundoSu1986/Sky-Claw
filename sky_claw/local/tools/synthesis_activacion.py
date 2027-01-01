@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from sky_claw.local.loot.outcome import parse_load_order_bytes
+from sky_claw.local.loot.outcome import entradas_de_plugins
 from sky_claw.local.mo2.ganadores import _coincidencias_de_mod
 from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, parsear_modlist_bytes
 from sky_claw.local.tools.output_targets import SYNTHESIS_MANAGED_MOD_NAME
@@ -144,13 +144,12 @@ def calcular_diff_de_captura(
     if not administrada:
         estado = "no_aplica"
     try:
-        plugins.decode("utf-8-sig")
+        entradas = entradas_de_plugins(plugins)
     except UnicodeError as exc:
-        raise DiffDeActivacionError("plugins.txt no es UTF-8 válido") from exc
+        raise DiffDeActivacionError("plugins.txt tiene caracteres que no se pueden leer") from exc
     orden: dict[str, int] = {}
     activos: dict[str, str] = {}
-    for indice, (entrada, activo) in enumerate(parse_load_order_bytes(plugins.removeprefix(b"\xef\xbb\xbf"))):
-        nombre = entrada.decode("utf-8").strip()
+    for indice, (nombre, activo) in enumerate(entradas):
         clave = nombre.lower()
         if clave in orden:
             # Mismo criterio que `read_enabled_mods` con el modlist: un load order repetido no tiene

@@ -89,6 +89,7 @@ con LOOT GUI real llega vacío.
 
 from __future__ import annotations
 
+import codecs
 import enum
 import ntpath
 import pathlib
@@ -98,6 +99,7 @@ from typing import Final, TypeAlias
 
 from sky_claw.app.security.sanitize import sanitize_for_prompt
 from sky_claw.local.loot.execution_witness import LootExecutionWitness, LootExecutionWitnessState
+from sky_claw.local.mo2.plugins_txt import codificacion_de_plugins
 from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, read_enabled_plugins
 
 
@@ -194,6 +196,17 @@ def parse_load_order_bytes(data: bytes) -> tuple[LoadOrderEntry, ...]:
         else:
             entries.append((line, False))
     return tuple(entries)
+
+
+def entradas_de_plugins(data: bytes) -> tuple[tuple[str, bool], ...]:
+    """:func:`parse_load_order_bytes` con los nombres ya como texto, sin BOM ni espacios alrededor.
+
+    Raises:
+        UnicodeDecodeError: la lista no se puede leer entera (ver :func:`codificacion_de_plugins`).
+    """
+    data = data.removeprefix(codecs.BOM_UTF8)
+    codificacion = codificacion_de_plugins(data)
+    return tuple((nombre.decode(codificacion).strip(), activo) for nombre, activo in parse_load_order_bytes(data))
 
 
 def read_load_order_semantics(paths: Iterable[pathlib.Path]) -> LoadOrderSemanticState:

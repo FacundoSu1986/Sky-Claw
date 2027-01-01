@@ -913,6 +913,50 @@ async def test_una_ruta_de_skyrim_relativa_no_traba_el_modlist(
     assert capas_gch_fisicas(mo2.data_root, mo2.game_path) == ("Data",)
 
 
+def _enlazar(enlace: pathlib.Path, destino: pathlib.Path) -> None:
+    """Un *junction* en Windows (no pide permisos de administrador) y un symlink en el resto."""
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(destino), str(enlace))
+    else:
+        enlace.symlink_to(destino, target_is_directory=True)
+
+
+@pytest.mark.parametrize("enlazado", ["el juego", "una carpeta de arriba"])
+async def test_skyrim_en_una_carpeta_enlazada_no_traba_el_modlist(enlazado: str, tmp_path: pathlib.Path) -> None:
+    """Skyrim enlazado a otro disco es normal: se activan mods igual y la DLL puesta a mano se sigue viendo."""
+    mo2, modlist = _mo2(tmp_path, "-Otro Mod\n")
+    real = tmp_path / "OtroDisco" / "Skyrim"
+    data = real / "Data"
+    data.mkdir(parents=True)
+    enlace = tmp_path / "Juegos"
+    _enlazar(enlace, real if enlazado == "el juego" else real.parent)
+    juego = enlace if enlazado == "el juego" else enlace / "Skyrim"
+    mo2 = MO2Controller(mo2.data_root, path_validator=PathValidator(roots=[tmp_path]), game_path=juego)
+
+    await mo2.toggle_mod_in_modlist("Otro Mod", PERFIL, enable=True)
+
+    assert _lineas(modlist) == ["+Otro Mod"]
+    dll = data.joinpath(*REL_DLL)
+    dll.parent.mkdir(parents=True)
+    dll.write_bytes(b"MZ")
+    assert capas_gch_fisicas(mo2.data_root, mo2.game_path) == ("Data",)
+
+
+async def test_un_enlace_dentro_de_data_se_sigue_rechazando(tmp_path: pathlib.Path) -> None:
+    """Admitir la raíz enlazada no afloja lo de adentro: un ``SKSE`` enlazado puede esconder la DLL."""
+    mo2, modlist = _mo2(tmp_path, "-Otro Mod\n")
+    (tmp_path / "Skyrim" / "Data").mkdir(parents=True)
+    (tmp_path / "afuera").mkdir()
+    _enlazar(tmp_path / "Skyrim" / "Data" / "SKSE", tmp_path / "afuera")
+    _enlazar(tmp_path / "Juego", tmp_path / "Skyrim")
+    mo2 = MO2Controller(mo2.data_root, path_validator=PathValidator(roots=[tmp_path]), game_path=tmp_path / "Juego")
+    with pytest.raises(GrassCacheHelperSinCacheError):
+        await mo2.toggle_mod_in_modlist("Otro Mod", PERFIL, enable=True)
+    assert _lineas(modlist) == ["-Otro Mod"]
+
+
 def test_todos_los_consumidores_de_gch_fisico_estan_cubiertos() -> None:
     """Un nuevo lector de la DLL o guard del modlist exige revisar su fuente de raíces."""
     consumidores = set()

@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Con Skyrim en una carpeta enlazada a otro disco, podés volver a activar y desactivar mods.** Cada cambio fallaba con «No pude verificar Grass Cache Helper NG en Data y overwrite». Ancla: `tests/test_grass_consumo_embudo.py`.
+- **Un plugin con acento o ñ en el nombre ya no frena LOOT, Synthesis ni DynDOLOD.** MO2 guarda esa lista con la codificación de Windows y Sky-Claw la daba por rota o vencida. Ancla: `tests/test_plugins_txt_con_acentos.py`.
+- **Los instaladores FOMOD viejos vuelven a mostrar sus opciones.** Los que declaran `iso-8859-1` o `windows-1252` se podían instalar, pero no ver antes. Ancla: `tests/test_limite_de_extraccion.py`.
 - **Auditar un plugin sin admitir vuelve a decir qué hacer.** Con xEdit Bridge 2.0 el aviso era «esquema inválido»; ahora pide admitirlo, y cualquier otra falla previa a la auditoría muestra su motivo. Nunca se aprobó nada por esto. Ancla: `tests/test_xedit_bridge_service.py`.
 - **Los números de Orden de carga se leen mejor en «Hielo y fuego».** El gris que usaban no llegaba al contraste recomendado; tampoco lo usan ya las notas de resultados. Ancla: `tests/test_gui_pantallas_de_la_forja.py`.
 - **En una ventana baja el menú lateral ya no esconde secciones.** Con 800 px de alto no se veía «Ajustes» y con 640 no quedaba ninguna. Ahora el emblema se achica y, si hace falta, scrollea el lateral entero.
