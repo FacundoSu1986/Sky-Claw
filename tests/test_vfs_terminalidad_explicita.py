@@ -481,3 +481,106 @@ async def test_resultado_exitoso_no_oculta_exit_real_no_cero_del_worker(tmp_path
     with pytest.raises(VfsResultValidationError, match="worker.*7"):
         await broker._await_job_completion(result, terminal, job_id="job", timeout=1)
     assert broker.quarantine_reason is None
+
+
+@pytest.mark.parametrize("herramienta", sorted(ALLOWED_VFS_TOOL_IDS))
+@pytest.mark.parametrize("cierre_mo2", [False, True, None, 0, "false"])
+@pytest.mark.parametrize("apagando", [False, True])
+async def test_pandora_necesita_dos_ventanas_sin_cierre_y_un_job_vacio(tmp_path, herramienta, cierre_mo2, apagando):
+    """M4/M5. El éxito y el proceso ya vacío no prueban que se haya conservado la sesión."""
+    broker = VfsExecutionBroker(instance_id="instancia", state_dir=tmp_path / "estado")
+    job = _job(tmp_path, herramienta)
+    pendiente, terminal = broker._registrar_job(job, Mock())
+    identidad = broker._job_objects[job.job_id]
+    resultado = VfsJobResult.from_dict(
+        {
+            "protocol_version": VFS_PROTOCOL_VERSION,
+            "job_id": job.job_id,
+            "success": True,
+            "message": "",
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": "",
+            "outputs": [],
+            "rollback_state": "not_required",
+            "attestation": None,
+            "tool_result": {},
+        }
+    )
+    pendiente.set_result(resultado)
+    if apagando:
+        broker.avisar_cierre_de_sky_claw()
+    salida = {
+        "protocol_version": VFS_PROTOCOL_VERSION,
+        "type": "event",
+        "event": "worker_exit",
+        "job_id": job.job_id,
+        "job_object": identidad,
+        "wait_ok": True,
+        "job_empty": True,
+        "exit_code": 0,
+    }
+    # Ni un evento de otro intento ni un segundo evento pueden sustituir el primero válido.
+    favorable = dict(salida, mo2_close_requested=False)
+    broker._handle_bridge_message(dict(favorable, job_object="otro"))
+    assert not terminal.done()
+    if cierre_mo2 is not None:
+        salida["mo2_close_requested"] = cierre_mo2
+    broker._handle_bridge_message(salida)
+    broker._handle_bridge_message(favorable)
+    assert terminal.result() == 0
+    terminar = broker._await_job_completion(pendiente, terminal, job_id=job.job_id, timeout=1)
+    if herramienta == "pandora" and (apagando or cierre_mo2 is not False):
+        with pytest.raises(VfsResultValidationError, match="Pandora"):
+            await terminar
+    else:
+        assert await terminar is resultado
+    assert broker.quarantine_reason is None
+    await broker._limpiar_registro(job.job_id, tmp_path / "manifest.json", pendiente)
+
+
+@pytest.mark.parametrize("con_id", [False, True])
+async def test_un_resultado_sin_contexto_no_acredita_el_exito(tmp_path, con_id):
+    """Una respuesta ya separada del registro no permite comprobar qué veto corresponde."""
+    broker = VfsExecutionBroker(instance_id="instancia", state_dir=tmp_path / "estado")
+    job = _job(tmp_path, "pandora")
+    pendiente, terminal = broker._registrar_job(job, Mock())
+    pendiente.set_result(Mock(success=True))
+    terminal.set_result(0)
+    await broker._limpiar_registro(job.job_id, tmp_path / "manifest.json", pendiente)
+    broker.avisar_cierre_de_sky_claw()
+
+    with pytest.raises(VfsResultValidationError, match="contexto"):
+        await broker._await_job_completion(pendiente, terminal, job_id=job.job_id if con_id else None, timeout=1)
+
+
+@pytest.mark.parametrize("apertura_fallida", [False, True])
+async def test_un_reintento_de_pandora_no_hereda_un_cierre_favorable(tmp_path, apertura_fallida):
+    broker = VfsExecutionBroker(instance_id="instancia", state_dir=tmp_path / "estado")
+    job = _job(tmp_path, "pandora")
+    pendiente, terminal = broker._registrar_job(job, Mock())
+    pendiente.set_result(Mock(success=True))
+    broker._handle_bridge_message(
+        {
+            "protocol_version": VFS_PROTOCOL_VERSION,
+            "type": "event",
+            "event": "worker_exit",
+            "job_id": job.job_id,
+            "job_object": broker._job_objects[job.job_id],
+            "wait_ok": True,
+            "job_empty": True,
+            "exit_code": 0,
+            "mo2_close_requested": False,
+        }
+    )
+    assert terminal.result() == 0
+    if apertura_fallida:
+        await broker._descartar_apertura_sin_driver(job.job_id)
+    else:
+        await broker._limpiar_registro(job.job_id, tmp_path / "manifest.json", pendiente)
+    pendiente, terminal = broker._registrar_job(job, Mock())
+    pendiente.set_result(Mock(success=True))
+    terminal.set_result(0)
+    with pytest.raises(VfsResultValidationError, match="Pandora"):
+        await broker._await_job_completion(pendiente, terminal, job_id=job.job_id, timeout=1)
+    await broker._limpiar_registro(job.job_id, tmp_path / "manifest.json", pendiente)
