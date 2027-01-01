@@ -43,6 +43,7 @@ from sky_claw.local.fomod.installer import InstallResult
 from sky_claw.local.local_config import LocalConfig
 from sky_claw.local.mo2 import grass_consumo
 from sky_claw.local.mo2.grass_consumo import GrassCacheHelperSinCacheError, contiene_grass_cache_helper
+from sky_claw.local.mo2.grass_overlay import capas_gch_fisicas
 from sky_claw.local.mo2.vfs import MO2Controller
 from sky_claw.local.tools_installer import ModInstallResult
 from tests._candado_libre import GestorQueConcede
@@ -889,6 +890,27 @@ async def test_setup_tools_advierte_gch_fisico_sin_inventar_un_mod(
     assert entrada["gch"] == "habilitado_previamente"
     assert entrada["gch_mods"] == [NOMBRE_GCH]
     assert any(capa in aviso for aviso in entrada["advertencias"])
+
+
+async def test_una_ruta_de_skyrim_relativa_no_traba_el_modlist(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La configuración admite ``skyrim_path = "Skyrim"`` y el sandbox la acepta: no puede trabar cada cambio de mods.
+
+    Se fija al construir, así que cambiar de carpeta después no deja de ver la DLL.
+    """
+    mo2, modlist = _mo2(tmp_path, "-Otro Mod\n")
+    data = tmp_path / "Skyrim" / "Data"
+    data.mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    mo2 = MO2Controller(mo2.data_root, path_validator=PathValidator(roots=[tmp_path]), game_path=pathlib.Path("Skyrim"))
+    monkeypatch.chdir(data)
+    await mo2.toggle_mod_in_modlist("Otro Mod", PERFIL, enable=True)
+    assert "+Otro Mod" in modlist.read_text(encoding="utf-8-sig").splitlines()
+    dll = data.joinpath(*REL_DLL)
+    dll.parent.mkdir(parents=True)
+    dll.write_bytes(b"MZ")
+    assert capas_gch_fisicas(mo2.data_root, mo2.game_path) == ("Data",)
 
 
 def test_todos_los_consumidores_de_gch_fisico_estan_cubiertos() -> None:

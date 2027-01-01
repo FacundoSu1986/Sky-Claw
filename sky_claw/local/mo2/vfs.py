@@ -364,7 +364,9 @@ class MO2Controller:
 
         if game_path is not None:
             path_validator.validate(game_path)
-        self._game_path = game_path  # conservar la grafía cruda para comprobar enlaces al inspeccionar
+            # Absoluta pero SIN resolver: la inspección de GCH físico rechaza una raíz relativa y comprueba los enlaces.
+            game_path = pathlib.Path(os.path.abspath(game_path))
+        self._game_path = game_path
 
         self._root = self._install_root  # alias legacy para self.root
         self._validator = path_validator
