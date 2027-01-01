@@ -50,6 +50,8 @@ from sky_claw.app.orchestrator.tool_strategies.generate_bashed_patch import (
     GenerateBashedPatchStrategy,
 )
 from sky_claw.app.orchestrator.tool_strategies.generate_grass_cache import (
+    ConsumoGrassStrategy,
+    EstadoGrassStrategy,
     GenerateGrassCacheStrategy,
 )
 from sky_claw.app.orchestrator.tool_strategies.generate_lods import GenerateLodsStrategy
@@ -353,13 +355,30 @@ def build_orchestration_dispatcher(
         ],
     )
     dispatcher.register(
-        GenerateGrassCacheStrategy(service=dependencies.grass_cache_service),
+        GenerateGrassCacheStrategy(
+            service=dependencies.grass_cache_service, perfil=dependencies.default_profile_getter
+        ),
         middleware=_destructive_middleware(
             error_reason="GrassCacheExecutionFailed",
             invalid_result_reason="InvalidGrassCacheResult",
             gate=gate,
         ),
     )
+    dispatcher.register(
+        EstadoGrassStrategy(dependencies.grass_cache_service),
+        middleware=[ErrorWrappingMiddleware("GrassStatusFailed"), DictResultGuardMiddleware("InvalidGrassStatus")],
+    )
+    for activar in (True, False):
+        dispatcher.register(
+            ConsumoGrassStrategy(
+                dependencies.grass_cache_service, dependencies.default_profile_getter, activar=activar
+            ),
+            middleware=_destructive_middleware(
+                error_reason="GrassActivationFailed" if activar else "GrassDeactivationFailed",
+                invalid_result_reason="InvalidGrassActivationResult" if activar else "InvalidGrassDeactivationResult",
+                gate=gate,
+            ),
+        )
 
     # ADR 0018 — xEdit Bridge: la auditoría nativa es de lectura sobre la copia
     # admitida (wrapping sin gate, patrón analyze_grass_prerequisites); la admisión

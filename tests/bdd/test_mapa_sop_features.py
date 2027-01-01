@@ -30,6 +30,8 @@ PENDIENTE = None
 #: lectura sobre parche/perfil/load order.
 MAPA_SOP_ACCEPTANCE: dict[str, str | None] = {
     "generate_grass_cache": "features/sop_modding/generacion_grass_cache.feature",
+    "activate_grass_cache": "features/sop_modding/generacion_grass_cache.feature",
+    "deactivate_grass_cache": "features/sop_modding/generacion_grass_cache.feature",
     "execute_loot_sorting": PENDIENTE,
     "generate_lods": PENDIENTE,
     "generate_animations": PENDIENTE,

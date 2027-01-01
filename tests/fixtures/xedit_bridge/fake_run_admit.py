@@ -27,6 +27,20 @@ CONFIG.with_name("entorno_admit.json").write_text(
     ),
     encoding="utf-8",
 )
+if ESCENARIO in {"v20_recibo_roto", "fallo_7", "diagnostico"}:
+    sys.stderr.buffer.write("Diagnóstico local Ñ".encode("cp1252"))
+if ESCENARIO == "v20_recibo_roto":
+    with CONFIG.with_name("testigo").open("ab") as testigo:
+        testigo.write(b"copia")
+if ESCENARIO in {"cp1252", "v20_recibo_roto", "fallo_7"}:
+    # JSON válido salvo por los bytes de la salida, incluso si Python arrancó en modo UTF-8.
+    sys.stdout.buffer.write(json.dumps({"ok": True, "perfil": "Ñandú"}, ensure_ascii=False).encode("cp1252"))
+    sys.exit(7 if ESCENARIO == "fallo_7" else 0)
+if ESCENARIO == "texto_sin_escapar":
+    # Verificar la opción explícita incluso en sistemas donde UTF-8 ya es el valor por defecto.
+    assert sys.flags.utf8_mode and "utf8" in sys._xoptions
+    print(json.dumps({"ok": True, "mo2_profile": "Perfil Ñandú"}, ensure_ascii=False))
+    sys.exit(0)
 if "--snapshot" in sys.argv:
     print(json.dumps({"ok": True, "snapshot_id": "a" * 16, "count": 1, "load_order": ["Skyrim.esm"]}))
     sys.exit(0)
@@ -63,8 +77,4 @@ resultado = {
     "data": "C:/bridge/Admitidos/Data",
     "mo2_profile": "Perfil Ñandú",
 }
-if ESCENARIO == "cp1252":
-    # run_admit.py imprime con la codificación de la consola (cp1252 en Windows) cuando la salida es un pipe.
-    sys.stdout.buffer.write(json.dumps(resultado, ensure_ascii=False).encode("cp1252") + b"\n")
-else:
-    print(json.dumps(resultado))
+print(json.dumps(resultado))
