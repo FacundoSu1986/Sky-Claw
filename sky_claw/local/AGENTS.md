@@ -249,7 +249,7 @@ The brokered job carries `expected_plugins`: the worker refuses to launch LOOT i
 
 **Exceptions:**
 - **Error "FILE NOT FOUND":** a master was moved or deleted between runs. Re-run LOOT to refresh the master list, then rebuild.
-- **"Unrecognized version" or CTD on Skyrim ≥ 1.6.1130 (Header 1.71):** Wrye Bash cannot process Header 1.71 plugins natively. Inject the **BEES** mod (Backported Extended ESL Support) before rebuilding.
+- **If Wrye Bash rejects a plugin with header 1.71**, record the plugin name, header version and Wrye Bash version. Check the log before rebuilding. The [Wrye Bash reader for Skyrim SE](https://github.com/wrye-bash/wrye-bash/blob/dev/Mopy/bash/game/skyrimse/__init__.py) lists 1.71 as a valid header. Skyrim SE added the extended ESL range in 1.6.1130. [BEES](https://github.com/Nukem9/skyrimse-backported-esl-support/blob/master/README.md) backports this feature to compatible older game versions and leaves the Wrye Bash reader unchanged.
 
 **CRITICAL RULE:** NEVER use Wrye Bash to merge acoustic parameters or magic effect values. Magic overhauls will suffer mana-cost multiplication bugs. Leveled Lists ONLY.
 
@@ -373,7 +373,7 @@ There is no record-level merge for assets.
 | LOOT: zero mods detected | VFS path uses symlinks | Reconfigure VFS with direct path |
 | LOOT: `active_plugins_changed` / enabled plugins vanish from `plugins.txt` after a sort | LOOT did not see those plugins (partial USVFS projection or mod not installed) and libloadorder dropped them | Sky-Claw restores the snapshot; enable/reinstall the mod in MO2 and re-run. Do NOT accept the sorted file |
 | Wrye Bash: "FILE NOT FOUND" | Master moved/deleted between runs | Re-run LOOT, then rebuild |
-| Wrye Bash: "Unrecognized version" / CTD on Header 1.71 | Native incompatibility with 1.71 | Inject BEES mod before rebuild |
+| Wrye Bash rejects a plugin with header 1.71 | Header version alone cannot identify the cause | Check the Wrye Bash version and the log for that plugin before rebuilding (§2.6) |
 | Magic overhaul: mana costs multiplied | Wrye Bash merged magic effects | Rebuild patch with Leveled Lists ONLY; NEVER merge magic |
 | Synthesis: "DotNet SDK Not Detected" | x86 dotnet vestiges on Windows | Use the official uninstall tool or Apps & Features, then reinstall the x64 SDK; do not delete managed folders by hand |
 | Synthesis: "Max Masters Exceeded" | Output `.esp` exceeds 254 masters | Enable `Split Files if Max Masters Exceeded` |
