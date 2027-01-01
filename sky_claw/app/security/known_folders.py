@@ -81,6 +81,10 @@ KNOWN_FOLDERS_PROHIBIDOS: Final[tuple[str, ...]] = ("Documents", "Desktop", "Dow
 #: default de fábrica. Pedir ``KF_FLAG_DEFAULT_PATH`` devolvería la ruta ANTES
 #: de la redirección — exactamente el bug que este módulo existe para no tener.
 _KF_FLAG_DEFAULT: Final[int] = 0
+# Recuperar la ubicación redirigida aunque la carpeta ya no exista. Nunca pedir
+# la predeterminada ni crear un directorio para decidir si el root es admisible.
+_KF_FLAG_DONT_VERIFY: Final[int] = 0x4000
+_CARPETA_AUSENTE: Final = frozenset({0x80070002, 0x80070003})  # archivo o ruta no encontrados
 
 
 def _resolver_por_api(guid: str) -> str | None:
@@ -129,17 +133,25 @@ def _resolver_por_api(guid: str) -> str | None:
         if hresultado != 0:  # pragma: no cover - GUID constante del módulo
             logger.debug("GUID de Known Folder no parseable (%s): HRESULT=%s", guid, hresultado)
             return None
-        hresultado = shell32.SHGetKnownFolderPath(ctypes.byref(rfid), _KF_FLAG_DEFAULT, None, ctypes.byref(puntero))
-        if hresultado != 0 or not puntero.value:
-            logger.debug("SHGetKnownFolderPath(%s) devolvió HRESULT=%s", guid, hresultado)
-            return None
-        return str(puntero.value)
+        for flags in (_KF_FLAG_DEFAULT, _KF_FLAG_DONT_VERIFY):
+            try:
+                hresultado = shell32.SHGetKnownFolderPath(ctypes.byref(rfid), flags, None, ctypes.byref(puntero))
+                if hresultado == 0:
+                    ruta = puntero.value
+                    return ruta if ruta and pathlib.PureWindowsPath(ruta).is_absolute() else None
+                logger.debug("SHGetKnownFolderPath(%s) devolvió HRESULT=%s", guid, hresultado)
+                if (hresultado & 0xFFFFFFFF) not in _CARPETA_AUSENTE:
+                    return None
+            finally:
+                # El shell puede entregar memoria incluso al fallar. Cada intento
+                # libera su propia respuesta, también si contiene una cadena vacía.
+                if ctypes.cast(puntero, ctypes.c_void_p).value is not None:
+                    ole32.CoTaskMemFree(puntero)
+                    puntero = ctypes.c_wchar_p()
+        return None
     except OSError as exc:  # pragma: no cover - depende de la plataforma
         logger.debug("Fallo al resolver el Known Folder %s: %s", guid, exc)
         return None
-    finally:
-        if puntero.value:
-            ole32.CoTaskMemFree(puntero)
 
 
 def resolver_known_folder(nombre: str) -> pathlib.PureWindowsPath | None:
