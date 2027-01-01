@@ -538,7 +538,7 @@ async def test_el_panel_dice_que_corregir_sin_mostrar_rutas(entrada):
         lods / "DynDOLOD.esp": (plugin(padres=(BASE, "Ausente.esm")), "maestro"),
         d.mo / "mods/Mayor" / SUR: (plugin(padres=(BASE,)), "mods que usó el parche"),
         # Un fallo sin explicación propia conserva el aviso general.
-        d.carpeta / "loadorder.txt": (b"\xff", "Revisá la sesión"),
+        d.carpeta / "loadorder.txt": (b"\x81", "Revisá la sesión"),
     }
     for ruta, (datos, motivo) in situaciones.items():
         previo = ruta.read_bytes() if ruta.exists() else None
