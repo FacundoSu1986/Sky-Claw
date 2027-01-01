@@ -816,6 +816,8 @@ class AppContext:
         self.entrada_de_synthesis = None
         #: Gestor de las corridas de Synthesis del agente; `stop()` lo cierra ANTES que al supervisor.
         self.synthesis_jobs = None
+        self.entrada_de_grass = None
+        self.grass_jobs = None
         #: Gestores de BodySlide y de admisiones al xEdit Bridge del agente (los consulta el cierre de la GUI, P21).
         self.bodyslide_jobs = None
         self.admisiones_nativas = None
@@ -1230,6 +1232,8 @@ class AppContext:
         self.lod_jobs = None
         self.entrada_de_synthesis = None
         self.synthesis_jobs = None
+        self.entrada_de_grass = None
+        self.grass_jobs = None
         self.bodyslide_jobs = None
         self.admisiones_nativas = None
 
@@ -1255,6 +1259,22 @@ class AppContext:
             return await supervisor.dispatch_tool(TOOL_DEL_DISPATCHER, payload)
 
         self.entrada_de_synthesis = _entrada
+
+    def publicar_entrada_de_grass(self, supervisor) -> None:
+        """Sólo la etapa 8 del supervisor listo. Sin él, el gestor rechaza incluso en modo Telegram."""
+        from sky_claw.app.agent.tools.grass_tools import ENTRADAS_GRASS
+
+        async def _entrada_grass(nombre: str, payload: dict[str, Any]) -> dict[str, Any]:
+            if nombre not in ENTRADAS_GRASS:
+                raise ValueError("El gestor de pasto sólo puede despachar operaciones de la etapa 8.")
+            resultado = await supervisor.dispatch_tool(nombre, payload)
+            if not isinstance(resultado, dict):
+                return {"success": False, "message": "El supervisor devolvió un resultado de pasto inválido."}
+            return resultado
+
+        if self.grass_jobs is not None:
+            supervisor.event_bus.subscribe("pipeline.grass_cache.progress", self.grass_jobs.recibir_progreso)
+            self.entrada_de_grass = _entrada_grass
 
     @staticmethod
     def _resolver_estrategia_de_dyndolod(*, local_cfg, broker, instance_id, active_profile, mo2, game, workspace):
@@ -2979,6 +2999,16 @@ class AppContext:
             self.synthesis_jobs = synthesis_jobs
             self._push_startup_cleanup(synthesis_jobs.cerrar)
 
+            # GUI y agente comparten la ranura. El supervisor publica la entrada tras abrir el journal.
+            from sky_claw.app.agent.tools.grass_tools import GestorDeTrabajosDeGrass
+
+            grass_jobs = GestorDeTrabajosDeGrass(
+                proveedor_de_entrada=lambda: self.entrada_de_grass,
+                notificar=hitl.notify_operator,
+            )
+            self.grass_jobs = grass_jobs
+            self._push_startup_cleanup(grass_jobs.cerrar)
+
             # Servicio ÚNICO de LOOT (ancla: tests/test_loot_servicio_unico.py). La
             # propiedad: lock, journal, snapshots, preflight, masterlist y guardia
             # VFS protegen igual a la GUI y al agente sólo si los DOS usan la MISMA
@@ -3046,6 +3076,7 @@ class AppContext:
                 admisiones_nativas=admisiones_nativas,
                 bodyslide_jobs=bodyslide_jobs,
                 synthesis_jobs=synthesis_jobs,
+                grass_jobs=grass_jobs,
                 # ADR 0016 (H-1, PR B): el MISMO resolver que arma el dispatcher de la
                 # GUI. Sin esto la etapa 6 asistida del agente LLM no puede ubicar el
                 # `plugins.txt` del perfil ni la superposición del artefacto.
@@ -3278,6 +3309,7 @@ class AppContext:
         for gestor, que in (
             (self.lod_jobs, "una generación de LODs (etapa 9) del agente"),
             (self.synthesis_jobs, "una corrida de Synthesis del agente"),
+            (self.grass_jobs, "una operación de caché de pasto"),
             (self.bodyslide_jobs, "una corrida de BodySlide del agente"),
             (self.admisiones_nativas, "una admisión al xEdit Bridge del agente"),
         ):
@@ -3526,6 +3558,7 @@ class AppContext:
                     # agente corre la strategy del dispatcher DEL SUPERVISOR (journal, locks, TX diferida):
                     # cancelarla después de cerrar el supervisor resolvería su TX contra recursos cerrados.
                     synthesis_timeout = await self._cerrar_trabajos_de_synthesis()
+                    grass_timeout = await self._cerrar_trabajos_de_grass()
                     background_tasks = set(self._background_tasks)
                     for background_task in background_tasks:
                         background_task.cancel()
@@ -3535,7 +3568,7 @@ class AppContext:
                     # sin desenrollar: WAL sin checkpoint, locks distribuidos sin
                     # liberar, broker / sesión HTTP / vault abiertos. Se difiere:
                     # primero se libera lo que sí se puede, después se propaga.
-                    tasks_timeout: TimeoutError | None = lods_timeout or synthesis_timeout
+                    tasks_timeout: TimeoutError | None = lods_timeout or synthesis_timeout or grass_timeout
                     if background_tasks:
                         done, pending = await asyncio.wait(
                             background_tasks,
@@ -3606,6 +3639,19 @@ class AppContext:
             )
         except Exception:  # noqa: BLE001 -- shutdown best-effort: el resto del apagado sigue
             logger.warning("el cierre del trabajo de etapa 9 falló durante stop()", exc_info=True)
+        return None
+
+    async def _cerrar_trabajos_de_grass(self) -> TimeoutError | None:
+        """La etapa 8 necesita el supervisor vivo hasta terminar la limpieza del clon y el cierre del journal."""
+        gestor = getattr(self, "grass_jobs", None)
+        if gestor is None:
+            return None
+        try:
+            await asyncio.wait_for(gestor.cerrar(), timeout=self._startup_shutdown_timeout_s)
+        except TimeoutError:
+            return TimeoutError(f"la etapa 8 no terminó en {self._startup_shutdown_timeout_s:.3f}s durante stop()")
+        except Exception:  # noqa: BLE001 — un fallo al cerrar no impide drenar los demás recursos
+            logger.warning("Falló el cierre de la operación de pasto.", exc_info=True)
         return None
 
     async def _cerrar_trabajos_de_synthesis(self) -> TimeoutError | None:

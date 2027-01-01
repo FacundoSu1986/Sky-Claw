@@ -29,7 +29,7 @@ otro nombre es el mismo riesgo. «No lo pude inspeccionar» se trata como GCH (f
 reemplaza por el **invariante estructural** del estado resultante: *si GCH queda habilitado, el mod
 de caché del perfil (``SkyClaw - Grass Cache [<P>]``) está habilitado una sola vez, ningún mod
 habilitado de mayor prioridad le tapa ``grass/`` ni los INIs de consumo, su manifiesto es el del
-certificado del perfil*. Reglas, en orden:
+certificado del perfil y sus INIs siguen diciéndole al juego que use la caché*. Reglas, en orden:
 
 1. **Habilitar GCH** (transición) solo pasa con un :class:`PermisoDeActivacionGrass` del perfil —lo
    emite ``grass_activacion`` DESPUÉS de comprobar la caché *fresca* bajo los locks— y con el
@@ -70,6 +70,7 @@ __all__ = [
     "provee_capa_de_pasto",
     "exigir_registro_permitido",
     "exigir_transicion_permitida",
+    "fallas_de_los_inis",
     "mods_habilitados",
     "mods_habilitados_con_gch",
     "resolver_carpeta_de_mod",
@@ -80,7 +81,8 @@ GCH_DLL_REL: tuple[str, ...] = ("SKSE", "Plugins", "GrassCacheHelperNG.dll")
 
 
 #: Capas que un mod de mayor prioridad no puede proveer sin tapar al mod de caché (comparación sin mayúsculas).
-_INIS_DE_CONSUMO: tuple[str, ...] = ("GrassControl.ini", "GrassCacheHelperNG.ini")
+_INI_DE_NGIO = "GrassControl.ini"
+_INIS_DE_CONSUMO: tuple[str, ...] = (_INI_DE_NGIO, "GrassCacheHelperNG.ini")
 
 
 @dataclass(frozen=True)
@@ -252,12 +254,48 @@ def mods_que_tapan(lineas: Iterable[str], *, mods_dir: pathlib.Path, mod: str) -
     return tuple(tapan)
 
 
+def fallas_de_los_inis(carpeta_del_mod: pathlib.Path) -> list[str]:
+    """Por qué los INIs de consumo del mod de caché no harían que el juego use la caché (vacío: están bien).
+
+    Con ``Use-grass-cache`` apagada el juego ignora los ``.cgid``. Con ``Only-load-from-cache`` encendida, o con
+    ``SetGrassLoadCreate`` distinto de 0, una celda sin caché queda sin pasto y sin ningún error.
+    """
+    from sky_claw.local.tools.gch_ini import parsear_gch_ini  # import diferido: sin ciclos con ``vfs``
+    from sky_claw.local.tools.grass_ini import GrassIniError, parsear_grasscontrol_ini
+
+    skse = _hijo_sin_mayusculas(carpeta_del_mod, "SKSE", directorio=True)
+    plugins = _hijo_sin_mayusculas(skse, "Plugins", directorio=True) if skse is not None else None
+    fallas: list[str] = []
+    for nombre in _INIS_DE_CONSUMO:
+        ini = _hijo_sin_mayusculas(plugins, nombre, directorio=False) if plugins is not None else None
+        if ini is None:
+            fallas.append(f"al mod de caché le falta {nombre}")
+            continue
+        try:
+            texto = ini.read_bytes().decode("utf-8-sig")
+            if nombre == _INI_DE_NGIO:
+                control = parsear_grasscontrol_ini(texto)
+                usadas = {
+                    "Use-grass-cache": control.use_grass_cache,
+                    "Only-load-from-cache": not control.only_load_from_cache,
+                }
+            else:
+                usadas = {"SetGrassLoadCreate": parsear_gch_ini(texto).set_grass_load_create == 0}
+        except (UnicodeDecodeError, GrassIniError) as exc:
+            fallas.append(f"{nombre} del mod de caché no es válido: {exc}")
+            continue
+        if cambiadas := [clave for clave, como_se_publico in usadas.items() if not como_se_publico]:
+            fallas.append(f"{nombre} del mod de caché cambió desde que se publicó: {', '.join(cambiadas)}")
+    return fallas
+
+
 def fallas_estructurales(lineas: Iterable[str], *, mods_dir: pathlib.Path, perfil: str) -> tuple[str, ...]:
     """Por qué el estado ``lineas`` NO cumple el invariante estructural del mod de caché de ``perfil``.
 
     Vacío = cumple: el mod de caché está habilitado una sola vez, ningún mod habilitado de mayor prioridad
-    provee ``grass/`` ni los INIs de consumo, y el manifiesto del mod es el del certificado del perfil (se
-    compara el manifiesto, no se re-hashean los ``.cgid``: eso lo hace la activación bajo los locks).
+    provee ``grass/`` ni los INIs de consumo, el manifiesto del mod es el del certificado del perfil (se
+    compara el manifiesto, no se re-hashean los ``.cgid``: eso lo hace la activación bajo los locks) y sus
+    INIs siguen como se publicaron en lo que decide si el juego usa la caché.
     """
     from sky_claw.local.tools import grass_publicacion as gp  # import diferido: sin ciclos con ``vfs``
 
@@ -279,8 +317,10 @@ def fallas_estructurales(lineas: Iterable[str], *, mods_dir: pathlib.Path, perfi
         carpeta_del_mod = resolver_carpeta_de_mod(mods_dir, mod)
         if carpeta_del_mod is None:
             fallas.append(f"el mod de caché '{mod}' no está en mods/")
-        elif gp.leer_manifiesto_del_mod(carpeta_del_mod) != certificado.manifiesto:
-            fallas.append(f"el manifiesto de '{mod}' no es el del certificado")
+        else:
+            if gp.leer_manifiesto_del_mod(carpeta_del_mod) != certificado.manifiesto:
+                fallas.append(f"el manifiesto de '{mod}' no es el del certificado")
+            fallas.extend(fallas_de_los_inis(carpeta_del_mod))
     except gp.CertificadoGrassError as exc:
         fallas.append(f"sin certificado válido: {exc}")
     except OSError as exc:

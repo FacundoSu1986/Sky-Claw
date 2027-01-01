@@ -111,6 +111,47 @@ async def test_auditar_no_admitido_sugiere_admitir(tmp_path: Path) -> None:
     _cumple_contrato(resultado)
 
 
+def _falla_previa(error: str, **datos: object) -> RespuestaAuditoria:
+    """Capturado del bridge 2.0.0 real: si no llegó a auditar, ``untrusted_data`` trae solo dos negativos."""
+    return RespuestaAuditoria(
+        {
+            "ok": False,
+            "untrusted_data": {"clean": False, "check_complete": False, **datos},
+            "errors": [error],
+            "error_code": "OPERATION_FAILED",
+            "status": "failed",
+        },
+        "2.0.0",
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "no_admitido", "esperado"),
+    [
+        ("Mod.esp not admitted. Run run_admit.py first.", True, "admitir_plugin_nativo"),
+        ("Profile must name the requested admission", False, "Profile must name"),
+    ],
+)
+def test_una_falla_previa_a_la_auditoria_conserva_su_motivo(
+    tmp_path: Path, error: str, no_admitido: bool, esperado: str
+) -> None:
+    servicio, _ = _servicio(tmp_path, "limpio")
+    resultado = servicio._veredicto("Mod.esp", _falla_previa(error))
+    assert (resultado["success"], resultado["aprobado"]) == (False, False)
+    assert resultado["no_admitido"] is no_admitido
+    assert esperado in resultado["message"] and "esquema" not in resultado["message"]
+    _cumple_contrato(resultado)
+
+
+@pytest.mark.parametrize("datos", [{"clean": True}, {"check_complete": True}, {"run_id": "a" * 16}, {"clean": 0}])
+def test_un_veredicto_a_medias_sigue_siendo_esquema_invalido(tmp_path: Path, datos: dict) -> None:
+    """Con cualquier otro dato ya no es una falla previa: no se toma su mensaje como motivo."""
+    servicio, _ = _servicio(tmp_path, "limpio")
+    resultado = servicio._veredicto("Mod.esp", _falla_previa("Mod.esp not admitted", **datos))
+    assert (resultado["success"], resultado["aprobado"], resultado["no_admitido"]) == (False, False, False)
+    assert "esquema inválido" in resultado["message"]
+
+
 async def test_auditar_texto_del_plugin_se_sanea_y_acota(tmp_path: Path) -> None:
     servicio, _ = _servicio(tmp_path, "inyeccion")
     resultado = await servicio.auditar("Mod.esp")
@@ -681,3 +722,36 @@ async def test_xb_sc_08_ok_con_admission_id_real_de_bridge_compatible_sigue_sien
     assert resultado["message"] == ""
     assert resultado["admission_id"] == "20261114-124000-a1b2c3"
     assert resultado["siguiente"] == "auditar_plugin_nativo"
+
+
+@pytest.mark.parametrize("snapshot", [False, True], ids=["plugin", "captura"])
+async def test_recibo_roto_tras_copia_es_ambiguo(
+    tmp_path: Path, snapshot: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    from sky_claw.app.agent.tools.xedit_bridge_tools import TrabajoDeAdmision, _aviso_de_fin
+
+    servicio, raiz = _servicio(tmp_path, "v20_recibo_roto")
+    contexto = servicio.contexto_de_admision()
+    if snapshot:
+        permiso = await servicio.preparar_operacion("xedit_admit_snapshot", {})
+        resultado = await servicio.operar("xedit_admit_snapshot", {}, permiso)
+    else:
+        resultado = await servicio.admitir("Mod.esp", contexto=contexto, requerir_contexto=True)
+    assert (raiz / "testigo").read_bytes() == b"copia"
+    assert resultado["success"] is False and "siguiente" not in resultado
+    assert resultado.get("estado_admision") == "ambigua" and resultado["admission_id"] is None
+    assert "verificá el laboratorio" in resultado["message"]
+    assert "no realizada" not in caplog.text
+    assert "Diagnóstico local" not in str(resultado) + caplog.text
+    if not snapshot:
+        trabajo = TrabajoDeAdmision("1", "Mod.esp", "Mod.esp", 0, contexto, estado="fallida", resultado=resultado)
+        aviso = _aviso_de_fin(trabajo)
+        assert "verificá el laboratorio" in aviso and "no se hizo" not in aviso and "auditar_plugin_nativo" not in aviso
+
+
+async def test_sin_script_no_hay_admision_ambigua(tmp_path: Path) -> None:
+    servicio, raiz = _servicio(tmp_path, "v20_recibo_roto")
+    (raiz / "run_admit.py").unlink()
+    resultado = await servicio.admitir("Mod.esp", contexto=servicio.contexto_de_admision(), requerir_contexto=True)
+    assert resultado["success"] is False and "estado_admision" not in resultado
+    assert not (raiz / "testigo").exists()
