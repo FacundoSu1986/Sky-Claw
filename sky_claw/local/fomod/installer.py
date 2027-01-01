@@ -35,7 +35,7 @@ from sky_claw.app.security.path_validator import (
 )
 from sky_claw.local.espacio_extraccion import EspacioInsuficienteError, copiar_si_entra, extraccion_acotada
 from sky_claw.local.fomod.models import CompositeDependency
-from sky_claw.local.fomod.parser import FomodParseError, parse_fomod
+from sky_claw.local.fomod.parser import FomodParseError, parse_fomod_string
 from sky_claw.local.fomod.plugin_state import FileStateProvider
 from sky_claw.local.fomod.resolver import FomodResolver
 from sky_claw.local.thread_bridge import esperar_hilo_ininterrumpible
@@ -157,7 +157,7 @@ _ENCODING_DECLARADO = re.compile(rb"""<\?xml\s[^>]*?\sencoding\s*=\s*["']([A-Za-
 
 
 def _codificacion_del_xml(datos: bytes) -> str:
-    """La que usaría el instalador: la marca de orden de bytes y, si no hay, la declarada en el encabezado.
+    """La marca de orden de bytes y, si no hay, la declarada en el encabezado.
 
     Un ``utf-16`` declarado en un texto de 8 bits se contradice a sí mismo: se lee como UTF-8.
     """
@@ -170,7 +170,7 @@ def _codificacion_del_xml(datos: bytes) -> str:
 
 
 def _decodificar_xml_fomod(datos: bytes) -> str:
-    """Lee el texto igual que al instalar: UTF-16 (p. ej. Mysticism) y los FOMOD viejos en ``iso-8859-1`` o similar."""
+    """El mismo lector para ver las opciones y para instalar: UTF-16 (p. ej. Mysticism), ``iso-8859-1`` y demás."""
     codificacion = _codificacion_del_xml(datos)
     try:
         return datos.decode(codificacion)
@@ -567,7 +567,7 @@ class FomodInstaller:
         """Install using FOMOD configuration."""
         try:
             _exigir_xml_razonable(fomod_xml_path.stat().st_size)
-            config = parse_fomod(fomod_xml_path)
+            config = parse_fomod_string(_decodificar_xml_fomod(fomod_xml_path.read_bytes()))
         except FomodParseError as exc:
             return InstallResult(
                 mod_name=fallback_name,
@@ -736,7 +736,3 @@ class FomodInstaller:
                 )
 
         return copied
-
-
-# Re-import for preview
-from sky_claw.local.fomod.parser import parse_fomod_string  # noqa: E402

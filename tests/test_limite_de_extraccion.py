@@ -593,6 +593,7 @@ def test_la_prueba_de_codificacion_cubre_todos_los_formatos_de_mods() -> None:
         (codecs.BOM_UTF16_BE, "utf-16-be"),
         (b"", "iso-8859-1"),
         (b"", "windows-1252"),
+        (b"", "gb18030"),  # de varios bytes: el lector de XML solo no la acepta
     ],
 )
 async def test_preview_agente_e_instalacion_leen_el_mismo_fomod(

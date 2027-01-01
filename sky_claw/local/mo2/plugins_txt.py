@@ -14,6 +14,7 @@ MO2 lo escribe en UTF-8.
 from __future__ import annotations
 
 import codecs
+import re
 
 __all__ = ["codificacion_de_plugins", "texto_de_plugins", "texto_de_plugins_tolerante"]
 
@@ -41,6 +42,12 @@ def texto_de_plugins(datos: bytes) -> str:
     return datos.decode(codificacion_de_plugins(datos))
 
 
+#: Lo que delata una lista UTF-8 dañada: una letra ``À``-``ÿ`` o un signo como ``’`` enteros (en cp1252 serían ``Ã`` o
+#: ``â€`` más un símbolo), o dos letras no ASCII seguidas. Un par suelto (``É…``) no prueba nada, por más que se repita.
+#: La duda que queda (``MAÇÃ….esp`` en cp1252) no tiene salida: esos mismos bytes también son UTF-8.
+_UTF8_DANADO = re.compile("[À-ÿ\u2000-\u203f]|[^\x00-\x7f\ufffd]{2}")
+
+
 def texto_de_plugins_tolerante(datos: bytes) -> str:
     """Como :func:`texto_de_plugins`, para quien prefiere un nombre roto antes que perder la lista entera."""
     sin_bom = datos.removeprefix(codecs.BOM_UTF8)
@@ -48,15 +55,6 @@ def texto_de_plugins_tolerante(datos: bytes) -> str:
         return sin_bom.decode("utf-8")
     except UnicodeDecodeError:
         como_utf8 = sin_bom.decode("utf-8", errors="replace")
-    rotos = como_utf8.count("\ufffd")
-    enteros = sum(not letra.isascii() for letra in como_utf8) - rotos
-    # Es una lista UTF-8 dañada, y leerla como cp1252 rompería todos los acentos sanos, si trae BOM, una letra
-    # ``À``-``ÿ`` entera (en cp1252 sería ``Ã`` más un símbolo) o más letras enteras que bytes rotos. Una secuencia
-    # válida sola no alcanza: ``É…`` en una lista sana de Windows también lo es.
-    acentuada = any("À" <= letra <= "ÿ" for letra in como_utf8)
-    if len(sin_bom) != len(datos) or acentuada or enteros > rotos:
+    if len(sin_bom) != len(datos) or _UTF8_DANADO.search(como_utf8):
         return como_utf8
-    try:
-        return texto_de_plugins(datos)
-    except UnicodeDecodeError:
-        return como_utf8 if enteros else sin_bom.decode("cp1252", errors="replace")
+    return sin_bom.decode("cp1252", errors="replace")

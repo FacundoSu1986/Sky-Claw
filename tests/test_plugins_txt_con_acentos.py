@@ -162,19 +162,24 @@ def test_una_lista_utf8_con_un_byte_roto_no_se_lee_como_cp1252(bom: bytes, roto:
     assert [f"*{p}" for p in PLUGINS] == lineas[2:5]
 
 
+@pytest.mark.parametrize("sano", ["*Niño.esp", "*Elf’s.esp"])
 @pytest.mark.parametrize("roto", [b"# roto \xff\n", b"*Espa\xc3\n"], ids=["byte suelto", "acento cortado"])
-def test_un_solo_acento_entero_alcanza_para_reconocer_la_lista_utf8_danada(roto: bytes) -> None:
-    assert texto_de_plugins_tolerante(roto + "*Niño.esp\n".encode()).splitlines()[1] == "*Niño.esp"
+def test_un_solo_signo_entero_alcanza_para_reconocer_la_lista_utf8_danada(roto: bytes, sano: str) -> None:
+    assert texto_de_plugins_tolerante(roto + f"{sano}\n".encode()).splitlines()[1] == sano
 
 
 def test_una_lista_utf8_danada_en_otro_alfabeto_conserva_sus_nombres() -> None:
     assert texto_de_plugins_tolerante(b"# \xff\n" + "*Мод.esp\n".encode()).splitlines()[1] == "*Мод.esp"
 
 
-def test_una_lista_sana_de_windows_con_bytes_que_parecen_utf8_se_lee_igual_que_la_estricta() -> None:
+@pytest.mark.parametrize(
+    "dudosos", ["*CAFÉ….esp\r\n", "*CAFÉ….esp\r\n*THÉ….esp\r\n*ÎLÉ™.esp\r\n"], ids=["uno", "varios"]
+)
+def test_una_lista_sana_de_windows_con_bytes_que_parecen_utf8_se_lee_igual_que_la_estricta(dudosos: str) -> None:
     """``É…`` en cp1252 es un par UTF-8 válido: el tolerante no puede romper por eso la ``ñ`` de al lado."""
-    datos = "*CAFÉ….esp\r\n*España.esp\r\n".encode("cp1252")
-    assert texto_de_plugins_tolerante(datos) == texto_de_plugins(datos) == "*CAFÉ….esp\r\n*España.esp\r\n"
+    texto = f"{dudosos}*España.esp\r\n"
+    datos = texto.encode("cp1252")
+    assert texto_de_plugins_tolerante(datos) == texto_de_plugins(datos) == texto
 
 
 @pytest.mark.parametrize("codificacion", ["utf-8", "cp1252"])
