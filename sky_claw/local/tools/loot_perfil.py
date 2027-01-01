@@ -11,6 +11,7 @@ from typing import Any
 from sky_claw.app.db.load_order_coordination import LoadOrderTransaction
 from sky_claw.local.loot.orden_perfil import OrdenIncompatibleError, OrdenPerfil
 from sky_claw.local.loot.outcome import LoadOrderSemanticState, parse_load_order_bytes
+from sky_claw.local.mo2.plugins_txt import texto_de_plugins_tolerante
 from sky_claw.local.mo2.vfs_attestation import _always_active_plugins
 from sky_claw.local.tools.stage_readiness import capturar_perfil, construir_evidencia_frescura
 
@@ -154,9 +155,5 @@ class PerfilLoot:
         return construir_evidencia_frescura(self.esperada)
 
     def nombres(self) -> list[str]:
-        datos = _contenido(self.esperada, self.archivos[-1])
-        try:
-            texto = datos.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            texto = datos.decode("latin-1")
+        texto = texto_de_plugins_tolerante(_contenido(self.esperada, self.archivos[-1]))
         return [linea.removeprefix("*") for linea in texto.splitlines() if linea and not linea.startswith("#")]

@@ -26,6 +26,7 @@ from sky_claw.local.loot.outcome import entradas_de_plugins
 from sky_claw.local.mo2 import brokered_synthesis, plugin_sources, vfs_worker, wb315_posteriores
 from sky_claw.local.mo2.plugins_txt import codificacion_de_plugins, texto_de_plugins, texto_de_plugins_tolerante
 from sky_claw.local.tools import dyndolod_guia, loot_service, stage_readiness, synthesis_activacion, synthesis_runner
+from sky_claw.local.tools.loot_perfil import PerfilLoot
 from sky_claw.local.tools.wrye_bash_asistida import EstadoEnPlugins, estado_en_plugins_txt
 from sky_claw.local.validators import etapas_previas_lods
 
@@ -152,6 +153,20 @@ def test_el_lector_tolerante_conserva_los_acentos_del_resto(roto: bytes) -> None
     assert [f"*{p}" for p in PLUGINS] == lineas[1:4]
 
 
+@pytest.mark.parametrize("bom", [b"", codecs.BOM_UTF8], ids=["sin BOM", "con BOM"])
+def test_una_lista_utf8_con_un_byte_roto_no_se_lee_como_cp1252(bom: bytes) -> None:
+    lineas = texto_de_plugins_tolerante(bom + b"# roto \x81\n" + TEXTO.encode("utf-8")).splitlines()
+    assert [f"*{p}" for p in PLUGINS] == lineas[2:5]
+
+
+@pytest.mark.parametrize("codificacion", ["utf-8", "cp1252"])
+def test_el_perfil_vfs_de_loot_lee_los_signos_que_latin1_no_tiene(tmp_path: pathlib.Path, codificacion: str) -> None:
+    """``’`` y ``…`` sólo existen en cp1252: con ``latin-1`` salían caracteres de control y el ``…`` cortaba la fila."""
+    nombres = ["L’Épée.esp", "Fin….esp"]
+    datos = "".join(f"*{n}\r\n" for n in nombres).encode(codificacion)
+    assert PerfilLoot(tmp_path, tmp_path, _captura(datos)).nombres() == nombres
+
+
 # ── Censo ────────────────────────────────────────────────────────────────────────
 #: Quién interpreta una lista de plugins y cómo resuelve la codificación. Un módulo nuevo rompe el censo a propósito.
 CENSO = {
@@ -163,7 +178,7 @@ CENSO = {
     "sky_claw/local/mo2/wb315_candidate_lab.py": "lee las listas fijas que él mismo escribió",
     "sky_claw/local/mo2/wb315_primarios.py": "ya aceptaba cp1252",
     "sky_claw/local/tools/grass_publicacion.py": "latin-1: huella de bytes",
-    "sky_claw/local/tools/loot_perfil.py": "ya aceptaba cp1252",
+    "sky_claw/local/tools/loot_perfil.py": "plugins_txt",
     "sky_claw/local/tools/stage_readiness.py": "plugins_txt",
 }
 

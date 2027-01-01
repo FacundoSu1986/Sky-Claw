@@ -3,7 +3,8 @@
 MO2 escribe ``plugins.txt`` con la página de códigos de Windows (``QStringConverter::Encoding::System`` en
 ``CreationGamePlugins::writePluginList``) y LOOT en Windows-1252. Un plugin con acento o eñe deja entonces un
 archivo que NO es UTF-8 válido y está sano: leerlo como UTF-8 estricto frena las etapas, y con ``replace`` rompe
-el nombre y ya no coincide con el archivo de ``Data``.
+el nombre y ya no coincide con el archivo de ``Data``. Otras páginas de códigos (cp1250, cp1251) no se reconocen:
+se leen como cp1252.
 
 Todo lector que necesite los NOMBRES pasa por acá. Los que sólo comparan identidad de bytes
 (``vfs_attestation``, ``grass_publicacion``) usan ``latin-1`` a propósito y no cambian. ``modlist.txt`` no entra:
@@ -45,9 +46,7 @@ def texto_de_plugins_tolerante(datos: bytes) -> str:
     try:
         return texto_de_plugins(datos)
     except UnicodeDecodeError:
-        datos = datos.removeprefix(codecs.BOM_UTF8)
-    try:
-        return datos.decode("utf-8")
-    except UnicodeDecodeError:
-        # Sólo se pierde el byte ilegible: como UTF-8 se romperían también todos los acentos sanos.
-        return datos.decode("cp1252", errors="replace")
+        # Con un acento UTF-8 entero (o BOM) la lista es UTF-8. Errar la codificación rompería todos los acentos
+        # sanos; acertarla pierde sólo el byte ilegible.
+        es_utf8 = datos.startswith(codecs.BOM_UTF8) or not datos.decode("utf-8", errors="ignore").isascii()
+    return datos.removeprefix(codecs.BOM_UTF8).decode("utf-8" if es_utf8 else "cp1252", errors="replace")
