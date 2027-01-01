@@ -557,6 +557,41 @@ class BodySlidePresetParams(pydantic.BaseModel):
     )
 
 
+class SinParametrosGrass(pydantic.BaseModel):
+    """Sólo el perfil de la sesión. El cliente no elige rutas, plugins ni permisos."""
+
+    model_config = pydantic.ConfigDict(strict=True, extra="forbid")
+
+
+class GenerarGrassParams(SinParametrosGrass):
+    """La selección de mundos la resuelve xEdit para el perfil efectivo."""
+
+    mode: Literal["new", "resume", "rebuild"] = "new"
+    rebuild_approval: Literal["REBUILD"] | None = pydantic.Field(
+        default=None, description="Only repeat REBUILD when the operator explicitly requested replacing the cache."
+    )
+
+    @pydantic.model_validator(mode="after")
+    def _confirmar_reconstruccion(self) -> GenerarGrassParams:
+        if (self.mode == "rebuild") != (self.rebuild_approval == "REBUILD"):
+            raise ValueError("Sólo reconstruir desde cero exige escribir REBUILD.")
+        return self
+
+
+class SynthesisStatusParams(pydantic.BaseModel):
+    """Continuación opcional sobre los cambios de activación de una corrida concreta."""
+
+    model_config = pydantic.ConfigDict(strict=True, extra="forbid")
+
+    trabajo_id: str | None = pydantic.Field(
+        default=None, min_length=1, max_length=128, description="Use the same trabajo_id for every page."
+    )
+    desde_cambio: int = pydantic.Field(default=0, ge=0, description="Use siguiente_cambio to continue.")
+    desde_caracter: int = pydantic.Field(
+        default=0, ge=0, description="Use siguiente_caracter only to continue a fragmento_cambio."
+    )
+
+
 class RunSynthesisParams(pydantic.BaseModel):
     """Parámetros del tool LLM ``run_synthesis`` (PR-4b1, ADR 0019 §2.6).
 
@@ -606,6 +641,7 @@ class RestoreModParams(UninstallModParams):
 
 __all__ = [
     "RunSynthesisParams",
+    "SynthesisStatusParams",
     "AdmitirPluginNativoParams",
     "AnalyzeConflictsParams",
     "AuditarPluginNativoParams",

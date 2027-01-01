@@ -475,6 +475,7 @@ class BridgeLaunchController:
         job_empty_timeout_s: float = _JOB_EMPTY_TIMEOUT_S,
         job_empty_poll_s: float = _JOB_EMPTY_POLL_S,
         native_launcher: KernelLauncher | None = None,
+        cierre_mo2: threading.Event | None = None,
     ) -> None:
         worker = worker_executable.resolve()
         if not worker.is_file() or worker.is_symlink():
@@ -487,6 +488,7 @@ class BridgeLaunchController:
         self._send_event = send_event
         self._job_factory = job_factory or Win32JobObject
         self._native_launcher = native_launcher
+        self._cierre_mo2 = cierre_mo2
         self._process_waiter = process_waiter or wait_for_process_handle
         self._process_handle_closer = process_handle_closer or close_process_handle
         if breakaway_checker is not None:
@@ -508,6 +510,22 @@ class BridgeLaunchController:
         self._launching = 0
         self._terminalidad_incierta = False
         self._orden_loot: tuple[str, str] | None = None
+        self._origen_wb315: tuple[str, str] | None = None
+
+    def admitir_wb315(self, job_id: str, perfil: str, consumir: bool) -> bool:
+        """La entrega de LOOT y la primera activación tienen consumos independientes."""
+        with self._lock:
+            if (
+                self._origen_wb315 != (job_id, perfil)
+                or self._stopping
+                or self._terminalidad_incierta
+                or self._jobs
+                or self._launching
+            ):
+                return False
+            if consumir:
+                self._origen_wb315 = None
+            return True
 
     def consumir_orden_loot(self, job_id: str, perfil: str) -> bool:
         """Sólo el último ordenamiento cerrado permite una entrega en el hilo de MO2."""
@@ -523,6 +541,7 @@ class BridgeLaunchController:
             if self._launching:
                 raise BridgeCommandError("la instancia MO2 ya tiene un lanzamiento en curso")
             self._orden_loot = None
+            self._origen_wb315 = None
             self._launching += 1
 
         def before_start() -> None:
@@ -559,6 +578,10 @@ class BridgeLaunchController:
             if self._jobs:
                 raise BridgeCommandError("la instancia MO2 ya tiene un worker activo")
             self._monitors = {monitor for monitor in self._monitors if monitor.is_alive()}
+            # Hay un solo lanzamiento activo. El monitor toma la foto bajo este mismo lock
+            # antes de retirar el Job. Un segundo launch rechazado nunca le borra la marca.
+            if self._cierre_mo2 is not None:
+                self._cierre_mo2.clear()
         self._ready_checker()
         self._breakaway_checker()
         if request.refresh_profile:
@@ -728,6 +751,7 @@ class BridgeLaunchController:
                 if incierta:
                     self._terminalidad_incierta = True
                 empty_without_termination = empty_on_first_check and not running.forced_termination_requested
+                cierre_mo2 = None if self._cierre_mo2 is None else self._cierre_mo2.is_set() or self._stopping
                 # Acreditar el cierre sigue siendo independiente de LOOT. Sólo el monitor
                 # del lanzamiento que registramos puede entregar el orden en esta sesión.
                 if self._jobs.get(running.request.job_id) is running:
@@ -740,6 +764,7 @@ class BridgeLaunchController:
                         and running.request.asentar_loot
                     ):
                         self._orden_loot = running.request.job_id, running.request.profile
+                        self._origen_wb315 = self._orden_loot
         if self._log_info is not None:
             # El evento que sigue (``worker_exit`` o el error de terminación) es lo que el broker espera para decidir:
             # el log no puede impedir ninguno de los dos.
@@ -775,6 +800,8 @@ class BridgeLaunchController:
             "job_empty_without_termination": empty_without_termination,
             "job_object": running.request.job_object,
         }
+        if cierre_mo2 is not None:
+            event["mo2_close_requested"] = cierre_mo2
         if wait_error is not None:
             event["message"] = wait_error
         self._send_event(event)

@@ -26,9 +26,11 @@ from sky_claw.local.tools._process import IncompleteOutputError, OutputLimitExce
 
 PROTOCOLO_MCP = "2025-06-18"
 NOMBRE_SERVIDOR = "xedit-bridge"
-#: Rango de versiones del bridge que este cliente entiende: >= 1.1.0 (admisión de plugins reales) y < 2.
+#: La auditoría y la admisión originales no cambiaron de contrato desde 1.1.0. El catálogo completo exige
+#: 2.0.0: desde ahí se publica una vista previa por sus huellas y no un plan. Tope: < 3.
 VERSION_MINIMA = (1, 1, 0)
-VERSION_TOPE = (2, 0, 0)
+VERSION_CATALOGO = (2, 0, 0)
+VERSION_TOPE = (3, 0, 0)
 #: Margen sobre el timeout del motor: hashes de integridad, carga de masters y cierre del bridge.
 MARGEN_TIMEOUT_S = 60.0
 TIMEOUT_ADMISION_S = 900.0
@@ -115,6 +117,10 @@ def _es_ignorable(c: str) -> bool:
 
 class BridgeError(RuntimeError):
     """Falla del bridge o del protocolo. Nunca es un veredicto sobre el plugin auditado."""
+
+
+class ReciboAdmisionIlegibleError(BridgeError):
+    """El proceso de admisión ya terminó, pero su stdout no es UTF-8 válido."""
 
 
 def _es_interprete_python(comando: PurePath, *, windows: bool) -> bool:
@@ -213,7 +219,9 @@ class InstalacionBridge:
 
     def comando(self, script: str, *args: str) -> list[str]:
         # -I -S -B: el mismo arranque aislado y sin bytecode que documenta el bridge.
-        return [str(self.python), "-I", "-S", "-B", str(self.raiz / script), str(self.config), *args]
+        # Incluso un run_admit antiguo que use print sin escapar Unicode debe emitir UTF-8 por el pipe.
+        modo = ["-X", "utf8"] if script == "run_admit.py" else []
+        return [str(self.python), "-I", "-S", "-B", *modo, str(self.raiz / script), str(self.config), *args]
 
 
 @dataclass(frozen=True)
@@ -250,17 +258,12 @@ def _version(texto: Any) -> tuple[int, int, int]:
 
 
 def _decodificar(salida: bytes, *, utf8_estricto: bool = False) -> str:
-    """Decodifica la salida del bridge.
-
-    ``run_mcp.py`` fija UTF-8 en su protocolo: con ``utf8_estricto`` un byte inválido es un bridge roto
-    (``BridgeError``), nunca un texto «arreglado» con reemplazos. ``run_admit.py`` imprime con la
-    codificación de la consola (cp1252) cuando su salida es un pipe, así que ahí se admite el respaldo.
-    """
+    """MCP y admisión exigen UTF-8. Solo stderr y la consola de bridge.py admiten cp1252."""
     try:
         return salida.decode("utf-8")
     except UnicodeDecodeError as exc:
         if utf8_estricto:
-            raise BridgeError("la salida del protocolo MCP del xEdit Bridge no es UTF-8 válido") from exc
+            raise BridgeError("la salida del xEdit Bridge no es UTF-8 válido") from exc
         return salida.decode("cp1252", errors="replace")
 
 
@@ -289,9 +292,8 @@ async def _ejecutar(
     *,
     timeout: float,
     entrada: bytes | None = None,
-    utf8_estricto: bool = False,
     responder: Callable[[bytes], bytes | None] | None = None,
-) -> tuple[str, str, int]:
+) -> tuple[bytes, str, int]:
     entorno = _construir_entorno(instalacion.entorno)
     try:
         stdout, stderr, codigo = await run_capture(
@@ -314,7 +316,7 @@ async def _ejecutar(
         raise BridgeError(f"respuesta de xEdit Bridge demasiado grande: {exc}") from exc
     except OSError as exc:  # ejecutable ausente, acceso denegado, estado indeterminado de run_capture
         raise BridgeError(f"no se pudo lanzar el xEdit Bridge: {exc}") from exc
-    return _decodificar(stdout, utf8_estricto=utf8_estricto), _decodificar(stderr), codigo
+    return stdout, _decodificar(stderr), codigo
 
 
 async def auditar_plugin(
@@ -370,6 +372,8 @@ async def llamar_mcp(
     esperado = 1
     version = ""
     trabajo = None
+    # El informe de una vista siempre viene en páginas, aunque no haya nada recortado.
+    recorte = _Recorte(nombre, dict(argumentos)) if nombre == "xedit_patch_details" else None
     final: RespuestaAuditoria | None = None
 
     def pedir(tool: str, params: dict[str, Any]) -> bytes:
@@ -380,7 +384,7 @@ async def llamar_mcp(
         )
 
     def responder(linea: bytes) -> bytes | None:
-        nonlocal version, final, trabajo
+        nonlocal version, final, trabajo, recorte
         try:
             respuesta = json.loads(_decodificar(linea, utf8_estricto=True))
         except (ValueError, RecursionError) as exc:
@@ -398,10 +402,10 @@ async def llamar_mcp(
             if info.get("name") != NOMBRE_SERVIDOR:
                 raise BridgeError("el servidor no es el xEdit Bridge")
             version = str(info.get("version"))
-            minima = VERSION_MINIMA if auditoria_legacy else (1, 6, 0)
+            minima = VERSION_MINIMA if auditoria_legacy else VERSION_CATALOGO
             if not minima <= _version(version) < VERSION_TOPE:
                 raise BridgeError(
-                    f"versión del xEdit Bridge no soportada: {version}, se requiere >= {'.'.join(map(str, minima))} y <2"
+                    f"versión del xEdit Bridge no soportada: {version}, se requiere >= {'.'.join(map(str, minima))} y <3"
                 )
             params = argumentos
             if auditoria_legacy and _version(version) >= (1, 6, 0):
@@ -410,6 +414,12 @@ async def llamar_mcp(
             return _linea({"jsonrpc": "2.0", "method": "notifications/initialized"}) + pedir(nombre, params)
         entrega = _resultado_mcp(resultado, version)
         payload = entrega.payload
+        if recorte is not None:
+            cursor = recorte.sumar(payload)
+            if cursor is not None:
+                return pedir(recorte.tool, {**recorte.clave, "cursor": cursor})
+            final = RespuestaAuditoria(payload=recorte.completar(), version=version)
+            return None
         if payload.get("status") == "running":
             job = payload.get("job_id")
             if (
@@ -423,22 +433,94 @@ async def llamar_mcp(
                 raise BridgeError("el bridge devolvió un trabajo inválido")
             trabajo = job
             return pedir("xedit_job", {"job_id": job})
+        # Un informe nativo recortado no se rearma: no acredita la auditoría y hay que repetirla.
+        recorte = None if nombre == "xedit_check" else _Recorte.de(payload)
+        if recorte is not None:
+            return pedir(recorte.tool, dict(recorte.clave))
         final = entrega
         return None
 
-    _, stderr, codigo = await _ejecutar(
+    stdout, stderr, codigo = await _ejecutar(
         instalacion,
         instalacion.comando("run_mcp.py"),
         timeout=plazo,
         entrada=inicio,
-        utf8_estricto=True,
         responder=responder,
     )
+    _decodificar(stdout, utf8_estricto=True)
     if codigo != 0:
         raise BridgeError(f"el xEdit Bridge terminó con código {codigo}: {stderr.strip()[-300:]}")
     if final is None:
         raise BridgeError("el xEdit Bridge no devolvió un resultado final")
     return final
+
+
+@dataclass
+class _Recorte:
+    """Una respuesta que el bridge recortó y guardó entera, para pedirla por páginas en la misma sesión.
+
+    Las vistas previas salen por ``xedit_patch_details``, que entrega ``review_token`` recién en la última
+    página, y el resto por ``xedit_result``. Una página fuera de lugar o un total que no cierra es un error.
+    """
+
+    tool: str
+    clave: dict[str, str]
+    partes: list[str] = field(default_factory=list)
+    leidos: int = 0
+    total: int | None = None
+    token: str | None = None
+
+    @classmethod
+    def de(cls, payload: dict[str, Any]) -> _Recorte | None:
+        if payload.get("mcp_response_truncated") is not True:
+            return None
+        preview = _objeto(payload.get("untrusted_data")).get("preview_id")
+        if isinstance(preview, str) and re.fullmatch(r"[a-f0-9]{16}", preview):
+            return cls("xedit_patch_details", {"preview_id": preview})
+        resultado = payload.get("result_id")
+        if isinstance(resultado, str) and re.fullmatch(r"[a-f0-9]{32}", resultado):
+            return cls("xedit_result", {"result_id": resultado})
+        return None
+
+    def sumar(self, payload: dict[str, Any]) -> str | None:
+        """Agrega una página y devuelve el cursor de la siguiente, o ``None`` si era la última."""
+        if payload["ok"] is not True and payload.get("errors"):
+            raise BridgeError(f"el xEdit Bridge no entregó la respuesta completa: {payload['errors']}")
+        datos = _objeto(payload.get("untrusted_data"))
+        parte, total, cursor = datos.get("chunk"), datos.get("total_chars"), datos.get("next_cursor")
+        if (
+            payload["ok"] is not True
+            or payload.get("mcp_response_truncated", False) is not False
+            or not isinstance(parte, str)
+            or not parte
+            or type(total) is not int
+            or self.total not in (None, total)
+            or type(datos.get("offset")) is not int
+            or datos["offset"] != self.leidos
+            or not (cursor is None or isinstance(cursor, str))
+            or any(datos.get(k) != v for k, v in self.clave.items())
+        ):
+            raise BridgeError("no se pudo recuperar la respuesta completa del xEdit Bridge")
+        self.partes.append(parte)
+        self.leidos += len(parte)
+        self.total = total
+        if (cursor is None) != (self.leidos == total):
+            raise BridgeError("la respuesta recuperada del xEdit Bridge no coincide con su tamaño")
+        self.token = datos.get("review_token")
+        return cursor
+
+    def completar(self) -> dict[str, Any]:
+        try:
+            entero = json.loads("".join(self.partes))
+        except (ValueError, RecursionError) as exc:
+            raise BridgeError("la respuesta recuperada del xEdit Bridge no es JSON") from exc
+        if not isinstance(entero, dict):
+            raise BridgeError("la respuesta recuperada del xEdit Bridge no es un objeto")
+        if self.tool == "xedit_patch_details":
+            return {"ok": True, "untrusted_data": {**entero, "review_complete": True, "review_token": self.token}}
+        if not isinstance(entero.get("ok"), bool):
+            raise BridgeError("la respuesta recuperada del xEdit Bridge no trae un ok booleano")
+        return entero
 
 
 def _resultado_mcp(resultado: Any, version: str) -> RespuestaAuditoria:
@@ -507,18 +589,22 @@ async def _admitir(
 ) -> dict[str, Any]:
     perfil = _validar_componente("perfil", perfil)
     instalacion.validar()
-    stdout, stderr, codigo = await _ejecutar(
+    stdout, _, codigo = await _ejecutar(
         instalacion,
         instalacion.comando("run_admit.py", "--mo2", str(mo2), "--profile", perfil, *opciones),
         timeout=timeout_s,
     )
-    lineas = [linea for linea in stdout.splitlines() if linea.strip()]
+    try:
+        texto = stdout.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ReciboAdmisionIlegibleError("el recibo de admisión no es UTF-8 válido") from exc
+    lineas = [linea for linea in texto.splitlines() if linea.strip()]
     try:
         datos = json.loads(lineas[-1]) if lineas else None
     except json.JSONDecodeError:
         datos = None
     if not isinstance(datos, dict) or not isinstance(datos.get("ok"), bool):
-        raise BridgeError(f"run_admit.py no devolvió JSON (código {codigo}): {(stdout + stderr).strip()[-300:]}")
+        raise BridgeError(f"run_admit.py no devolvió JSON (código {codigo}): {texto.strip()[-300:]}")
     if datos["ok"] and codigo != 0:
         raise BridgeError(f"run_admit.py informó ok con código {codigo}")
     return datos
@@ -532,16 +618,22 @@ async def ejecutar_consola(instalacion: InstalacionBridge, args: list[str]) -> i
             raise BridgeError("mcp usa la instalación configurada, sin argumentos adicionales")
         os.chdir(instalacion.raiz)
         os.execve(instalacion.python, instalacion.comando("run_mcp.py"), _construir_entorno(instalacion.entorno))
-    if args[0] == "admit":
+    es_admision = args[0] == "admit"
+    if es_admision:
         comando = instalacion.comando("run_admit.py", *args[1:])
     else:
         comando = [str(instalacion.python), "-I", "-S", "-B", str(instalacion.raiz / "bridge.py"), *args]
-    # argparse imprime la ayuda antes de que el bridge fije UTF-8. En Windows puede ser cp1252.
-    salida, errores, codigo = await _ejecutar(instalacion, comando, timeout=6000)
-    if salida:
-        print(salida.replace("\r\n", "\n"), end="")
+    # La ayuda de bridge.py puede venir en cp1252. run_admit.py arranca en modo UTF-8.
+    stdout, errores, codigo = await _ejecutar(instalacion, comando, timeout=6000)
     if errores:
         print(errores.replace("\r\n", "\n"), file=sys.stderr, end="")
+    try:
+        salida = _decodificar(stdout, utf8_estricto=es_admision)
+    except BridgeError as exc:
+        print(exc, file=sys.stderr)
+        return codigo or 1
+    if salida:
+        print(salida.replace("\r\n", "\n"), end="")
     return codigo
 
 
@@ -550,6 +642,7 @@ __all__ = [
     "LARGO_MAXIMO_NOMBRE_VISIBLE",
     "PATRON_PLUGIN",
     "BridgeError",
+    "ReciboAdmisionIlegibleError",
     "InstalacionBridge",
     "RespuestaAuditoria",
     "admitir_plugin",

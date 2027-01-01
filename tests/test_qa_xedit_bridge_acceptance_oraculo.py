@@ -22,8 +22,9 @@ from sky_claw.app.agent.tools.xedit_bridge_tools import GestorDeAdmisionesNativa
 from sky_claw.app.security.hitl import Decision, HITLGuard
 from sky_claw.local.tools.xedit_bridge_service import ContextoAdmision
 
-RUN_ID = "20261115_201029_926e80"
-RUNS = "G:/QA/inst/Laboratorio/Temporales/Bridge/runs"
+RUN_ID = "926e80aa11bb22cc"
+OTRA_CORRIDA = "a" * 16
+RUNS = "G:/QA/Bridge/.bridge/0123456789ab/work/runs"
 RUTA_HARNESS = Path(__file__).resolve().parents[1] / "scripts" / "qa" / "xedit_bridge_real_acceptance.py"
 
 
@@ -38,7 +39,8 @@ def _cargar() -> types.ModuleType:
 
 h = _cargar()
 BYTES_FIXTURE = b"FIXTURE-T0"
-ID_VALIDO = "20261115-200956-486e92"
+ID_VALIDO = "486e92aa11bb22cc"
+BASE = f"admissions/{ID_VALIDO}"
 
 
 class ServicioFalso:
@@ -55,10 +57,11 @@ class ServicioFalso:
 
     async def admitir(self, plugin: str, *, contexto: Any = None, requerir_contexto: bool = False) -> dict[str, Any]:
         self.llamadas.append({"plugin": plugin, "contexto": contexto, "requerir_contexto": requerir_contexto})
-        destino = self.ctx.admitidos / "Data" / plugin
-        destino.parent.mkdir(parents=True, exist_ok=True)
-        destino.write_bytes(self.contenido)
-        (self.ctx.admitidos / "admissions.json").write_text(json.dumps({"plugins": [plugin]}), encoding="utf-8")
+        carpeta = self.ctx.admitidos / ID_VALIDO
+        (carpeta / "Data").mkdir(parents=True, exist_ok=True)
+        (carpeta / "Data" / plugin).write_bytes(self.contenido)
+        (carpeta / "manifest.json").write_text("{}", encoding="utf-8")
+        (self.ctx.lab / "admissions.json").write_text(json.dumps({"plugins": [plugin]}), encoding="utf-8")
         if self.resultado is not None:
             return {"plugin": plugin, **self.resultado}
         return {"plugin": plugin, "success": True, "message": "", "admission_id": ID_VALIDO, "copiados": [plugin]}
@@ -138,7 +141,7 @@ def test_controles_positivos_t1_y_t2_pasan_con_el_guard_real(tmp_path: Path) -> 
     async def ambos() -> tuple[dict[str, Any], dict[str, Any]]:
         # Un solo event loop: la Queue del contexto queda ligada al loop (py3.12).
         primero = await _t1(ctx)
-        assert not (ctx.admitidos / "Data").exists()  # denegada: nada copiado
+        assert not any(ctx.admitidos.iterdir())  # denegada: nada copiado
         ctx.avisos.clear()
         return primero, await _t2(ctx)
 
@@ -197,7 +200,7 @@ def _auditoria(**cambios: Any) -> dict[str, Any]:
         "errores_nativos": 1,
         "hallazgos": [{"signature": "LVLI", "formid": h.FORMID_HALLAZGO}],
         "integridad": "PASS",
-        "bridge_version": "1.1.0",
+        "bridge_version": "2.0.0",
         "run_id": RUN_ID,
         "log_path": f"{RUNS}/{RUN_ID}/run.log",
     }
@@ -241,9 +244,7 @@ def _auditoria_falsa(ctx: Any) -> Any:
 
 def test_negativa_4_una_respuesta_mcp_malformada_aceptada_da_fail(tmp_path: Path) -> None:
     async def auditor_que_acepta(_plugin: str) -> str:
-        return json.dumps(
-            {"plugin": h.PLUGIN_VALIDO, "success": True, "aprobado": True, "run_id": "20261115_000000_aaaaaa"}
-        )
+        return json.dumps({"plugin": h.PLUGIN_VALIDO, "success": True, "aprobado": True, "run_id": OTRA_CORRIDA})
 
     ctx = _montar(tmp_path, auditor=auditor_que_acepta)
 
@@ -259,6 +260,35 @@ def test_negativa_4_una_respuesta_mcp_malformada_aceptada_da_fail(tmp_path: Path
     assert any("fue aprobada" in " ".join(r["fallas"]) for r in casos)
     assert all("success distinto de False" in " ".join(r["fallas"]) for r in casos)
     assert all("exactamente una vez" in " ".join(r["fallas"]) for r in casos)  # el cliente real no se invocó
+
+
+def test_cada_respuesta_invalida_llega_al_cliente_real_y_falla_por_su_motivo(tmp_path: Path) -> None:
+    """El doble sustituye el proceso, no la lectura: si las líneas no llegan al cliente, el caso no prueba nada."""
+    from sky_claw.local.tools.xedit_bridge_service import XEditBridgeService
+    from tests.test_xedit_bridge_client import _raiz
+
+    rutas = types.SimpleNamespace(get_xedit_bridge_root=lambda: raiz)
+    raiz = _raiz(tmp_path, "limpio")
+    servicio = XEditBridgeService(rutas)  # type: ignore[arg-type]
+
+    async def auditor(plugin: str) -> str:
+        return json.dumps(await servicio.auditar(plugin))
+
+    ctx = _montar(tmp_path, auditor=auditor)
+    _correr(_correr_mcp_sin_detener(ctx))
+
+    assert set(h.salidas_mcp_invalidas()) == set(h.CASOS_MCP)
+    assert [(r["prueba"], r["fallas"]) for r in ctx.resultados if r["veredicto"] != "PASS"] == []
+    mensajes = [r["datos"]["json"]["message"] for r in ctx.resultados if "json" in r["datos"]]
+    assert len(set(mensajes)) == len(h.CASOS_MCP)
+    assert not (raiz / "recibido.json").exists()  # el proceso del bridge nunca se lanzó
+
+
+@pytest.mark.parametrize("caso", sorted(h.CASOS_MCP))
+def test_un_rechazo_por_otro_motivo_no_cuenta(caso: str) -> None:
+    cuerpo = {"success": False, "aprobado": False, "message": "el xEdit Bridge no devolvió un resultado final"}
+    fallas = h.evaluar(f"T4_mcp_invalida/{caso}", {"json": cuerpo, "llamadas_al_proceso": 1})
+    assert any("motivo" in f for f in fallas)
 
 
 async def _correr_mcp_sin_detener(ctx: Any) -> None:
@@ -317,6 +347,10 @@ def test_un_oraculo_que_lanza_nunca_cuenta_como_pass(monkeypatch: pytest.MonkeyP
         ({"aprobado": True}, "aprobado no es False"),
         ({"hallazgos": [{"formid": "00000001"}]}, "FormID"),
         ({"run_id": "no-es-un-run-id"}, "run_id inválido"),
+        ({"run_id": "20261115_201029_926e80"}, "run_id inválido"),  # formato de la 1.x
+        ({"bridge_version": "1.6.0"}, "bridge_version inesperada"),
+        ({"bridge_version": "3.0.0"}, "bridge_version inesperada"),
+        ({"bridge_version": None}, "bridge_version inesperada"),
         ({"integridad": "FAIL"}, "integridad no es PASS"),
         ({"errores_nativos": 0}, "errores_nativos < 1"),
     ],
@@ -344,9 +378,9 @@ def test_no_admitido_falla_si_se_ejecuto_una_auditoria_nativa() -> None:
         "admitidos_intactos": True,
     }
     assert h.oraculo_no_admitido(bueno) == []
-    con_corrida = {**bueno, "corridas_nuevas": ["20261115_000000_aaaaaa"]}
+    con_corrida = {**bueno, "corridas_nuevas": [OTRA_CORRIDA]}
     assert any("corrida nativa" in f for f in h.oraculo_no_admitido(con_corrida))
-    con_run_id = {**bueno, "json": {**bueno["json"], "run_id": "20261115_000000_aaaaaa"}}
+    con_run_id = {**bueno, "json": {**bueno["json"], "run_id": OTRA_CORRIDA}}
     assert any("auditoría" in f for f in h.oraculo_no_admitido(con_run_id))
 
 
@@ -510,7 +544,7 @@ def _datos_t2(**cambios: Any) -> dict[str, Any]:
         "resultado": {"success": True, "admission_id": ID_VALIDO, "copiados": [h.PLUGIN_VALIDO]},
         "hitl": {"respond_ack": True, "reason": "perfil «QA» de la instancia MO2 «Bin» (X/MO2QA/Bin)"},
         "contexto_aprobado": "perfil «QA» de la instancia MO2 «Bin» (X/MO2QA/Bin)",
-        "archivos_nuevos": [f"Data/{h.PLUGIN_VALIDO}", "admissions.json"],
+        "archivos_nuevos": [f"{BASE}/Data/{h.PLUGIN_VALIDO}", f"{BASE}/manifest.json", "admissions.json"],
         "archivos_modificados": [],
         "archivos_borrados": [],
         "admitidos_cambio": True,
@@ -521,16 +555,36 @@ def _datos_t2(**cambios: Any) -> dict[str, Any]:
 
 def test_t2_acepta_solo_altas_y_la_actualizacion_de_admissions_json() -> None:
     assert h.oraculo_t2(_datos_t2()) == []
-    reemplazo = _datos_t2(archivos_nuevos=[f"Data/{h.PLUGIN_VALIDO}"], archivos_modificados=["admissions.json"])
+    reemplazo = _datos_t2(
+        archivos_nuevos=[f"{BASE}/Data/{h.PLUGIN_VALIDO}", f"{BASE}/manifest.json"],
+        archivos_modificados=["admissions.json"],
+    )
     assert h.oraculo_t2(reemplazo) == []
 
 
 @pytest.mark.parametrize(
     ("cambios", "fragmento"),
     [
-        ({"archivos_borrados": ["Data/Skyrim.esm"]}, "se borraron archivos previamente admitidos"),
-        ({"archivos_modificados": ["Data/Skyrim.esm"]}, "se modificaron archivos admitidos previamente"),
-        ({"archivos_modificados": ["admissions.json", "Data/Otro.esp"]}, "se modificaron archivos admitidos"),
+        ({"archivos_borrados": ["admissions/x/Data/Skyrim.esm"]}, "se borraron archivos previamente admitidos"),
+        ({"archivos_modificados": ["admissions/x/Data/Skyrim.esm"]}, "se modificaron archivos admitidos previamente"),
+        ({"archivos_modificados": ["admissions.json", "snapshots.json"]}, "se modificaron archivos admitidos"),
+        # La copia existe, pero no en la carpeta de la admisión informada, o falta su manifiesto.
+        (
+            {"archivos_nuevos": [f"admissions/{'b' * 16}/Data/{h.PLUGIN_VALIDO}", "admissions.json"]},
+            "no hay copia física nueva",
+        ),
+        ({"archivos_nuevos": [f"{BASE}/Data/{h.PLUGIN_VALIDO}", "admissions.json"]}, "manifiesto"),
+        (
+            {
+                "archivos_nuevos": [
+                    f"{BASE}/Data/{h.PLUGIN_VALIDO}",
+                    f"{BASE}/manifest.json",
+                    "admissions.json",
+                    "snapshots.json",
+                ]
+            },
+            "fuera de la admisión",
+        ),
     ],
 )
 def test_t2_rechaza_borrar_o_pisar_plugins_admitidos_antes(cambios: dict[str, Any], fragmento: str) -> None:
@@ -541,7 +595,7 @@ def test_t2_rechaza_borrar_o_pisar_plugins_admitidos_antes(cambios: dict[str, An
 def test_t3_rechaza_una_respuesta_reutilizada_sin_corrida_nueva() -> None:
     reutilizada = _datos_auditoria(_auditoria(), corridas_nuevas=[])
     assert any("posible respuesta reutilizada" in f for f in h.oraculo_t3_hallazgo(reutilizada))
-    otra = _datos_auditoria(_auditoria(), corridas_nuevas=["20261115_999999_ffffff"])
+    otra = _datos_auditoria(_auditoria(), corridas_nuevas=[OTRA_CORRIDA])
     assert any("posible respuesta reutilizada" in f for f in h.oraculo_t3_hallazgo(otra))
 
 
@@ -561,10 +615,11 @@ def _auditar_con_log(tmp_path: Path, ruta_del_log: Any) -> dict[str, Any]:
 
 
 def test_el_log_solo_cuenta_si_esta_en_la_carpeta_de_su_corrida(tmp_path: Path) -> None:
-    corridas = tmp_path / "inst" / "Laboratorio" / "Temporales" / "Bridge" / "runs"
+    lab = h.Contexto(tmp_path, None).lab
+    corridas = lab / "work" / "runs"
     propio = corridas / RUN_ID / "run.log"
-    otra_carpeta = tmp_path / "inst" / "Laboratorio" / "otra_carpeta" / RUN_ID / "run.log"
-    otra_corrida = corridas / "20261115_000000_aaaaaa" / "run.log"
+    otra_carpeta = lab / "otra_carpeta" / RUN_ID / "run.log"
+    otra_corrida = corridas / OTRA_CORRIDA / "run.log"
     otro_nombre = corridas / RUN_ID / "otro.log"
     for ruta in (propio, otra_carpeta, otra_corrida, otro_nombre):
         ruta.parent.mkdir(parents=True, exist_ok=True)
@@ -580,6 +635,7 @@ def test_el_log_solo_cuenta_si_esta_en_la_carpeta_de_su_corrida(tmp_path: Path) 
 def test_un_fail_en_la_secuencia_real_detiene_la_corrida_sin_seguir_mutando_el_lab(tmp_path: Path) -> None:
     ctx = _montar(tmp_path, guard=GuardQueAprueba)  # T1 aprobará y copiará: resultado incorrecto
     ctx.detener_si_falla = True
+    ctx.instalado = True
     ctx.resolver = types.SimpleNamespace(
         get_mo2_instance_ini_dir=lambda: ctx.mo2,
         get_xedit_bridge_root=lambda: ctx.bridge,
@@ -592,6 +648,41 @@ def test_un_fail_en_la_secuencia_real_detiene_la_corrida_sin_seguir_mutando_el_l
     assert [r["prueba"] for r in ctx.resultados] == ["aislamiento", "T1_denegacion"]
     assert ctx.resultados[-1]["veredicto"] == "FAIL"
     assert len(ctx.servicio.llamadas) == 1  # no se lanzó T2 ni ninguna otra admisión
+
+
+def _configurar(raiz: Path, contenido: str) -> None:
+    (raiz / "Bridge").mkdir(parents=True)
+    (raiz / "Bridge" / "config.json").write_text(contenido, encoding="utf-8")
+
+
+def test_el_laboratorio_sale_de_la_instancia_del_bridge(tmp_path: Path) -> None:
+    _configurar(tmp_path, json.dumps({"instance": "0123456789ab"}))
+    ctx = h.Contexto(tmp_path, None)
+    assert ctx.instalado is True
+    assert ctx.lab == tmp_path.resolve() / "Bridge" / ".bridge" / "0123456789ab"
+
+
+@pytest.mark.parametrize("contenido", [None, "no es json", "[]", "{}", '{"instance": "../../otra"}'])
+def test_sin_un_bridge_configurado_no_corre_nada(tmp_path: Path, contenido: str | None) -> None:
+    if contenido is not None:
+        _configurar(tmp_path, contenido)
+    ctx = h.Contexto(tmp_path, None)
+    assert ctx.instalado is False
+    assert h.main(["--qa-root", str(tmp_path), "--out", str(tmp_path / "ev")]) == 2
+    assert not (tmp_path / "ev").exists()
+    # Y aunque se llegara al escenario, el aislamiento no pasa.
+    bien = {"mo2_es_qa": True, "bridge_es_qa": True, "perfil_es_qa": True, "bridge_instalado": True}
+    assert h.oraculo_aislamiento(bien) == []
+    assert h.oraculo_aislamiento({**bien, "bridge_instalado": ctx.instalado}) != []
+
+
+def test_el_inventario_cubre_la_instancia_salvo_lo_que_escribe_el_motor(tmp_path: Path) -> None:
+    ctx = h.Contexto(tmp_path, None)
+    vigilados = {"admissions.json", "snapshots.json", f"{BASE}/Data/A.esp", "engine/SSEEdit.exe", "engine/otro.txt"}
+    for relativa in (*vigilados, "work/runs/x/run.log", "engine/SSECheckForErrors_log.txt"):
+        (ctx.lab / relativa).parent.mkdir(parents=True, exist_ok=True)
+        (ctx.lab / relativa).write_text("x", encoding="utf-8")
+    assert set(ctx.estado_admitidos()) == vigilados
 
 
 def test_rearmar_cierra_el_gestor_anterior_y_no_deja_tareas_vivas(tmp_path: Path) -> None:

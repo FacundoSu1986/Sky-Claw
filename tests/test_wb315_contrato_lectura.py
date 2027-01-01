@@ -121,9 +121,10 @@ def _simular(tmp_path, monkeypatch, caso):
     motor = raiz / "candidate/gpl/SkyClawWB315LL"
     exe = motor / "SkyClawWB315LL.exe"
     _escribir(exe, b"falso")
-    monkeypatch.setattr(externo, "_IMAGEN", sha(b"falso"))
+    imagen = sha(b"falso")
+    arbol = sha(json.dumps({exe.name: imagen}, separators=(",", ":")).encode())
     monkeypatch.setattr(externo, "_CANTIDAD", 1)
-    monkeypatch.setattr(externo, "_ARBOL", sha(json.dumps({exe.name: sha(b"falso")}, separators=(",", ":")).encode()))
+    monkeypatch.setattr(externo, "_ADMITIDOS", ((imagen, arbol),))
     _escribir(raiz / "portable.json", proy.portable)
     sitio = raiz / "runs" / ID / "snapshot"
     for n in proy.inventario:

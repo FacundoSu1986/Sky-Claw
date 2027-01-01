@@ -796,7 +796,7 @@ def diagnosticar(
     except JournalCorruptoError as exc:
         return DiagnosticoDelPendiente(SalidaDelPendiente.PEDIR_AYUDA, str(exc))
     except OSError as exc:  # se cerró entretanto, o el disco no contestó: el arranque vuelve a mirar
-        return DiagnosticoDelPendiente(SalidaDelPendiente.REABRIR_PUBLICACION, str(exc))
+        return DiagnosticoDelPendiente(SalidaDelPendiente.REABRIR_PUBLICACION, str(exc), sin_comprobar=True)
     if documento.maquina != maquina:
         return DiagnosticoDelPendiente(
             SalidaDelPendiente.PEDIR_AYUDA, "la publicación es de otra máquina o no se la conoce"
@@ -833,7 +833,7 @@ def diagnosticar(
     except JournalError as exc:
         return DiagnosticoDelPendiente(SalidaDelPendiente.QUITAR_ENLACE_DEL_MOD, str(exc))
     except OSError as exc:
-        return DiagnosticoDelPendiente(SalidaDelPendiente.REABRIR_PUBLICACION, str(exc))
+        return DiagnosticoDelPendiente(SalidaDelPendiente.REABRIR_PUBLICACION, str(exc), sin_comprobar=True)
 
     if not disco.hay_target and (documento.estado is _P.PUBLICADA or (documento.habia_previo and not disco.hay_backup)):
         return DiagnosticoDelPendiente(SalidaDelPendiente.DEVOLVER_EL_MOD, f"'{target}'")

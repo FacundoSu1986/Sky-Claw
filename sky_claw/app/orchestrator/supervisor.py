@@ -198,7 +198,10 @@ class SupervisorAgent:
         # el resolver no vuelva a decidir vía MO2_PATH/auto-detección.
         self._mo2_install_dir = mo2_install_dir
         self._path_resolver = self._make_path_resolver(
-            path_validator, mo2_install_dir=mo2_install_dir, skyrim_install_dir=skyrim_install_dir
+            path_validator,
+            mo2_install_dir=mo2_install_dir,
+            skyrim_install_dir=skyrim_install_dir,
+            synthesis_exe=synthesis_cableado.cli_guardado if synthesis_cableado is not None else None,
         )
 
         # Resolver ruta de modlist: MO2_PATH env var > auto-detección > fallback WSL2
@@ -351,6 +354,7 @@ class SupervisorAgent:
         sandbox_validator: PathValidatorProtocol | None,
         mo2_install_dir: pathlib.Path | None = None,
         skyrim_install_dir: pathlib.Path | None = None,
+        synthesis_exe: pathlib.Path | None = None,
     ) -> PathResolutionService:
         """Build the MO2 path resolver.
 
@@ -375,6 +379,7 @@ class SupervisorAgent:
             profile_name=self.profile_name,
             mo2_install_dir=mo2_install_dir,
             skyrim_install_dir=skyrim_install_dir,
+            synthesis_exe=synthesis_exe,
         )
 
     def _init_rollback_components(self) -> None:
@@ -666,6 +671,10 @@ class SupervisorAgent:
         legacy preservado verbatim: ``{"status": "error", "reason": "ToolNotFound"}``.
         """
         return await self._tool_dispatcher.dispatch(tool_name, payload_dict)
+
+    async def consultar_entrada_etapa6(self) -> dict[str, Any]:
+        """Sólo lectura del guard de la instancia compuesta. No se registra como herramienta."""
+        return await self._synthesis_service.consultar_entrada_etapa6()
 
     def reset_loop_guardrail(self) -> None:
         """F1a: rearma el cortacircuitos cognitivo del dispatcher.

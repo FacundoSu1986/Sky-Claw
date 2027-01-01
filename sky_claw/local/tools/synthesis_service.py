@@ -40,9 +40,11 @@ from sky_claw.app.core.event_payloads import (
     SynthesisPipelineCompletedPayload,
     SynthesisPipelineStartedPayload,
 )
+from sky_claw.app.db.journal import JournalError
 from sky_claw.app.db.locks import (
     DistributedLockManager,
     LockAcquisitionError,
+    LockError,
     SnapshotTransactionLock,
 )
 from sky_claw.app.db.rollback_veto import exception_forbids_rollback
@@ -55,8 +57,10 @@ from sky_claw.local.tools.output_targets import (
     raiz_de_mods_de_synthesis,
     synthesis_output_target,
 )
-from sky_claw.local.tools.patcher_pipeline import PatcherPipeline
-from sky_claw.local.tools.stage_guard_messages import ACCION_POR_ETAPA, registrar_denegacion
+from sky_claw.local.tools.patcher_pipeline import PatcherPipeline, PatcherPipelineError
+from sky_claw.local.tools.stage_guard_messages import ACCION_POR_ETAPA, formatear_denegacion
+from sky_claw.local.tools.synthesis_configuracion import PerfilDeSynthesis as PerfilDeSynthesis
+from sky_claw.local.tools.synthesis_recibo import guardar_recibos_synthesis
 from sky_claw.local.tools.synthesis_runner import (
     SynthesisConfig,
     SynthesisExecutionError,
@@ -64,6 +68,7 @@ from sky_claw.local.tools.synthesis_runner import (
     SynthesisRunner,
     SynthesisValidationError,
     es_output_de_grupo,
+    validar_lote_synthesis,
 )
 
 if TYPE_CHECKING:
@@ -71,6 +76,7 @@ if TYPE_CHECKING:
     from sky_claw.app.db.journal import OperationJournal
     from sky_claw.app.db.snapshot_manager import FileSnapshotManager
     from sky_claw.local.mo2.brokered_synthesis import VfsBrokerProtocol
+    from sky_claw.local.tools.etapa6_testigos import ReciboEtapa6
     from sky_claw.local.tools.synthesis_fase1 import PreparadorFase1Protocol
     from sky_claw.local.validators.preflight import PreflightCheck, PreflightReport, PreflightService
 
@@ -183,15 +189,6 @@ def _sembrar_raiz_administrada(raiz: pathlib.Path, backup: pathlib.Path | None, 
             shutil.copy2(entrada, raiz / entrada.name)
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
-class PerfilDeSynthesis:
-    """El perfil de MO2, el perfil de Synthesis y el ``PipelineSettings.json`` de una corrida."""
-
-    mo2_profile: str
-    synthesis_profile: str
-    settings_path: pathlib.Path
-
-
 def resolver_perfil_de_synthesis(
     path_resolver: Any,
     *,
@@ -224,11 +221,28 @@ def resolver_perfil_de_synthesis(
 
     configured_settings = synthesis_settings_path or os.environ.get("SYNTHESIS_PIPELINE_SETTINGS")
     settings_path = (
-        pathlib.Path(configured_settings) if configured_settings else pathlib.Path.cwd() / "PipelineSettings.json"
+        pathlib.Path(configured_settings).absolute()
+        if configured_settings
+        else pathlib.Path.cwd() / "PipelineSettings.json"
     )
     return PerfilDeSynthesis(
         mo2_profile=mo2_profile, synthesis_profile=configured_profile.strip(), settings_path=settings_path
     )
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _DestinoDeSynthesis:
+    ruta: pathlib.Path
+    resolver: Callable[[], pathlib.Path | None]
+    esperado: object
+    mods_broker: pathlib.Path | None
+
+
+@dataclasses.dataclass(slots=True)
+class _ConsultaEtapa6:
+    resolver: Callable[[], pathlib.Path | None] | None
+    recibo: ReciboEtapa6 | None = None
+    captura: dict[str, bytes | None] | None = None
 
 
 class SynthesisPipelineService:
@@ -272,6 +286,7 @@ class SynthesisPipelineService:
         self._lock_manager = lock_manager
         self._snapshot_manager = snapshot_manager
         self._journal = journal
+        self.tx_publicada: int | None = None
         self._path_resolver = path_resolver
         self._event_bus = event_bus
         # Preflight inyectable (tests) o construido perezosamente en el primer uso.
@@ -344,6 +359,77 @@ class SynthesisPipelineService:
             return None
         return self._preparador_fase1.dotnet.parent
 
+    def _rutas_base(self) -> tuple[pathlib.Path | None, pathlib.Path | None, pathlib.Path | None]:
+        game_path = self._path_resolver.get_skyrim_path()
+        # Raíz de DATOS de la instancia (no instalación): el destino
+        # (overwrite o mods/) cuelga de los datos. Ver output_targets.
+        mo2_path = self._path_resolver.get_mo2_instance_data_root()
+        synthesis_exe = self._path_resolver.get_synthesis_exe()
+        return game_path, mo2_path, synthesis_exe
+
+    @property
+    def perfil_ejecutado(self) -> PerfilDeSynthesis | None:
+        """La selección efectiva del runner de esta corrida, sin volver a consultar el entorno."""
+        config = getattr(self._synthesis_runner, "_config", None)
+        if not isinstance(config, SynthesisConfig) or config.pipeline_settings_path is None:
+            return None
+        return PerfilDeSynthesis(
+            mo2_profile=config.mo2_profile or config.profile,
+            synthesis_profile=config.profile.strip(),
+            settings_path=config.pipeline_settings_path,
+            ruta_del_constructor=self._synthesis_settings_path is not None,
+            identificador_del_constructor=self._synthesis_profile_identifier is not None,
+        )
+
+    def _perfil_configurado(self) -> PerfilDeSynthesis:
+        return resolver_perfil_de_synthesis(
+            self._path_resolver,
+            synthesis_profile_identifier=self._synthesis_profile_identifier,
+            synthesis_settings_path=self._synthesis_settings_path,
+        )
+
+    def _resolver_salida(self, mo2_path: pathlib.Path, *, brokered: bool) -> _DestinoDeSynthesis:
+        # T-27b: el override (sandbox) manda; sin él, el destino de siempre.
+        # Fuente única compartida con _ensure_preflight (U-01 parte 2): estaban
+        # copiados con un comentario "mismo cálculo que…", y el preflight sondeando
+        # un destino distinto del que el runner escribe es un falso verde silencioso.
+        # mods_dir llega como callable: solo se resuelve en la rama mods (sin
+        # overwrite), donde la declaración del INI es load-bearing — con
+        # mod_directory declarado e irresoluble aborta con evidencia vía
+        # get_mo2_mods_path_para_destino (no fabrica <datos>/mods en silencio).
+        resolver_para_destino = self._path_resolver.get_mo2_mods_path_para_destino
+        # P0-C / #1170: MISMO callable para el valor esperado y para la
+        # re-resolución autoritativa bajo el lock.
+        # El valor ESPERADO se registra sólo si alguna rama lo resuelve de
+        # verdad (A1, auditoría #1183). Con el ``overwrite`` presente el
+        # destino no depende de ``mods_dir`` y el centinela le dice al guard
+        # bajo lock que no hay paridad que comparar: resolverlo igual hacía
+        # fallar a un Synthesis que en ``main`` corría.
+
+        # UNA sola observación por construcción del runner (CodeRabbit #1183): en
+        # brokered el destino administrado y el runner consultan ``mods_dir`` por
+        # separado; si cada consulta re-resolviera, un cambio entre ambas dejaba el
+        # destino bajo la carpeta vieja y el valor esperado en la nueva, y el guard
+        # bajo lock comparaba la nueva consigo misma. La primera respuesta manda.
+        observacion: list[pathlib.Path | None] = []
+
+        def resolve_mods_dir() -> pathlib.Path | None:
+            if not observacion:
+                candidato = resolver_para_destino()
+                observacion.append(candidato if isinstance(candidato, pathlib.Path) else None)
+            return observacion[0]
+
+        output_path = synthesis_output_target(
+            mo2=mo2_path,
+            override=self._output_path,
+            mods_dir=resolve_mods_dir,
+            administrada=self._salida_administrada,
+        )
+        assert output_path is not None
+        resuelto = resolve_mods_dir() if brokered else None
+        esperado: object = observacion[0] if observacion else _SIN_MODS_DIR_ESPERADO
+        return _DestinoDeSynthesis(output_path, resolver_para_destino, esperado, resuelto)
+
     def _ensure_synthesis_runner(self) -> Any:
         """Inicializa lazily el SynthesisRunner validando paths del entorno.
 
@@ -388,68 +474,24 @@ class SynthesisPipelineService:
             self._synthesis_runner = guard_runner
             return self._synthesis_runner
 
-        game_path = self._path_resolver.get_skyrim_path()
-        # Raíz de DATOS de la instancia (no instalación): el destino
-        # (overwrite o mods/) cuelga de los datos. Ver output_targets.
-        mo2_path = self._path_resolver.get_mo2_instance_data_root()
-        synthesis_exe = self._path_resolver.get_synthesis_exe()
+        game_path, mo2_path, synthesis_exe = self._rutas_base()
 
         if not game_path or not mo2_path or not synthesis_exe:
             raise SynthesisExecutionError(
-                "Cannot initialize SynthesisRunner: "
-                "SKYRIM_PATH, MO2_PATH, and SYNTHESIS_EXE environment variables "
-                "must be valid paths"
+                "Cannot initialize SynthesisRunner: check the Skyrim and MO2 paths and the CLI "
+                "installed by setup_tools or configured in SYNTHESIS_EXE."
             )
 
         if not synthesis_exe.exists():
             raise SynthesisExecutionError(f"Synthesis executable not found: {synthesis_exe}")
 
-        # T-27b: el override (sandbox) manda; sin él, el destino de siempre.
-        # Fuente única compartida con _ensure_preflight (U-01 parte 2): estaban
-        # copiados con un comentario "mismo cálculo que…", y el preflight sondeando
-        # un destino distinto del que el runner escribe es un falso verde silencioso.
-        # mods_dir llega como callable: solo se resuelve en la rama mods (sin
-        # overwrite), donde la declaración del INI es load-bearing — con
-        # mod_directory declarado e irresoluble aborta con evidencia vía
-        # get_mo2_mods_path_para_destino (no fabrica <datos>/mods en silencio).
-        resolver_para_destino = self._path_resolver.get_mo2_mods_path_para_destino
-        # P0-C / #1170: MISMO callable para el valor esperado y para la
-        # re-resolución autoritativa bajo el lock.
-        self._resolver_mods_dir_para_destino = resolver_para_destino
-        # El valor ESPERADO se registra sólo si alguna rama lo resuelve de
-        # verdad (A1, auditoría #1183). Con el ``overwrite`` presente el
-        # destino no depende de ``mods_dir`` y el centinela le dice al guard
-        # bajo lock que no hay paridad que comparar: resolverlo igual hacía
-        # fallar a un Synthesis que en ``main`` corría.
-        self._mods_dir_esperado = _SIN_MODS_DIR_ESPERADO
-
-        # UNA sola observación por construcción del runner (CodeRabbit #1183): en
-        # brokered el destino administrado y el runner consultan ``mods_dir`` por
-        # separado; si cada consulta re-resolviera, un cambio entre ambas dejaba el
-        # destino bajo la carpeta vieja y el valor esperado en la nueva, y el guard
-        # bajo lock comparaba la nueva consigo misma. La primera respuesta manda.
-        observacion: list[pathlib.Path | None] = []
-
-        def resolve_mods_dir() -> pathlib.Path | None:
-            if not observacion:
-                candidato = resolver_para_destino()
-                observacion.append(candidato if isinstance(candidato, pathlib.Path) else None)
-                self._mods_dir_esperado = observacion[0]
-            return observacion[0]
-
-        output_path = synthesis_output_target(
-            mo2=mo2_path,
-            override=self._output_path,
-            mods_dir=resolve_mods_dir,
-            administrada=self._salida_administrada,
+        destino = self._resolver_salida(
+            mo2_path, brokered=solicitado != _brokered_synthesis.SYNTHESIS_BACKEND_STANDALONE
         )
-        assert output_path is not None  # mo2_path ya validado arriba
-
-        perfil = resolver_perfil_de_synthesis(
-            self._path_resolver,
-            synthesis_profile_identifier=self._synthesis_profile_identifier,
-            synthesis_settings_path=self._synthesis_settings_path,
-        )
+        self._resolver_mods_dir_para_destino = destino.resolver
+        self._mods_dir_esperado = destino.esperado
+        output_path = destino.ruta
+        perfil = self._perfil_configurado()
         mo2_profile = perfil.mo2_profile
         synthesis_profile = perfil.synthesis_profile
         settings_path = perfil.settings_path
@@ -463,8 +505,7 @@ class SynthesisPipelineService:
         if solicitado != _brokered_synthesis.SYNTHESIS_BACKEND_STANDALONE:
             # El backend brokered SIEMPRE escribe en la raíz administrada bajo
             # ``mods_dir``: acá la resolución es load-bearing (igual que en ``main``).
-            candidate_mods = resolve_mods_dir()
-            resolved_mods_dir = candidate_mods if isinstance(candidate_mods, pathlib.Path) else None
+            resolved_mods_dir = destino.mods_broker
             config = SynthesisConfig(
                 game_path=game_path,
                 mo2_path=mo2_path,
@@ -933,6 +974,190 @@ class SynthesisPipelineService:
                 logger.critical("No se pudo retirar la salida parcial de Synthesis %s: %s", output, exc)
         return completed
 
+    async def _entrada_bajo_bloqueo(
+        self,
+        lock: SnapshotTransactionLock,
+        outputs: tuple[str, ...],
+        grupos: tuple[str, ...],
+        perfil: str,
+        mo2: pathlib.Path,
+        game: pathlib.Path,
+        *,
+        mods_dir_esperado: object,
+        resolver: Callable[[], pathlib.Path | None] | None,
+    ) -> tuple[str, _ConsultaEtapa6, str | None]:
+        """Mismo guard bajo Synthesis.esp para la corrida y el diagnóstico de entrada."""
+        from sky_claw.local.tools.stage_readiness import StageReadinessState
+
+        consulta = _ConsultaEtapa6(resolver)
+        estado = await asyncio.to_thread(
+            self._readiness_etapa6,
+            outputs,
+            grupos,
+            perfil,
+            mo2,
+            game,
+            mods_dir_esperado=mods_dir_esperado,
+            consulta=consulta,
+        )
+        recibo = consulta.recibo
+        if estado != StageReadinessState.COMMITTED_FRESH:
+            return estado, consulta, None
+        if consulta.captura is None or recibo is None:
+            return StageReadinessState.STALE.value, consulta, None
+        if recibo.wb315 is None:
+            return estado, consulta, None
+        from sky_claw.local.mo2.wb315_activacion import acreditar_pase
+
+        try:
+            await lock.assert_owned()
+            estado5 = await acreditar_pase(
+                self._journal, mo2, game, mo2 / "profiles" / perfil, recibo, consulta.captura, grupos
+            )
+            await lock.assert_owned()
+        except (JournalError, LockError, OSError, ValueError, TypeError, RuntimeError, PathViolationError) as exc:
+            logger.warning(
+                "Entrada WB315 sin acreditar (%s)",
+                type(exc).__name__,
+                extra={"pipeline_stage": self.PIPELINE_STAGE, "tx_id": recibo.wb315.tx_activacion},
+            )
+            return StageReadinessState.STALE.value, consulta, None
+        return estado, consulta, estado5
+
+    def _inspeccion_de_entrada(
+        self, mo2: pathlib.Path, game: pathlib.Path, destino: pathlib.Path, perfil: PerfilDeSynthesis
+    ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+        """Resolver los grupos efectivos y sus splits sin fabricar un ejecutable ni preparar un runner."""
+        from sky_claw.local.mo2.wrye_bash_contract import _path
+
+        plugins = _path(mo2 / "profiles" / perfil.mo2_profile / "plugins.txt")
+        settings = _path(perfil.settings_path.absolute())
+        datos = _path(game / "Data")
+
+        def huellas() -> tuple[str, str]:
+            return (
+                SynthesisRunner._fingerprint_file(settings, label="PipelineSettings.json"),
+                SynthesisRunner._fingerprint_file(plugins, label="plugins.txt"),
+            )
+
+        inicio = huellas()
+        pipeline = self._ensure_patcher_pipeline()
+        ids = [p.patcher_id for p in pipeline.get_enabled_patchers()]
+        if not ids and len(pipeline) == 0:
+            ids = list(
+                SynthesisRunner.inspeccionar_perfil(settings, perfil.synthesis_profile, datos, plugins).patcher_ids
+            )
+        if not ids:
+            raise SynthesisExecutionError("No hay patchers habilitados en el perfil.")
+        grupos = SynthesisRunner.inspeccionar_perfil(
+            settings, perfil.synthesis_profile, datos, plugins, ids
+        ).profile_group_names
+        if not grupos:
+            raise SynthesisExecutionError("El perfil de Synthesis no tiene grupos habilitados.")
+        archivos = SynthesisRunner.archivos_de_grupos(_path(destino), grupos)
+        nombres = tuple(dict.fromkeys([*(f"{g}.esp" for g in grupos), *(p.name for p in archivos)]))
+        huellas_archivos = tuple(SynthesisRunner._fingerprint_file(_path(p), label="grupo") for p in archivos)
+        if huellas() != inicio:
+            raise SynthesisExecutionError("Cambió la configuración durante la comprobación.")
+        return grupos, nombres, (*inicio, *huellas_archivos)
+
+    async def consultar_entrada_etapa6(self) -> dict[str, Any]:
+        """Verificar el prerrequisito 6→7. No evaluar disponibilidad global, lanzar ejecutables ni crear snapshots."""
+        resultado: dict[str, Any] = {
+            "success": False,
+            "etapa6": "STALE",
+            "motor_ejecutado": False,
+            "ejecutable_disponible": False,
+            "message": "No se pudo verificar la entrada de Synthesis.",
+        }
+        try:
+            juego, mo2, exe = await asyncio.to_thread(self._rutas_base)
+            resultado["ejecutable_disponible"] = isinstance(exe, pathlib.Path) and exe.is_file()
+            if not isinstance(mo2, pathlib.Path) or not isinstance(juego, pathlib.Path):
+                raise SynthesisExecutionError("Faltan las rutas del perfil.")
+            perfil = self._perfil_configurado()
+            if not perfil.settings_path.is_file():
+                resultado.update(
+                    etapa6="MISSING", message="Falta PipelineSettings.json para comprobar la entrada a Synthesis."
+                )
+                return resultado
+            destino = await asyncio.to_thread(self._resolver_salida, mo2, brokered=self._salida_administrada)
+
+            def inspeccionar() -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+                return self._inspeccion_de_entrada(mo2, juego, destino.ruta, perfil)
+
+            previa = await asyncio.to_thread(inspeccionar)
+            grupos, outputs, _ = previa
+            async with SnapshotTransactionLock(
+                lock_manager=self._lock_manager,
+                snapshot_manager=self._snapshot_manager,
+                resource_id=self.RESOURCE_ID,
+                agent_id=self.AGENT_ID,
+                target_files=[],
+                metadata={"source": "synthesis_guard_etapa6"},
+            ) as lock:
+                await lock.assert_owned()
+                if self._perfil_configurado() != perfil or await asyncio.to_thread(inspeccionar) != previa:
+                    return resultado
+                estado, consulta, estado5 = await self._entrada_bajo_bloqueo(
+                    lock,
+                    outputs,
+                    grupos,
+                    perfil.mo2_profile,
+                    mo2,
+                    juego,
+                    mods_dir_esperado=destino.esperado,
+                    resolver=destino.resolver,
+                )
+                if (
+                    self._perfil_configurado() != perfil
+                    or await asyncio.to_thread(inspeccionar) != previa
+                    or (await asyncio.to_thread(self._rutas_base))[:2] != (juego, mo2)
+                ):
+                    return resultado
+                await lock.assert_owned()
+            valido = estado == "COMMITTED_FRESH"
+            resultado.update(
+                success=valido,
+                etapa6=estado,
+                grupos=list(grupos),
+                perfil=perfil.mo2_profile,
+                perfil_synthesis=perfil.synthesis_profile,
+                message="El control de entrada de Synthesis acepta la etapa 6."
+                if valido
+                else "La etapa 6 no está vigente para Synthesis.",
+            )
+            recibo = consulta.recibo
+            if valido and recibo is not None and recibo.wb315 is not None:
+                r = recibo.wb315
+                resultado.update(
+                    sha256=r.sha256_salida,
+                    run_id=r.corrida,
+                    tx_activacion=r.tx_activacion,
+                    tx_calculo=r.tx_calculo,
+                    tx_loot=r.tx_loot,
+                    etapa5=estado5,
+                    generacion=r.generacion,
+                )
+            return resultado
+        except (
+            SynthesisExecutionError,
+            PatcherPipelineError,
+            JournalError,
+            LockError,
+            OSError,
+            ValueError,
+            TypeError,
+            RuntimeError,
+            PathViolationError,
+        ) as exc:
+            logger.warning(
+                "No se pudo consultar la entrada a Synthesis (%s)",
+                type(exc).__name__,
+                extra={"pipeline_stage": self.PIPELINE_STAGE, "tx_id": None},
+            )
+            return resultado
+
     def _readiness_etapa6(
         self,
         outputs_plugins: tuple[str, ...],
@@ -941,6 +1166,7 @@ class SynthesisPipelineService:
         mo2_esperado: pathlib.Path,
         game_esperado: pathlib.Path,
         mods_dir_esperado: object = _SIN_MODS_DIR_ESPERADO,
+        consulta: _ConsultaEtapa6 | None = None,
     ) -> str:
         """Consulta la evidencia durable del perfil real, incluso en el sandbox.
 
@@ -950,7 +1176,6 @@ class SynthesisPipelineService:
         producía falsos ``STALE`` (#1170). Un cambio real entre ambos momentos
         corta fail-closed antes de snapshots / ``begin_transaction``.
         """
-        from sky_claw.local.loot.outcome import parse_load_order_bytes
         from sky_claw.local.tools.etapa6_testigos import almacen_por_defecto, clave_de_testigo
         from sky_claw.local.tools.stage_readiness import StageReadinessState, capturar_perfil, evaluar_etapa6
         from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
@@ -973,7 +1198,7 @@ class SynthesisPipelineService:
             # que con un ``mod_directory`` irresoluble dejaba ``STALE`` para
             # siempre (A1, auditoría #1183). Si hubo valor esperado pero falta el
             # callable que lo resolvió, no hay re-resolución equivalente: STALE.
-            resolver = self._resolver_mods_dir_para_destino
+            resolver = self._resolver_mods_dir_para_destino if consulta is None else consulta.resolver
             if mods_dir_esperado is _SIN_MODS_DIR_ESPERADO:
                 esperado = bajo_lock = None
             elif resolver is None:
@@ -1006,16 +1231,6 @@ class SynthesisPipelineService:
             # D4: el perfil se captura UNA vez; la misma foto da los nombres de salida y es la que
             # evalúa ``evaluar_etapa6``, que sólo relee el disco para comprobar que no cambió.
             captura_actual = capturar_perfil(perfil)
-            outputs = set(outputs_plugins)
-            for foto in (recibo.captura, captura_actual):
-                for archivo in ("plugins.txt", "loadorder.txt"):
-                    contenido = foto[archivo]
-                    if contenido is None:
-                        continue
-                    for entrada, _ in parse_load_order_bytes(contenido.removeprefix(b"\xef\xbb\xbf")):
-                        candidato = entrada.strip().decode("utf-8")
-                        if any(es_output_de_grupo(candidato, grupo) for grupo in grupos):
-                            outputs.add(candidato)
             mods_resueltos = mods if isinstance(mods, pathlib.Path) else None
             destino = synthesis_output_target(
                 mo2=mo2, override=self._output_path, mods_dir=mods_resueltos, administrada=self._salida_administrada
@@ -1030,12 +1245,16 @@ class SynthesisPipelineService:
                 and destino.parent == destino_administrado.parent
                 else ()
             )
+            if consulta is not None:
+                consulta.recibo = recibo
+                consulta.captura = captura_actual
             return evaluar_etapa6(
                 perfil=perfil,
                 game=game,
                 mo2=mo2,
                 mods_dir=mods if isinstance(mods, pathlib.Path) else None,
-                outputs_plugins=tuple(outputs),
+                outputs_plugins=outputs_plugins,
+                grupos_synthesis=grupos,
                 outputs_mods=mods_salida,
                 almacen=almacen,
                 captura=captura_actual,
@@ -1071,6 +1290,7 @@ class SynthesisPipelineService:
         Returns:
             Diccionario con los campos de ``SynthesisResult``.
         """
+        self.tx_publicada = None
         t0 = time.monotonic()
 
         # T-27b: dentro del sandbox el snapshot+rollback del servicio es
@@ -1288,25 +1508,26 @@ class SynthesisPipelineService:
 
                 # La evidencia del perfil se observa sólo después de adquirir el lock.
                 outputs_etapa7 = tuple(dict.fromkeys(path.name for path in (*output_base_paths, *output_files_before)))
-                estado_etapa6 = await asyncio.to_thread(
-                    self._readiness_etapa6,
+                # La publicación usa la misma captura que se acreditó bajo el lock,
+                # incluido el pase WB315 cuando corresponde.
+                estado_etapa6, consulta, _ = await self._entrada_bajo_bloqueo(
+                    tx_lock,
                     outputs_etapa7,
-                    tuple(settings_profile.group_names),
+                    settings_profile.profile_group_names,
                     runner._config.mo2_profile or runner._config.profile,
                     runner._config.mo2_path,
                     runner._config.game_path,
                     mods_dir_esperado=self._mods_dir_esperado,
+                    resolver=self._resolver_mods_dir_para_destino,
                 )
-                if estado_etapa6 != "COMMITTED_FRESH":
+                captura_inicial = consulta.captura
+                if estado_etapa6 != "COMMITTED_FRESH" or captura_inicial is None:
                     raise SynthesisExecutionError(
-                        registrar_denegacion(
-                            logger,
+                        formatear_denegacion(
                             codigo="Stage 6 readiness",
                             estado=estado_etapa6,
                             detalle="la evidencia de Wrye Bash (etapa 6) no acredita frescura bajo el lock",
                             accion=ACCION_POR_ETAPA[6],
-                            pipeline_stage=self.PIPELINE_STAGE,
-                            tx_id=None,
                         )
                     )
 
@@ -1403,12 +1624,14 @@ class SynthesisPipelineService:
                         if result.success and not result_outputs:
                             raise SynthesisValidationError("Synthesis returned success without an output ESP")
                         if result.success:
-                            for output_file in result_outputs:
-                                if not await runner.validate_synthesis_esp(output_file):
-                                    raise SynthesisValidationError(
-                                        "ESP validation failed: corrupted or invalid",
-                                        esp_path=output_file,
-                                    )
+                            await validar_lote_synthesis(
+                                runner,
+                                config=runner._config,
+                                grupos=settings_profile.group_names,
+                                salidas=result_outputs,
+                                huella=load_order_fingerprint,
+                                dentro_de_data=self._data_visibility_domain == "physical",
+                            )
 
                         # Pipeline failure → raise para activar rollback.
                         if not result.success:
@@ -1429,6 +1652,24 @@ class SynthesisPipelineService:
                                 raise SynthesisExecutionError(
                                     f"Salida administrada no confirmada: {sombra.summary} {', '.join(sombra.details)}"
                                 )
+                        # El recibo participa del mismo rollback que la salida. En la ruta
+                        # histórica directa no hay clon ni move-aside que lo proteja.
+                        if promocion_administrada or self._output_path is not None:
+                            perfil_mo2 = (
+                                runner._config.mo2_path
+                                / "profiles"
+                                / (runner._config.mo2_profile or runner._config.profile)
+                            )
+                            await mutar_hasta_terminal(
+                                guardar_recibos_synthesis,
+                                result_outputs,
+                                perfil_mo2,
+                                captura_inicial,
+                                runner._config.profile,
+                                settings_fingerprint,
+                                settings_profile.profile_group_names,
+                                runner._config.pipeline_settings_path,
+                            )
                 except BaseException as exc:
                     # SnapshotTransactionLock cubre archivos que existían antes;
                     # retirar también los nuevos _2/_3 es la mitad restante del
@@ -1462,6 +1703,10 @@ class SynthesisPipelineService:
                 )
             if tx_id is not None:
                 aviso_historial = await commitear_o_avisar(self._journal, tx_id, herramienta="Synthesis")
+                # Marca de esta corrida para la cancelación durante la limpieza o el evento final.
+                # El commit diferido de un clon no acredita una publicación en el árbol real.
+                if promocion_administrada and result.success and aviso_historial is None:
+                    self.tx_publicada = tx_id
 
         except _ActionManifestError as exc:
             # La caja negra no se pudo emitir: ningún patcher corrió. __aexit__ ya
@@ -1487,6 +1732,9 @@ class SynthesisPipelineService:
             )
 
         except (SynthesisExecutionError, SynthesisValidationError) as exc:
+            logger.error(
+                "Pipeline Synthesis falló: %s", exc, extra={"pipeline_stage": self.PIPELINE_STAGE, "tx_id": tx_id}
+            )
             rollback_vetoed, rolled_back, journal_recovery_proven = _evaluar_recuperacion_rollback(
                 exc,
                 tx_lock=tx_lock,
@@ -1506,7 +1754,6 @@ class SynthesisPipelineService:
                     tx_id,
                     extra={"pipeline_stage": self.PIPELINE_STAGE, "tx_id": tx_id},
                 )
-            logger.error("Pipeline Synthesis falló: %s", exc)
             _rc = getattr(exc, "return_code", None)
             partial_outputs: tuple[pathlib.Path, ...] = ()
             if self._output_path is not None:
@@ -1539,6 +1786,12 @@ class SynthesisPipelineService:
             )
 
         except Exception as exc:
+            logger.error(
+                "Unexpected exception in synthesis pipeline: %s",
+                exc,
+                exc_info=True,
+                extra={"pipeline_stage": self.PIPELINE_STAGE, "tx_id": tx_id},
+            )
             # Unexpected exception (OSError, asyncio.TimeoutError, etc.)
             # Note: asyncio.CancelledError is BaseException, not Exception —
             # it intentionally propagates through here uncaught.
@@ -1569,7 +1822,6 @@ class SynthesisPipelineService:
                     tx_id,
                     extra={"pipeline_stage": self.PIPELINE_STAGE, "tx_id": tx_id},
                 )
-            logger.error("Unexpected exception in synthesis pipeline: %s", exc, exc_info=True)
             partial_outputs = ()
             if self._output_path is not None:
                 try:

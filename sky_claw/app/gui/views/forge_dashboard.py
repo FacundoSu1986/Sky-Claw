@@ -85,12 +85,15 @@ from sky_claw.avisos_legales import URL_CODIGO, leer_documento
 from sky_claw.local.mo2.vfs_quarantine import QUE_PUDO_QUEDAR_VIVO
 
 from . import enterprise
+from .grass_panel import crear_panel_grass
 from .sections import create_preflight_panel
 from .sections.acerca_de import crear_tarjeta_acerca_de
+from .sections.asistente_wb315 import entrada_asistente_wb315
 from .sections.cofre import crear_tarjeta_cofre
 from .sections.copia_wb import boton_copia_wb
 from .sections.crash_juego import crear_informe_de_crash
 from .sections.guia_etapa9 import crear_guia_antes_de_arrancar, html_del_paso, vista_de_checklist
+from .sections.voz import BORRADOR, controles_de_voz
 
 # Stash for the HITL respond callback so the module-level modal refreshable can
 # reach it (set per render in render_forge_dashboard, like the live panels read
@@ -529,6 +532,9 @@ def render_forge_dashboard(
     storage = _safe(stats, "storage_used")
     connected = bool(get_store().get("is_agent_connected"))
 
+    if active_section not in ("Dashboard", "Panel"):
+        ui.run_javascript("window.skyClawVoz?.cancelar()")
+
     # Shell de aplicación a pantalla completa: alto fijo al viewport y el scroll
     # vive DENTRO del contenido (.sc-scroll). Con ``min-height`` la página entera
     # scrolleaba y el sidebar se estiraba con el contenido, así que la Vitalidad
@@ -655,7 +661,11 @@ def _tablero(
     with _BloqueConTema("div").classes("sc-tablero") as tablero:
         inicio = ui.element("div").style(_FRAGMENTO)
         with ui.element("div") as mesa:
-            herramientas = ui.element("section")
+            with ui.element("section") as herramientas:
+                # La confirmación escrita no pertenece a la grilla refrescable.
+                if callbacks.get("on_grass") and callbacks.get("leer_grass"):
+                    crear_panel_grass(callbacks["on_grass"], callbacks["leer_grass"])
+                grilla = ui.element("div").style(_FRAGMENTO)
             with ui.element("div").classes("sc-dos"):
                 orden = ui.element("div").style(_FRAGMENTO)
                 _asistente_panel(callbacks)
@@ -676,7 +686,7 @@ def _tablero(
         with inicio.clear():
             _hero(active, conflicts, callbacks)
             _stats(active, pending, conflicts, storage)
-        with herramientas.clear():
+        with grilla.clear():
             _rituales(callbacks)
         with orden.clear():
             _orden_carga(mods, callbacks)
@@ -2262,6 +2272,8 @@ def _trabajo_en_la_fragua(en_curso: dict[str, str] | None) -> str | None:
     """
     if en_curso is None:
         return None
+    if en_curso.get("tool_key") == "grass_cache":
+        return "Caché de pasto"
     return next((r["tech"] for r in _RITUALS if r["tool"] == en_curso.get("tool_key")), "")
 
 
@@ -2378,6 +2390,13 @@ def _estado_operativo_de_tarjeta(
     return {"insignia": insignia, "bloqueada": en_curso is not None, "accion": propia}
 
 
+#: Lo que sólo tiene sentido en el Panel de una copia de WB315, en el orden en que se usa.
+_ACCIONES_DE_LA_COPIA_WB315 = (
+    ("on_abrir_mo2_wb315", "Abrir MO2 de esta copia"),
+    ("on_comprobar_wb315", "Comprobar parche y entrada a Synthesis"),
+)
+
+
 @ui.refreshable
 def _rituales(callbacks: dict[str, Callable]) -> None:
     if _es_enterprise():
@@ -2396,6 +2415,21 @@ def _rituales(callbacks: dict[str, Callable]) -> None:
     # re-renderizar la página (que resetearía el input del chat).
     en_curso = ritual_en_curso(get_store())
     accion = resolve_ritual_resume_action(get_store(), current_tab_id())
+    de_la_copia = [(callbacks[clave], texto) for clave, texto in _ACCIONES_DE_LA_COPIA_WB315 if callbacks.get(clave)]
+    if de_la_copia and get_store().get(STORE_KEY_LECTOR_WB315) is True:
+        with ui.element("div").style("display:flex; flex-wrap:wrap; gap:12px; margin-bottom:16px;"):
+            for al_tocar, texto in de_la_copia:
+                boton = ui.element("button").classes("sc-btn sc-btn--ghost").style("padding:9px 14px; font-size:12px;")
+                with boton:
+                    ui.label(texto)
+                if en_curso is not None:
+                    boton.props("disabled")
+                else:
+                    boton.on("click", al_tocar)
+    asistente = _cb(callbacks, "on_asistente_wb315")
+    if asistente is not None:
+        trabajando = en_curso is not None and en_curso.get("tool_key") == "asistente_wb315"
+        entrada_asistente_wb315(asistente, _dialogo_fuera_de_paneles, trabajando=trabajando)
     _etapa9_estado_panel()
     modo = modo_de_interaccion_del_cliente()
     guia: dict[str, Any] | None = None
@@ -2709,7 +2743,7 @@ def _asistente_panel(callbacks: dict[str, Callable]) -> None:
     # La lista de mensajes se recrea en cada refresco: se la deja mostrando lo último.
     ui.run_javascript(
         "requestAnimationFrame(() => { const e = document.getElementById('sc-chat-mensajes');"
-        " if (e) e.scrollTop = e.scrollHeight; });"
+        " if (e) e.scrollTop = e.scrollHeight; window.skyClawVoz?.actualizar(); });"
     )
 
 
@@ -2745,26 +2779,28 @@ def _asistente(chat_messages: list[dict[str, Any]], is_thinking: bool, callbacks
                 ui.html(_burbuja_html(str(c.get("content", "")), is_user=bool(c.get("is_user", False))))
             if is_thinking:
                 ui.html(
-                    "<div style=\"display:flex; align-items:center; gap:8px; color:#a39a85; font-family:'EB Garamond',serif; font-style:italic; font-size:13px;\">"
+                    '<div class="sc-chat-espera" style="display:flex; align-items:center; gap:8px; font-family:\'EB Garamond\',serif; font-style:italic; font-size:13px;">'
                     '<span style="display:inline-flex; gap:3px;">'
                     '<span class="sc-deco" style="width:5px; height:5px; border-radius:50%; background:#c8a86a; animation:scBlink 1.2s infinite;"></span>'
                     '<span class="sc-deco" style="width:5px; height:5px; border-radius:50%; background:#c8a86a; animation:scBlink 1.2s .2s infinite;"></span>'
                     '<span class="sc-deco" style="width:5px; height:5px; border-radius:50%; background:#c8a86a; animation:scBlink 1.2s .4s infinite;"></span></span>'
                     "Consultando los pergaminos…</div>"
                 )
+        controles_de_voz()
         # Input row
-        with ui.element("div").style(
-            "position:relative; display:flex; gap:9px; padding:13px 16px; border-top:1px solid rgba(200,168,106,.16);"
-        ):
+        with ui.element("div").style("position:relative; display:flex; gap:9px; padding:0 16px 13px;"):
             on_send = _cb(callbacks, "on_send_message")
+            # Un mensaje entrante reconstruye este panel. El borrador es efímero y de esta ventana.
+            sesion = app.storage.client
             chat_input = (
-                ui.input(placeholder="Habla, y escucharé…")
+                ui.input(placeholder="Habla, y escucharé…", value=sesion.get(BORRADOR, ""))
+                .bind_value_to(sesion, BORRADOR)
                 .classes("sc-chat-input")
                 .props(
                     'dense borderless dark aria-label="Mensaje al asistente" input-style="color:#e8e2d4; font-family:EB Garamond,serif; font-size:14.5px"'
                 )
                 .style(
-                    "flex:1; padding:4px 13px;"
+                    "flex:1; min-width:0; padding:4px 13px;"
                     "background:rgba(0,0,0,.34); border:1px solid rgba(200,168,106,.26); border-radius:5px;"
                     "box-shadow:inset 0 2px 6px rgba(0,0,0,.45);"
                 )
@@ -2794,7 +2830,7 @@ def _asistente(chat_messages: list[dict[str, Any]], is_thinking: bool, callbacks
                 "width:44px; flex-shrink:0; display:flex; align-items:center; justify-content:center; cursor:pointer;"
                 "background:linear-gradient(180deg,#f3dca0,#c8a86a 58%,#9c7a40); border:1px solid #f6e6bd; border-radius:5px; box-shadow:inset 0 1px 0 rgba(255,255,255,.12);"
             )
-            sb.props('aria-label="Enviar mensaje"')
+            sb.props('type="button" aria-label="Enviar mensaje"')
             sb.on("click", _send)
             with sb:
                 ui.html(
@@ -3424,6 +3460,11 @@ def _settings_screen(settings: dict[str, Any], callbacks: dict[str, Callable]) -
             if hint:
                 ui.html(f'<span class="sc-ayuda" style="{_HINT}">{_e(hint)}</span>')
             inputs[key] = inp
+
+    if _cb(callbacks, "on_abrir_mo2_wb315") is not None:
+        ui.label(
+            "Este es el Panel de una copia. Lo que cambies acá vale hasta que cierres Sky-Claw. Las claves no se guardan."
+        ).style(f"{_HINT} margin-bottom:14px;")
 
     # El cambio de apariencia no envía ni reconstruye el formulario de credenciales.
     on_tema = _cb(callbacks, "on_tema")

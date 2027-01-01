@@ -7,6 +7,7 @@ import logging
 import os
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import aiosqlite
 from cryptography.fernet import Fernet, InvalidToken
@@ -17,6 +18,9 @@ from sky_claw.app.core.bootstrap_lock import async_bootstrap_lock
 from sky_claw.app.core.db_lifecycle import BUSY_TIMEOUT_POR_DEFECTO_MS, cerrar_conexion, convertir_a_wal
 from sky_claw.app.core.errors import SecurityViolationError, VaultStorageError
 from sky_claw.app.security.file_permissions import restrict_to_owner
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
 
 logger = logging.getLogger("SkyClaw.CredentialVault")
 
@@ -395,7 +399,7 @@ class _SQLitePool:
             )
 
     @asynccontextmanager
-    async def acquire(self):
+    async def acquire(self) -> AsyncIterator[aiosqlite.Connection]:
         """Obtain a connection from the pool, returning it on exit."""
         if self._closed:
             raise VaultStorageError("SQLite connection pool is closed")
@@ -1037,7 +1041,7 @@ class CredentialVault:
         self.db_path = db_path
         self._pool = _SQLitePool(db_path, max_size=pool_size)
 
-    async def initialize(self):
+    async def initialize(self) -> None:
         """Verifica que el schema de la bóveda exista. NO lo crea.
 
         F05 (D R2). El schema lo crea ``_create_connection`` dentro de

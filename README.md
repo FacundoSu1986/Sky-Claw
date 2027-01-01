@@ -34,7 +34,7 @@ contra un juego y un MO2 reales figura aparte, como *rig real*.
 | Leer y ordenar el `modlist.txt` de MO2 | ✅ CI | [`test_mo2_modlist_priority.py`](tests/test_mo2_modlist_priority.py) |
 | Ordenar plugins con LOOT (lock, journal, rollback) | ✅ CI · 🟡 rig real | [`test_loot_service.py`](tests/test_loot_service.py); [smoke R0–R8](docs/operations/loot_smoke_rig.md) en PASS en rig real ([r0_loot_2](docs/audits/2026-12-04_loot_smoke_r0_loot_2.md), [r0_loot_2b](docs/audits/2026-12-05_loot_smoke_r0_loot_2b.md)) y [rig de contención](docs/validation/2026-12-12_loot_contencion/final-report.md), con límites declarados (timeout del broker sin medir) |
 | xEdit desde el agente, solo lectura (`run_xedit_script`) | ✅ CI | [`test_xedit_agent_readonly_policy.py`](tests/test_xedit_agent_readonly_policy.py) |
-| [Consultas, conflictos, propuestas y parches con xEdit Bridge 1.6](docs/user/xedit_bridge.md) | 🟡 validación parcial con SSEEdit real | [Catálogo, permisos y trabajos](tests/test_xedit_bridge_16.py) |
+| [Consultas, conflictos, propuestas y parches con xEdit Bridge 2.0](docs/user/xedit_bridge.md) | 🟡 validación parcial con SSEEdit real | [Catálogo, permisos y trabajos](tests/test_xedit_bridge_20.py) |
 | Auditoría y admisión de plugins con el xEdit Bridge (con HITL) | ✅ CI · 🟡 rig real | [`test_xedit_bridge_service.py`](tests/test_xedit_bridge_service.py), [`test_xedit_bridge_superficies.py`](tests/test_xedit_bridge_superficies.py); [aceptación real con SSEEdit 4.1.5f](docs/validation/2026-11-17_xedit_bridge_aceptacion_real_post_955.md), con limitaciones |
 | Armar cuerpos con BodySlide (preset por grupo, publicación al mod de salida) | ✅ CI · 🟡 rig real | [`test_bodyslide_servicio_publicacion.py`](tests/test_bodyslide_servicio_publicacion.py), [`test_bodyslide_selector_ganador_gui.py`](tests/test_bodyslide_selector_ganador_gui.py); rigs reales [N1](docs/validation/2026-12-06_bodyslide_rig_n1/ADDENDUM_2026-12-09.md) y [4c](docs/validation/2026-12-12_bodyslide_rig_4c/RESULTADOS.md) en PASS, llamando al servicio desde un arnés. La prueba desde la ventana y el agente está [pendiente](docs/validation/2026-12-24_bodyslide_rig_activacion/PREREGISTRO.md). Solo con BodySlide 6.2.0; [guía](docs/user/bodyslide.md) |
 | Ejecutar tools dentro del VFS de MO2 (USVFS) | ✅ CI · 🟡 rig real | [`test_vfs_broker.py`](tests/test_vfs_broker.py); [validación en rig real](docs/operations/real_rig_validation.md) parcial |
@@ -56,9 +56,17 @@ punta a punta en el rig, con un solo mod de prueba y la evidencia fuera del repo
 
 ### Wrye Bash con MO2 original
 
-El modo asistido sigue disponible. Para probar la construcción desatendida de listas niveladas en una **copia independiente**, seguí la [guía de MO2, LOOT y WB315](docs/user/wb315.md). La [edición de lectura](auxiliares/wb315_lectura/README.md) se compila localmente. El Panel pide tu aprobación, construye el parche y permite verificarlo sin activarlo. El paquete de la aplicación no incluye el auxiliar, MO2 ni archivos del juego.
+El modo asistido sigue disponible. Para probar la construcción desatendida de listas niveladas en una **copia independiente**, elegí **Preparar parche automático** en el Panel del programa de Windows. El asistente revisa la copia, compila en tu PC la [edición de lectura](auxiliares/wb315_lectura/README.md) y abre el Panel de esa copia, sin comandos. Ahí aprobás la construcción y verificás el parche sin activarlo. La [guía de uso](docs/user/wb315.md) explica cada paso. El paquete de la aplicación no incluye el auxiliar, MO2 ni archivos del juego.
+
+**[Validación G74 en Windows](docs/validation/2026-12-31_wb315_asistente_local.md).** Probamos el asistente en dos copias independientes de Skyrim con MO2 original y LOOT. Ambas usaron la misma muestra mixta de **92 mods habilitados y 86 plugins activos**, con mods sintéticos incluidos. En cada copia, LOOT ordenó los plugins y Wrye Bash generó un parche inactivo de **392 registros**. Tras una aprobación separada, activamos el parche y verificamos que seguía vigente al reabrir. Usamos una compilación local, sin iniciar el juego. Falta probar un paquete publicado.
+
+El [ensayo anterior en GitHub](docs/validation/2026-12-30_asistente_wb315_windows.md) usó un juego de prueba. En los siguientes ensayos de construcción se prepararon las copias [por consola](docs/user/wb315_consola.md).
 
 **Pruebas en Windows.** En [cuatro construcciones desde el Panel](docs/validation/2026-12-27_wb315_mo2_loot.md), LOOT ordenó dos perfiles de **92 y 89 mods habilitados** (86 y 83 plugins activos). Las muestras incluían mods sintéticos. WB315 generó parches de 392 y 389 registros. Se verificaron sin activarlos ni iniciar el juego.
+
+**Nexus Mods.** En [dos tandas con Sky-Claw](docs/validation/2026-12-29_nexus_loot_wb315.md) Nexus confirmó **10 descargas de 10 mods distintos**. Ocho paquetes pasaron además el filtro de datos simples del laboratorio y dos incluían FOMOD. Se dejaron comprimidos. En una prueba anterior se habían instalado tres con confirmación.
+
+**Activación de WB315.** En otra copia, después de una aprobación independiente, MO2 usó el parche verificado. El [control de entrada de Synthesis](docs/validation/2026-12-29_nexus_loot_wb315.md#activación-y-lectura-posterior) aceptó la etapa 6 tras reabrir las aplicaciones. No se ejecutó el motor de Synthesis.
 
 El inventario completo de pendientes, verificado contra el código, está en
 [`docs/pending_ooda_status.md`](docs/pending_ooda_status.md).
@@ -85,6 +93,10 @@ git clone https://github.com/FacundoSu1986/Sky-Claw.git && cd Sky-Claw && build.
 
 Guía paso a paso y problemas comunes: [`QUICKSTART.md`](QUICKSTART.md).
 
+En **Panel → Asistente Arcano** podés [dictar con Whisper local y escuchar las respuestas en español](docs/user/gui.md#voz-en-el-asistente-arcano).
+Tocá **Dictar** para obtener el instalador opcional de Windows x64. **Leer respuestas** usa una voz
+instalada en la PC y también funciona si preferís escribir.
+
 ---
 
 ## Cómo está armado
@@ -100,7 +112,7 @@ Usuario (GUI / CLI / Telegram)
    |-- detect_conflicts  -> SQL JOIN sobre dependencias
    |-- run_loot_sort     -> VfsExecutionBroker -> worker LOOT bajo MO2/USVFS
    |-- run_xedit_script  -> allowlist read-only -> XEditRunner
-   |-- xedit_*           -> XEditBridgeService -> xEdit Bridge 1.6
+   |-- xedit_*           -> XEditBridgeService -> xEdit Bridge 2.0
    |-- download_mod      -> NexusDownloader + HITLGuard
          |
     MO2 / Skyrim SE
@@ -111,7 +123,7 @@ las descargas, la instalación de mods y los rituales de la GUI esperan aprobaci
 (`HITLGuard`) salvo que actives la auto-aprobación de la GUI («Modo local» para rituales,
 `gui_auto_approve_downloads` para descargas; ambas apagadas por defecto), las
 escrituras se limitan a MO2 y a carpetas autorizadas, y `run_xedit_script` solo corre scripts de diagnóstico de una allowlist.
-El [bridge 1.6](docs/user/xedit_bridge.md) también permite crear parches en la carpeta que habilite el operador.
+El [bridge 2.0](docs/user/xedit_bridge.md) también permite crear parches en la carpeta que habilite el operador.
 La captura del orden completo, su actualización y la publicación de parches siempre piden confirmación. Cuando el agente LLM (chat de la
 GUI, CLI, Telegram, `/api/chat`) va a correr LOOT, Pandora o BodySlide, o a desinstalar un mod, primero pide
 aprobación al operador por su canal (el mismo `HITLGuard` de la instalación de mods); si

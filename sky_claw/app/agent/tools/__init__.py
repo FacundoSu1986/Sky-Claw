@@ -52,6 +52,7 @@ from .crash_tools import diagnosticar_crash
 from .db_tools import install_mod, search_mod
 from .descriptor import ToolDescriptor
 from .external_tools import setup_tools
+from .grass_tools import DESCRIPCIONES_GRASS, GENERAR, GestorDeTrabajosDeGrass, ejecutar_grass
 from .lod_tools import (
     MOTIVO_DE_APROBACION_DE_LA_CORRIDA,
     detalle_de_la_corrida,
@@ -71,6 +72,7 @@ from .schemas import (
     DiagnosticarParallaxParams,
     DownloadModParams,
     EvaluarElegibilidadParallaxParams,
+    GenerarGrassParams,
     GenerateBashedPatchParams,
     GenerateLodsParams,
     InstallFromArchiveParams,
@@ -82,6 +84,8 @@ from .schemas import (
     SearchModParams,
     SearchNexusParams,
     SetupToolsParams,
+    SinParametrosGrass,
+    SynthesisStatusParams,
     ToggleModParams,
     UninstallModParams,
     XEditAnalysisParams,
@@ -217,10 +221,12 @@ class AsyncToolRegistry:
         # entrada del dispatcher de la GUI que publica el bootloader (una autoridad por recurso).
         # Lo arma el AppContext con el aviso del guard y su cleanup; None = run_synthesis falla cerrada.
         synthesis_jobs: Any | None = None,
+        grass_jobs: GestorDeTrabajosDeGrass | None = None,
     ) -> None:
         self._registry = registry
         self._bodyslide_jobs = bodyslide_jobs
         self._synthesis_jobs = synthesis_jobs
+        self._grass_jobs = grass_jobs
         self._lod_jobs = lod_jobs
         self._admisiones_nativas = admisiones_nativas
         self._mo2 = mo2
@@ -918,14 +924,21 @@ class AsyncToolRegistry:
             params_model=None,
             fn=lambda: bodyslide_status(self._bodyslide_jobs),
         )
+        for nombre_grass, descripcion_grass in DESCRIPCIONES_GRASS.items():
+            self._tools[nombre_grass] = ToolDescriptor(
+                name=nombre_grass,
+                description=descripcion_grass,
+                params_model=GenerarGrassParams if nombre_grass == GENERAR else SinParametrosGrass,
+                fn=functools.partial(ejecutar_grass, self._grass_jobs, nombre_grass),
+            )
         # PR-4b1 (ADR 0019 §2.6): Synthesis desde el agente, como trabajo en segundo plano sobre la
         # MISMA entrada del dispatcher de la GUI (sandbox + HITL post-run en standalone, raíz
         # administrada en brokered, HOLD). La corrida supera el round de 120 s del router.
         self._tools["run_synthesis"] = ToolDescriptor(
             name="run_synthesis",
             description=(
-                "Run the Synthesis patcher pipeline as a background job and return immediately with a job id; "
-                "the operator is notified on their channel when it finishes (in standalone mode they also "
+                "Run the Synthesis patcher pipeline as a background job and return immediately with a job id. "
+                "The operator is notified on their channel when it finishes (in standalone mode they also "
                 "approve the result before it is applied). Check the state and the result with synthesis_status."
             ),
             params_model=RunSynthesisParams,
@@ -937,10 +950,15 @@ class AsyncToolRegistry:
             name="synthesis_status",
             description=(
                 "Report the state of the current or last Synthesis background job and, once it ended, its "
-                "result (read-only)."
+                "result (read-only). For a pipeline run, require perfil_listo=true to proceed. When the state is "
+                "pendiente_activacion, show all required MO2 changes and stop before generating LODs. "
+                "While siguiente_cambio is not null, repeat with the same trabajo_id, desde_cambio=siguiente_cambio "
+                "and, if present, desde_caracter=siguiente_caracter. Join fragmento_cambio parts in order."
             ),
-            params_model=None,
-            fn=lambda: synthesis_status(self._synthesis_jobs),
+            params_model=SynthesisStatusParams,
+            fn=lambda trabajo_id=None, desde_cambio=0, desde_caracter=0: synthesis_status(
+                self._synthesis_jobs, trabajo_id=trabajo_id, desde_cambio=desde_cambio, desde_caracter=desde_caracter
+            ),
         )
         # PR-4b3 (ADR 0019 §2.6): fijar el SynthesisPreset del perfil activo. Tercer tipo de trabajo del
         # MISMO gestor (git ls-remote + HITL superan el round de 120 s). Solo el agente fija presets.

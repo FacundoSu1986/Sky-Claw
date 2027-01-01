@@ -34,6 +34,7 @@ from sky_claw.local.mo2.bridge_bundle import digest_del_bundle_del_producto
 from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.protocol import JOB_LIST_V1, PROVEEDORES_DE_LANZAMIENTO
 from sky_claw.local.mo2.vfs_attestation import VfsAttestationChallenge
 from sky_claw.local.mo2.vfs_contracts import (
+    ATRIBUCION_DE_SKYRIM_VERIFICADA,
     NGIO_BROKERED_UNAVAILABLE,
     TOOL_IDS_QUE_EXIGEN_JOB_LIST,
     VFS_MANIFEST_PROTOCOL_VERSION,
@@ -55,6 +56,7 @@ from sky_claw.local.mo2.vfs_session import VfsProcessSession
 from sky_claw.local.mo2.wb315_transaction import fenced_io, fenced_task
 
 if TYPE_CHECKING:
+    from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.activar_wb315 import Cambio
     from sky_claw.local.mo2.wb315_orden import OrdenAsentada
 
 logger = logging.getLogger(__name__)
@@ -278,7 +280,11 @@ class VfsBridgeLaunchError(VfsBrokerError):
     """MO2 rechazó el launch antes de iniciar un worker utilizable."""
 
 
-class VfsBridgeProviderError(VfsBridgeLaunchError):
+class _LanzamientoNoRemitidoError(VfsBridgeLaunchError):
+    """El broker rechazó el lanzamiento localmente, antes de intentar escribir la trama."""
+
+
+class VfsBridgeProviderError(_LanzamientoNoRemitidoError):
     """El broker rechazó un launch antes de enviar la trama por falta de capacidad."""
 
 
@@ -464,6 +470,8 @@ class VfsExecutionBroker:
         self._pending: dict[str, asyncio.Future[VfsJobResult]] = {}
         self._pending_context: dict[str, tuple[VfsJob, VfsAttestationChallenge]] = {}
         self._worker_exit: dict[str, asyncio.Future[int | None]] = {}
+        self._apagado_anunciado = False
+        self._pandora_sin_cierre_mo2: set[str] = set()
         # Jobs que el broker mandó cerrar con su resultado YA recibido. Después del ``worker_exit`` solo quedan los que
         # terminaron por ese pedido (``_salida_causada_por_el_cierre_pedido``).
         self._cierres_tras_resultado: set[str] = set()
@@ -503,8 +511,8 @@ class VfsExecutionBroker:
 
     @property
     def admite_ngio(self) -> bool:
-        """Ningún proveedor acredita la identidad y salida individual de Skyrim exigidas por B4."""
-        return False
+        """El worker acredita la identidad y la salida de Skyrim que exige B4, con cualquiera de los dos proveedores."""
+        return ATRIBUCION_DE_SKYRIM_VERIFICADA
 
     @property
     def trabajo_en_curso(self) -> bool:
@@ -1310,6 +1318,27 @@ class VfsExecutionBroker:
         if vista != (turno, nueva):
             raise VfsBrokerError("MO2 no confirmó el orden recién entregado por LOOT")
 
+    async def cambio_wb315(
+        self,
+        mo2_root: pathlib.Path,
+        perfil: str,
+        rutas: list[str],
+        turno: int,
+        cambio: Cambio,
+        *,
+        prever: bool,
+        timeout: float = 35.0,
+    ) -> None:
+        """Usa el mismo préstamo y la misma conexión stock, con una operación distinta de health."""
+        self.exigir_vista_vigente_wb315(turno)
+        if self.perfil_lectura_wb315 != perfil:
+            raise VfsBrokerError("La activación requiere el perfil preparado para WB315.")
+        resultado = await self._intercambiar_vista(
+            mo2_root, perfil, rutas, timeout=timeout, activacion=(turno, cambio, prever)
+        )
+        if resultado != (turno, cambio.antes if prever else cambio.despues):
+            raise VfsBrokerError("MO2 no acreditó la operación sobre el parche.")
+
     async def _intercambiar_vista(
         self,
         mo2_root: pathlib.Path,
@@ -1318,8 +1347,9 @@ class VfsExecutionBroker:
         *,
         timeout: float,
         entrega: tuple[int, str, str, str] | None = None,
+        activacion: tuple[int, Cambio, bool] | None = None,
     ) -> tuple[int, str]:
-        from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import orden_loot, vista_activa
+        from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge import activar_wb315, orden_loot, vista_activa
         from sky_claw.local.mo2.plugin_bundle.skyclaw_bridge.protocol import LATE_ASSIGN_V1
 
         if not math.isfinite(timeout) or timeout <= 0:
@@ -1335,11 +1365,22 @@ class VfsExecutionBroker:
             raise VfsBrokerError("La consulta requiere la reserva de la instancia indicada")
         self._verificar_admision_abierta(server)
         ident = uuid.uuid4().hex
-        mensaje = (
-            vista_activa.consulta(ident, perfil, rutas)
-            if entrega is None
-            else orden_loot.solicitud(ident, perfil, rutas, entrega[1], entrega[2], entrega[3], timeout)
-        )
+        if activacion is not None:
+            from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
+
+            mensaje = activar_wb315.solicitud(
+                ident,
+                perfil,
+                rutas,
+                activacion[1],
+                nombre_salida=BASHED_PATCH_NAME,
+                prever=activacion[2],
+                plazo=timeout,
+            )
+        elif entrega is not None:
+            mensaje = orden_loot.solicitud(ident, perfil, rutas, entrega[1], entrega[2], entrega[3], timeout)
+        else:
+            mensaje = vista_activa.consulta(ident, perfil, rutas)
         loop = asyncio.get_running_loop()
         limite = loop.time() + timeout
         try:
@@ -1352,6 +1393,8 @@ class VfsExecutionBroker:
                     raise VfsBrokerError("La vista requiere MO2 original conectado")
                 if entrega is not None:
                     self.exigir_vista_vigente_wb315(entrega[0])
+                if activacion is not None:
+                    self.exigir_vista_vigente_wb315(activacion[0])
                 espera: asyncio.Future[str | _RechazoVista] = loop.create_future()
                 self._consulta_wb315 = (ident, espera)
                 try:
@@ -1449,6 +1492,14 @@ class VfsExecutionBroker:
             marcar_job_no_remitido(exc)
             raise
 
+    def avisar_cierre_de_sky_claw(self) -> None:
+        """M4. El drenado puede dejar que Pandora termine mientras se apaga la aplicación."""
+        self._apagado_anunciado = True
+
+    def _exigir_pandora_admitida(self, job: VfsJob) -> None:
+        if job.tool_id == "pandora" and (self._apagado_anunciado or self._admissions_closed):
+            raise _LanzamientoNoRemitidoError("Sky-Claw se está cerrando. No se inicia Pandora.")
+
     def _precondiciones(self, job: VfsJob, challenge: VfsAttestationChallenge) -> asyncio.AbstractServer:
         """Validaciones comunes de ``submit``/``open_session`` (una sola copia)."""
         server = self._server
@@ -1459,7 +1510,8 @@ class VfsExecutionBroker:
             raise VfsBrokerError("el job apunta a otra instancia MO2")
         if job.profile != challenge.profile or job.expected_fingerprint != challenge.profile_fingerprint:
             raise VfsBrokerError("job y attestation no comparten perfil/fingerprint")
-        if job.tool_id == "ngio":
+        self._exigir_pandora_admitida(job)
+        if job.tool_id == "ngio" and not self.admite_ngio:
             raise VfsBrokerError(NGIO_BROKERED_UNAVAILABLE)
         return server
 
@@ -1568,6 +1620,7 @@ class VfsExecutionBroker:
         self._pending.pop(job_id, None)
         self._pending_context.pop(job_id, None)
         self._worker_exit.pop(job_id, None)
+        self._pandora_sin_cierre_mo2.discard(job_id)
         self._termination_tasks.pop(job_id, None)
         self._worker_cancel_tokens.pop(job_id, None)
         self._cooperative_cancellations.discard(job_id)
@@ -1691,7 +1744,7 @@ class VfsExecutionBroker:
 
                     mark_confirmed_terminality(exc)
                     raise
-                except VfsBridgeProviderError as exc:
+                except _LanzamientoNoRemitidoError as exc:
                     marcar_job_no_remitido(exc)
                     raise
                 except Exception as exc:
@@ -1906,7 +1959,7 @@ class VfsExecutionBroker:
                     raise canc from td_err
                 sesion._confirmar_terminalidad()
                 raise
-            except VfsBridgeProviderError as exc:
+            except _LanzamientoNoRemitidoError as exc:
                 marcar_job_no_remitido(exc)
                 raise
             except Exception as exc:
@@ -1941,6 +1994,7 @@ class VfsExecutionBroker:
         self._pending.pop(job_id, None)
         self._pending_context.pop(job_id, None)
         self._worker_exit.pop(job_id, None)
+        self._pandora_sin_cierre_mo2.discard(job_id)
         self._termination_tasks.pop(job_id, None)
         self._worker_cancel_tokens.pop(job_id, None)
         self._cooperative_cancellations.discard(job_id)
@@ -2042,6 +2096,18 @@ class VfsExecutionBroker:
         # Si lo cerró este broker con el resultado ya recibido, el código es el de ese cierre y no dice nada del worker.
         if result.success and worker_exit_code != 0 and job_id not in self._cierres_tras_resultado:
             raise VfsResultValidationError(f"resultado exitoso contradice salida real del worker: {worker_exit_code}")
+        # M4/M5. Un cierre invalida el éxito de Pandora, pero no sustituye a la prueba de
+        # terminalidad. Recién con el Job vacío se le puede devolver el control al rollback.
+        if not result.success:
+            return result
+        contexto = self._pending_context.get(job_id) if job_id is not None else None
+        if contexto is None:
+            raise VfsResultValidationError("No se puede validar un éxito sin el contexto del trabajo.")
+        if contexto[0].tool_id == "pandora":
+            if self._apagado_anunciado or self._admissions_closed:
+                raise VfsResultValidationError("Se pidió cerrar Sky-Claw durante la ejecución de Pandora.")
+            if job_id not in self._pandora_sin_cierre_mo2:
+                raise VfsResultValidationError("No se pudo confirmar que MO2 siguiera abierto durante Pandora.")
         return result
 
     async def _esperar_resultado(
@@ -2624,8 +2690,23 @@ class VfsExecutionBroker:
             if self._bridge_writer is not writer or writer.is_closing():
                 raise _BridgeSinEscrituraError("MO2 bridge cambió durante la espera de escritura")
             if message.get("type") == "launch_worker":
-                contexto = self._pending_context.get(str(message.get("job_id")))
-                self._exigir_proveedor(contexto[0] if contexto is not None else None)
+                # El aviso puede haber llegado mientras se esperaba este lock. La última
+                # comprobación y la escritura no deben ceder el control entre sí.
+                job_id = str(message.get("job_id"))
+                contexto = self._pending_context.get(job_id)
+                try:
+                    if contexto is None:
+                        raise _LanzamientoNoRemitidoError("Falta el contexto del trabajo que se intenta lanzar.")
+                    self._exigir_proveedor(contexto[0])
+                    self._exigir_pandora_admitida(contexto[0])
+                except _LanzamientoNoRemitidoError:
+                    # close() puede estar esperando este mismo futuro. No hay worker:
+                    # todavía no se invocó write_authenticated_message. Tras intentarlo,
+                    # incluso si drain falla, sigue siendo obligatorio el fence real.
+                    salida = self._worker_exit.get(job_id)
+                    if salida is not None and not salida.done():
+                        salida.set_result(None)
+                    raise
             elif message.get("type") == "cancel":
                 # Antes de escribir: la trama puede llegar al bridge aunque ``drain`` falle o se cancele.
                 self._anotar_cierre_tras_resultado(str(message.get("job_id")))
@@ -3116,6 +3197,15 @@ class VfsExecutionBroker:
                         )
                     else:
                         self._cierres_tras_resultado.discard(job_id)
+                    contexto = self._pending_context.get(job_id)
+                    # Solo cuenta el primer worker_exit válido del mismo Job. La ausencia
+                    # del observador o un dato mal tipado no acreditan una sesión intacta.
+                    if (
+                        contexto is not None
+                        and contexto[0].tool_id == "pandora"
+                        and message.get("mo2_close_requested") is False
+                    ):
+                        self._pandora_sin_cierre_mo2.add(job_id)
                     exit_future.set_result(parsed_exit_code)
                     if isinstance(job_id, str):
                         self._marcar_hito(job_id, "worker_exit")

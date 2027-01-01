@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Sky-Claw, 30-12-2026. Segundo resultado admitido, el que sale con el Python de python.org.
 """Nueva edición de lectura, derivada sólo del ZIP de fuentes verificado.
 
 Las modificaciones fechadas del 26 de diciembre de 2026 se aplican en memoria.
@@ -17,8 +18,11 @@ from auxiliares.wb315 import compilar as base
 
 VERSION = "315.0.63.1"
 ZIP_SHA = "173d12efd357beb17bebdc68032a48bca85bb58ecf075508f277ea91b3ecc98e"
+# El primero salió de la PC donde se probó con MO2. El otro sale con el Python de python.org en cualquier Windows.
 EXE_SHA = "cd854c15d2ae0a8662aa29f9f863f7ce76a04d31a1be2d9a0a3f40f4b72c729a"
 ARBOL_SHA = "70a59563e81a0ddc4dd67a2303d715f942cb2da5f584833718ef31e8fb57dc99"
+EXE_UNICO_SHA = "5042704c130915e55b42d32827cfeab7830461ed789806eb9ea37c1ba955cf86"
+ARBOL_UNICO_SHA = "aed8f0a0134cceda69c88dfc427c3d0ffa7a786d4899be92856d7454d0e06453"
 CANTIDAD = 327
 PROTOCOLO = "wb315-ll-read/1"
 EDICION = "wb315-lectura-v1"

@@ -16,6 +16,7 @@ import uuid
 from collections import Counter
 from typing import TYPE_CHECKING, Any
 
+import aiohttp
 import aiosqlite
 import pydantic
 
@@ -35,13 +36,20 @@ from sky_claw.app.agent.plazo_de_aprobacion import (
     PLAZO_CONSTRUCCION_DEL_BASHED_PATCH_EN_ROUND_S,
     PLAZO_PREFLIGHT_DEL_BACKEND_EN_ROUND_S,
 )
-from sky_claw.app.agent.providers import LLMProvider, create_provider
+from sky_claw.app.agent.providers import (
+    DEFAULT_PROVIDER_CHAT_TIMEOUT,
+    LLMProvider,
+    ModeloNoDisponibleError,
+    OllamaProvider,
+    create_provider,
+)
 from sky_claw.app.agent.reasoning_filter import ocultar_razonamiento, quitar_bloques_de_razonamiento
 from sky_claw.app.agent.recorte_de_resultado import CLAVES_DEL_VEREDICTO, recortar_objeto
 from sky_claw.app.agent.semantic_router import SemanticRouter
 from sky_claw.app.agent.token_budget import TokenBudgetManager
 from sky_claw.app.agent.token_circuit_breaker import TokenCircuitBreaker
 from sky_claw.app.agent.xml_tool_call_parser import extract_tool_calls, has_tool_calls
+from sky_claw.app.ambito_de_pedido import ambito_de_pedido
 from sky_claw.app.core.bootstrap_lock import async_bootstrap_lock
 from sky_claw.app.core.db_lifecycle import BUSY_TIMEOUT_POR_DEFECTO_MS, convertir_a_wal
 from sky_claw.app.core.errors import (
@@ -53,6 +61,7 @@ from sky_claw.app.core.models import CircuitBreakerTrippedError
 from sky_claw.app.core.schemas import RouteClassification
 from sky_claw.app.security.agent_guardrail import detectar_inyeccion_de_prompt
 from sky_claw.app.security.loop_guardrail import AgenticLoopGuardrail
+from sky_claw.app.security.network_gateway import NetworkGatewayTimeoutError
 from sky_claw.app.security.prompt_armor import neutralizar_external_data
 from sky_claw.app.security.sanitize import sanear_preservando_identidad, sanear_sin_alias, sanitize_for_prompt
 from sky_claw.app.security.text_inspector import TextInspector
@@ -64,8 +73,6 @@ _TOOL_RESULT_INSPECTOR = TextInspector()
 _RAG_INSPECTOR = TextInspector()
 
 if TYPE_CHECKING:
-    import aiohttp
-
     from sky_claw.app.agent.tools_facade import AsyncToolRegistry
     from sky_claw.app.security.agent_guardrail import AgentGuardrail
     from sky_claw.app.security.credential_vault import CredentialVault
@@ -294,13 +301,6 @@ def presupuesto_del_round(tool_name: str) -> float:
 #: (``recorte_de_resultado``); una tool que quiera elegir qué detalle mostrar se acota antes, por debajo (ADR 0018).
 MAX_TOOL_RESULT_CHARS = 4000
 
-# RND-01: timeout por defecto para la llamada de chat al provider, para no
-# colgar ante un provider mudo. Providers con presupuesto propio más largo
-# (p. ej. OllamaProvider, inferencia local legítima >120s) lo exponen vía un
-# atributo público ``timeout`` que este módulo respeta — ver
-# _provider_chat_timeout().
-DEFAULT_PROVIDER_CHAT_TIMEOUT = 120.0
-
 _TOOL_LOOP_RESPONSE = (
     "⚠️ Se detectó un bucle repetitivo de herramientas y se detuvo la ejecución. "
     "Solicitá asistencia humana antes de reintentar."
@@ -469,6 +469,7 @@ class LLMRouter:
         xml_tool_calling: bool | None = None,
         hermes_mode: bool | None = None,
         arrancar_sin_proveedor: bool = False,
+        nombre_proveedor: str | None = None,
     ) -> None:
         # arrancar_sin_proveedor: el arranque de la app (AppContext) prefiere un
         # router vivo sin proveedor —el chat avisa que falta la API key y el
@@ -489,6 +490,7 @@ class LLMRouter:
             # Instantiating locally if api_key passed directly, otherwise vault is required
             provider = DeepSeekProvider(api_key)
 
+        self._nombre_proveedor = nombre_proveedor
         self._provider = provider
         self._vault = vault
         self._provider_lock = asyncio.Lock()
@@ -801,6 +803,7 @@ class LLMRouter:
     # Public entry-point
     # ------------------------------------------------------------------
 
+    @ambito_de_pedido()
     async def chat(
         self,
         user_message: str,
@@ -847,6 +850,8 @@ class LLMRouter:
         async with self._provider_lock:
             sin_proveedor = self._provider is None
         if sin_proveedor:
+            if self._nombre_proveedor not in (None, "anthropic", "deepseek", "openai", "ollama"):
+                return "⚠️ Proveedor de IA desconocido. Corregí llm_provider en config.toml y reiniciá Sky-Claw."
             return MENSAJE_SIN_PROVEEDOR
 
         # 1. Semantic Routing con RouteClassification (LCEL Integration)
@@ -1006,12 +1011,38 @@ class LLMRouter:
                         provider_snapshot.chat(**chat_kwargs),
                         timeout=_provider_chat_timeout(provider_snapshot),
                     )
-                except BaseException:
+                except BaseException as exc:
                     # H-3: la llamada consumió el probe de HALF_OPEN (check_request
                     # arriba). Si falla (TimeoutError u otra excepción), record_response
                     # nunca corre y el breaker quedaría atascado en HALF_OPEN rechazando
                     # todo. record_failure lo devuelve a OPEN para re-armar el recovery.
                     self._circuit_breaker.record_failure()
+                    # El conector falló antes de enviar el POST. Otros cortes sí pueden llegar tras el envío.
+                    if isinstance(exc, aiohttp.ClientConnectorError):
+                        return "⚠️ No se pudo conectar con el proveedor. Revisá la conexión y volvé a intentarlo."
+                    if isinstance(
+                        exc,
+                        (
+                            TimeoutError,
+                            NetworkGatewayTimeoutError,
+                            aiohttp.ClientConnectionError,
+                            aiohttp.ClientPayloadError,
+                        ),
+                    ):
+                        if isinstance(provider_snapshot, OllamaProvider):
+                            return "⚠️ Se agotó el plazo o se cortó la conexión con Ollama. Revisá el servicio local."
+                        return (
+                            "⚠️ Se agotó el plazo o se cortó la conexión con el proveedor. "
+                            "Verificá si hubo un cobro antes de volver a enviar el mensaje."
+                        )
+                    if isinstance(exc, ModeloNoDisponibleError):
+                        return (
+                            "⚠️ El proveedor rechazó el modelo o no encontró el recurso. Revisá tu acceso y "
+                            "elegí un modelo vigente en config.toml (openai_model, anthropic_model o "
+                            "deepseek_model según el proveedor). Reiniciá Sky-Claw."
+                        )
+                    if isinstance(exc, aiohttp.ClientResponseError) and exc.status == 401:
+                        return "⚠️ El proveedor rechazó la API key. Revisala en Ajustes."
                     raise
 
                 if response_data is None or not isinstance(response_data, dict):

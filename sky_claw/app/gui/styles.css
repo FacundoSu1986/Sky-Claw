@@ -1860,6 +1860,50 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
 .sc-panel--frio {
     --sc-fondo: var(--sc-brillo), linear-gradient(166deg, #1f242b, #161a1f 46%, #0f1216);
 }
+.sc-chat-espera { color: #a39a85; }
+.sc-voz {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px 16px 10px;
+    border-top: 1px solid rgba(200,168,106,.16);
+}
+.sc-voz .sc-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 6px 11px;
+    font-size: 12px;
+    letter-spacing: .03em;
+}
+.sc-voz-accion {
+    min-width: 5.2em;
+    white-space: nowrap;
+}
+.sc-voz .sc-voz-lectura[aria-pressed="true"] {
+    background: rgba(102,183,155,.15);
+    border-color: #80bba3;
+    color: #b1ead1;
+}
+.sc-voz .sc-voz-microfono[aria-pressed="true"] {
+    background: rgba(216,88,78,.17);
+    border-color: #e88a82;
+    color: #ffc3b8;
+}
+.sc-voz-estado {
+    flex-basis: 100%;
+    color: #e6d9bf;
+    font: 15px/1.4 "EB Garamond", serif;
+}
+.sc-voz-estado:empty { display: none; }
+.sc-voz-preparar {
+    color: #f1d598;
+    font-size: 15px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
 .sc-panel-cab {
     display: flex;
     align-items: center;
@@ -3279,6 +3323,9 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
 }
 .sc-enterprise .sc-mensaje[data-propio="1"] > div > :last-child { color: white !important; background: var(--accion) !important; }
 .sc-enterprise .sc-panel--frio > :last-child { border-color: var(--borde) !important; }
+.sc-enterprise:not(.sc-oscuro) .sc-chat-espera { color: var(--sky-text-secondary); }
+.sc-enterprise:not(.sc-oscuro) .sc-voz-estado { color: var(--sky-text-secondary); }
+.sc-enterprise:not(.sc-oscuro) .sc-voz-preparar { color: var(--azul); }
 .sc-enterprise .sc-chat-input { min-width: 0; padding: 1px 12px !important; }
 .sc-enterprise button[aria-label="Enviar mensaje"] { border-radius: 8px !important; }
 .sc-enterprise button[aria-label="Enviar mensaje"] svg { stroke: white; }
@@ -3432,6 +3479,12 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
     background: var(--lateral);
     border-color: #364d69;
     box-shadow: 0 5px 22px #142a5240;
+}
+.sc-enterprise:not(.sc-oscuro) .sc-aviso .sc-dismiss {
+    color: var(--texto-lateral);
+}
+.sc-enterprise:not(.sc-oscuro) .sc-aviso .sc-dismiss:is(:hover, :focus-visible) {
+    color: #fff;
 }
 
 /* Ventanas de portátil, mosaico y pantallas estrechas. Las columnas del

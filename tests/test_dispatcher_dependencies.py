@@ -55,11 +55,23 @@ _TOOLS = [
     "quick_auto_clean",
     "analyze_grass_prerequisites",
     "generate_grass_cache",
+    "grass_status",
+    "activate_grass_cache",
+    "deactivate_grass_cache",
     # ADR 0018: xEdit Bridge (hermanas del AsyncToolRegistry).
     "auditar_plugin_nativo",
     "admitir_plugin_nativo",
     "xedit_status",
     "xedit_job",
+    "xedit_capabilities",
+    "xedit_resolve",
+    "xedit_schema",
+    "xedit_scan",
+    "xedit_batch_read",
+    "xedit_compare",
+    "xedit_dependencies",
+    "xedit_snapshot_diff",
+    "xedit_list_cycles",
     "xedit_plugins",
     "xedit_plugin_contents",
     "xedit_query",
@@ -72,6 +84,13 @@ _TOOLS = [
     "xedit_snapshot",
     "xedit_proposal",
     "xedit_patch_preview",
+    "xedit_merge",
+    "xedit_redirect",
+    "xedit_translate",
+    "xedit_leveled_list",
+    "xedit_recipe",
+    "xedit_patch_commit",
+    "xedit_verify_patch",
     "xedit_patch_create",
     "xedit_refresh",
     "xedit_admit_snapshot",
@@ -144,8 +163,11 @@ def test_gate_hitl_envuelve_exactamente_las_tools_destructivas() -> None:
         "generate_animations",
         "quick_auto_clean",
         "generate_grass_cache",
+        "activate_grass_cache",
+        "deactivate_grass_cache",
         "admitir_plugin_nativo",
         "xedit_patch_create",
+        "xedit_patch_commit",
         "xedit_refresh",
         "xedit_admit_snapshot",
         # PR 4b2a: solo la corrida; la lectura de la elección y el guardado del preset van sin gate.
@@ -172,6 +194,8 @@ def test_strategies_retienen_las_mismas_instancias_y_callables() -> None:
     assert dispatcher._strategies["quick_auto_clean"].service is deps.xedit_service
     assert dispatcher._strategies["analyze_grass_prerequisites"].service is deps.grass_cache_service
     assert dispatcher._strategies["generate_grass_cache"].service is deps.grass_cache_service
+    for nombre in ("grass_status", "activate_grass_cache", "deactivate_grass_cache"):
+        assert dispatcher._strategies[nombre].service is deps.grass_cache_service
     assert dispatcher._strategies["scan_asset_conflicts"].scan_callable is deps.scan_asset_conflicts
     assert dispatcher._strategies["scan_asset_conflicts_json"].scan_json_callable is deps.scan_asset_conflicts_json
     assert dispatcher._strategies["generate_bashed_patch"].wrye_bash_pipeline is deps.wrye_bash_pipeline

@@ -25,9 +25,12 @@ def _ensayo(tmp_path, monkeypatch):
         archivo.write_bytes(bruto)
         hashes[nombre] = _sha(bruto)
     monkeypatch.setattr(externo, "_CANTIDAD", len(datos))
-    monkeypatch.setattr(externo, "_IMAGEN", hashes["SkyClawWB315LL.exe"])
-    monkeypatch.setattr(externo, "_ARBOL", _sha(json.dumps(hashes, sort_keys=True, separators=(",", ":")).encode()))
+    monkeypatch.setattr(externo, "_ADMITIDOS", (_par(hashes),))
     return externo, base
+
+
+def _par(hashes):
+    return hashes["SkyClawWB315LL.exe"], _sha(json.dumps(hashes, sort_keys=True, separators=(",", ":")).encode())
 
 
 def test_exige_el_auxiliar_exacto_incluso_si_el_ejecutable_es_igual(tmp_path, monkeypatch):
@@ -36,6 +39,25 @@ def test_exige_el_auxiliar_exacto_incluso_si_el_ejecutable_es_igual(tmp_path, mo
     (base / "sources/LICENSE.md").write_bytes(b"distinto")
     with pytest.raises(ValueError, match="inventario"):
         x.comprobar_auxiliar(base)
+
+
+def test_admite_cada_resultado_exacto_y_nunca_una_mezcla(tmp_path, monkeypatch):
+    """Dos PC pueden dar dos auxiliares conocidos. El ejecutable de uno con los archivos del otro no es ninguno."""
+    x, base = _ensayo(tmp_path, monkeypatch)
+    exe, biblioteca, aviso = (base / n for n in ("SkyClawWB315LL.exe", "_internal/biblioteca", "sources/LICENSE.md"))
+    otro = {exe: b"otra PC", biblioteca: b"otra biblioteca"}
+    hashes = {p.relative_to(base).as_posix(): _sha(b) for p, b in {**otro, aviso: aviso.read_bytes()}.items()}
+    monkeypatch.setattr(x, "_ADMITIDOS", (*x._ADMITIDOS, _par(hashes)))
+    assert x.comprobar_auxiliar(base) == exe
+    for ruta, bruto in otro.items():
+        previo = ruta.read_bytes()
+        ruta.write_bytes(bruto)
+        with pytest.raises(ValueError, match="inventario"):
+            x.comprobar_auxiliar(base)
+        ruta.write_bytes(previo)
+    for ruta, bruto in otro.items():
+        ruta.write_bytes(bruto)
+    assert x.comprobar_auxiliar(base) == exe
 
 
 @pytest.mark.parametrize("caso", ["sin_exe", "dll", "exe", "vacio"])

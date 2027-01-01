@@ -1,8 +1,9 @@
-"""Contrato de xEdit Bridge 1.6. Las dos superficies comparten catálogo y restricciones."""
+"""Contrato de xEdit Bridge 2.0. Las dos superficies comparten catálogo y restricciones."""
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -15,6 +16,7 @@ from sky_claw.app.agent.tools.xedit_bridge_tools import GestorDeAdmisionesNativa
 from sky_claw.app.orchestrator.tool_dispatcher import build_orchestration_dispatcher
 from sky_claw.app.orchestrator.tool_strategies.middleware import HitlGateMiddleware
 from sky_claw.app.security.hitl import Decision
+from sky_claw.local.tools.xedit_bridge_catalogo import NO_EXPUESTAS, VISTAS_PREVIAS
 from sky_claw.local.tools.xedit_bridge_service import XEditBridgeService
 from tests._orchestration_dispatcher_dependencies import crear_dependencias_dispatcher
 from tests.test_xedit_bridge_client import _raiz
@@ -22,6 +24,15 @@ from tests.test_xedit_bridge_client import _raiz
 CATALOGO = {
     "xedit_status",
     "xedit_job",
+    "xedit_capabilities",
+    "xedit_resolve",
+    "xedit_schema",
+    "xedit_scan",
+    "xedit_batch_read",
+    "xedit_compare",
+    "xedit_dependencies",
+    "xedit_snapshot_diff",
+    "xedit_list_cycles",
     "xedit_plugins",
     "xedit_plugin_contents",
     "xedit_query",
@@ -34,18 +45,55 @@ CATALOGO = {
     "xedit_snapshot",
     "xedit_proposal",
     "xedit_patch_preview",
+    "xedit_merge",
+    "xedit_redirect",
+    "xedit_translate",
+    "xedit_leveled_list",
+    "xedit_recipe",
+    "xedit_patch_commit",
+    "xedit_verify_patch",
     "xedit_patch_create",
     "xedit_refresh",
     "xedit_admit_snapshot",
 }
-ESCRITURAS = {"xedit_patch_create", "xedit_refresh", "xedit_admit_snapshot"}
+#: El resto de las 37 herramientas MCP de la 2.0.0: Sky-Claw no las ofrece y por qué está en el catálogo.
+NO_EXPUESTAS_ESPERADAS = {
+    "xedit_session",
+    "xedit_jobs",
+    "xedit_cancel_job",
+    "xedit_result",
+    "xedit_patch_details",
+}
+ESCRITURAS = {"xedit_patch_create", "xedit_patch_commit", "xedit_refresh", "xedit_admit_snapshot"}
+VISTA = {"preview_id": "d" * 16}
+#: Lo único que Sky-Claw manda a publicar: las huellas de la vista que aprobó el operador.
+PEDIDO = {
+    "preview_id": "d" * 16,
+    "snapshot_id": "a" * 16,
+    "artifact_sha256": hashlib.sha256(b"TEST").hexdigest(),
+    "expected_target_sha256": None,
+    "review_token": "f" * 64,
+    "idempotency_key": "sky-claw-" + "d" * 16,
+}
 PLAN = {
     "name": "Prueba.esp",
     "records": [{"record": "Skyrim.esm:012EB7", "edits": [{"path": "DATA - Game Data\\Damage", "value": 12}]}],
 }
+ARGUMENTOS = {"xedit_patch_create": PLAN, "xedit_patch_commit": VISTA}
 
 
-def _entorno(tmp_path: Path, escenario: str = "v16", decision: Decision = Decision.APPROVED):
+async def _con_vista(agente) -> None:
+    """Deja una vista previa hecha, que es lo que publica ``xedit_patch_commit``."""
+    r = json.loads(await agente.execute("xedit_patch_preview", PLAN))
+    assert r["success"], r
+
+
+def _llamadas(raiz: Path) -> list[str]:
+    registro = raiz / "llamadas.txt"
+    return registro.read_text(encoding="utf-8").split() if registro.exists() else []
+
+
+def _entorno(tmp_path: Path, escenario: str = "v20", decision: Decision = Decision.APPROVED):
     raiz = _raiz(tmp_path, escenario)
     rutas = MagicMock()
     rutas.get_xedit_bridge_root.return_value = raiz
@@ -66,6 +114,10 @@ def test_catalogo_duplicado_sin_referencias_rotas(tmp_path: Path):
     agente, gui, *_ = _entorno(tmp_path)
     for nombres in (agente.tools, gui.registered_tools()):
         assert {n for n in nombres if n.startswith("xedit_")} == CATALOGO
+    assert NO_EXPUESTAS == NO_EXPUESTAS_ESPERADAS
+    assert not NO_EXPUESTAS & CATALOGO
+    # 37 herramientas MCP del bridge, más la captura, que no es MCP sino run_admit.py.
+    assert len(CATALOGO | NO_EXPUESTAS) == 37 + 1
     for nombre in CATALOGO:
         descriptor = agente.tools[nombre]
         assert descriptor.params_model
@@ -84,7 +136,14 @@ def test_catalogo_duplicado_sin_referencias_rotas(tmp_path: Path):
         ("xedit_admit_snapshot", {"mo2": "otra"}),
         ("xedit_patch_create", {**PLAN, "output": "otra"}),
         ("xedit_patch_create", {**PLAN, "records": [{"op": "new", "pascal": "x"}]}),
-        ("xedit_patch_preview", {**PLAN, "replace": True}),
+        ("xedit_patch_preview", {**PLAN, "replace": "si"}),
+        # Las huellas las pone Sky-Claw: el modelo no puede proponer otras.
+        ("xedit_patch_commit", {**VISTA, "artifact_sha256": "0" * 64}),
+        ("xedit_patch_commit", {"preview_id": "../otra"}),
+        ("xedit_query", {"signature": "WEAP", "offset": 3, "cursor": f"{'a' * 16}.3.{'b' * 64}"}),
+        ("xedit_scan", {"where": {"pascal": True}}),
+        ("xedit_batch_read", {"requests": [{"op": "patch_commit"}]}),
+        ("xedit_batch_read", {"requests": []}),
         ("xedit_record", {"ident": "abc", "plugin": "../Mod.esp"}),
         ("xedit_conflict", {"ident": "abc", "snapshot_id": "../otro"}),
     ],
@@ -98,7 +157,7 @@ async def test_rechaza_antes_del_gate(tmp_path: Path, nombre, argumentos):
 
 
 async def test_consulta_hace_poll_en_el_mismo_proceso(tmp_path: Path):
-    agente, _, _, _, raiz, _ = _entorno(tmp_path, "v16_lento")
+    agente, _, _, _, raiz, _ = _entorno(tmp_path, "v20_lento")
     resultado = json.loads(await agente.execute("xedit_query", {"signature": "WEAP", "copia": "A.esp"}))
     assert resultado["success"] and resultado["untrusted_data"]["records"] == ["final"]
     assert json.loads((raiz / "recibido.json").read_text()) == {
@@ -111,7 +170,8 @@ async def test_consulta_hace_poll_en_el_mismo_proceso(tmp_path: Path):
 @pytest.mark.parametrize("via", ["agente", "gui"])
 async def test_denegar_no_escribe(tmp_path: Path, nombre, via):
     agente, gui, guard, _, raiz, _ = _entorno(tmp_path, decision=Decision.DENIED)
-    args = PLAN if nombre == "xedit_patch_create" else {}
+    await _con_vista(agente)
+    args = ARGUMENTOS.get(nombre, {})
     if via == "agente":
         r = json.loads(await agente.execute(nombre, args))
         assert not r["success"]
@@ -121,8 +181,7 @@ async def test_denegar_no_escribe(tmp_path: Path, nombre, via):
     guard.request_approval.assert_awaited_once()
     assert guard.request_approval.await_args.kwargs["category"] == "xedit_bridge_write"
     assert not (raiz / "admit_args.json").exists()
-    if (raiz / "recibido.json").exists():
-        assert json.loads((raiz / "recibido.json").read_text())["name"] not in ESCRITURAS
+    assert not set(_llamadas(raiz)) & ESCRITURAS
 
 
 @pytest.mark.parametrize("via", ["agente", "gui"])
@@ -133,6 +192,18 @@ async def test_ejecutar_todo_el_catalogo(tmp_path: Path, via):
     elegir = [{"path": "DATA - Game Data\\Damage", "value": "7"}]
     casos = {
         "xedit_status": {},
+        "xedit_capabilities": {},
+        "xedit_resolve": ident,
+        "xedit_schema": {"signature": "WEAP"},
+        "xedit_scan": {
+            "parent": "Skyrim.esm:00003C",
+            "where": {"grid": {"x": -1, "y": 1}, "fields": [{"path": "EDID", "op": "exists"}]},
+        },
+        "xedit_batch_read": {"requests": [{"op": "element", **ident, "path": "EDID"}, {"op": "plugins"}]},
+        "xedit_compare": {"left": ident, "right": {**ident, "plugin": "A.esp"}},
+        "xedit_dependencies": {"plugin": "A.esp"},
+        "xedit_snapshot_diff": {"base_snapshot_id": "b" * 16},
+        "xedit_list_cycles": {"limit": 20},
         "xedit_plugins": {"copia": "A.esp"},
         "xedit_plugin_contents": {"plugin": "A.esp"},
         "xedit_query": {**firma, "offset": 3, "limit": 7, "fields": ["EDID"]},
@@ -144,8 +215,36 @@ async def test_ejecutar_todo_el_catalogo(tmp_path: Path, via):
         "xedit_conflicts": {**firma, "real_only": True},
         "xedit_snapshot": {"details": True},
         "xedit_proposal": {**ident, "choices": elegir},
+        "xedit_merge": {"name": "F.esp", "changes": [{"record": "IronSword", "path": "FULL", "from": "A.esp"}]},
+        "xedit_redirect": {
+            "name": "R.esp",
+            "changes": [{"record": "A.esp:1", "path": "CNAM", "expected_ref": "A.esp:2", "ref": "A.esp:3"}],
+        },
+        "xedit_translate": {
+            "name": "T.esp",
+            "translations": [{"record": "IronSword", "path": "FULL", "expected": "Iron", "text": "Hierro"}],
+        },
+        "xedit_leveled_list": {
+            "name": "L.esp",
+            "entries": [{"record": "LItemSword", "item": "IronSword", "level": 4, "count": 1}],
+        },
+        "xedit_recipe": {
+            "name": "C.esp",
+            "recipes": [
+                {
+                    "editor_id": "Receta",
+                    "product": "IronSword",
+                    "workbench": "CraftingSmithingForge",
+                    "count": 1,
+                    "ingredients": [{"item": "IngotIron", "count": 2}],
+                }
+            ],
+        },
         "xedit_patch_preview": PLAN,
-        "xedit_patch_create": PLAN,
+        "xedit_patch_commit": VISTA,
+        "xedit_verify_patch": {"name": "Prueba.esp"},
+        # Otro destino: el anterior ya quedó publicado y sin ``replace`` no se pisa.
+        "xedit_patch_create": {**PLAN, "name": "Directa.esp"},
         "xedit_admit_snapshot": {"language": "spanish"},
         "xedit_refresh": {},
     }
@@ -175,31 +274,152 @@ async def test_ejecutar_todo_el_catalogo(tmp_path: Path, via):
             esperado = {**args}
             if "copia" in esperado:
                 esperado["profile"] = esperado.pop("copia")
-            if nombre == "xedit_patch_create":
+            if nombre in VISTAS_PREVIAS:
                 esperado["replace"] = False
-            assert recibido == {"name": nombre, "arguments": esperado}
-    assert guard.request_approval.await_count == 3
+            if nombre in ("xedit_patch_create", "xedit_patch_commit"):
+                assert recibido == {"name": "xedit_patch_commit", "arguments": PEDIDO}
+            else:
+                assert recibido == {"name": nombre, "arguments": esperado}
+    assert guard.request_approval.await_count == len(ESCRITURAS)
+    # El bridge no vio nunca el alias con un plan: se publica solo lo verificado.
+    assert "xedit_patch_create" not in _llamadas(raiz)
     await gestor.cerrar()
     await gui.drain()
 
 
+@pytest.mark.parametrize("via", ["agente", "gui"])
+@pytest.mark.parametrize("nombre", ["xedit_patch_create", "xedit_patch_commit"])
 @pytest.mark.parametrize(
     ("escenario", "solicitudes"),
-    [("v16_lectura", 0), ("v16_falla", 0), ("v16_huella", 1), ("v16_truncado", 0), ("limpio", 0)],
+    [
+        ("v20_lectura", 0),
+        ("v20_ensayo", 0),
+        ("v20_falla", 0),
+        ("v20_otro_destino", 0),
+        ("v20_truncado", 0),
+        ("v20_version_16", 0),
+        ("limpio", 0),
+        ("v20_huella", 1),
+    ],
 )
-async def test_publicacion_falla_cerrada(tmp_path: Path, escenario, solicitudes):
-    agente, _, guard, _, raiz, _ = _entorno(tmp_path, escenario)
-    r = json.loads(await agente.execute("xedit_patch_create", PLAN))
+async def test_publicacion_falla_cerrada(tmp_path: Path, escenario, solicitudes, nombre, via):
+    agente, gui, guard, _, raiz, _ = _entorno(tmp_path, escenario)
+    # Sin esto, publicar por ID fallaría por falta de vista y no por el motivo del escenario.
+    await agente.execute("xedit_patch_preview", PLAN)
+    args = ARGUMENTOS[nombre]
+    r = await gui.dispatch(nombre, args) if via == "gui" else json.loads(await agente.execute(nombre, args))
     assert not r["success"] and r["message"]
     assert guard.request_approval.await_count == solicitudes
-    if escenario != "v16_huella":
+    if escenario != "v20_huella":
         assert not (raiz / "Parches" / "Prueba.esp").exists()
+
+
+async def test_aprobacion_en_consola_deja_un_solo_camino(tmp_path: Path):
+    """Con --require-approval, crear de una vez siempre fallaría después de preguntar: se avisa antes."""
+    agente, _, guard, _, raiz, _ = _entorno(tmp_path, "v20_consola")
+    r = json.loads(await agente.execute("xedit_patch_create", PLAN))
+    assert not r["success"] and "approve-preview" in r["message"]
+    guard.request_approval.assert_not_awaited()
+    await _con_vista(agente)
+    # La aprobación de Sky-Claw no reemplaza a la de la consola.
+    r = json.loads(await agente.execute("xedit_patch_commit", VISTA))
+    assert not r["success"] and "approve-preview" in r["message"]
+    guard.request_approval.assert_awaited_once()
+    assert not (raiz / "Parches" / "Prueba.esp").exists()
+    # Lo que deja ``bridge.py approve-preview``: el token del informe revisado.
+    (raiz / "approved.json").write_text(json.dumps({"review_token": PEDIDO["review_token"]}))
+    assert json.loads(await agente.execute("xedit_patch_commit", VISTA))["success"]
+    assert (raiz / "Parches" / "Prueba.esp").read_bytes() == b"TEST"
+
+
+@pytest.mark.parametrize("nombre", ["xedit_patch_create", "xedit_patch_commit"])
+async def test_no_pisa_un_archivo_aparecido_durante_la_aprobacion(tmp_path: Path, nombre):
+    agente, _, guard, _, raiz, _ = _entorno(tmp_path)
+    await _con_vista(agente)
+    destino = raiz / "Parches" / "Prueba.esp"
+
+    async def aparecer(**kwargs):
+        destino.parent.mkdir(exist_ok=True)
+        destino.write_bytes(b"AJENO")
+        return Decision.APPROVED
+
+    guard.request_approval.side_effect = aparecer
+    r = json.loads(await agente.execute(nombre, ARGUMENTOS[nombre]))
+    assert not r["success"] and r["message"]
+    guard.request_approval.assert_awaited_once()
+    assert destino.read_bytes() == b"AJENO"
+
+
+async def test_vista_desconocida_no_llega_al_operador(tmp_path: Path):
+    agente, _, guard, *_ = _entorno(tmp_path)
+    r = json.loads(await agente.execute("xedit_patch_commit", VISTA))
+    assert not r["success"] and "desconocida" in r["message"]
+    guard.request_approval.assert_not_awaited()
+
+
+async def test_el_operador_ve_que_reemplaza_y_que_bytes_aprueba(tmp_path: Path):
+    agente, _, guard, _, raiz, _ = _entorno(tmp_path)
+    destino = raiz / "Parches" / "Prueba.esp"
+    destino.parent.mkdir()
+    destino.write_bytes(b"ANTERIOR")
+    assert json.loads(await agente.execute("xedit_patch_create", {**PLAN, "replace": True}))["success"]
+    assert destino.read_bytes() == b"TEST"
+    detalle = guard.request_approval.await_args.kwargs["detail"]
+    assert detalle.startswith("REEMPLAZAR") and PEDIDO["artifact_sha256"] in detalle
+    recibido = json.loads((raiz / "recibido.json").read_text())["arguments"]
+    assert recibido == {**PEDIDO, "expected_target_sha256": hashlib.sha256(b"ANTERIOR").hexdigest()}
+
+
+async def test_recaptura_tiene_su_propio_permiso(tmp_path: Path):
+    agente, _, guard, _, raiz, _ = _entorno(tmp_path, "v20_sin_recaptura")
+    r = json.loads(await agente.execute("xedit_refresh", {}))
+    assert not r["success"] and "enable-refresh" in r["message"]
+    guard.request_approval.assert_not_awaited()
+    assert "xedit_refresh" not in _llamadas(raiz)
+
+
+async def test_habilitar_la_poda_durante_la_aprobacion_impide_recapturar(tmp_path: Path):
+    """Se aprobó una recaptura que conserva todo: si mientras tanto pasa a borrar, no corre."""
+    agente, _, guard, _, raiz, _ = _entorno(tmp_path, "v20_poda")
+
+    async def cambiar(**kwargs):
+        assert "Se conservan todas" in kwargs["detail"]
+        (raiz / "cambio").touch()
+        return Decision.APPROVED
+
+    guard.request_approval.side_effect = cambiar
+    r = json.loads(await agente.execute("xedit_refresh", {}))
+    assert not r["success"] and "cambió" in r["message"]
+    assert "xedit_refresh" not in _llamadas(raiz)
+
+
+async def test_respuesta_recortada_se_recupera_entera(tmp_path: Path):
+    agente, _, _, _, raiz, _ = _entorno(tmp_path, "v20_recortado")
+    r = json.loads(await agente.execute("xedit_query", {"signature": "WEAP"}))
+    assert r["success"] and r["untrusted_data"]["records"] == [f"registro {i}" for i in range(200)]
+    llamadas = _llamadas(raiz)
+    assert llamadas[0] == "xedit_query" and set(llamadas[1:]) == {"xedit_result"} and len(llamadas) > 3
+
+
+async def test_paginas_que_no_cierran_no_se_entregan(tmp_path: Path):
+    agente, *_ = _entorno(tmp_path, "v20_paginas_rotas")
+    r = json.loads(await agente.execute("xedit_query", {"signature": "WEAP"}))
+    assert not r["success"] and "untrusted_data" not in r
+
+
+async def test_vista_recortada_se_publica_con_el_informe_completo(tmp_path: Path):
+    agente, _, guard, _, raiz, _ = _entorno(tmp_path, "v20_vista_recortada")
+    r = json.loads(await agente.execute("xedit_patch_create", PLAN))
+    assert r["success"], r
+    assert "Registros: 1." in guard.request_approval.await_args.kwargs["detail"]
+    assert json.loads((raiz / "recibido.json").read_text())["arguments"] == PEDIDO
 
 
 @pytest.mark.parametrize("via", ["agente", "gui"])
 @pytest.mark.parametrize("nombre", sorted(ESCRITURAS))
 async def test_cambiar_contexto_durante_aprobacion_impide_escribir(tmp_path: Path, via, nombre):
     agente, gui, guard, _, raiz, rutas = _entorno(tmp_path)
+    await _con_vista(agente)
 
     async def cambiar(**kwargs):
         (raiz / "cambio").touch()
@@ -207,16 +427,16 @@ async def test_cambiar_contexto_durante_aprobacion_impide_escribir(tmp_path: Pat
         return Decision.APPROVED
 
     guard.request_approval.side_effect = cambiar
-    args = PLAN if nombre == "xedit_patch_create" else {}
+    args = ARGUMENTOS.get(nombre, {})
     r = await gui.dispatch(nombre, args) if via == "gui" else json.loads(await agente.execute(nombre, args))
     assert not r["success"] and "cambió" in r["message"]
     assert not (raiz / "admit_args.json").exists()
     assert not (raiz / "Parches" / "Prueba.esp").exists()
-    assert json.loads((raiz / "recibido.json").read_text())["name"] not in ESCRITURAS
+    assert not set(_llamadas(raiz)) & ESCRITURAS
 
 
 async def test_resultado_grande_saneado_y_recuperable_por_paginas(tmp_path: Path):
-    agente, *_ = _entorno(tmp_path, "v16_grande")
+    agente, *_ = _entorno(tmp_path, "v20_grande")
     pagina = await agente.execute("xedit_query", {"signature": "WEAP"})
     partes = []
     while True:
@@ -264,7 +484,7 @@ async def test_consola_exclusiva_del_operador(tmp_path: Path):
 
     from sky_claw.local.tools.xedit_bridge_client import InstalacionBridge, ejecutar_consola
 
-    raiz = _raiz(tmp_path, "v16")
+    raiz = _raiz(tmp_path, "v20")
     (raiz / "bridge.py").write_text(
         "import json,sys\nfrom pathlib import Path\nPath('consola.json').write_text(json.dumps(sys.argv[1:]))\n",
         encoding="utf-8",
@@ -277,6 +497,11 @@ async def test_consola_exclusiva_del_operador(tmp_path: Path):
         "export",
         "enable-ai",
         "disable-ai",
+        "enable-refresh",
+        "disable-refresh",
+        "preview-info",
+        "approve-preview",
+        "recover-publication",
         "patch",
         "refresh-snapshot",
         "admit-snapshot",
@@ -304,7 +529,7 @@ async def test_modo_local_no_autoriza_la_escritura_de_xedit():
     assert solicitudes[0]["detail"] == "Prueba.esp"
 
 
-async def test_plugin_admitido_sigue_siendo_el_objetivo_en_16(tmp_path: Path):
+async def test_plugin_admitido_sigue_siendo_el_objetivo_en_20(tmp_path: Path):
     agente, _, _, _, raiz, _ = _entorno(tmp_path)
     await agente.execute("auditar_plugin_nativo", {"plugin": "Mod.esp"})
     assert json.loads((raiz / "recibido.json").read_text())["arguments"]["profile"] == "Mod.esp"
@@ -314,7 +539,7 @@ async def test_sin_permiso_no_se_lanza_ningun_mutador(tmp_path: Path):
     _, gui, _, _, raiz, _ = _entorno(tmp_path)
     for nombre in ESCRITURAS:
         estrategia = gui._strategies[nombre]
-        r = await estrategia.execute(PLAN if nombre == "xedit_patch_create" else {})
+        r = await estrategia.execute(ARGUMENTOS.get(nombre, {}))
         assert not r["success"] and "aprobación" in r["message"]
     assert not (raiz / "recibido.json").exists() and not (raiz / "admit_args.json").exists()
 

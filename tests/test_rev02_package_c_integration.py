@@ -979,6 +979,8 @@ async def test_locks_timeout_de_bootstrap_es_un_error_propio(tmp_path: pathlib.P
         assert isinstance(excinfo.value.__cause__, bl.BootstrapLockError), (
             f"la causa debería ser BootstrapLockError: {excinfo.value.__cause__!r}"
         )
+        # La firma promete un ``Path``, igual que ``JournalBootstrapError``.
+        assert excinfo.value.db_path == db
     finally:
         liberar.set()
         await asyncio.wait_for(retenedor, timeout=30)
@@ -1032,6 +1034,7 @@ async def test_journal_timeout_de_bootstrap_es_un_error_propio(tmp_path: pathlib
         # capturan esa base no se rompen.
         assert isinstance(excinfo.value, JournalConnectionError)
         assert isinstance(excinfo.value.__cause__, bl.BootstrapLockError)
+        assert excinfo.value.db_path == db
     finally:
         liberar.set()
         await asyncio.wait_for(retenedor, timeout=30)

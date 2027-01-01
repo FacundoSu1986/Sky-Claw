@@ -132,6 +132,7 @@ class DecodedNormal:
     ``dds_pixel_format``: formato de píxel del DDS (``BC5``, ``BC7``, ``DXT1``...), ``None`` si no es DDS.
     ``z_reconstructed``: ``True`` si Z se reconstruyó (BC5 o DXT5nm).
     ``clamped_pixels``: píxeles con ``x² + y² > 1`` cuyo Z reconstruido se fijó en 0.
+    ``neutra_uniforme``: toda la dirección codifica la normal frontal, salvo el redondeo del formato.
     """
 
     normal: NDArray[np.float64]
@@ -140,6 +141,7 @@ class DecodedNormal:
     dds_pixel_format: str | None
     z_reconstructed: bool
     clamped_pixels: int
+    neutra_uniforme: bool = False
 
 
 def exigir_dependencias() -> None:
@@ -269,12 +271,75 @@ def _exigir_formato_verificado(
         )
 
 
+def _codigos_neutros(
+    formato_dds: str | None, alfa_verde: bool
+) -> tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]:
+    # Experimento propio (2026-12-29): bloques sólidos y normales planas de 32×32 comprimidas con
+    # DirectXTex may2026. Reproducción por formato en test_native_parallax_normales_fuera_de_dominio.py.
+    # En UNORM de 8 bits el cero cae entre 127 y 128. Los extremos RGB565 de BC1 y BC3
+    # expanden los dos códigos centrales de 5 y 6 bits a 123/132 y 125/130 respectivamente.
+    rgb565 = formato_dds in {"DXT1", "BC1"} or formato_dds in _FORMATOS_DXT5
+    centro_x = (123, 127, 128, 132) if rgb565 and not alfa_verde else (127, 128)
+    centro_y = (125, 127, 128, 130) if rgb565 else (127, 128)
+    # El bit compartido de BC7 puede dejar el extremo superior de B en 254.
+    frente = (254, 255) if formato_dds == "BC7" else (255,)
+    return centro_x, centro_y, frente
+
+
+def _centrar_neutro(
+    pixeles: NDArray[np.uint8], vector: NDArray[np.float64], formato_dds: str | None, alfa_verde: bool
+) -> None:
+    """En Neumann, una meseta redondeada puede inclinar toda la textura. Experimento en la guía de la beta."""
+    canales = pixeles[..., 3 if alfa_verde else 0], pixeles[..., 1]
+    if all(bool((c == c[0, 0]).all()) for c in canales):
+        # Una dirección constante puede ser un plano inclinado. El lote ya distingue el neutro uniforme.
+        return
+    centro_x, centro_y, _ = _codigos_neutros(formato_dds, alfa_verde)
+    for eje, (canal, codigos) in enumerate(zip(canales, (centro_x, centro_y), strict=True)):
+        for codigo in codigos:
+            coincide = canal == codigo
+            cantidad = int(coincide.sum())
+            if 2 * cantidad <= canal.size:
+                continue
+            # En RGB565 el centro puede representar también una inclinación apreciable. Si hay detalle
+            # a ambos lados y se centra más cerca de esa inclinación que de cero, respetarla.
+            if codigo not in (127, 128) and int(canal.min()) < codigo < int(canal.max()):
+                centro_del_detalle = (int(canal.sum()) - codigo * cantidad) / (canal.size - cantidad)
+                if abs(centro_del_detalle - codigo) < abs(centro_del_detalle - 127.5):
+                    break
+            # Las dos muestras simétricas pueden codificar una onda tenue. Compensar solo el exceso
+            # de la mayoritaria: si aparecen 66 y 62 veces, el factor es 62/66, no cero.
+            opuestos = int((canal == 255 - codigo).sum())
+            # Tras reconstruir Z se mantienen el dominio del píxel y la pendiente del otro eje.
+            vector[..., eje][coincide & (vector[..., 2] > 0.0)] *= opuestos / cantidad
+            break
+
+
+def _es_neutra_uniforme(
+    pixeles: NDArray[np.uint8], formato_dds: str | None, alfa_verde: bool, reconstruye_z: bool
+) -> bool:
+    """Reconoce el cero cuantizado antes de normalizar, sin redondear el campo de vectores."""
+    centro_x, centro_y, frente = _codigos_neutros(formato_dds, alfa_verde)
+
+    def constante(canal: int, codigos: tuple[int, ...]) -> bool:
+        valores = pixeles[..., canal]
+        primero = int(valores[0, 0])
+        return primero in codigos and bool((valores == primero).all())
+
+    return (
+        constante(3 if alfa_verde else 0, centro_x)
+        and constante(1, centro_y)
+        and (reconstruye_z or constante(2, frente))
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class NormalDecoder:
     """Decodifica mapas de normales PNG/DDS a vectores unitarios DirectX (ver el docstring del módulo)."""
 
     source_convention: ConvencionNormal = ConvencionNormal.DIRECTX
     dxt5: CanalesDXT5 = CanalesDXT5.RECHAZAR
+    centrar_neutro: bool = False  # Solo el lote con bordes de Neumann corrige las mesetas antes de normalizar.
 
     def decode(self, path: Path | str) -> DecodedNormal:
         exigir_dependencias()
@@ -323,6 +388,8 @@ class NormalDecoder:
             suma = vector[..., 0] ** 2 + vector[..., 1] ** 2
             fijados = int(np.count_nonzero(suma > 1.0))
             vector[..., 2] = np.sqrt(np.maximum(1.0 - suma, 0.0))
+        if self.centrar_neutro:
+            _centrar_neutro(pixeles, vector, formato_dds, alfa_verde)
         if self.source_convention is ConvencionNormal.OPENGL:
             vector[..., 1] = -vector[..., 1]
 
@@ -338,4 +405,5 @@ class NormalDecoder:
             dds_pixel_format=formato_dds,
             z_reconstructed=reconstruye_z,
             clamped_pixels=fijados,
+            neutra_uniforme=_es_neutra_uniforme(pixeles, formato_dds, alfa_verde, reconstruye_z),
         )

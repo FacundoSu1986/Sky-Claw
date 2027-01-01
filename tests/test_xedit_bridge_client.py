@@ -21,6 +21,7 @@ from sky_claw.local.tools.xedit_bridge_client import (
     InstalacionBridge,
     _es_interprete_python,
     admitir_plugin,
+    admitir_snapshot,
     auditar_plugin,
     nombre_visible,
     validar_plugin,
@@ -345,8 +346,49 @@ async def test_admitir_plugin_salida_no_json_falla_cerrada(tmp_path: Path) -> No
         await admitir_plugin(_bridge(tmp_path, "no_json"), Path("G:/MO2"), "P", "Mod.esp")
 
 
-async def test_admitir_plugin_salida_cp1252_se_decodifica(tmp_path: Path) -> None:
-    datos = await admitir_plugin(_bridge(tmp_path, "cp1252"), Path("G:/MO2"), "P", "Mod.esp")
+@pytest.mark.parametrize("snapshot", [False, True], ids=["plugin", "captura"])
+async def test_admision_rechaza_json_cp1252(tmp_path: Path, snapshot: bool) -> None:
+    bridge = _bridge(tmp_path, "cp1252")
+    with pytest.raises(BridgeError, match="UTF-8"):
+        if snapshot:
+            await admitir_snapshot(bridge, Path("G:/MO2"), "P", None)
+        else:
+            await admitir_plugin(bridge, Path("G:/MO2"), "P", "Mod.esp")
+
+
+@pytest.mark.parametrize("escenario", ["cp1252", "fallo_7", "diagnostico", "texto_sin_escapar", "ayuda"])
+def test_consola_streams_del_bridge(
+    escenario: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from sky_claw.xedit_bridge import main
+
+    raiz = _raiz(tmp_path, escenario)
+    (raiz / "bridge.py").write_text("import sys; sys.stdout.buffer.write('Ayuda Ñ'.encode('cp1252'))", encoding="utf-8")
+    monkeypatch.setenv("XEDIT_BRIDGE_ROOT", str(raiz))
+    args = ["--help"] if escenario == "ayuda" else ["admit", "--mo2", "MO2", "--plugin", "Mod.esp"]
+    monkeypatch.setattr(sys, "argv", ["sky_claw.xedit_bridge", *args])
+    codigo = main()
+    salida = capsys.readouterr()
+    if escenario in {"fallo_7", "diagnostico"}:
+        assert "Diagnóstico local Ñ" in salida.err
+    if escenario in {"cp1252", "fallo_7"}:
+        assert not salida.out and "UTF-8" in salida.err
+        assert codigo == (7 if escenario == "fallo_7" else 1)
+    elif escenario == "ayuda":
+        assert codigo == 0 and salida.out == "Ayuda Ñ"
+    else:
+        assert codigo == 0 and json.loads(salida.out)["mo2_profile"] == "Perfil Ñandú"
+
+
+@pytest.mark.parametrize(
+    ("escenario", "snapshot"), [("admitido", False), ("texto_sin_escapar", False), ("texto_sin_escapar", True)]
+)
+async def test_admision_conserva_unicode_del_perfil(tmp_path: Path, escenario: str, snapshot: bool) -> None:
+    bridge = _bridge(tmp_path, escenario)
+    if snapshot:
+        datos = await admitir_snapshot(bridge, Path("G:/MO2"), "P", None)
+    else:
+        datos = await admitir_plugin(bridge, Path("G:/MO2"), "P", "Mod.esp")
     assert datos["mo2_profile"] == "Perfil Ñandú"
 
 

@@ -161,6 +161,7 @@ class BloqueoPreflightGrass(enum.Enum):
     PLUGIN_ACTIVO_SIN_PROVEEDOR = "plugin_activo_sin_proveedor"
     PROVEEDOR_GRASS_NO_EXCLUIBLE = "proveedor_grass_no_excluible"
     CACHE_FISICO_EN_DATA = "cache_fisico_en_data"
+    REQUIERE_PASADAS_ESTACIONALES = "requiere_pasadas_estacionales"
 
 
 @dataclass(frozen=True, slots=True)

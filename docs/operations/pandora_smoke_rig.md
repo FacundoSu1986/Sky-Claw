@@ -149,7 +149,9 @@ de la columna correspondiente; cualquier otra observación es un hallazgo y se r
 
 ## Pandora dentro de MO2 (T-27, M0–M5)
 
-Preregistro de la corrida que habilita `pandora_backend = "brokered"`. **No ejecutada.** Usa un perfil de
+[Resultados del 31 de diciembre de 2026](../validation/2026-12-31_pandora_smoke_rig/RESULTADOS.md).
+
+El protocolo original para validar `pandora_backend = "brokered"` usa un perfil de
 prueba de MO2 con al menos un mod de animación que sólo exista en `mods` (no en el `Data` físico) y una copia
 de Pandora aparte. La barrera `_CONTENCION_PANDORA_VERIFICADA` se cambia a `True` sólo en la copia de trabajo
 del rig; en el repo sigue en `False` hasta que estos casos estén aprobados.

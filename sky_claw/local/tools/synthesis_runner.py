@@ -19,6 +19,7 @@ import logging
 import os
 import pathlib
 import re
+import stat
 import sys
 import tempfile
 from collections import Counter
@@ -26,8 +27,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
-from sky_claw.app.security.links import rmtree_link_aware
+from sky_claw.app.security.links import link_kind_or_raise, reject_unclassified_reparse_point, rmtree_link_aware
 from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
+from sky_claw.local.mo2.plugin_sources import implicit_official_masters
 from sky_claw.local.tools._process import run_capture
 from sky_claw.local.tools.patcher_pipeline import (
     PatcherPipeline,
@@ -281,6 +283,37 @@ class SynthesisValidationError(SynthesisExecutionError):
         self.esp_path = esp_path
 
 
+def masters_de_salida(esp: pathlib.Path) -> tuple[str, ...]:
+    """Mismo contrato TES4 al publicar un parche y al acreditar el ganador antes de LOD."""
+    try:
+        info = esp.lstat()
+        reject_unclassified_reparse_point(esp, info)
+        if not stat.S_ISREG(info.st_mode) or info.st_size < 100:
+            raise SynthesisValidationError(f"{esp.name}: ESP no regular o truncado", esp)
+        masters = read_plugin_header(esp).masters
+    except (OSError, PluginHeaderError) as exc:
+        raise SynthesisValidationError(f"{esp.name}: no se pudo leer la cabecera TES4 ({exc})", esp) from exc
+    if len(masters) > _MAX_TES4_MASTERS:
+        raise SynthesisValidationError(f"{esp.name}: excede el límite de {_MAX_TES4_MASTERS} masters", esp)
+    return masters
+
+
+def exigir_masters_disponibles(esp: pathlib.Path, masters: tuple[str, ...], disponibles: set[str]) -> None:
+    """Las claves son nombres sin distinguir mayúsculas, nunca rutas tomadas de un MAST."""
+    faltan = [nombre for nombre in masters if nombre.lower() not in disponibles]
+    if faltan:
+        raise SynthesisValidationError(
+            f"{esp.name}: masters ausentes, inactivos o posteriores en el orden de carga: {', '.join(faltan)}", esp
+        )
+
+
+def es_master_regular(master: pathlib.Path) -> bool:
+    """El mismo requisito de archivo en Data (real o virtual) y para la copia ganadora de MO2."""
+    info = master.lstat()
+    reject_unclassified_reparse_point(master, info)
+    return stat.S_ISREG(info.st_mode) and info.st_size > 0 and link_kind_or_raise(master) is None
+
+
 # =============================================================================
 # DATA CLASSES
 # =============================================================================
@@ -433,6 +466,73 @@ class SynthesisResult:
 # =============================================================================
 
 
+class _ValidadorDeSalida(Protocol):
+    async def validate_synthesis_esp(self, esp_path: pathlib.Path, *, disponibles: set[str] | None = None) -> bool: ...
+
+
+def _entradas_del_lote(
+    config: SynthesisConfig, grupos: tuple[str, ...], huella: str | None, *, dentro_de_data: bool
+) -> set[str]:
+    """Verifica los mismos bytes que recibió el CLI. Las salidas previas no son entradas."""
+    from sky_claw.local.loot.outcome import parse_load_order_bytes
+
+    plugins, data = config.load_order_file_path, config.data_folder_path
+    if plugins is None or data is None:
+        raise SynthesisValidationError("Faltan plugins.txt o Data para verificar los masters de Synthesis")
+    try:
+        foto = plugins.read_bytes()
+        if huella is not None and hashlib.sha256(foto).hexdigest() != huella:
+            raise SynthesisValidationError("plugins.txt cambió antes de validar los masters de Synthesis")
+        foto.decode("utf-8-sig")
+        activos = {
+            entrada.decode("utf-8").strip().lower()
+            for entrada, activo in parse_load_order_bytes(foto.removeprefix(b"\xef\xbb\xbf"))
+            if activo and entrada.strip()
+        }
+        activos.update(nombre.lower() for nombre in implicit_official_masters(data))
+        # El worker ve Data virtual. El host brokered sólo ve el Data físico, por eso allí
+        # se repite la comprobación semántica y la visibilidad se exige dentro de USVFS.
+        if dentro_de_data:
+            activos.intersection_update(
+                p.name.lower() for p in data.iterdir() if p.name.lower() in activos and es_master_regular(p)
+            )
+        return {n for n in activos if not any(es_output_de_grupo(n, g) for g in grupos)}
+    except (OSError, UnicodeError) as exc:
+        raise SynthesisValidationError(f"No se pudieron acreditar los masters de Synthesis: {exc}") from exc
+
+
+async def validar_lote_synthesis(
+    runner: _ValidadorDeSalida,
+    *,
+    config: SynthesisConfig,
+    grupos: tuple[str, ...],
+    salidas: tuple[pathlib.Path, ...],
+    huella: str | None,
+    dentro_de_data: bool,
+) -> None:
+    """Cada grupo se carga en orden V2, y cada split después de la base y de los anteriores."""
+    disponibles = await asyncio.to_thread(_entradas_del_lote, config, grupos, huella, dentro_de_data=dentro_de_data)
+    indice = 0
+    for grupo in grupos:
+        numero = 1
+        while indice < len(salidas) and es_output_de_grupo(salidas[indice].name, grupo):
+            ruta = salidas[indice]
+            esperado = f"{grupo}.esp" if numero == 1 else f"{grupo}_{numero}.esp"
+            if ruta.parent != config.output_path or ruta.name.lower() != esperado.lower():
+                raise SynthesisValidationError(
+                    f"Salida fuera de destino o de orden: {ruta}. Se esperaba {esperado}", ruta
+                )
+            if not await runner.validate_synthesis_esp(ruta, disponibles=disponibles):
+                raise SynthesisValidationError(f"TES4 ESP validation failed: corrupted or invalid ({ruta.name})", ruta)
+            disponibles.add(ruta.name.lower())
+            indice += 1
+            numero += 1
+        if numero == 1:
+            raise SynthesisValidationError(f"Falta la salida base {grupo}.esp")
+    if indice != len(salidas):
+        raise SynthesisValidationError(f"Salida de Synthesis inesperada: {salidas[indice]}")
+
+
 class _SynthesisCapture(Protocol):
     async def __call__(
         self,
@@ -516,22 +616,35 @@ class SynthesisRunner:
 
     def inspect_settings(self, patcher_ids: list[str] | None = None) -> SynthesisSettingsProfile:
         """Valida el archivo V2, el perfil y el load order MO2 antes de mutar."""
-        settings_path = self._config.pipeline_settings_path
+        return self.inspeccionar_perfil(
+            self._config.pipeline_settings_path,
+            self._config.profile,
+            self._config.data_folder_path,
+            self._config.load_order_file_path,
+            patcher_ids,
+        )
+
+    @staticmethod
+    def inspeccionar_perfil(
+        settings_path: pathlib.Path | None,
+        profile: str,
+        data_folder: pathlib.Path | None,
+        load_order: pathlib.Path | None,
+        patcher_ids: list[str] | None = None,
+    ) -> SynthesisSettingsProfile:
         if settings_path is None or not settings_path.is_file():
             raise SynthesisExecutionError(
                 f"Synthesis PipelineSettings.json not found: {settings_path}",
                 stderr="Set SYNTHESIS_PIPELINE_SETTINGS or place PipelineSettings.json in the current working directory.",
             )
-        data_folder = self._config.data_folder_path
         if data_folder is None or not data_folder.is_dir():
             raise SynthesisExecutionError(f"Skyrim Data folder not found: {data_folder}")
-        load_order = self._config.load_order_file_path
         if load_order is None or load_order.is_symlink() or not load_order.is_file():
             raise SynthesisExecutionError(
                 "The active MO2 profile has no readable regular plugins.txt; refusing to use the global plugin list."
             )
         try:
-            return PatcherPipeline.inspect_synthesis_settings(settings_path, self._config.profile, patcher_ids)
+            return PatcherPipeline.inspect_synthesis_settings(settings_path, profile, patcher_ids)
         except PatcherPipelineError as exc:
             raise SynthesisExecutionError(f"Invalid Synthesis pipeline settings: {exc}", stderr=str(exc)) from exc
 
@@ -620,7 +733,11 @@ class SynthesisRunner:
         return self._discover_output_files_for_groups(profile.group_names)
 
     def _discover_output_files_for_groups(self, group_names: tuple[str, ...]) -> list[pathlib.Path]:
-        output_dir = self._config.output_path
+        return self.archivos_de_grupos(self._config.output_path, group_names)
+
+    @staticmethod
+    def archivos_de_grupos(output_dir: pathlib.Path, group_names: tuple[str, ...]) -> list[pathlib.Path]:
+        """Misma enumeración para la ejecución y para inspeccionar la entrada sin CLI."""
         if output_dir.is_symlink():
             raise SynthesisValidationError(f"Synthesis output path is not a regular directory: {output_dir}")
         if not output_dir.exists():
@@ -1174,52 +1291,13 @@ class SynthesisRunner:
 
         return success, patchers_executed, errors
 
-    async def validate_synthesis_esp(self, esp_path: pathlib.Path) -> bool:
-        """Valida que el ESP generado sea un plugin TES4 íntegro vía parser canónico.
-
-        Delega la lectura binaria en :func:`read_plugin_header` (anclado por
-        ``tests/test_tes4_parser_invariant.py``):
-        - Existe como archivo regular (nunca symlink).
-        - Tamaño >= 100 bytes.
-        - Cabecera TES4 y subrecords ``MAST`` legibles sin truncado.
-        - Conteo de masters <= 254 (límite 0xFE del motor / Mutagen).
-        """
-        logger.debug("Validando ESP: %s", esp_path)
-
+    async def validate_synthesis_esp(self, esp_path: pathlib.Path, *, disponibles: set[str] | None = None) -> bool:
+        """Valida TES4 y, en la publicación del lote, exige cada master por nombre."""
         try:
-            loop = asyncio.get_running_loop()
-
-            def _check_esp() -> tuple[bool, str | int]:
-                if esp_path.is_symlink():
-                    return False, "ESP es un enlace simbólico"
-                if not esp_path.is_file():
-                    return False, "ESP no existe o no es un archivo regular"
-                file_size = esp_path.stat().st_size
-                if file_size < 100:
-                    return False, f"ESP muy pequeño ({file_size} bytes)"
-                try:
-                    header = read_plugin_header(esp_path)
-                except PluginHeaderError as exc:
-                    return False, str(exc)
-                if len(header.masters) > _MAX_TES4_MASTERS:
-                    return (
-                        False,
-                        f"ESP excede el límite de {_MAX_TES4_MASTERS} masters ({len(header.masters)})",
-                    )
-                return True, file_size
-
-            valid, result = await loop.run_in_executor(None, _check_esp)
-
-            if not valid:
-                logger.warning("Error validando ESP %s: %s", esp_path, result)
-                return False
-
-            logger.info("ESP validado correctamente: %s (%s bytes)", esp_path, result)
-            return True
-
-        except OSError as e:
-            logger.error("Error de I/O validando ESP %s: %s", esp_path, e)
+            masters = await asyncio.to_thread(masters_de_salida, esp_path)
+        except SynthesisValidationError as exc:
+            logger.warning("Error validando ESP %s: %s", esp_path, exc)
             return False
-        except RuntimeError as e:
-            logger.exception("Error inesperado validando ESP %s: %s", esp_path, e)
-            return False
+        if disponibles is not None:
+            exigir_masters_disponibles(esp_path, masters, disponibles)
+        return True

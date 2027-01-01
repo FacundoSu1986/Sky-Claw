@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import contextvars
 import os
 import pathlib
+import threading
 
 import pytest
 
@@ -14,8 +16,130 @@ from sky_claw.local.tools._dir_rollback import (
     DirectoryRollback,
     _borrar_arbol_o_enlace,
     _esperar_hasta_terminal,
+    mutar_hasta_terminal,
 )
 from tests._symlink_guard import crear_junction, is_junction_real, junction_guard, symlink_guard
+
+
+async def test_mutar_hasta_terminal_conserva_contexto_resultado_y_excepcion() -> None:
+    clave = contextvars.ContextVar("perfil")
+    clave.set("prueba")
+
+    def _trabajo(valor: int) -> tuple[str, int]:
+        perfil = clave.get()
+        clave.set("otro")
+        return perfil, valor
+
+    assert await mutar_hasta_terminal(_trabajo, 7) == ("prueba", 7)
+    assert clave.get() == "prueba"
+    error = OSError("disco lleno")
+
+    def _fallar() -> None:
+        raise error
+
+    with pytest.raises(OSError) as fallo:
+        await mutar_hasta_terminal(_fallar)
+    assert fallo.value is error
+
+
+@pytest.mark.parametrize("fallar", [False, True])
+async def test_mutar_hasta_terminal_drena_el_hilo_al_cerrar_asyncio_run(fallar: bool) -> None:
+    """El cierre cancela todas las tareas del loop, incluso las protegidas por shield."""
+    entro = threading.Event()
+    continuar = threading.Event()
+    orden: list[str] = []
+    cancelaciones: list[int] = []
+
+    def _trabajo() -> None:
+        entro.set()
+        assert continuar.wait(10)
+        orden.append("fin físico")
+        if fallar:
+            raise OSError("fallo durante la cancelación")
+
+    async def _mutar() -> None:
+        try:
+            await mutar_hasta_terminal(_trabajo)
+        except asyncio.CancelledError:
+            orden.append("cancelación propagada")
+            raise
+
+    async def _principal() -> None:
+        tarea = asyncio.create_task(_mutar())
+        assert await asyncio.to_thread(entro.wait, 10)
+        loop = asyncio.get_running_loop()
+
+        def _repetir() -> None:
+            tarea.cancel()
+            cancelaciones.append(tarea.cancelling())
+            # El loop debe seguir despachando callbacks mientras el hilo está detenido.
+            loop.call_soon(continuar.set)
+
+        loop.call_soon(loop.call_soon, _repetir)
+        # Al retornar, asyncio.run cancela la tarea pendiente y espera su salida.
+
+    await asyncio.to_thread(asyncio.run, _principal())
+    assert cancelaciones == [2]
+    assert orden == ["fin físico", "cancelación propagada"]
+
+
+def test_censo_de_mutaciones_que_esperan_al_hilo() -> None:
+    """Cada consumidor nuevo debe cubrir el cierre y la cancelación de sus mutaciones."""
+    raiz = pathlib.Path(__file__).resolve().parents[1] / "sky_claw"
+    llamadas = {}
+    for modulo in raiz.rglob("*.py"):
+        fuente = modulo.read_text(encoding="utf-8")
+        if "mutar_hasta_terminal" not in fuente:
+            continue
+        nodos = list(ast.walk(ast.parse(fuente)))
+        nombres = {"mutar_hasta_terminal"}
+        for nodo in nodos:
+            if isinstance(nodo, ast.ImportFrom):
+                nombres.update(a.asname for a in nodo.names if a.name in nombres and a.asname)
+        usos = [
+            n
+            for n in nodos
+            if isinstance(n, ast.Call) and getattr(n.func, "id", getattr(n.func, "attr", None)) in nombres
+        ]
+        ruta = modulo.relative_to(raiz).as_posix()
+        if usos:
+            llamadas[ruta] = len(usos)
+        if ruta == "local/tools/grass_cache_service.py":
+            assert [ast.unparse(uso.args[0]) for uso in usos] == ["_apartados_sin_recuperar"]
+        if ruta == "local/tools/grass_activacion.py":
+            # La recuperación y el INI también mutan antes de apartar la caché.
+            efectos = [uso.args[0] for uso in usos]
+            assert {
+                ast.unparse(e.args[0] if isinstance(e, ast.Call) and ast.unparse(e.func) == "functools.partial" else e)
+                for e in efectos
+            } == {
+                "_recuperar_corridas_muertas",
+                "asentar_ini",
+                "apartar_overwrite_grass",
+                "apartado.marcar_confirmado",
+                "apartado.descartar",
+                "apartado.restaurar",
+            }
+        if ruta == "local/tools/synthesis_service.py":
+            # Ambas escrituras deben terminar antes de restaurar, incluso al cancelar dos veces.
+            assert {ast.unparse(uso.args[0]) for uso in usos} == {
+                "_sembrar_raiz_administrada",
+                "guardar_recibos_synthesis",
+            }
+    assert llamadas == {
+        "local/mo2/vfs.py": 1,
+        "local/tools/bodyslide_runner.py": 7,
+        "local/tools/bodyslide_service.py": 6,
+        "local/tools/dyndolod_runner.py": 1,
+        "local/tools/dyndolod_service.py": 1,
+        "local/tools/grass_activacion.py": 6,
+        "local/tools/grass_cache_service.py": 1,
+        "local/tools/grass_publicacion.py": 5,
+        "local/tools/pandora_runner.py": 1,
+        "local/tools/pandora_service.py": 1,
+        "local/tools/rollback_reconciler.py": 6,
+        "local/tools/synthesis_service.py": 2,
+    }
 
 
 def _llamadas_sin_veto(arbol: ast.Module) -> list[int]:

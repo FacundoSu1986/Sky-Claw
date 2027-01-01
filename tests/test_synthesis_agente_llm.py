@@ -37,6 +37,12 @@ from sky_claw.app.agent.tools.synthesis_tools import (
 
 _RAIZ = pathlib.Path(__file__).resolve().parents[1]
 
+_PERFIL_LISTO = {
+    "success": True,
+    "message": "",
+    "activacion": {"disponible": True, "perfil_listo": True, "cambios_requeridos": []},
+}
+
 
 def _gestor(ejecutor: Any = None, *, notificar: Any = None) -> GestorDeTrabajosDeSynthesis:
     return GestorDeTrabajosDeSynthesis(proveedor_de_entrada=lambda: ejecutor, notificar=notificar)
@@ -59,7 +65,7 @@ async def test_la_corrida_reenvia_exactamente_los_parametros_a_la_entrada() -> N
 
     async def entrada(payload: dict[str, Any]) -> dict[str, Any]:
         recibidos.append(payload)
-        return {"success": True, "message": ""}
+        return dict(_PERFIL_LISTO)
 
     gestor = _gestor(entrada)
 
@@ -199,9 +205,7 @@ async def test_una_excepcion_de_la_corrida_es_fallida_y_se_avisa() -> None:
 
 
 async def test_un_aviso_que_falla_no_cambia_el_resultado() -> None:
-    gestor = _gestor(
-        AsyncMock(return_value={"success": True, "message": ""}), notificar=AsyncMock(side_effect=OSError("canal"))
-    )
+    gestor = _gestor(AsyncMock(return_value=dict(_PERFIL_LISTO)), notificar=AsyncMock(side_effect=OSError("canal")))
 
     await iniciar_run_synthesis(gestor, patcher_ids=None, create_snapshot=True)
     await gestor.actual.tarea  # type: ignore[union-attr]

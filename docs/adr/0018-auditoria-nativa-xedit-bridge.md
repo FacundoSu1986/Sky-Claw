@@ -8,6 +8,16 @@ lista que incluía pasar este ADR a Aceptada). Implementada en #912 (2026-11-12)
 **Base:** `origin/main` `5d7fe8e1`.
 **Rama:** `feat/xedit-bridge-native-audit`
 
+## Actualización a xEdit Bridge 2.0.0 (2026-12-30)
+
+La [guía de uso](../user/xedit_bridge.md) enumera la superficie vigente. Esta sección reemplaza a la de 1.6 donde difieren.
+
+- **Versión.** El catálogo exige `>=2.0.0,<3`. La auditoría y la admisión originales no cambiaron de contrato y aceptan `>=1.1.0,<3`. No se mantiene el protocolo de parches de 1.6: publicaba un plan que el motor volvía a construir después de la aprobación.
+- **Se publica lo que se aprobó.** Toda publicación sale por `xedit_patch_commit` con las huellas de una vista previa verificada. El pedido muestra el SHA-256 del ESP y Sky-Claw lo compara con el archivo publicado. El modelo solo entrega el `preview_id`: las huellas las lee Sky-Claw del bridge. `xedit_patch_create` conserva su nombre y ensaya, pregunta y publica por el mismo camino.
+- **Permisos.** Escritura y recaptura se autorizan por separado en la terminal. El servicio compara el estado completo (captura, carpeta y permisos) antes y después de la aprobación, así que habilitar la poda de capturas mientras el operador decide invalida el pedido.
+- **Respuestas recortadas.** El cliente las recupera por páginas en la misma sesión y exige que el tamaño cierre. Un informe nativo recortado sigue sin acreditar nada.
+- **Superficie.** De las 37 herramientas MCP quedan afuera cinco (`NO_EXPUESTAS`): tres dependen de un servidor persistente y dos las usa el propio cliente.
+
 ## Ampliación para xEdit Bridge 1.6.0
 
 Las secciones 1 a 5 documentan la integración original con 1.1.0. Para la versión 1.6.0, la [guía de uso](../user/xedit_bridge.md) enumera la superficie vigente. Se mantienen el aislamiento por proceso, la validación del arranque, el límite de salida y el veredicto nativo. Cambian tres decisiones.
@@ -16,7 +26,7 @@ Las secciones 1 a 5 documentan la integración original con 1.1.0. Para la versi
 - El catálogo cerrado de 1.6 incorpora las 16 herramientas MCP y la captura con `run_admit.py --snapshot`. La auditoría original selecciona explícitamente el plugin admitido en 1.6, donde `admitted` puede resolver a una captura más reciente.
 - Las tres operaciones nuevas que publican o renuevan copias o parches usan el mismo gate por invocación en los dos caminos. La categoría `xedit_bridge_write` requiere decisión manual. El servicio serializa estas escrituras por instalación y revalida el plan, el destino, la captura o el perfil antes de ejecutar. El permiso local del bridge se administra desde la terminal. El bloqueo de Sky-Claw no coordina cambios hechos por otros clientes MCP o consolas externas.
 
-El alcance de las pruebas está en [test_xedit_bridge_16.py](../../tests/test_xedit_bridge_16.py). La prueba de aceptación de 2026 descrita debajo corresponde a la versión original.
+El alcance de las pruebas está en [test_xedit_bridge_20.py](../../tests/test_xedit_bridge_20.py). La prueba de aceptación de 2026 descrita debajo corresponde a la versión original.
 
 ## 1. Contexto
 
@@ -122,8 +132,7 @@ Todo falla cerrado con `BridgeError`, que nunca es un veredicto sobre el plugin.
 - una respuesta con otra forma: `result` o `content` que no son objeto o lista, o un contenido que no
   es un único texto;
 - un `ok` que no es booleano, o un `isError` que no coincide con `ok`;
-- dos respuestas con el mismo id, o una salida del protocolo que no es UTF-8 válido (`run_mcp.py` lo
-  fija; no hay respaldo a otra codificación, que sí tiene la salida de `run_admit.py`);
+- dos respuestas con el mismo id, o stdout de MCP o de admisión que no sea UTF-8 válido;
 - un exit code distinto de 0;
 - un timeout.
 
@@ -224,5 +233,8 @@ Ninguna forma inesperada se escapa como `AttributeError` o `TypeError`: el servi
   `Admitidos`.
 - La primera admisión copia los masters (`Skyrim.esm` y compañía, cientos de MB). Las siguientes
   los reutilizan si el hash coincide.
-- `run_admit.py` imprime con la codificación de la consola cuando la salida es un pipe. El cliente
-  decodifica UTF-8 con fallback a cp1252; el arreglo de fondo corresponde al bridge.
+- Desde [1.1.0](https://github.com/FacundoSu1986/xedit-bridge/blob/069f995e1b0ef58afa84b77ea27949252ea3894a/run_admit.py)
+  hasta [2.0.0](https://github.com/FacundoSu1986/xedit-bridge/blob/3327793c2f784b9777159935ce010b2517fb5311/run_admit.py),
+  `run_admit.py` usa `ensure_ascii=True`. El JSON ASCII es UTF-8 válido. Sky-Claw además pasa
+  `-X utf8` al intérprete de admisión para instalaciones que impriman Unicode sin escapar.
+  Solo stderr y la consola de `bridge.py` conservan el respaldo a cp1252.

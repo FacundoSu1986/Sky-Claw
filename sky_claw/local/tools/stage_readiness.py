@@ -172,6 +172,7 @@ def evaluar_etapa6(
     captura: dict[str, bytes | None],
     outputs_mods: Iterable[str] = (),
     recibo: ReciboEtapa6 | None = None,
+    grupos_synthesis: Iterable[str] = (),
 ) -> StageReadinessState:
     """Evalúa el recibo y el parche ganador; no convierte E/S incierta en éxito.
 
@@ -200,8 +201,29 @@ def evaluar_etapa6(
         if not isinstance(captura, dict):
             raise TypeError("la captura del perfil no es un dict")
         actual = dict(captura)
-        outputs = tuple(outputs_plugins)
+        # Las salidas de Synthesis pueden cambiar de cantidad en ambas direcciones.
+        # Sólo se excluye el grupo declarado y sus splits exactos en las dos fotos.
+        grupos = tuple(grupos_synthesis)
+        dinamicos = nombres_de_salida_synthesis((recibo.captura, actual), grupos) if grupos else set()
+        outputs = (*outputs_plugins, *dinamicos)
         mods_salida = tuple(outputs_mods)
+        if recibo.wb315 is not None or mo2.name == "MO2":
+            from sky_claw.local.mo2 import wb315_salida as salida
+
+            if salida.es_almacen_copia(mo2, almacen) and recibo.wb315 is None and salida.contiene_mod(actual):
+                return StageReadinessState.STALE
+        if recibo.wb315 is not None:
+            if (
+                not salida.es_almacen_copia(mo2, almacen)
+                or mods_dir != salida.destino(mo2).parent.parent
+                or almacen.leer_recibo(clave) != recibo
+            ):
+                return StageReadinessState.STALE
+            # El llamador sólo declara su propia salida. Las demás se acreditan contra el disco y se apartan
+            # igual en los dos lados: una de DynDOLOD no puede invalidar la entrada de Synthesis.
+            vista = salida.inspeccionar(mo2, game, perfil, recibo.wb315, recibo.captura, actual=actual, plugins=outputs)
+            outputs = (*outputs, *vista.salidas.plugins)
+            mods_salida = (*mods_salida, *vista.salidas.mods)
         if huella_de_captura(actual, outputs_plugins=outputs, outputs_mods=mods_salida) != huella_de_captura(
             recibo.captura, outputs_plugins=outputs, outputs_mods=mods_salida
         ):
@@ -227,6 +249,8 @@ def evaluar_etapa6(
         if contenido is None or not contenido or hashlib.sha256(contenido).hexdigest() != recibo.sha256_salida:
             return StageReadinessState.STALE
         if capturar_perfil(perfil) != actual:
+            return StageReadinessState.STALE
+        if recibo.wb315 is not None and almacen.leer_recibo(clave) != recibo:
             return StageReadinessState.STALE
         return StageReadinessState.COMMITTED_FRESH
     except OSError as exc:
@@ -309,22 +333,17 @@ def _decodificar_evidencia(
     return captura, huella_base, huella, tuple(plugins), tuple(mods)
 
 
-def _nombres_de_salida_dinamicos(
+def nombres_de_salida_synthesis(
     capturas: tuple[dict[str, bytes | None], ...], grupos_synthesis: Iterable[str]
 ) -> set[str]:
-    """Nombres de outputs aparecidos DESPUÉS del sort, derivados de bytes capturados.
+    """Nombres concretos de los grupos y splits en las capturas, sin releer el perfil.
 
-    Los grupos de Synthesis llegan por parámetro explícito (mismo contrato que
-    ``SynthesisPipelineService._readiness_etapa6``); jamás se escanea el disco ni
-    se usa ``Path.cwd()``. La familia ``Synthesis`` es canónica y se reconoce sin
-    parámetro. Las salidas de DynDOLOD NO se infieren por prefijo: son los nombres
-    EXACTOS de ``OUTPUTS_PLUGINS_POSTERIORES`` (``dyndolod_guia``). Un patrón
-    ``DynDOLOD*`` excluía plugins de terceros que LOOT sí ordena, y moverlos tras
-    el sort devolvía ``COMMITTED_FRESH`` (auditoría #1183, M1).
+    Los grupos llegan por parámetro explícito. Las salidas de DynDOLOD nunca se
+    infieren por prefijo: los nombres de terceros cuentan como entradas (#1183, M1).
     """
     from sky_claw.local.tools.synthesis_runner import es_output_de_grupo
 
-    grupos = tuple(dict.fromkeys(("Synthesis", *grupos_synthesis)))
+    grupos = tuple(dict.fromkeys(grupos_synthesis))
     nombres: set[str] = set()
     for captura in capturas:
         for archivo in ("plugins.txt", "loadorder.txt"):
@@ -332,10 +351,17 @@ def _nombres_de_salida_dinamicos(
             if not isinstance(datos, bytes):
                 continue
             for entrada, _ in parse_load_order_bytes(datos.removeprefix(b"\xef\xbb\xbf")):
-                nombre = entrada.strip().decode("utf-8", errors="replace")
+                nombre = entrada.strip().decode("utf-8")
                 if any(es_output_de_grupo(nombre, grupo) for grupo in grupos):
                     nombres.add(nombre)
     return nombres
+
+
+def _nombres_de_salida_dinamicos(
+    capturas: tuple[dict[str, bytes | None], ...], grupos_synthesis: Iterable[str]
+) -> set[str]:
+    """LOOT y WB315 reconocen la familia canónica aun sin settings de Synthesis."""
+    return nombres_de_salida_synthesis(capturas, ("Synthesis", *grupos_synthesis))
 
 
 def evaluar_frescura_de_informe(
@@ -345,6 +371,7 @@ def evaluar_frescura_de_informe(
     grupos_synthesis: Iterable[str] = (),
     outputs_plugins_extra: Iterable[str] = (),
     outputs_mods_extra: Iterable[str] = (),
+    tx_loot: int | None = None,
 ) -> StageReadinessState:
     """Compara la captura autenticada del informe contra el perfil VIVO.
 
@@ -371,11 +398,18 @@ def evaluar_frescura_de_informe(
         dinamicos = _nombres_de_salida_dinamicos((guardada, actual), grupos_synthesis)
         efectivos = tuple(sorted({*plugins, *outputs_plugins_extra, *dinamicos}))
         efectivos_mods = tuple(sorted({*mods, *outputs_mods_extra}))
+        comparada = actual
+        if perfil.parent.name == "profiles" and perfil.parent.parent.name == "MO2":
+            # Nunca añadir el nombre del mod de WB315 a las exclusiones. Hace falta
+            # demostrar el proveedor y la transformación inversa del mismo sort.
+            from sky_claw.local.mo2.wb315_salida import comprobar_salida_de_loot
+
+            comparada = comprobar_salida_de_loot(perfil, actual, tx_loot, huella_base, efectivos)
         # Frescura SIMÉTRICA (mismo patrón que ``evaluar_etapa6``): se re-hashean
         # AMBOS lados con las mismas exclusiones. Los nombres dinámicos salen de
         # las dos capturas, así que un output preexistente o uno nuevo se excluye
         # parejo; un cambio real de load order/modlist sigue dando ``STALE``.
-        if huella_de_captura(actual, outputs_plugins=efectivos, outputs_mods=efectivos_mods) != huella_de_captura(
+        if huella_de_captura(comparada, outputs_plugins=efectivos, outputs_mods=efectivos_mods) != huella_de_captura(
             guardada, outputs_plugins=efectivos, outputs_mods=efectivos_mods
         ):
             logger.warning("Etapa 5 STALE: el perfil vivo difiere de la captura autenticada del FlightReport")
@@ -428,6 +462,34 @@ def _grupos_de_synthesis_configurados(perfil: pathlib.Path) -> tuple[str, ...]:
         return ()
 
 
+async def _orden_confirmado(journal: object, agent_id: str, raiz: pathlib.Path) -> tuple[Any, Any]:
+    """Una sola consulta de mismo manifiesto y último informe, también durante la transición."""
+    from sky_claw.app.db.journal_contracts import evaluar_evidencia_loot_con_informe
+
+    return await evaluar_evidencia_loot_con_informe(journal, agent_id=agent_id, raiz=raiz)
+
+
+async def exigir_mismo_sort_wb315(journal: object, perfil: pathlib.Path, tx_loot: int, huella_base: str) -> None:
+    """Sólo continuidad del journal entre la mutación y el recibo. No da frescura a consumidores."""
+    from sky_claw.app.db.journal_contracts import EvidenciaLoot
+
+    estado, informe = await _orden_confirmado(journal, "loot-sorting-service", perfil)
+    metadata = getattr(informe, "metadata", None)
+    if (
+        estado is not EvidenciaLoot.VIGENTE
+        or not isinstance(metadata, Mapping)
+        or _tx_id_del_ritual(metadata.get("ritual_id")) != tx_loot
+    ):
+        raise ValueError("LOOT ya no identifica la operación aprobada.")
+    guardada, base, huella, plugins, mods = _decodificar_evidencia(metadata.get("evidencia_frescura"))
+    if (
+        base != huella_base
+        or huella_de_captura(guardada, outputs_plugins=()) != base
+        or huella_de_captura(guardada, outputs_plugins=plugins, outputs_mods=mods) != huella
+    ):
+        raise ValueError("La evidencia original de LOOT no corresponde al perfil aprobado.")
+
+
 async def evaluar_guard_etapa5(
     *,
     journal: object,
@@ -445,10 +507,10 @@ async def evaluar_guard_etapa5(
     capa compartida que invocan las dos etapas del patrón doble (pre-lock de
     solo lectura y re-evaluación autoritativa bajo el lock).
     """
-    from sky_claw.app.db.journal_contracts import EvidenciaLoot, evaluar_evidencia_loot_con_informe
+    from sky_claw.app.db.journal_contracts import EvidenciaLoot
 
     try:
-        veredicto, informe = await evaluar_evidencia_loot_con_informe(journal, agent_id=agent_id, raiz=raiz)
+        veredicto, informe = await _orden_confirmado(journal, agent_id, raiz)
     except (OSError, ValueError, TypeError, RuntimeError) as exc:
         logger.warning("Etapa 5 MISSING: no se pudo consultar el journal de LOOT: %s", exc)
         return VeredictoEtapa5(StageReadinessState.MISSING, f"no se pudo consultar el journal de LOOT ({exc})")
@@ -483,6 +545,7 @@ async def evaluar_guard_etapa5(
         grupos_synthesis=grupos,
         outputs_plugins_extra=outputs_plugins_extra,
         outputs_mods_extra=outputs_mods_extra,
+        tx_loot=tx_id,
     )
     if estado is StageReadinessState.COMMITTED_FRESH:
         detalle = "el sort de LOOT está commiteado y el perfil activo sigue fresco"

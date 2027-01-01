@@ -692,6 +692,7 @@ def run_nicegui(
             # PR-4b1 (ADR 0019 §2.6): `run_synthesis` del agente corre la MISMA strategy del
             # dispatcher de este supervisor (sandbox + HITL post-run, raíz administrada, HOLD).
             ctx.publicar_entrada_de_synthesis(supervisor)
+            ctx.publicar_entrada_de_grass(supervisor)
 
         # Phase 1: bridge the supervisor's telemetry onto the GUI store so the
         # Vitalidad bars + header HUD render real CPU/RAM/GPU. subscribe() only

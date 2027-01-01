@@ -236,7 +236,7 @@ class ModRegistry:
         """Return all dependency rows for *mod_id*."""
         assert self._conn is not None, "Database is not open"
         async with self._conn.execute("SELECT * FROM dependencies WHERE mod_id = ?", (mod_id,)) as cur:
-            return await cur.fetchall()
+            return list(await cur.fetchall())
 
     # ------------------------------------------------------------------
     # Task log

@@ -61,6 +61,7 @@ __all__ = [
     "fuentes_de_plugins_del_entorno",
     "modlist_junto_a",
     "contenido_cc_declarado",
+    "implicit_official_masters",
     "lineas_contenido_cc",
     "resolve_plugin_sources",
 ]
@@ -302,7 +303,7 @@ def resolve_plugin_sources(
     return PluginSources(
         plugin_dirs=plugin_dirs,
         explicit_enabled_plugins=explicit,
-        implicit_official_masters=_implicit_official_masters(game_data_dir),
+        implicit_official_masters=implicit_official_masters(game_data_dir),
         ordered_plugins=ordered,
         activation_source_status=activation_source_status,
         capas_del_perfil=_capas_del_perfil(
@@ -413,7 +414,7 @@ def lineas_contenido_cc(data: bytes) -> tuple[bytes, ...]:
     return tuple(nombre for linea in lineas if (nombre := linea.strip(b" \t")))
 
 
-def _implicit_official_masters(game_data_dir: pathlib.Path | None) -> tuple[str, ...]:
+def implicit_official_masters(game_data_dir: pathlib.Path | None) -> tuple[str, ...]:
     """Masters base y contenido declarado presentes en la ``Data`` del juego.
 
     Solo ``Data`` es la autoridad: el motor carga esos masters desde ahí, no
