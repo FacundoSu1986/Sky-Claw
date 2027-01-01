@@ -17,13 +17,16 @@ import asyncio
 import codecs
 import contextlib
 import logging
+import os
 import pathlib
 import re
 import tempfile
 import uuid
+import zlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
+from sky_claw.aislamiento import perfil_aislado
 from sky_claw.local.tools._process import run_capture, spawn_detached
 from sky_claw.local.xedit import _script_lifecycle
 from sky_claw.local.xedit.output_parser import XEditOutputParser, XEditResult
@@ -39,6 +42,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT = 120
+# Una sola pasada de Update.esm llevó 176 s en el rig con SSEEdit 4.1.5f.
+# QAC puede aplicar el filtro hasta tres veces en la misma invocación.
+DEFAULT_QAC_TIMEOUT = 900
 
 # Only allow safe script names: alphanumeric, underscores, hyphens, dots.
 _SAFE_SCRIPT_NAME = re.compile(r"^[a-zA-Z0-9_\-]+\.pas$")
@@ -144,6 +150,7 @@ class ScriptExecutionResult:
         warnings: Lista de advertencias generadas.
         script_path: Path al script ejecutado (para debugging).
         execution_time: Tiempo de ejecución en segundos.
+        navmeshes_pendientes: NavMeshes eliminadas que siguen en la última entrada de QuickAutoClean.
     """
 
     success: bool
@@ -155,6 +162,7 @@ class ScriptExecutionResult:
     warnings: list[str] = field(default_factory=list)
     script_path: pathlib.Path | None = None
     execution_time: float = 0.0
+    navmeshes_pendientes: int = 0
 
 
 # =============================================================================
@@ -692,6 +700,64 @@ end.
 # =============================================================================
 
 
+def _validar_informe_qac(texto: str, archivo: pathlib.Path) -> int:
+    """Coteja la última entrada LOOT de la pasada con el archivo y devuelve sus NavMeshes pendientes.
+
+    Una segunda pasada correcta puede dejar los mismos bytes. SSEEdit 4.1.5f
+    informa un CRC por estado (dirty o clean) antes de anunciar el final.
+    """
+    if re.search(r"(?im)^(?:\[[\d:]+\] )?fatal:", texto):
+        raise XEditError("el informe de QuickAutoClean contiene un error fatal")
+    bloques = re.split(r"(?m)^LOOT Masterlist Entries[ \t]*$", texto)
+    if len(bloques) != 2:
+        raise XEditError("falta un informe LOOT único de QuickAutoClean")
+    partes = re.split(r"(?m)^(?:\[[\d:]+\] )?Quick Clean mode finished\.[ \t]*$", bloques[1])
+    if len(partes) != 2:
+        raise XEditError("el informe de QuickAutoClean no confirma el final de la pasada")
+    informe = partes[0]
+    nombres = re.findall(r"(?m)^[ \t]*- name: '([^'\r\n]+)'[ \t]*$", informe)
+    if len(nombres) != 1 or nombres[0].casefold() != archivo.name.casefold():
+        raise XEditError(f"el informe de QuickAutoClean no corresponde a {archivo.name}")
+    crc_esperado, nav = _ultimo_estado_qac(informe)
+    try:
+        crc = 0
+        with archivo.open("rb") as f:
+            while bloque := f.read(1024 * 1024):
+                crc = zlib.crc32(bloque, crc)
+            if f.tell() == 0 or crc != crc_esperado:
+                raise XEditError(f"el CRC de {archivo.name} no coincide con el informe de QuickAutoClean")
+    except OSError as exc:
+        raise XEditError(f"no se pudo comprobar {archivo.name} contra el informe de QuickAutoClean") from exc
+    return nav
+
+
+def _ultimo_estado_qac(informe: str) -> tuple[int, int]:
+    """Lee la última entrada, sin retroceder a un CRC anterior si esa entrada está rota."""
+    secciones = re.split(r"(?m)^[ \t]*(dirty|clean):[ \t]*$", informe)
+    if len(secciones) < 3:
+        raise XEditError("falta el estado final en el informe de QuickAutoClean")
+    entradas = re.split(r"(?m)^[ \t]*-[ \t]+", secciones[-1])
+    if len(entradas) < 2:
+        raise XEditError("falta la entrada final en el informe de QuickAutoClean")
+    campos: dict[str, str] = {}
+    for linea in entradas[-1].splitlines():
+        clave, _, valor = linea.strip().partition(":")
+        clave = clave.strip().lower()
+        if clave not in {"crc", "nav", "itm", "udr"}:
+            continue
+        if clave in campos:
+            raise XEditError(f"campo {clave} duplicado en el informe de QuickAutoClean")
+        campos[clave] = valor.strip()
+    if not re.fullmatch(r"0x[0-9a-fA-F]{8}", campos.get("crc", "")):
+        raise XEditError("CRC final ausente o inválido en el informe de QuickAutoClean")
+    if any(campos.get(k, "0") != "0" for k in ("itm", "udr")):
+        raise XEditError("el informe de QuickAutoClean deja ITM o UDR pendientes")
+    mallas = campos.get("nav", "0")
+    if not re.fullmatch(r"[0-9]{1,10}", mallas) or (secciones[-2] == "dirty") != (int(mallas) > 0):
+        raise XEditError("estado de NavMeshes inconsistente en el informe de QuickAutoClean")
+    return int(campos["crc"], 16), int(mallas)
+
+
 class XEditRunner:
     """Async wrapper for xEdit headless execution.
 
@@ -711,13 +777,14 @@ class XEditRunner:
         xedit_path: pathlib.Path,
         game_path: pathlib.Path,
         output_dir: pathlib.Path | None = None,
-        timeout: int = DEFAULT_TIMEOUT,
+        timeout: int | None = None,
         path_validator: PathValidator | None = None,
     ) -> None:
         self._xedit_path = xedit_path
         self._game_path = game_path
         self._output_dir = output_dir or xedit_path.parent / "output"
-        self._timeout = timeout
+        self._timeout = DEFAULT_TIMEOUT if timeout is None else timeout
+        self._qac_timeout = DEFAULT_QAC_TIMEOUT if timeout is None else timeout
         self._validator = path_validator
         self._script_generator = ScriptGenerator()
 
@@ -850,7 +917,7 @@ class XEditRunner:
         # cuelga hasta el timeout. Solo LECTURA: execute_patch (escritura) queda fuera a propósito.
         async with _script_lifecycle.MonitorDeScriptXEdit() as monitor:
             try:
-                stdout_text, stderr_text, return_code = await self._execute_headless(
+                stdout_text, stderr_text, return_code, _ = await self._execute_headless(
                     args, timeout=timeout, al_iniciar_proceso=monitor.iniciar
                 )
             except XEditTimeoutError as exc:
@@ -896,7 +963,7 @@ class XEditRunner:
 
         Returns:
             ScriptExecutionResult con el exit code original, la salida parseada y
-            ``success=True`` sólo cuando el código es cero y no hay errores.
+            ``success=True`` solo si el informe final de la pasada concuerda con el master y no hay errores.
 
         Raises:
             XEditValidationError: If the plugin name fails validation.
@@ -923,14 +990,34 @@ class XEditRunner:
             f"-D:{self._data_dir}",
             plugin,
         ]
+        if perfil_aislado():
+            # Redirigir HOME no cambia las carpetas conocidas que consulta xEdit
+            # mediante Win32. El rig aporta Skyrim.ini y plugins.txt en esta raíz.
+            perfil = self._output_dir.absolute() / "perfil_qac"
+            args.extend(
+                [
+                    f"-M:{perfil}{os.sep}",
+                    f"-I:{perfil / 'Skyrim.ini'}",
+                    f"-P:{perfil / 'plugins.txt'}",
+                    f"-G:{perfil / 'Saves'}",
+                ]
+            )
         logger.info("Running xEdit QuickAutoClean: %s", " ".join(args))
 
         start_time = time.monotonic()
         # Mismo motivo que run_script: xEdit es GUI y stdout llega vacío; sin el
         # log -R: el parser de errores nunca veía nada y el veredicto quedaba
         # reducido al exit code (review PR #632).
-        stdout_text, stderr_text, return_code = await self._execute_headless(args)
+        stdout_text, stderr_text, return_code, hay_log = await self._execute_headless(args, timeout=self._qac_timeout)
         records, errors, warnings = self._parse_script_output(stdout_text, stderr_text)
+        pendientes = 0
+        if return_code == 0 and not errors:
+            try:
+                if not hay_log:
+                    raise XEditError("falta el informe -R de QuickAutoClean")
+                pendientes = await asyncio.to_thread(_validar_informe_qac, stdout_text, self._data_dir / plugin)
+            except XEditError as exc:
+                errors.append(str(exc))
 
         if return_code != 0:
             logger.error(
@@ -955,6 +1042,7 @@ class XEditRunner:
             errors=errors,
             warnings=warnings,
             execution_time=time.monotonic() - start_time,
+            navmeshes_pendientes=pendientes,
         )
 
     async def run_dynamic_script(
@@ -1037,7 +1125,7 @@ class XEditRunner:
             logger.info("Running xEdit (dynamic script): %s", " ".join(cmd))
 
             # Ejecutar (el protocolo AddMessage se lee del log -R:, no de stdout)
-            stdout_text, stderr_text, return_code = await self._execute_headless(cmd)
+            stdout_text, stderr_text, return_code, _ = await self._execute_headless(cmd)
 
             execution_time = time.monotonic() - start_time
 
@@ -1403,14 +1491,17 @@ class XEditRunner:
         *,
         timeout: int | None = None,
         al_iniciar_proceso: Callable[[int], None] | None = None,
-    ) -> tuple[str, str, int]:
-        """Ejecuta xEdit con ``-R:<log>`` propio y devuelve el protocolo leído del log.
+    ) -> tuple[str, str, int, bool]:
+        """Devuelve protocolo, stderr, código y si el log propio aportó texto.
+
+        Solo QuickAutoClean exige el informe real. Los scripts mantienen el
+        protocolo por stdout cuando la herramienta no escribe el log.
 
         El log vive en ``output_dir`` con nombre único por corrida y se borra
         tras leerlo (mismo criterio que el ``.pas`` temporal, U-12).
         ``al_iniciar_proceso`` recibe el PID de xEdit (ver ``_execute_process``).
         """
-        log_path = self._output_dir / f"xedit_run_{uuid.uuid4().hex}.log"
+        log_path = self._output_dir.absolute() / f"xedit_run_{uuid.uuid4().hex}.log"
         try:
             stdout_text, stderr_text, return_code = await self._execute_process(
                 [*args, f"-R:{log_path}"], timeout=timeout, al_iniciar_proceso=al_iniciar_proceso
@@ -1419,7 +1510,7 @@ class XEditRunner:
         finally:
             with contextlib.suppress(OSError):
                 log_path.unlink(missing_ok=True)
-        return self._merge_protocol_output(stdout_text, log_text), stderr_text, return_code
+        return self._merge_protocol_output(stdout_text, log_text), stderr_text, return_code, bool(log_text.strip())
 
     @staticmethod
     def _firma_de_archivo(path: pathlib.Path) -> tuple[int, int] | None:

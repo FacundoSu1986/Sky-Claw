@@ -40,7 +40,7 @@ from sky_claw.app.orchestrator.tool_strategies.base import (
     ResultadoAntesDeAprobarError,
     ToolStrategy,
 )
-from sky_claw.app.security.hitl import Decision, HITLGuard
+from sky_claw.app.security.hitl import CATEGORIA_GRASS_CACHE, Decision, HITLGuard
 from sky_claw.app.security.loop_guardrail import AgenticLoopGuardrail
 from sky_claw.app.xedit_trabajos import TrabajosBridge
 from sky_claw.local.tools.tool_result import es_etapa_pendiente
@@ -65,6 +65,7 @@ def hitl_invocation_state() -> dict[str, Any] | None:
 # ---------------------------------------------------------------------------
 # FASE 1.5.1: Tools that require mandatory human approval before execution.
 # ---------------------------------------------------------------------------
+CAMBIOS_GRASS = frozenset({"generate_grass_cache", "activate_grass_cache", "deactivate_grass_cache"})
 DESTRUCTIVE_TOOL_PATTERNS: frozenset[str] = frozenset(
     {
         "execute_loot_sorting",
@@ -75,7 +76,7 @@ DESTRUCTIVE_TOOL_PATTERNS: frozenset[str] = frozenset(
         "quick_auto_clean",
         # PR-5 grass cache: el precache muta el árbol MO2 (clon + mod de
         # config) y lanza el juego en crash-loop durante horas.
-        "generate_grass_cache",
+        *CAMBIOS_GRASS,
         # ADR 0018: la admisión copia el plugin y sus masters al laboratorio del
         # xEdit Bridge. MO2 no se toca, pero se escriben archivos: requiere aprobación.
         "admitir_plugin_nativo",
@@ -344,11 +345,18 @@ class HitlGateMiddleware:
                     request_id,
                 )
 
+                categoria = "tool_execution"
+                if strategy.name in CON_APROBACION:
+                    categoria = CATEGORIA_ESCRITURA_XEDIT
+                elif strategy.name in CAMBIOS_GRASS:
+                    categoria = CATEGORIA_GRASS_CACHE
                 decision = await self._guard.request_approval(
                     request_id=request_id,
-                    reason=f"Tool '{strategy.name}' requires human approval before execution.",
+                    reason="Caché de pasto"
+                    if strategy.name in CAMBIOS_GRASS
+                    else f"Tool '{strategy.name}' requires human approval before execution.",
                     detail=detail,
-                    category=CATEGORIA_ESCRITURA_XEDIT if strategy.name in CON_APROBACION else "tool_execution",
+                    category=categoria,
                 )
 
                 if decision is not Decision.APPROVED:

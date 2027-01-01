@@ -29,7 +29,6 @@ import inspect
 import json
 import os
 import pathlib
-import re
 import subprocess
 import sys
 import threading
@@ -62,7 +61,6 @@ from sky_claw.local.mo2.vfs_broker import (
 )
 from sky_claw.local.mo2.vfs_contracts import (
     ALLOWED_VFS_TOOL_IDS,
-    NGIO_BROKERED_UNAVAILABLE,
     VFS_PROTOCOL_VERSION,
     VfsJob,
 )
@@ -3338,7 +3336,7 @@ async def test_bodyslide_corta_la_espera_del_resultado_al_vencer_la_gracia_sin_b
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tool_id", sorted(ALLOWED_VFS_TOOL_IDS - {"bodyslide", "ngio"}))
+@pytest.mark.parametrize("tool_id", sorted(ALLOWED_VFS_TOOL_IDS - {"bodyslide"}))
 async def test_las_demas_herramientas_conservan_su_plazo_al_perder_el_bridge(
     tmp_path: pathlib.Path, tool_id: str
 ) -> None:
@@ -3359,21 +3357,6 @@ async def test_las_demas_herramientas_conservan_su_plazo_al_perder_el_bridge(
         assert type(exc).__name__ == "VfsJobTimeoutError"
     finally:
         await _cerrar_escenario(desenlace, worker, bridge, broker)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("superficie", _SUPERFICIES)
-async def test_ngio_no_tiene_espera_que_cortar(tmp_path: pathlib.Path, superficie: str) -> None:
-    """La excluida del recorrido de arriba: el broker la rechaza sin lanzar. Si vuelve a lanzarse, hay que sumarla."""
-    mo2, data, challenge, base = _entorno(tmp_path)
-    broker = _kw_broker(tmp_path, deadline=2.0)
-    await broker.start()
-    abrir = broker.submit if superficie == "submit" else broker.open_session
-    try:
-        with pytest.raises(vfs_broker.VfsBrokerError, match=re.escape(NGIO_BROKERED_UNAVAILABLE)):
-            await abrir(_job_de(base, "ngio"), challenge=challenge, mo2_root=mo2, virtual_data_dir=data)
-    finally:
-        await broker.close()
 
 
 @pytest.mark.asyncio

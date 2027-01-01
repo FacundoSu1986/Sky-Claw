@@ -93,6 +93,9 @@ def preparar_entorno_mo2(tmp_path: pathlib.Path) -> dict[str, pathlib.Path]:
     (game / "SkyrimSE.exe").write_bytes(b"MZ")
     mo2_root = tmp_path / "mo2"
     (mo2_root / "overwrite").mkdir(parents=True, exist_ok=True)
+    perfil = mo2_root / "profiles" / "Default"
+    perfil.mkdir(parents=True, exist_ok=True)
+    (perfil / "modlist.txt").write_text("# Perfil mínimo de la prueba\n", encoding="utf-8")
     return {"game": game, "mo2_root": mo2_root}
 
 

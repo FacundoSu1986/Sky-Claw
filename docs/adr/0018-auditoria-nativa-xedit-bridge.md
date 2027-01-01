@@ -132,8 +132,7 @@ Todo falla cerrado con `BridgeError`, que nunca es un veredicto sobre el plugin.
 - una respuesta con otra forma: `result` o `content` que no son objeto o lista, o un contenido que no
   es un único texto;
 - un `ok` que no es booleano, o un `isError` que no coincide con `ok`;
-- dos respuestas con el mismo id, o una salida del protocolo que no es UTF-8 válido (`run_mcp.py` lo
-  fija; no hay respaldo a otra codificación, que sí tiene la salida de `run_admit.py`);
+- dos respuestas con el mismo id, o stdout de MCP o de admisión que no sea UTF-8 válido;
 - un exit code distinto de 0;
 - un timeout.
 
@@ -234,5 +233,8 @@ Ninguna forma inesperada se escapa como `AttributeError` o `TypeError`: el servi
   `Admitidos`.
 - La primera admisión copia los masters (`Skyrim.esm` y compañía, cientos de MB). Las siguientes
   los reutilizan si el hash coincide.
-- `run_admit.py` imprime con la codificación de la consola cuando la salida es un pipe. El cliente
-  decodifica UTF-8 con fallback a cp1252; el arreglo de fondo corresponde al bridge.
+- Desde [1.1.0](https://github.com/FacundoSu1986/xedit-bridge/blob/069f995e1b0ef58afa84b77ea27949252ea3894a/run_admit.py)
+  hasta [2.0.0](https://github.com/FacundoSu1986/xedit-bridge/blob/3327793c2f784b9777159935ce010b2517fb5311/run_admit.py),
+  `run_admit.py` usa `ensure_ascii=True`. El JSON ASCII es UTF-8 válido. Sky-Claw además pasa
+  `-X utf8` al intérprete de admisión para instalaciones que impriman Unicode sin escapar.
+  Solo stderr y la consola de `bridge.py` conservan el respaldo a cp1252.
