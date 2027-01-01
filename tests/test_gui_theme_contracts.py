@@ -1743,6 +1743,8 @@ _CONSUMIDORES_FRAGMENTO = frozenset(
     {
         "_nav_item",
         "_modo_local_panel",
+        # El grid del botón centra el sol o la luna del modo de Enterprise.
+        "_atajo_modo_enterprise",
         "_header",
         "_hero",
         "_ritual_card",
@@ -2001,3 +2003,19 @@ def test_shell_forge_ocupa_el_viewport_con_scroll_interno() -> None:
     # Los títulos inline del shell no heredan la escala Material de Quasar
     # (h2 con line-height de 60px inflaba la cabecera del Orden de Carga).
     assert ".sc-shell :is(h1, h2, h3) { line-height: 1.25; }" in _STYLES
+
+
+def test_estados_y_enlace_del_asistente_contrastan_en_enterprise_claro() -> None:
+    """La tarjeta blanca no admite los tonos pálidos de Forja en los mensajes transitorios."""
+    tema = "\n".join(_reglas_independientes(".sc-enterprise"))
+    assert "--hoja: #fff;" in tema
+    for clase in ("sc-voz-estado", "sc-voz-preparar", "sc-chat-espera"):
+        regla = _regla_css(f".sc-enterprise:not(.sc-oscuro) .{clase}")
+        token = re.search(r"color:\s*var\((--[\w-]+)\)", regla)
+        assert token, clase
+        color = re.search(rf"{token[1]}:\s*#([0-9a-fA-F]{{6}});", tema)
+        assert color, clase
+        canales = [n / 255 for n in bytes.fromhex(color[1])]
+        r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in canales)
+        luminancia = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        assert 1.05 / (luminancia + 0.05) >= 4.5, clase

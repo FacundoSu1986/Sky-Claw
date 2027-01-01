@@ -376,6 +376,10 @@ The Hielo y fuego theme includes three standalone SVG files drawn for Sky-Claw w
 `sky_claw/app/gui/assets/medallas.svg` the sheet of 15 card emblems.
 They use original SVG paths and gradients with no embedded images or third-party icon sets.
 
+The Enterprise theme includes a wing emblem, line icons and a mountain landscape in
+`sky_claw/app/gui/views/enterprise.py`. These inline SVGs were drawn for Sky-Claw with OpenAI Codex
+using original paths and shapes.
+
 ---
 
 ## 9. Wrye Bash 315 headless laboratory
