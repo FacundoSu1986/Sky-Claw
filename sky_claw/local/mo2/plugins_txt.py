@@ -47,9 +47,11 @@ def texto_de_plugins_tolerante(datos: bytes) -> str:
     como_utf8 = sin_bom.decode("utf-8", errors="replace")
     rotos = como_utf8.count("\ufffd")
     enteros = sum(not letra.isascii() for letra in como_utf8) - rotos
-    # Con BOM, o con más acentos UTF-8 enteros que bytes rotos, es una lista UTF-8 dañada: leerla como cp1252 rompería
-    # todos los acentos sanos. En el empate manda cp1252, porque una lista sana de Windows puede traer ``É…``.
-    if len(sin_bom) != len(datos) or enteros > rotos:
+    # Es una lista UTF-8 dañada, y leerla como cp1252 rompería todos los acentos sanos, si trae BOM, una letra
+    # ``À``-``ÿ`` entera (en cp1252 sería ``Ã`` más un símbolo) o más letras enteras que bytes rotos. Una secuencia
+    # válida sola no alcanza: ``É…`` en una lista sana de Windows también lo es.
+    acentuada = any("À" <= letra <= "ÿ" for letra in como_utf8)
+    if len(sin_bom) != len(datos) or acentuada or enteros > rotos:
         return como_utf8
     try:
         return texto_de_plugins(datos)
