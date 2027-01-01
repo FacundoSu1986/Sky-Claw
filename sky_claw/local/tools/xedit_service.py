@@ -31,7 +31,7 @@ from sky_claw.app.db.locks import (
 )
 from sky_claw.local.ai.patch_advisor_llm import LLMCallable, PatchAdvisorLLM
 from sky_claw.local.tools.cierre_historial import commitear_o_avisar
-from sky_claw.local.xedit.conflict_analyzer import ConflictReport
+from sky_claw.local.xedit.conflict_analyzer import ConflictReport, RecordConflict
 from sky_claw.local.xedit.patch_orchestrator import (
     PatchingError,
     PatchOrchestrator,
@@ -50,6 +50,18 @@ if TYPE_CHECKING:
     from sky_claw.local.validators.preflight import PreflightReport, PreflightService
 
 logger = logging.getLogger(__name__)
+
+
+def _coincide_con_conflicto(dump: RecordDump, conflicto: RecordConflict) -> bool:
+    """El índice del FormID sólo identifica un plugin dentro de la misma carga de xEdit."""
+    if dump.record_type != conflicto.record_type or dump.editor_id != conflicto.editor_id or not conflicto.losers:
+        return False
+    # list_all_conflicts escribe el master al final de los perdedores. dump_record_detail
+    # lo escribe primero, seguido de los overrides en orden de carga y un único ganador.
+    *intermedios, origen = conflicto.losers
+    esperadas = [(p.casefold(), False) for p in (origen, *intermedios)]
+    esperadas.append((conflicto.winner.casefold(), True))
+    return [(v.plugin.casefold(), v.is_winner) for v in dump.versions] == esperadas
 
 
 def _attach_preflight(result: dict[str, Any], report: PreflightReport | None) -> dict[str, Any]:
@@ -617,7 +629,10 @@ class XEditPipelineService:
         #    recomienda con menos contexto y lo declara en el prompt).
         dump_stdout = await self._dump_conflicting_records(report)
         dumps = parse_dump_output(dump_stdout) if dump_stdout else []
-        dumps_by_form: dict[str, RecordDump] = {d.form_id: d for d in dumps}
+        dumps_by_form: dict[str, RecordDump | None] = {}
+        for registro in dumps:
+            # Dos bloques para la misma clave hacen ambigua la identidad, incluso si el último coincide.
+            dumps_by_form[registro.form_id] = None if registro.form_id in dumps_by_form else registro
 
         # 2. Una recomendación por conflicto crítico. advise() es fail-closed
         #    (manual_only ante cualquier fallo), así que el loop no aborta.
@@ -627,6 +642,8 @@ class XEditPipelineService:
                 if conflict.severity != "critical":
                     continue
                 dump = dumps_by_form.get(normalize_form_id(conflict.form_id))
+                if dump is not None and not _coincide_con_conflicto(dump, conflict):
+                    dump = None
                 recommendations.append(await self._patch_advisor.advise(conflict, dump))
 
         # 3. Resultado advisory: las recomendaciones viajan en warnings para

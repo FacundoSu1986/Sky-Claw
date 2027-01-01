@@ -344,3 +344,65 @@ async def test_advisor_degrada_a_manual_only_si_el_llm_revienta(
 
     assert out["success"] is True  # el advisor produjo (una degradada)
     assert any("manual_only" in w for w in out["warnings"])
+
+
+@pytest.mark.parametrize(
+    ("caso", "usar_dump"),
+    [
+        ("coincide", True),
+        ("otro_id", False),
+        ("otra_firma", False),
+        ("otro_editor", False),
+        ("otro_origen", False),
+        ("otro_orden", False),
+        ("otra_cadena", False),
+        ("otro_ganador", False),
+        ("dos_ganadores", False),
+        ("ambiguo", False),
+    ],
+)
+async def test_advisor_exige_identidad_del_registro_entre_corridas_de_xedit(
+    lock_manager: DistributedLockManager,
+    snapshot_manager: FileSnapshotManager,
+    mock_journal: AsyncMock,
+    mock_path_resolver: MagicMock,
+    mock_event_bus: AsyncMock,
+    target_plugin: pathlib.Path,
+    caso: str,
+    usar_dump: bool,
+) -> None:
+    """El mismo índice de carga puede designar otro registro si el dump cargó un subconjunto."""
+    reporte = _reporte_critico()
+    # list_all_conflicts emite los overrides perdedores y, al final, el master.
+    reporte.plugin_pairs[0].conflicts[0].losers = ["C.esp", "D.esp", "B.esp"]
+    bloque = (
+        "DUMP_BEGIN|00012eb7|BanditThief|NPC_\n"
+        "VERSION|00012eb7|B.esp|0\n"
+        "ELEMENT|00012eb7|B.esp|CNAM|ClaseBase\n"
+        "VERSION|00012eb7|C.esp|0\n"
+        "VERSION|00012eb7|D.esp|0\n"
+        "VERSION|00012eb7|A.esp|1\n"
+        "ELEMENT|00012eb7|A.esp|CNAM|DatoDelVolcado\n"
+        "DUMP_END|00012eb7\n"
+    )
+    salidas = {
+        "coincide": bloque,
+        "otro_id": bloque.replace("00012eb7", "01012eb7"),
+        "otra_firma": bloque.replace("NPC_", "SPEL"),
+        "otro_editor": bloque.replace("BanditThief", "OtroNPC"),
+        "otro_origen": bloque.replace("B.esp", "Otro.esp"),
+        "otro_orden": bloque.replace("C.esp", "X.esp").replace("D.esp", "C.esp").replace("X.esp", "D.esp"),
+        "otra_cadena": bloque.replace("VERSION|00012eb7|D.esp|0\n", ""),
+        "otro_ganador": bloque.replace("A.esp|1", "A.esp|0").replace("D.esp|0", "D.esp|1"),
+        "dos_ganadores": bloque.replace("B.esp|0", "B.esp|1"),
+        "ambiguo": bloque.replace("BanditThief", "OtroNPC") + bloque,
+    }
+    llm = AsyncMock(return_value="{}")
+    servicio = _service(lock_manager, snapshot_manager, mock_journal, mock_path_resolver, mock_event_bus, llm=llm)
+    with patch.object(servicio, "_dump_conflicting_records", return_value=salidas[caso]):
+        await servicio.execute_patch(reporte, target_plugin)
+
+    llm.assert_awaited_once()
+    mensaje = llm.await_args.args[1]
+    assert ("DatoDelVolcado" in mensaje) is usar_dump
+    assert ("NO RECORD DUMP AVAILABLE" in mensaje) is not usar_dump
