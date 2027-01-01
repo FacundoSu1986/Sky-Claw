@@ -1860,6 +1860,7 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
 .sc-panel--frio {
     --sc-fondo: var(--sc-brillo), linear-gradient(166deg, #1f242b, #161a1f 46%, #0f1216);
 }
+.sc-chat-espera { color: #a39a85; }
 .sc-voz {
     display: flex;
     align-items: center;
@@ -3322,6 +3323,9 @@ h1, h2, h3, .text-xl, .text-2xl, .text-3xl, .text-4xl, .text-5xl {
 }
 .sc-enterprise .sc-mensaje[data-propio="1"] > div > :last-child { color: white !important; background: var(--accion) !important; }
 .sc-enterprise .sc-panel--frio > :last-child { border-color: var(--borde) !important; }
+.sc-enterprise:not(.sc-oscuro) .sc-chat-espera { color: var(--sky-text-secondary); }
+.sc-enterprise:not(.sc-oscuro) .sc-voz-estado { color: var(--sky-text-secondary); }
+.sc-enterprise:not(.sc-oscuro) .sc-voz-preparar { color: var(--azul); }
 .sc-enterprise .sc-chat-input { min-width: 0; padding: 1px 12px !important; }
 .sc-enterprise button[aria-label="Enviar mensaje"] { border-radius: 8px !important; }
 .sc-enterprise button[aria-label="Enviar mensaje"] svg { stroke: white; }

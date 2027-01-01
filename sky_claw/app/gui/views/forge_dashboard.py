@@ -2780,7 +2780,7 @@ def _asistente(chat_messages: list[dict[str, Any]], is_thinking: bool, callbacks
                 ui.html(_burbuja_html(str(c.get("content", "")), is_user=bool(c.get("is_user", False))))
             if is_thinking:
                 ui.html(
-                    "<div style=\"display:flex; align-items:center; gap:8px; color:#a39a85; font-family:'EB Garamond',serif; font-style:italic; font-size:13px;\">"
+                    '<div class="sc-chat-espera" style="display:flex; align-items:center; gap:8px; font-family:\'EB Garamond\',serif; font-style:italic; font-size:13px;">'
                     '<span style="display:inline-flex; gap:3px;">'
                     '<span class="sc-deco" style="width:5px; height:5px; border-radius:50%; background:#c8a86a; animation:scBlink 1.2s infinite;"></span>'
                     '<span class="sc-deco" style="width:5px; height:5px; border-radius:50%; background:#c8a86a; animation:scBlink 1.2s .2s infinite;"></span>'
