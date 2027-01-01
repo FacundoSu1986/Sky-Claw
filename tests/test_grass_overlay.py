@@ -429,6 +429,9 @@ _LITERALES_DE_CACHE = frozenset({".cgid", "*.cgid", ".dgid", ".fail", "Grass", "
 #:  - ``asset_scanner``: ``"grass"`` es una categoría de assets, no la caché.
 #:  - ``seasons_ini``: ``"Grass"`` es el nombre de clave INI en ``po3_SeasonsOfSkyrim.ini``, no la caché.
 CENSO_DE_LECTORES_DE_CACHE: dict[str, frozenset[str]] = {
+    # Identificador de trabajo e icono del panel. Ambas superficies consultan al servicio.
+    "sky_claw/app/agent/tools/grass_tools.py": frozenset({"grass"}),
+    "sky_claw/app/gui/views/grass_panel.py": frozenset({"grass"}),
     "sky_claw/local/assets/asset_scanner.py": frozenset({"grass"}),
     "sky_claw/local/mo2/grass_overlay.py": frozenset({".cgid", "Grass", "grass"}),
     "sky_claw/local/tools/grass_cache_runner.py": frozenset({"*.cgid", ".cgid", ".dgid", ".fail"}),

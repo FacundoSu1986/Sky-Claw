@@ -13,7 +13,7 @@ import logging
 import pathlib
 import sqlite3
 import time
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import aiosqlite
 from tenacity import (
@@ -28,6 +28,7 @@ from sky_claw.app.core.db_lifecycle import (
     BUSY_TIMEOUT_POR_DEFECTO_MS,
     DatabaseConnectionQuarantinedError,
     DatabaseConnectionReplacedError,
+    DatabaseLifecycleManager,
     convertir_a_wal,
 )
 from sky_claw.config import DB_PATH
@@ -220,10 +221,10 @@ async def _igualar_a_mo2(conn: aiosqlite.Connection, mods: Iterable[ModDeMO2]) -
         "SELECT name, mod_id, nexus_id, installed, enabled_in_vfs, version FROM mods ORDER BY installed, mod_id"
     ) as cur:
         async for nombre, mod_id, nexus_id, instalado, activo, version in cur:
-            fila = (mod_id, nexus_id, bool(instalado), bool(activo), version)
-            por_nombre[nombre] = fila
+            guardada = (mod_id, nexus_id, bool(instalado), bool(activo), version)
+            por_nombre[nombre] = guardada
             if nombre not in lista and nexus_id is not None:
-                sin_carpeta[nexus_id] = fila
+                sin_carpeta[nexus_id] = guardada
 
     altas: list[tuple[int | None, str, str, bool]] = []
     cambios: list[dict[str, object]] = []
@@ -271,7 +272,7 @@ class AsyncModRegistry:
         self,
         db_path: pathlib.Path | str | None = None,
         *,
-        lifecycle=None,  # DatabaseLifecycleManager | None — evita import en runtime circular
+        lifecycle: DatabaseLifecycleManager | None = None,
     ) -> None:
         raw_path = str(db_path or DB_PATH)
         from sky_claw.app.core.validators.path import PathTraversalValidator
@@ -282,7 +283,7 @@ class AsyncModRegistry:
             raise ValueError(f"Path traversal detected in database path '{raw_path}': {result.error_message}")
 
         self._db_path = raw_path
-        self._lifecycle = lifecycle  # DatabaseLifecycleManager | None
+        self._lifecycle = lifecycle
         self._owns_conn: bool = False  # True when we opened the connection directly (no lifecycle)
         self._conn: aiosqlite.Connection | None = None
         self._conn_lock = asyncio.Lock()
@@ -385,7 +386,7 @@ class AsyncModRegistry:
                                     wait=wait_exponential(multiplier=1, min=1, max=10),
                                     reraise=True,
                                 )
-                                async def _do_backup_lifecycle():
+                                async def _do_backup_lifecycle() -> None:
                                     await asyncio.to_thread(db_file.rename, backup_path)
 
                                 try:
@@ -488,7 +489,7 @@ class AsyncModRegistry:
                                 wait=wait_exponential(multiplier=1, min=1, max=10),
                                 reraise=True,
                             )
-                            async def _do_backup_direct():
+                            async def _do_backup_direct() -> None:
                                 await asyncio.to_thread(db_file.rename, backup_path)
 
                             try:
@@ -627,7 +628,7 @@ class AsyncModRegistry:
     # Public query helpers
     # ------------------------------------------------------------------
 
-    async def search_mods(self, pattern: str) -> list[dict]:
+    async def search_mods(self, pattern: str) -> list[dict[str, Any]]:
         """Search mods by name with LIKE, escaping wildcards in *pattern*.
 
         Args:
@@ -708,7 +709,7 @@ class AsyncModRegistry:
     async def find_missing_masters_for_mods(
         self,
         mod_names: list[str],
-    ) -> list[dict]:
+    ) -> list[dict[str, Any]]:
         """Find dependencies whose nexus_id is not among the installed mods.
 
         Uses a single LEFT JOIN query instead of loading all IDs in memory.

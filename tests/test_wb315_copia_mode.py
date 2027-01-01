@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import sys
+import sysconfig
 import time
 from pathlib import Path
 
@@ -31,15 +32,17 @@ from tests.test_wb315_activacion_transaccion import calculada as calculada
 from tests.test_wb315_asistente import entorno as entorno
 from tests.test_wb315_inicio import ingreso as ingreso
 
-# Guardarlo antes de que la fixture entorno reemplace sys.executable. En Windows el lanzador
-# del venv crea otro proceso. La ventana y el Popen que la prueba espera y cierra deben ser el mismo.
-_PYTHON = getattr(sys, "_base_executable", sys.executable) if os.name == "nt" else sys.executable
+# En Windows el python.exe del venv puede ser un lanzador que deja el trabajo
+# a otro PID. Como el ejecutable congelado, el hijo de prueba debe ser el proceso
+# que atiende el panel. Capturamos ambos datos antes de que la fixture cambie sys.executable.
+_PYTHON = sys._base_executable if sys.platform == "win32" else sys.executable
+_PAQUETES = sysconfig.get_path("purelib")
 _REPO = Path(__file__).resolve().parents[1]
 _HIJO = """
 import json, os, pathlib, sys, time
 
 datos = json.loads(sys.argv[1])
-sys.path[:] = datos["rutas"]
+sys.path[:0] = [datos["repo"], datos["paquetes"]]
 from sky_claw import __main__ as app
 from sky_claw.app.modes import gui_mode
 from sky_claw.config import SystemPaths
@@ -82,8 +85,8 @@ def copia(entorno, tmp_path, monkeypatch):
 
     def lanzar_real(comando, **opciones):
         datos = {
-            # El intérprete directo necesita las dependencias del venv que corre pytest.
-            "rutas": [str(_REPO), *(p for p in sys.path if os.path.isabs(p))],
+            "repo": str(_REPO),
+            "paquetes": _PAQUETES,
             "programa": comando[0],
             "originales": vista_stock.ORIGINALES,
             "bsa": wb315_copia.RECURSOS["sha256"],

@@ -52,6 +52,7 @@ from .crash_tools import diagnosticar_crash
 from .db_tools import install_mod, search_mod
 from .descriptor import ToolDescriptor
 from .external_tools import setup_tools
+from .grass_tools import DESCRIPCIONES_GRASS, GENERAR, GestorDeTrabajosDeGrass, ejecutar_grass
 from .lod_tools import (
     MOTIVO_DE_APROBACION_DE_LA_CORRIDA,
     detalle_de_la_corrida,
@@ -71,6 +72,7 @@ from .schemas import (
     DiagnosticarParallaxParams,
     DownloadModParams,
     EvaluarElegibilidadParallaxParams,
+    GenerarGrassParams,
     GenerateBashedPatchParams,
     GenerateLodsParams,
     InstallFromArchiveParams,
@@ -82,6 +84,7 @@ from .schemas import (
     SearchModParams,
     SearchNexusParams,
     SetupToolsParams,
+    SinParametrosGrass,
     SynthesisStatusParams,
     ToggleModParams,
     UninstallModParams,
@@ -218,10 +221,12 @@ class AsyncToolRegistry:
         # entrada del dispatcher de la GUI que publica el bootloader (una autoridad por recurso).
         # Lo arma el AppContext con el aviso del guard y su cleanup; None = run_synthesis falla cerrada.
         synthesis_jobs: Any | None = None,
+        grass_jobs: GestorDeTrabajosDeGrass | None = None,
     ) -> None:
         self._registry = registry
         self._bodyslide_jobs = bodyslide_jobs
         self._synthesis_jobs = synthesis_jobs
+        self._grass_jobs = grass_jobs
         self._lod_jobs = lod_jobs
         self._admisiones_nativas = admisiones_nativas
         self._mo2 = mo2
@@ -919,6 +924,13 @@ class AsyncToolRegistry:
             params_model=None,
             fn=lambda: bodyslide_status(self._bodyslide_jobs),
         )
+        for nombre_grass, descripcion_grass in DESCRIPCIONES_GRASS.items():
+            self._tools[nombre_grass] = ToolDescriptor(
+                name=nombre_grass,
+                description=descripcion_grass,
+                params_model=GenerarGrassParams if nombre_grass == GENERAR else SinParametrosGrass,
+                fn=functools.partial(ejecutar_grass, self._grass_jobs, nombre_grass),
+            )
         # PR-4b1 (ADR 0019 §2.6): Synthesis desde el agente, como trabajo en segundo plano sobre la
         # MISMA entrada del dispatcher de la GUI (sandbox + HITL post-run en standalone, raíz
         # administrada en brokered, HOLD). La corrida supera el round de 120 s del router.

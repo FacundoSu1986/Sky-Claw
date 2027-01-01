@@ -902,11 +902,13 @@ class FileSnapshotManager:
             return None
         try:
             data = json.loads(meta_path.read_text(encoding="utf-8"))
-            checksum = data.get("checksum", "")
-            if self.validate_checksum_format(checksum):
-                return checksum
-        except (OSError, ValueError, json.JSONDecodeError):
-            logger.warning("Failed to read snapshot meta: %s", meta_path)
+        except (OSError, ValueError):
+            data = None
+        # Un JSON válido con otra forma también es un sidecar malformado.
+        checksum = data.get("checksum") if isinstance(data, dict) else None
+        if isinstance(checksum, str) and self.validate_checksum_format(checksum):
+            return checksum
+        logger.warning("Failed to read snapshot meta: %s", meta_path)
         return None
 
     def validate_checksum_format(self, checksum: str) -> bool:
