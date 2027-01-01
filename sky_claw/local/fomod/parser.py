@@ -149,7 +149,8 @@ def _parse_file_list(element: _stdlib_ET.Element | None) -> list[FileInstall]:
         for el in element.findall(tag):
             try:
                 source = _norm_path(el.get("source", ""))
-                dest = _norm_path(el.get("destination", ""))
+                # MO2 conserva la ruta si falta el atributo. El vacío explícito apunta a la raíz.
+                dest = _norm_path(el.get("destination", source))
                 priority = int(el.get("priority", "0"))
                 if source:
                     files.append(FileInstall(source=source, destination=dest, priority=priority))

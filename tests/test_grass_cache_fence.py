@@ -6,6 +6,7 @@ import json
 import multiprocessing
 import os
 import pathlib
+import re
 from typing import Any
 
 import psutil
@@ -511,3 +512,135 @@ def test_compensacion_fallida_conserva_el_marcador_y_lo_identifica(
     avisos = [r.getMessage() for r in caplog.records if "Compensación: no se pudo retirar" in r.getMessage()]
     assert len(avisos) == len(creados)
     assert all("run_id=run-fallida" in aviso for aviso in avisos)
+
+
+# ---------------------------------------------------------------------------
+# El aviso dice qué archivos retirar
+# ---------------------------------------------------------------------------
+
+
+def _scope_de_mo2(tmp_path: pathlib.Path, *, juego: str = "game") -> FenceScope:
+    """El mayor alcance que arma el servicio: MO2 con la instalación y los datos en carpetas distintas."""
+    datos = tmp_path / "entorno" / "datos"
+    return FenceScope.desde_config(
+        game_path=tmp_path / "entorno" / juego,
+        overwrite_grass_dir=datos / "overwrite" / "Grass",
+        rutas_mo2=(tmp_path / "entorno" / "instalacion", datos, datos / "profiles", datos / "mods"),
+    )
+
+
+def _marcadores(tmp_path: pathlib.Path) -> set[str]:
+    return {ruta.name for ruta in (tmp_path / "estado" / "fence").iterdir()}
+
+
+def _nombrados(aviso: str | None) -> set[str]:
+    return set(re.findall(r"fence_\w+\.json", aviso or ""))
+
+
+@pytest.mark.parametrize("ilegibles", ["ninguno", "uno", "todos"])
+@pytest.mark.parametrize("via", ["consulta", "adquisicion"])
+def test_el_aviso_nombra_todos_los_marcadores_que_hay_que_retirar(
+    tmp_path: pathlib.Path, via: str, ilegibles: str
+) -> None:
+    """Una corrida cortada deja un marcador por recurso: retirar sólo el primero volvía a bloquear con el siguiente."""
+    scope = _scope_de_mo2(tmp_path)
+    estado = tmp_path / "estado"
+    assert _adquirir(tmp_path, scope, run_id="run-1").ok
+    presentes = _marcadores(tmp_path)
+    assert len(presentes) == len(scope.recursos()) == 6
+    for nombre in sorted(presentes)[: {"ninguno": 0, "uno": 1, "todos": 6}[ilegibles]]:
+        (estado / "fence" / nombre).write_bytes(b"{no es json")
+
+    aviso = (
+        bloqueo_por_fence_scope(estado, scope)
+        if via == "consulta"
+        else _adquirir(tmp_path, scope, run_id="run-2").bloqueo
+    )
+
+    assert aviso is not None
+    assert _nombrados(aviso) == presentes
+    assert str(estado / "fence") in aviso
+    assert "SkyrimSE.exe" in aviso, "retirarlos exige comprobar antes que no quede nada de esa corrida"
+    apartados = tmp_path / "apartados"
+    apartados.mkdir()
+    for nombre in _nombrados(aviso):
+        (estado / "fence" / nombre).rename(apartados / nombre)
+    assert _adquirir(tmp_path, scope, run_id="run-2").ok, "seguir el aviso al pie de la letra destraba la generación"
+
+
+def test_el_aviso_no_pide_retirar_marcadores_propios_ni_de_recursos_ajenos(tmp_path: pathlib.Path) -> None:
+    primero, segundo = _scope_de_mo2(tmp_path), _scope_de_mo2(tmp_path, juego="otro-juego")
+    propio = FenceScope(game_path=segundo.game_path, overwrite_grass_dir=None)
+    assert _adquirir(tmp_path, primero, run_id="run-1").ok
+    assert _adquirir(tmp_path, propio, run_id="run-2").ok
+
+    aviso = _adquirir(tmp_path, segundo, run_id="run-2").bloqueo
+
+    compartidos = {rid for rid, _ in primero.recursos()} & {rid for rid, _ in segundo.recursos()}
+    assert _nombrados(aviso) == {ruta_de_recurso(tmp_path, rid).name for rid in compartidos}
+    assert "run-2" not in (aviso or "")
+
+
+def test_el_aviso_reune_los_marcadores_de_corridas_distintas(tmp_path: pathlib.Path) -> None:
+    scope = _scope_de_mo2(tmp_path)
+    solo_juego = FenceScope(game_path=scope.game_path, overwrite_grass_dir=None)
+    otro_juego = _scope_de_mo2(tmp_path, juego="otro-juego")
+    assert _adquirir(tmp_path, solo_juego, run_id="run-1").ok
+    assert _adquirir(tmp_path, otro_juego, run_id="run-2").ok
+
+    aviso = bloqueo_por_fence_scope(tmp_path / "estado", scope)
+
+    assert _nombrados(aviso) == {ruta_de_recurso(tmp_path, rid).name for rid, _ in scope.recursos()}
+    assert "y 1 más" in (aviso or "")
+
+
+def test_si_la_otra_corrida_suelta_el_marcador_no_se_reserva_ni_se_pide_retirar_nada(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sky_claw.local.tools import grass_cache_fence as fence
+
+    scope = FenceScope(game_path=tmp_path / "game", overwrite_grass_dir=None)
+    assert _adquirir(tmp_path, scope, run_id="run-1").ok
+    ruta = ruta_de_recurso(tmp_path / "estado", scope.recursos()[0][0])
+    monkeypatch.setattr(fence, "_compensar", lambda *_a: ruta.unlink())
+
+    resultado = _adquirir(tmp_path, scope, run_id="run-2")
+
+    assert not resultado.ok
+    assert resultado.bloqueo and "Volvé a intentarlo" in resultado.bloqueo
+    assert not _nombrados(resultado.bloqueo)
+
+
+@pytest.mark.parametrize("largo", [57, 105, 150, 240])
+def test_el_aviso_entra_completo_en_el_mensaje_que_ven_la_forja_y_el_agente(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, largo: int
+) -> None:
+    """El gestor corta el mensaje: un nombre de archivo cortado no se puede buscar. ``largo`` es el de la carpeta de
+    estado: 57 con un usuario de Windows de 20 letras, 240 cerca del máximo que admite una ruta."""
+    from sky_claw.app.agent.tools.grass_tools import GENERAR, _resultado
+    from sky_claw.local.tools import grass_cache_fence as fence
+
+    scope = _scope_de_mo2(tmp_path)
+    assert adquirir_fence(
+        tmp_path / "estado",
+        scope,
+        run_id="0123456789abcdef" * 2,
+        intento=12,
+        lanzamiento="solicitado_sin_atribucion",
+        pid=2147483646,
+        create_time=1.0,
+        modo="new",
+        creado="2026-12-31T00:00:00",
+    ).ok
+    en_disco = {ruta.name: fence.leer_fence(ruta) for ruta in (tmp_path / "estado" / "fence").iterdir()}
+    monkeypatch.setattr(fence, "leer_fence", lambda ruta: en_disco[ruta.name])
+    raiz = pathlib.Path("C:/" + "e" * (largo - 3))
+
+    aviso = bloqueo_por_fence_scope(raiz, scope)
+
+    assert aviso is not None
+    visible = _resultado(GENERAR, {"success": False, "message": aviso}, modo="new")["message"]
+    assert visible == aviso
+    assert _nombrados(visible) == set(en_disco) and len(en_disco) == 6
+    assert str(raiz / "fence") in visible
+    assert "previo SIN cierre" in visible and "SkyrimSE.exe" in visible and "NO alcanza" in visible

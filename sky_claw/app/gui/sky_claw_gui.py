@@ -80,6 +80,7 @@ from sky_claw.app.gui.controllers.ritual_runner import (
     run_diagnostico_crash,
     run_diagnostico_parallax,
     run_eleccion_bodyslide,
+    run_grass,
     run_guardar_ganador_bodyslide,
     run_ritual,
     run_ritual_install,
@@ -967,6 +968,18 @@ def main_page() -> None:
     )
 
     callbacks: dict[str, Any] = {}
+
+    gestor_grass = getattr(runtime.app_context, "grass_jobs", None)
+    if gestor_grass is not None:
+        callbacks["leer_grass"] = gestor_grass.resumen
+        callbacks["on_grass"] = lambda nombre, payload: run_grass(
+            nombre,
+            payload,
+            gestor=gestor_grass,
+            supervisor=runtime.supervisor,
+            store=get_store(),
+            tab_id=current_tab_id(),
+        )
 
     cofre = getattr(runtime.app_context, "cofre", None)
     if cofre is not None:

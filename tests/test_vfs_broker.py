@@ -19,8 +19,9 @@ from unittest.mock import AsyncMock
 import psutil
 import pytest
 
+from sky_claw.local.mo2 import vfs_broker
 from sky_claw.local.mo2.bridge_bundle import digest_del_bundle_del_producto
-from sky_claw.local.mo2.vfs_attestation import build_attestation_challenge
+from sky_claw.local.mo2.vfs_attestation import VfsAttestationChallenge, build_attestation_challenge
 from sky_claw.local.mo2.vfs_broker import (
     VfsBrokerError,
     VfsExecutionBroker,
@@ -210,16 +211,8 @@ async def _conectar_bridge(broker: VfsExecutionBroker, *, proveedor: str | None 
     return reader, writer, secret
 
 
-@pytest.mark.parametrize("proveedor", ["late_assign_v1", "job_list_v1"])
-@pytest.mark.parametrize("payload", [{}, {"run_id": "a" * 32, "mode": "resume", "flag_sha256": "b" * 64}])
-async def test_ngio_sin_atribucion_b4_se_rechaza_antes_de_remitir(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, proveedor: str, payload: dict[str, str]
-) -> None:
-    mo2, data, challenge, _ = _entorno(tmp_path)
-    broker = VfsExecutionBroker(
-        instance_id="portable-main", state_dir=tmp_path / "state", descriptor_hardener=lambda _p: None
-    )
-    job = VfsJob.create(
+def _job_ngio(challenge: VfsAttestationChallenge, payload: dict[str, str]) -> VfsJob:
+    return VfsJob.create(
         instance_id="portable-main",
         profile="Default",
         tool_id="ngio",
@@ -228,17 +221,170 @@ async def test_ngio_sin_atribucion_b4_se_rechaza_antes_de_remitir(
         expected_fingerprint=challenge.profile_fingerprint,
         mutation_targets=(),
     )
+
+
+def _job_pandora(tmp_path: pathlib.Path, challenge: VfsAttestationChallenge) -> VfsJob:
+    return VfsJob.create(
+        instance_id="portable-main",
+        profile=challenge.profile,
+        tool_id="pandora",
+        payload={
+            "pandora_exe": str(tmp_path / "Pandora.exe"),
+            "exe_sha256": "c" * 64,
+            "settings_sha256": "d" * 64,
+            "output_path": str(tmp_path / "Pandora_Output"),
+            "expected_plugins": ["Skyrim.esm"],
+        },
+        timeout_seconds=10,
+        expected_fingerprint=challenge.profile_fingerprint,
+        mutation_targets=(),
+    )
+
+
+@pytest.mark.parametrize("entrada", ["submit", "open_session"])
+@pytest.mark.parametrize("proveedor", ["late_assign_v1", "job_list_v1"])
+async def test_pandora_no_se_remite_durante_el_apagado(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, entrada: str, proveedor: str
+) -> None:
+    """Aunque el broker siga listo para el drenado, no publica otra ejecución de Pandora."""
+    mo2, data, challenge, _ = _entorno(tmp_path)
+    broker = VfsExecutionBroker(
+        instance_id="portable-main", state_dir=tmp_path / "state", descriptor_hardener=lambda _p: None
+    )
+    job = _job_pandora(tmp_path, challenge)
+    preparar = AsyncMock(side_effect=AssertionError("Se publicó Pandora durante el apagado"))
+    monkeypatch.setattr(broker, "_preparar_y_registrar_job", preparar)
+    await broker.start()
+    _, writer, _ = await _conectar_bridge(broker, proveedor=proveedor)
+    try:
+        broker.avisar_cierre_de_sky_claw()
+        with pytest.raises(VfsBrokerError, match="No se inicia Pandora") as error:
+            await getattr(broker, entrada)(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data)
+        assert job_no_remitido(error.value)
+        preparar.assert_not_awaited()
+        assert job.job_id not in broker._job_objects
+        assert broker.quarantine_reason is None
+    finally:
+        writer.close()
+        await writer.wait_closed()
+        await broker.close()
+
+
+@pytest.mark.parametrize("entrada", ["submit", "open_session"])
+@pytest.mark.parametrize("proveedor", ["late_assign_v1", "job_list_v1"])
+@pytest.mark.parametrize("cerrar_transporte", [False, True])
+async def test_pandora_en_cola_no_se_envia_si_empieza_el_apagado(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, entrada: str, proveedor: str, cerrar_transporte: bool
+) -> None:
+    """M4. El aviso llega con el trabajo registrado, mientras espera el último lock antes de la escritura."""
+    mo2, data, challenge, _ = _entorno(tmp_path)
+    broker = VfsExecutionBroker(
+        instance_id="portable-main",
+        state_dir=tmp_path / "state",
+        descriptor_hardener=lambda _p: None,
+        connected_worker_exit_deadline_seconds=2,
+    )
+    job = _job_pandora(tmp_path, challenge)
+    await broker.start()
+    _, writer, _ = await _conectar_bridge(broker, proveedor=proveedor)
+    en_cola = asyncio.Event()
+    cancelando = asyncio.Event()
+    enviar = broker._send_bridge
+
+    async def observar(mensaje, **kwargs):
+        if mensaje["type"] == "launch_worker":
+            en_cola.set()
+        elif mensaje["type"] == "cancel":
+            cancelando.set()
+        await enviar(mensaje, **kwargs)
+
+    # Si la barrera falla, el doble corta en la escritura sin esperar un proceso que no existe.
+    escribir = AsyncMock(side_effect=vfs_broker.VfsBridgeProviderError("se intentó escribir al bridge"))
+    monkeypatch.setattr(broker, "_send_bridge", observar)
+    monkeypatch.setattr(vfs_broker, "write_authenticated_message", escribir)
+    cierre = None
+    try:
+        async with broker._write_lock:
+            pendiente = asyncio.create_task(
+                getattr(broker, entrada)(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data)
+            )
+            await asyncio.wait_for(en_cola.wait(), timeout=10)
+            assert job.job_id in broker._pending_context
+            broker.avisar_cierre_de_sky_claw()
+            if cerrar_transporte:
+                cierre = asyncio.create_task(broker.close())
+                await asyncio.wait_for(cancelando.wait(), timeout=5)
+        with pytest.raises(VfsBrokerError) as error:
+            await pendiente
+        if cierre is not None:
+            await cierre
+        escribir.assert_not_awaited()
+        assert "No se inicia Pandora" in str(error.value)
+        assert job_no_remitido(error.value)
+        assert broker.quarantine_reason is None and not broker._instance_lock.locked()
+        assert job.job_id not in broker._pending_context and job.job_id not in broker._worker_exit
+        assert not tuple(broker._jobs_dir.glob("*.json"))
+    finally:
+        writer.close()
+        await writer.wait_closed()
+        await broker.close()
+
+
+@pytest.mark.parametrize("proveedor", ["late_assign_v1", "job_list_v1"])
+@pytest.mark.parametrize("entrada", ["submit", "open_session"])
+@pytest.mark.parametrize("payload", [{}, {"run_id": "a" * 32, "mode": "resume", "flag_sha256": "b" * 64}])
+async def test_con_la_atribucion_apagada_ngio_se_rechaza_antes_de_remitir(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, proveedor: str, entrada: str, payload: dict[str, str]
+) -> None:
+    """El corte de #1246 sigue a una línea: con el interruptor en ``False`` no se publica ni un manifiesto."""
+    mo2, data, challenge, _ = _entorno(tmp_path)
+    monkeypatch.setattr(vfs_broker, "ATRIBUCION_DE_SKYRIM_VERIFICADA", False)
+    broker = VfsExecutionBroker(
+        instance_id="portable-main", state_dir=tmp_path / "state", descriptor_hardener=lambda _p: None
+    )
+    job = _job_ngio(challenge, payload)
     preparar = AsyncMock(side_effect=AssertionError("NGIO sin autoridad B4 llegó a la publicación"))
     monkeypatch.setattr(broker, "_preparar_y_registrar_job", preparar)
     await broker.start()
     _, writer, _ = await _conectar_bridge(broker, proveedor=proveedor)
     try:
+        assert broker.admite_ngio is False
         with pytest.raises(VfsBrokerError, match="NGIO.*B4") as error:
-            await broker.open_session(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data)
+            await getattr(broker, entrada)(job, challenge=challenge, mo2_root=mo2, virtual_data_dir=data)
         assert job_no_remitido(error.value)
         preparar.assert_not_awaited()
         assert job.job_id not in broker._job_objects
         assert broker.quarantine_reason is None
+    finally:
+        writer.close()
+        await writer.wait_closed()
+        await broker.close()
+
+
+@pytest.mark.parametrize("proveedor", ["late_assign_v1", "job_list_v1"])
+async def test_ngio_se_publica_con_cualquiera_de_los_dos_proveedores(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, proveedor: str
+) -> None:
+    """MO2 stock (``late_assign_v1``) es el de toda instalación normal: exigir el de laboratorio lo dejaría sin uso."""
+
+    class _PublicadoError(Exception):
+        pass
+
+    mo2, data, challenge, _ = _entorno(tmp_path)
+    broker = VfsExecutionBroker(
+        instance_id="portable-main", state_dir=tmp_path / "state", descriptor_hardener=lambda _p: None
+    )
+    preparar = AsyncMock(side_effect=_PublicadoError)
+    monkeypatch.setattr(broker, "_preparar_y_registrar_job", preparar)
+    await broker.start()
+    _, writer, _ = await _conectar_bridge(broker, proveedor=proveedor)
+    try:
+        assert broker.admite_ngio is True
+        with pytest.raises(_PublicadoError):
+            await broker.open_session(
+                _job_ngio(challenge, {}), challenge=challenge, mo2_root=mo2, virtual_data_dir=data
+            )
+        preparar.assert_awaited_once()
     finally:
         writer.close()
         await writer.wait_closed()

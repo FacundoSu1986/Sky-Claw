@@ -557,6 +557,27 @@ class BodySlidePresetParams(pydantic.BaseModel):
     )
 
 
+class SinParametrosGrass(pydantic.BaseModel):
+    """Sólo el perfil de la sesión. El cliente no elige rutas, plugins ni permisos."""
+
+    model_config = pydantic.ConfigDict(strict=True, extra="forbid")
+
+
+class GenerarGrassParams(SinParametrosGrass):
+    """La selección de mundos la resuelve xEdit para el perfil efectivo."""
+
+    mode: Literal["new", "resume", "rebuild"] = "new"
+    rebuild_approval: Literal["REBUILD"] | None = pydantic.Field(
+        default=None, description="Only repeat REBUILD when the operator explicitly requested replacing the cache."
+    )
+
+    @pydantic.model_validator(mode="after")
+    def _confirmar_reconstruccion(self) -> GenerarGrassParams:
+        if (self.mode == "rebuild") != (self.rebuild_approval == "REBUILD"):
+            raise ValueError("Sólo reconstruir desde cero exige escribir REBUILD.")
+        return self
+
+
 class SynthesisStatusParams(pydantic.BaseModel):
     """Continuación opcional sobre los cambios de activación de una corrida concreta."""
 

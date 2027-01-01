@@ -2,7 +2,7 @@
 
 > **Audiencia:** desarrollo y responsables de aceptación.
 >
-> **Estado:** Parcial. MO2, LOOT y Windows son reales. El juego y los mods son de prueba. Falta repetirlo con un Skyrim real.
+> **Estado de estas corridas:** parcial. MO2, LOOT y Windows son reales. El juego y los mods son de prueba. El [ensayo posterior en una PC](2026-12-31_wb315_asistente_local.md) utilizó archivos reales del juego.
 >
 > **Fuente canónica:** los registros de las corridas enlazadas abajo.
 
@@ -47,4 +47,4 @@ Se probaron juntas la rama del asistente (`649b89b0`) y la que reconoce las sali
 
 ## Qué falta
 
-Repetirlo en una PC con un Skyrim real, con las tablas originales de Survival Mode, el programa sin el cambio de laboratorio y las salidas que escriben Synthesis, TexGen y DynDOLOD. Estas corridas no prueban el parche dentro del juego.
+La [validación local del 31 de diciembre](2026-12-31_wb315_asistente_local.md) cubrió las tablas originales de Survival Mode, el ejecutable compilado sin el cambio de laboratorio y las salidas simuladas. Quedan pendientes las salidas reales de Synthesis, TexGen y DynDOLOD, y el comportamiento en el juego.

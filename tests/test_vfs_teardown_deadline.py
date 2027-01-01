@@ -29,7 +29,6 @@ import inspect
 import json
 import os
 import pathlib
-import re
 import subprocess
 import sys
 import threading
@@ -62,7 +61,6 @@ from sky_claw.local.mo2.vfs_broker import (
 )
 from sky_claw.local.mo2.vfs_contracts import (
     ALLOWED_VFS_TOOL_IDS,
-    NGIO_BROKERED_UNAVAILABLE,
     VFS_PROTOCOL_VERSION,
     VfsJob,
 )
@@ -3273,12 +3271,13 @@ def _funciones_con_set_result_none(arbol: ast.AST) -> list[str]:
 def test_f1_ningun_camino_del_broker_resuelve_el_fence_asumiendo_el_worker_muerto() -> None:
     """Censo de ``set_result(None)``: resolver un futuro de salida sin código es «asumir el worker muerto».
 
-    Queda uno solo, y no es un fence: el ``bridge_error`` de ``launch_worker`` (el bridge no lanzó). Una resolución
-    nueva sin ``worker_exit`` rompe el ancla hasta que se decida su política.
+    Solo si no hubo lanzamiento: el broker lo rechaza antes de escribir la trama (ancla de Pandora
+    en cola, también con cierre concurrente) o el bridge acredita que no lanzó en ``bridge_error``.
+    Una resolución nueva sin ``worker_exit`` rompe el ancla hasta que se decida su política.
     """
     arbol = ast.parse(pathlib.Path(vfs_broker.__file__).read_text(encoding="utf-8"))
 
-    assert _funciones_con_set_result_none(arbol) == ["_handle_bridge_message"]
+    assert _funciones_con_set_result_none(arbol) == ["_handle_bridge_message", "_send_bridge"]
 
 
 # ------------------------------------------------------------------------------
@@ -3338,7 +3337,7 @@ async def test_bodyslide_corta_la_espera_del_resultado_al_vencer_la_gracia_sin_b
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tool_id", sorted(ALLOWED_VFS_TOOL_IDS - {"bodyslide", "ngio"}))
+@pytest.mark.parametrize("tool_id", sorted(ALLOWED_VFS_TOOL_IDS - {"bodyslide"}))
 async def test_las_demas_herramientas_conservan_su_plazo_al_perder_el_bridge(
     tmp_path: pathlib.Path, tool_id: str
 ) -> None:
@@ -3359,21 +3358,6 @@ async def test_las_demas_herramientas_conservan_su_plazo_al_perder_el_bridge(
         assert type(exc).__name__ == "VfsJobTimeoutError"
     finally:
         await _cerrar_escenario(desenlace, worker, bridge, broker)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("superficie", _SUPERFICIES)
-async def test_ngio_no_tiene_espera_que_cortar(tmp_path: pathlib.Path, superficie: str) -> None:
-    """La excluida del recorrido de arriba: el broker la rechaza sin lanzar. Si vuelve a lanzarse, hay que sumarla."""
-    mo2, data, challenge, base = _entorno(tmp_path)
-    broker = _kw_broker(tmp_path, deadline=2.0)
-    await broker.start()
-    abrir = broker.submit if superficie == "submit" else broker.open_session
-    try:
-        with pytest.raises(vfs_broker.VfsBrokerError, match=re.escape(NGIO_BROKERED_UNAVAILABLE)):
-            await abrir(_job_de(base, "ngio"), challenge=challenge, mo2_root=mo2, virtual_data_dir=data)
-    finally:
-        await broker.close()
 
 
 @pytest.mark.asyncio

@@ -153,6 +153,20 @@ async def test_worker_falla_cerrado_si_el_nieto_no_ve_el_canary(tmp_path: pathli
 
     assert result.success is False
     assert "proceso nieto" in result.message
+
+
+async def test_si_el_nieto_no_contesta_a_tiempo_el_motivo_no_queda_vacio(tmp_path: pathlib.Path) -> None:
+    """``str(TimeoutError())`` es una cadena vacía: el operador leía «el proceso nieto falló:» y nada más."""
+
+    async def lento(_path: pathlib.Path, _sha: str, _timeout: float) -> str:
+        raise TimeoutError
+
+    manifest, _canary = _manifest(tmp_path, virtual=True)
+    result = await execute_worker_manifest(manifest, grandchild_probe=lento)
+
+    assert result.success is False
+    assert "proceso nieto" in result.message
+    assert "no contestó en" in result.message
     assert result.exit_code is None
 
 
