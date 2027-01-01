@@ -22,9 +22,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 if TYPE_CHECKING:
+    from sky_claw.app.core.db_lifecycle import DatabaseLifecycleManager
     from sky_claw.app.core.dlq_manager import DLQManager
 
 logger = logging.getLogger(__name__)
@@ -66,7 +67,7 @@ class Event:
     """
 
     topic: str
-    payload: dict
+    payload: dict[str, Any]
     timestamp_ms: int = field(default_factory=lambda: int(time.time() * 1000))
     source: str = "system"
 
@@ -120,10 +121,10 @@ class CoreEventBus:
             maxsize=max_queue_size,
         )
         self._dispatch_task: asyncio.Task[None] | None = None
-        self._pending_tasks: set[asyncio.Task] = set()
+        self._pending_tasks: set[asyncio.Task[None]] = set()
         # DLQ fire-and-forget tasks (backpressure enqueues) are tracked separately
         # so stop() can await them without counting against _MAX_PENDING_TASKS.
-        self._dlq_tasks: set[asyncio.Task] = set()
+        self._dlq_tasks: set[asyncio.Task[None]] = set()
         self._running: bool = False
         self._state = _LifecycleState.STOPPED
         self._state_lock = asyncio.Lock()
@@ -646,7 +647,9 @@ class CoreEventBus:
         )
 
 
-def create_bus_with_dlq(db_path: Path | None = None, *, lifecycle=None) -> CoreEventBus:
+def create_bus_with_dlq(
+    db_path: Path | None = None, *, lifecycle: DatabaseLifecycleManager | None = None
+) -> CoreEventBus:
     """Factory que conecta un CoreEventBus con un DLQManager pre-cableado.
 
     P1.2 — pasa ``require_dlq=True`` al constructor para que cualquier llamada

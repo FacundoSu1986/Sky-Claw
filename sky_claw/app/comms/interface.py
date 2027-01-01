@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Callable, Coroutine
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from websockets.exceptions import ConnectionClosed, ConnectionClosedError
 
@@ -12,6 +14,9 @@ from sky_claw.app.comms._transport import (
 )
 from sky_claw.app.core.models import HitlApprovalRequest
 
+if TYPE_CHECKING:
+    from websockets.asyncio.client import ClientConnection
+
 logger = logging.getLogger("SkyClaw.Interface")
 
 # T5: decisiones HITL aceptadas. request_hitl retorna exactamente estos valores;
@@ -19,19 +24,26 @@ logger = logging.getLogger("SkyClaw.Interface")
 _VALID_HITL_DECISIONS = frozenset({"approved", "denied"})
 
 
+class _HitlPendiente(TypedDict):
+    """Una aprobación a la espera: el evento que la despierta y la decisión que llegó."""
+
+    event: asyncio.Event
+    decision: str | None
+
+
 class InterfaceAgent:
-    def __init__(self, gateway_url: str = "ws://127.0.0.1:18789", *, token_dir: str | None = None):
+    def __init__(self, gateway_url: str = "ws://127.0.0.1:18789", *, token_dir: str | None = None) -> None:
         self.gateway_url = assert_safe_ws_url(gateway_url)
         self._token_dir = token_dir
-        self.ws_connection = None
-        self._pending_hitl = {}
-        self._command_callbacks = []
+        self.ws_connection: ClientConnection | None = None
+        self._pending_hitl: dict[str, _HitlPendiente] = {}
+        self._command_callbacks: list[Callable[[dict[str, Any]], Coroutine[Any, Any, None]]] = []
         # PR-F (RUF006): mantener referencias fuertes a tasks de dispatch
         # de EJECUTAR signal. Sin esto el GC puede recolectar las tasks
         # pendientes silenciosamente — mismo patron del bug T1-01.
         self._pending_dispatch: set[asyncio.Task[None]] = set()
 
-    async def connect(self):
+    async def connect(self) -> None:
         """Bucle de reconexión infinita. Garantiza supervivencia del demonio."""
         backoff = 2.0
         disconnected_logged = False
@@ -65,8 +77,12 @@ class InterfaceAgent:
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 1.5, 30.0)  # Backoff exponencial truncado a 30s
 
-    async def _listen_to_gateway(self):
-        async for message in self.ws_connection:
+    async def _listen_to_gateway(self) -> None:
+        conexion = self.ws_connection
+        if conexion is None:
+            # ``ConnectionError`` y no un ``return``: ``connect()`` lo trata como enlace caído y reintenta con espera.
+            raise ConnectionError("No hay conexión con el Gateway para escuchar.")
+        async for message in conexion:
             # M-5: un frame malformado (no-JSON, o sin request_id/decision) NO
             # debe tumbar el loop. json.loads / accesos por clave lanzaban
             # JSONDecodeError/KeyError que connect() no captura → propagaban al
@@ -128,18 +144,19 @@ class InterfaceAgent:
 
         try:
             await asyncio.wait_for(event.wait(), timeout=300.0)
-            return self._pending_hitl[req_id]["decision"]
+            # El evento sólo se marca con una decisión válida; sin ella, se niega.
+            return self._pending_hitl[req_id]["decision"] or "denied"
         except TimeoutError:
             logger.warning(f"HITL Timeout ({req_id}). Asumiendo DENIED.")
             return "denied"
         finally:
             self._pending_hitl.pop(req_id, None)
 
-    def register_command_callback(self, callback):
+    def register_command_callback(self, callback: Callable[[dict[str, Any]], Coroutine[Any, Any, None]]) -> None:
         """Registra un callback asincrónico para mensajes de ejecución."""
         self._command_callbacks.append(callback)
 
-    async def send_event(self, event_type: str, payload: dict) -> None:
+    async def send_event(self, event_type: str, payload: dict[str, Any]) -> None:
         """Emite un evento tipado al Gateway con el contrato JSON estandarizado.
 
         Contrato: {"type": <str>, "payload": <dict>, "timestamp": <epoch_ms>}
@@ -158,6 +175,6 @@ class InterfaceAgent:
         except Exception as e:
             logger.error(f"Fallo al enviar evento '{event_type}': {e}")
 
-    async def send_telemetry(self, telemetry_data: dict) -> None:
+    async def send_telemetry(self, telemetry_data: dict[str, Any]) -> None:
         """Compat shim: reenvía a send_event('telemetry', ...)."""
         await self.send_event("telemetry", telemetry_data)
