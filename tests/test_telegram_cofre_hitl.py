@@ -380,6 +380,7 @@ async def test_boton_cerrar_avisa_solo_mientras_el_cofre_trabaja(monkeypatch, ac
     for nombre in (
         "lod_jobs",
         "synthesis_jobs",
+        "grass_jobs",
         "bodyslide_jobs",
         "admisiones_nativas",
         "servicio_de_etapa9",

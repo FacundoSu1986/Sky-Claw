@@ -354,6 +354,8 @@ class DiagnosticoDelPendiente:
     salida: SalidaDelPendiente
     detalle: str = ""
     exe: pathlib.Path | None = None
+    #: El disco no contestó: la salida es «reintentá», no algo comprobado. No alcanza para ofrecer una recuperación.
+    sin_comprobar: bool = False
 
     @property
     def que_hacer(self) -> str:

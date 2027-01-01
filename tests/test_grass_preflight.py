@@ -36,6 +36,7 @@ from sky_claw.app.gui.views.sections.preflight_panel import build_preflight_view
 from sky_claw.app.orchestrator.tool_strategies.analyze_grass_prerequisites import (
     AnalyzeGrassPrerequisitesStrategy,
 )
+from sky_claw.local.mo2.grass_profile import EvidenciaI2
 from sky_claw.local.mo2.plugin_sources import OFFICIAL_MASTERS
 from sky_claw.local.tools import grass_cache_service as gcs
 from sky_claw.local.tools.grass_cache_safety import PRECACHE_FLAG_ALTERNATIVO
@@ -71,6 +72,7 @@ VOCABULARIO_ESPERADO: frozenset[str] = frozenset(
         "plugin_activo_sin_proveedor",
         "proveedor_grass_no_excluible",
         "cache_fisico_en_data",
+        "requiere_pasadas_estacionales",
     }
 )
 
@@ -1274,6 +1276,8 @@ def _servicio_con_preflight(
     pm.clone_profile = "SkyClaw-GrassCache"
     pm.config_mod_path = ctx.mods_dir / "SkyClaw - Grass Precache Config"
     pm.teardown.return_value = []
+    pm.excluir_proveedores_de_grass.return_value = EvidenciaI2("Default", "SkyClaw-GrassCache", (), (), False, None)
+    pm.mundos_salteados_por_ngio.return_value = ()
 
     analyzer = AsyncMock()
     analyzer.list_grass_worldspaces.return_value = GrassWorldspaceReport(

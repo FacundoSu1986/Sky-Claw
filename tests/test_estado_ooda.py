@@ -185,14 +185,16 @@ _ITEMS = frozenset(
         "Excepción SCA temporal de `pillow` (CVE-2026-137940)",
         # P1-D: lo único que el lote no puede verificar desde CI es la GUI con NiceGUI 4.2.0 en Windows real.
         "GUI sobre NiceGUI 4.2.0 — validación visual en Windows real (P1-D)",
-        # PR-K del plan de Grass Cache: publicación P4 del caché certificado por perfil (rig real pendiente).
+        # PR-K del plan de Grass Cache: queda pendiente el ensayo de interrupción de la publicación.
         "Grass Cache: publicación P4 por perfil (PR-K grass cache)",
-        # PR-L del plan de Grass Cache: estado_grass, activación y apartado de overwrite/Grass (rig real pendiente).
+        # PR-L del plan de Grass Cache: queda pendiente la comprobación visual en partida.
         "Grass Cache: estado y activación por perfil (PR-L grass cache)",
         # PR-D del plan de Grass Cache: invariante I-2 (clon sin proveedores de grass/, PR_D_RIG_PASS).
         "Grass Cache: clon sin proveedores de `grass/` (PR-D grass cache)",
         # PR-E del plan de Grass Cache: seguridad USVFS, EvidenciaI2Autenticada y HOLD por incidente (PR_E_RIG_PASS).
         "Grass Cache: seguridad de borrado USVFS y levantamiento de HOLD (PR-E grass cache)",
+        # PR-M comparte el trabajo de la Forja y el agente. El diagnóstico usa los mismos INI que la generación.
+        "Grass Cache: generación desatendida en la Forja y el agente (PR-M grass cache)",
     }
 )
 
@@ -452,6 +454,10 @@ _FILAS_CON_EVIDENCIA_DE_RIG_EXTERNA = frozenset(
         "Grass Cache: clon sin proveedores de `grass/` (PR-D grass cache)",
         # PR-E rig R1+R2 (rig G:, a5696761c): el informe JSON vive en G:\Tests_Agentes\ fuera del repo.
         "Grass Cache: seguridad de borrado USVFS y levantamiento de HOLD (PR-E grass cache)",
+        # PR-M ejercitó el flujo normal de K y L. Los registros y los JSON completos quedan en la copia de R0.
+        "Grass Cache: publicación P4 por perfil (PR-K grass cache)",
+        "Grass Cache: estado y activación por perfil (PR-L grass cache)",
+        "Grass Cache: generación desatendida en la Forja y el agente (PR-M grass cache)",
     }
 )
 

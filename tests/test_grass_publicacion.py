@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import contextlib
 import hashlib
+import itertools
 import json
 import pathlib
 import subprocess
@@ -37,7 +39,7 @@ from sky_claw.local.tools import grass_publicacion as gp
 from sky_claw.local.tools import publicacion_de_mod as generico
 from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal, IdentidadDeProceso, Veredicto
 from sky_claw.local.tools.grass_cache_service import GRASS_CACHE_RESOURCE_ID
-from sky_claw.local.tools.grass_ini import DEFAULTS_GRASSCONTROL_2_3_1
+from sky_claw.local.tools.grass_ini import DEFAULTS_GRASSCONTROL_2_3_1, renderizar_grasscontrol_ini
 from sky_claw.local.tools.grass_manifiesto import (
     NOMBRE_MANIFIESTO_GRASS,
     cargar_manifiesto_grass,
@@ -66,8 +68,7 @@ def _ningun_proceso() -> tuple[str, ...]:
 
 def _grasscontrol(destino: pathlib.Path) -> None:
     destino.parent.mkdir(parents=True, exist_ok=True)
-    lineas = ["[GrassConfig]", *(f"{k} = {v}" for k, v in DEFAULTS_GRASSCONTROL_2_3_1.items())]
-    destino.write_text("\n".join(lineas) + "\n", encoding="utf-8")
+    destino.write_bytes(renderizar_grasscontrol_ini(DEFAULTS_GRASSCONTROL_2_3_1))
 
 
 class Instalacion:
@@ -131,8 +132,9 @@ def almacen(tmp_path: pathlib.Path) -> AlmacenDeJournal:
 
 @pytest.fixture
 async def lock_manager(tmp_path: pathlib.Path) -> Any:
+    # La duración de la lease no es lo que se prueba: con 5 s, un disco cargado la vencía a mitad del test.
     manager = DistributedLockManager(
-        tmp_path / "locks.db", default_ttl=5.0, max_retries=1, backoff_base=0.01, backoff_max=0.02
+        tmp_path / "locks.db", default_ttl=120.0, max_retries=1, backoff_base=0.01, backoff_max=0.02
     )
     await manager.initialize()
     yield manager
@@ -880,7 +882,6 @@ async def test_si_la_primera_publicacion_falla_no_queda_mod_a_medias(
 
 def _reserva_load_order() -> list[Any]:
     """Filas de la reserva durable de ``load-order`` (vacía = nadie la retiene)."""
-    import contextlib
     import sqlite3
 
     from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
@@ -889,23 +890,27 @@ def _reserva_load_order() -> list[Any]:
         return list(con.execute("SELECT agent FROM load_order_reservation"))
 
 
-def _bloquear_en(monkeypatch: pytest.MonkeyPatch, nombre: str) -> tuple[threading.Event, threading.Event]:
-    """Retiene el hilo de ``gp.<nombre>`` hasta ``soltar``; ``entro`` avisa que ya está corriendo."""
+def _bloquear_en(
+    monkeypatch: pytest.MonkeyPatch, nombre: str, *, objeto: Any = gp, vez: int = 1
+) -> tuple[threading.Event, threading.Event]:
+    """Retiene el hilo de ``<objeto>.<nombre>`` en su llamada ``vez`` hasta ``soltar``; ``entro`` avisa que llegó."""
     entro, soltar = threading.Event(), threading.Event()
-    original = getattr(gp, nombre)
+    original = getattr(objeto, nombre)
+    llamadas = itertools.count(1)
 
     def _bloqueante(*args: Any, **kwargs: Any) -> Any:
-        entro.set()
-        soltar.wait(10)
+        if next(llamadas) == vez:
+            entro.set()
+            soltar.wait(30)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(gp, nombre, _bloqueante)
+    monkeypatch.setattr(objeto, nombre, _bloqueante)
     return entro, soltar
 
 
 async def _cancelar_mientras_corre(tarea: asyncio.Task[Any], entro: threading.Event, soltar: threading.Event) -> None:
     """Cancela con el hilo todavía vivo, lo suelta y exige que la cancelación se propague."""
-    assert await asyncio.to_thread(entro.wait, 10)
+    assert await asyncio.to_thread(entro.wait, 30)
     tarea.cancel()
     await asyncio.sleep(0.05)
     soltar.set()
@@ -935,16 +940,58 @@ async def test_cancelar_durante_el_staging_libera_la_reserva_de_load_order(
     assert resultado["success"] is True, resultado["message"]
 
 
-async def test_cancelar_con_el_journal_abierto_conserva_la_reserva_de_load_order(
+async def test_cancelar_entre_el_staging_y_el_journal_tampoco_deja_nada(
     mo2: Instalacion,
     almacen: AlmacenDeJournal,
     lock_manager: Any,
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """La otra mitad: si la cancelación llega con el journal abierto (``mods/`` ya pudo cambiar), el
-    cierre NO se acredita y la reserva durable queda para la recuperación, como antes."""
+    """Hermano del anterior: con la copia lista y sin journal, ``mods/`` tampoco se tocó todavía."""
     mo2.certificar()
+    entro, soltar = _bloquear_en(monkeypatch, "_exigir_procesos_cerrados", vez=2)
+
+    tarea = asyncio.ensure_future(_publicar(mo2, almacen, lock_manager, tmp_path))
+    await _cancelar_mientras_corre(tarea, entro, soltar)
+
+    _nada_publicado(mo2, almacen)
+    assert _reserva_load_order() == []
+
+
+@pytest.mark.parametrize("momento", ["abrir", "_verificar_mod_publicado", "marcar_publicada", "cerrar"])
+async def test_cancelar_con_el_journal_abierto_termina_de_publicar(
+    mo2: Instalacion,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    momento: str,
+) -> None:
+    """Desde que se journalea, la publicación termina aunque la cancelen (#1219, hermano del ítem 8): cortada en el
+    medio, su dueño sigue vivo, así que ni el arranque la recuperaba y ``load-order`` quedaba tomado hasta reiniciar."""
+    mo2.certificar()
+    objeto = {"abrir": generico, "_verificar_mod_publicado": gp}.get(momento, generico.PublicacionEnCurso)
+    entro, soltar = _bloquear_en(monkeypatch, momento, objeto=objeto)
+
+    tarea = asyncio.ensure_future(_publicar(mo2, almacen, lock_manager, tmp_path))
+    await _cancelar_mientras_corre(tarea, entro, soltar)
+
+    assert {p.name for p in (mo2.mod / "grass").iterdir()} == set(ARTEFACTOS)
+    assert gp.journals_de_grass(almacen) == []
+    assert _reserva_load_order() == []
+
+
+async def test_cancelar_una_publicacion_que_no_se_pudo_revertir_conserva_la_reserva(
+    mo2: Instalacion,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """La otra mitad: terminar no es cerrar. Con el journal todavía en disco no se acredita, la cancelen o no."""
+    mo2.certificar()
+    monkeypatch.setattr(gp, "DirectoryRollback", _RollbackQueNoRestaura)
+    monkeypatch.setattr(gp, "_verificar_mod_publicado", lambda *_a, **_k: (_ for _ in ()).throw(OSError("roto")))
     entro, soltar = _bloquear_en(monkeypatch, "_verificar_mod_publicado")
 
     tarea = asyncio.ensure_future(_publicar(mo2, almacen, lock_manager, tmp_path))
@@ -952,6 +999,55 @@ async def test_cancelar_con_el_journal_abierto_conserva_la_reserva_de_load_order
 
     assert _reserva_load_order() == [(gp.AGENT_ID,)]
     assert len(gp.journals_de_grass(almacen)) == 1
+
+
+def _robar_la_lease(tmp_path: pathlib.Path, lease: str) -> None:
+    """Otro proceso se queda con el recurso: lo sabe la base, el latido de esta corrida todavía no."""
+    import sqlite3
+
+    from sky_claw.app.db.load_order_coordination import LoadOrderCoordination
+
+    db = tmp_path / "locks.db" if lease == gp.RECURSO else LoadOrderCoordination().db_path
+    with contextlib.closing(sqlite3.connect(db, timeout=30)) as con, con:
+        assert con.execute("DELETE FROM resource_locks WHERE resource_id = ?", (lease,)).rowcount == 1
+
+
+@pytest.mark.parametrize("lease", [gp.RECURSO, "load-order"])
+@pytest.mark.parametrize("momento", ["_armar_staging", "abrir", "_verificar_mod_publicado"])
+async def test_la_publicacion_pregunta_a_la_base_antes_de_cada_efecto(
+    mo2: Instalacion,
+    almacen: AlmacenDeJournal,
+    lock_manager: Any,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    momento: str,
+    lease: str,
+) -> None:
+    """Hermano de la activación (#1219, ítem 13): copiar puede tardar minutos y el latido llega cada varios. Sin una
+    de las dos leases no se instala, no se confirma y tampoco se deshace lo hecho: lo resuelve el arranque."""
+    mo2.mod.mkdir()
+    (mo2.mod / "previo.cgid").write_bytes(b"previo")
+    mo2.certificar()
+    objeto = generico if momento == "abrir" else gp
+    original = getattr(objeto, momento)
+
+    def _y_robar(*a: Any, **k: Any) -> Any:
+        hecho = original(*a, **k)
+        _robar_la_lease(tmp_path, lease)
+        return hecho
+
+    monkeypatch.setattr(objeto, momento, _y_robar)
+
+    resultado = await _publicar(mo2, almacen, lock_manager, tmp_path)
+
+    assert resultado["success"] is False
+    assert resultado["estado"] == "HOLD_LEASE_LOST", resultado
+    if momento == "_verificar_mod_publicado":
+        assert len(gp.journals_de_grass(almacen)) == 1
+        assert not (mo2.mod / "previo.cgid").exists()  # restaurarlo también era un efecto
+    else:
+        assert _bytes_del_arbol(mo2.mod) == {"previo.cgid": b"previo"}
+        assert gp.journals_de_grass(almacen) == []
 
 
 # --------------------------------------------------------------------------- recuperación (D-K2/D-K3)
@@ -1137,10 +1233,11 @@ def _referencias(nombres: set[str]) -> set[tuple[str, str]]:
 
 
 def test_censo_de_call_sites_productivos() -> None:
-    """Ni PR-K ni PR-L exponen la publicación o la activación en una superficie (eso es PR-M): la entrada
-    pública ``publicar_grass_cache`` y las de ``grass_activacion`` no tienen llamadores productivos. El
-    helper interno ``_publicar_bajo_locks`` lo comparte SOLO la activación (D-L6, con los locks ya tomados);
-    las recuperaciones corren en el arranque y el certificado lo escribe ``generate``. Igualdad literal:
+    """GUI y agente llegan a estado, activación y desactivación sólo por el servicio compartido.
+    La publicación directa no tiene llamadores productivos. El helper interno ``_publicar_bajo_locks``
+    lo comparte sólo la activación (D-L6, con los locks ya tomados).
+    Las recuperaciones corren en el arranque y al empezar la activación o la generación (que chocarían con lo que
+    dejó una corrida muerta), y el certificado lo escribe ``generate``. Igualdad literal:
     un usuario nuevo rompe el ancla hasta decidir su receta."""
     assert _referencias(
         {
@@ -1160,11 +1257,17 @@ def test_censo_de_call_sites_productivos() -> None:
         ("_publicar_bajo_locks", "sky_claw/local/tools/grass_publicacion.py"),
         ("_publicar_bajo_locks", "sky_claw/local/tools/grass_activacion.py"),
         ("recuperar_publicaciones_grass", "sky_claw/local/tools/rollback_reconciler.py"),
+        ("recuperar_publicaciones_grass", "sky_claw/local/tools/grass_activacion.py"),
         ("reconcile_grass_publicaciones", "sky_claw/app_context.py"),
         ("recuperar_apartados_grass", "sky_claw/local/tools/rollback_reconciler.py"),
+        ("recuperar_apartados_grass", "sky_claw/local/tools/grass_activacion.py"),
+        ("recuperar_apartados_grass", "sky_claw/local/tools/grass_cache_service.py"),
         ("reconcile_grass_apartados", "sky_claw/app_context.py"),
         ("escribir_certificado", "sky_claw/local/tools/grass_cache_service.py"),
         ("capturar_manifiesto", "sky_claw/local/tools/grass_cache_service.py"),
+        ("activar_grass_cache", "sky_claw/local/tools/grass_cache_service.py"),
+        ("desactivar_grass_cache", "sky_claw/local/tools/grass_cache_service.py"),
+        ("estado_grass", "sky_claw/local/tools/grass_cache_service.py"),
     }
 
 
@@ -1190,9 +1293,23 @@ def test_la_publicacion_escribe_inis_solo_en_su_staging_y_nunca_el_modlist() -> 
         "_write_modlist_atomic",
     }
     assert nombres & prohibidos == set()
-    assert "modlist.txt" not in {n.value for n in ast.walk(arbol) if isinstance(n, ast.Constant)}
 
     funciones = {n.name: n for n in ast.walk(arbol) if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)}
+    # Lo nombra un solo lugar, para LEER si el perfil ya usa el mod (#1219, ítem 9).
+    nombran = {
+        nombre
+        for nombre, f in funciones.items()
+        if any(isinstance(n, ast.Constant) and n.value == "modlist.txt" for n in ast.walk(f))
+    }
+    assert nombran == {"_publicar_bajo_locks"}
+    lectora = {
+        n.func.id if isinstance(n.func, ast.Name) else getattr(n.func, "attr", "")
+        for n in ast.walk(funciones["_exigir_mod_inactivo"])
+        if isinstance(n, ast.Call)
+    }
+    assert lectora == {"is_file", "read_enabled_mods", "_coincidencias_de_mod", "bool", "str"} | {
+        "RechazoDePublicacionError"
+    }
     escriben = {
         nombre
         for nombre, f in funciones.items()

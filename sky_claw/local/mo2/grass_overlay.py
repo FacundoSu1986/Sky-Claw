@@ -29,7 +29,7 @@ import os
 import pathlib
 import re
 import stat
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Final
@@ -53,6 +53,7 @@ __all__ = [
     "ganador_del_overlay",
     "hay_cache_de_pasto_visible",
     "inventariar",
+    "mod_que_provee",
     "proveedores_de_grass",
 ]
 
@@ -778,6 +779,28 @@ def _resolver_sin_enlaces(base: pathlib.Path, partes: tuple[str, ...]) -> pathli
             return None
         actual = pathlib.Path(entrada.path)
     return actual
+
+
+def mod_que_provee(
+    rels: Sequence[pathlib.PurePosixPath],
+    *,
+    modlist_txt: pathlib.Path,
+    mods_dir: pathlib.Path,
+    omitir: Callable[[str], bool] = lambda _nombre: False,
+) -> tuple[str, pathlib.Path] | None:
+    """El mod habilitado de mayor prioridad que trae alguno de ``rels``, con la ruta real del archivo.
+
+    Sólo mira ``mods/`` (ni ``overwrite`` ni ``Data``). ``omitir`` deja afuera mods por nombre. Un enlace en la
+    cadena o un perfil ambiguo LANZAN, igual que en :func:`ganador_del_overlay`.
+    """
+    for nombre in reversed(_mods_habilitados(modlist_txt, _SIN_MODLIST)):
+        carpeta = None if omitir(nombre) else resolver_carpeta_de_mod(mods_dir, nombre)
+        if carpeta is None:
+            continue
+        for rel in rels:
+            if (ruta := _resolver_sin_enlaces(carpeta, rel.parts)) is not None:
+                return nombre, ruta
+    return None
 
 
 def ganador_del_overlay(
