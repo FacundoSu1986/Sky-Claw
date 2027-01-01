@@ -10,6 +10,7 @@
 
   Output format (one line per conflict):
     CONFLICT|<FormID>|<EditorID>|<RecordType>|<WinnerPlugin>|<LoserPlugin1>,<LoserPlugin2>
+  El ultimo campo es CSV. Solo se entrecomillan nombres con coma.
 
   Per-version critical flag state (T-19a; one line per record version —
   master and each override — only for signatures with critical flags):
@@ -83,6 +84,14 @@ begin
     EmitSpellFlagState(OverrideByIndex(e, i), fid);
 end;
 
+{ La comilla doble no es valida en nombres de archivo de Windows. }
+function NombrePerdedor(rec: IInterface): string;
+begin
+  Result := GetFileName(GetFile(rec));
+  if Pos(',', Result) > 0 then
+    Result := '"' + Result + '"';
+end;
+
 function Initialize: Integer;
 begin
   totalConflicts := 0;
@@ -134,7 +143,7 @@ begin
     if GetFileName(GetFile(overrideRec)) <> winner then begin
       if loserList <> '' then
         loserList := loserList + ',';
-      loserList := loserList + GetFileName(GetFile(overrideRec));
+      loserList := loserList + NombrePerdedor(overrideRec);
     end;
   end;
 
@@ -142,7 +151,7 @@ begin
   if GetFileName(GetFile(masterRec)) <> winner then begin
     if loserList <> '' then
       loserList := loserList + ',';
-    loserList := loserList + GetFileName(GetFile(masterRec));
+    loserList := loserList + NombrePerdedor(masterRec);
   end;
 
   { Skip if no losers (record only exists in one plugin after all). }

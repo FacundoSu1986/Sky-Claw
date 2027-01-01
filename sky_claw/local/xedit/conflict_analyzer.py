@@ -8,6 +8,7 @@ severity and grouped by plugin pair for easy presentation by the LLM.
 from __future__ import annotations
 
 import contextlib
+import csv
 import logging
 import pathlib
 import re
@@ -617,6 +618,8 @@ def parse_conflict_lines(stdout: str) -> list[RecordConflict]:
 
         CONFLICT|FormID|EditorID|RecordType|WinnerPlugin|LoserPlugin1,LoserPlugin2
 
+    El último campo es CSV. En informes anteriores sin comillas se reconoce
+    el separador después de la extensión de cada plugin.
     Las líneas ``FLAG|`` (T-19a) se adjuntan al conflict de su FormID en
     ``flag_states``; el join por FormID es robusto al orden de las líneas.
     Lines that don't match are skipped with a warning log.
@@ -640,7 +643,14 @@ def parse_conflict_lines(stdout: str) -> list[RecordConflict]:
             if not _FORMID_RE.match(form_id):
                 logger.warning("Invalid FormID '%s' in line: %s", form_id, line)
                 continue
-            losers = [entry.strip() for entry in parts[5].split(",") if entry.strip()]
+            # Los informes antiguos escribían «Bashed Patch, 0.esp» sin comillas.
+            # El emisor actual también protege nombres como «Otro.esp, 1.esl».
+            nombres = (
+                next(csv.reader([parts[5]], strict=True, skipinitialspace=True))
+                if '"' in parts[5]
+                else re.split(r"(?<=\.es[mpl]),", parts[5], flags=re.IGNORECASE)
+            )
+            losers = [entry.strip() for entry in nombres if entry.strip()]
             conflicts.append(
                 RecordConflict(
                     form_id=form_id,
@@ -654,7 +664,7 @@ def parse_conflict_lines(stdout: str) -> list[RecordConflict]:
             )
         # Acotado (T-11): una línea malformada es un problema de parseo, no
         # una razón para tragar cualquier bug del bloque.
-        except (ValueError, IndexError):
+        except (ValueError, IndexError, csv.Error):
             logger.warning("Failed to parse CONFLICT line: %s", line, exc_info=True)
     return conflicts
 
