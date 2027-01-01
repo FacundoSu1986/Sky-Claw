@@ -155,6 +155,9 @@ _SECCION_POR_MINUSCULA: Mapping[str, str] = MappingProxyType(
 _CANONICO_POR_MINUSCULA: Mapping[str, str] = MappingProxyType(
     {clave.lower(): clave for clave in (*DEFAULTS_GRASSCONTROL_2_3_1, CLAVE_QUE_COMPLETA_NGIO)}
 )
+#: Decimales (``double`` en ``Config.h`` de NGIO-NG) que de fábrica se escriben ``-1``, sin punto. Las demás claves
+#: numéricas sin punto son enteras, y ahí NGIO no lee ``2.0`` como ``2``: le da 0.
+_DECIMALES_SIN_PUNTO = frozenset({"overwrite-grass-distance", "overwrite-grass-fade-range"})
 _BOM = b"\xef\xbb\xbf"
 _COMMENT_PREFIXES = (";", "#")
 _EOL_CRLF = "\r\n"
@@ -526,8 +529,9 @@ def valor_comparable(clave: str, valor: str) -> object:
         return _parsear_bool_simpleini(valor)
     limpio = valor.strip(' \t"')
     if fabrica and fabrica.lstrip("-").replace(".", "", 1).isdigit():
+        numero = float if "." in fabrica or clave.lower() in _DECIMALES_SIN_PUNTO else int
         try:
-            return float(limpio)
+            return numero(limpio)
         except ValueError:
             return limpio.lower()
     if ";" in limpio or clave.lower().endswith(("-forms", "-world-spaces")):

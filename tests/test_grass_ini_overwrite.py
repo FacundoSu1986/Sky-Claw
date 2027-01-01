@@ -181,16 +181,34 @@ def test_un_previo_ya_guardado_no_se_pisa(mo2: Instancia) -> None:
 
 
 @pytest.mark.parametrize("propio", ["SkyClaw - Grass Cache [P]", "SkyClaw - Grass Precache Config"])
-def test_nunca_va_a_un_mod_de_skyclaw(mo2: Instancia, propio: str) -> None:
-    """Ese INI se regenera: mandarlo ahí perdía los ajustes del usuario en la próxima activación."""
-    mo2.archivo(mo2.mods / propio, "GrassControl.ini", b"de sky-claw")
-    mo2.perfil(NGIO, SEASONS, propio)
-    mo2.archivo(mo2.overwrite, "GrassControl.ini", DEL_USUARIO)
+@pytest.mark.parametrize("ini_en_ngio", [False, True], ids=["por_la_dll", "por_el_ini"])
+@pytest.mark.parametrize(
+    ("caso", "se_mueve"), [("debajo", True), ("encima_igual", True), ("encima", False)], ids=lambda v: str(v)
+)
+def test_nunca_va_a_un_mod_de_skyclaw_ni_destapa_el_suyo(
+    mo2: Instancia, propio: str, caso: str, se_mueve: bool, ini_en_ngio: bool
+) -> None:
+    """Ese INI se regenera: mandarlo ahí perdía los ajustes del usuario en la próxima activación. Y si el mod propio
+    gana sobre el destino, vaciar ``overwrite`` le cambiaba el INI al juego: entonces no se mueve nada."""
+    suyo = DEL_USUARIO if caso == "encima_igual" else b"de sky-claw"
+    en_propio = mo2.archivo(mo2.mods / propio, "GrassControl.ini", suyo)
+    if ini_en_ngio:
+        mo2.archivo(mo2.mods / NGIO, "GrassControl.ini", b"viejo")
+    mo2.perfil(*((propio, NGIO, SEASONS) if caso == "debajo" else (NGIO, SEASONS, propio)))
+    origen = mo2.archivo(mo2.overwrite, "GrassControl.ini", DEL_USUARIO)
+    antes = {ruta: ruta.read_bytes() for ruta in mo2.mods.rglob("*") if ruta.is_file()}
 
-    mo2.asentar()
-
-    assert (mo2.mods / NGIO / "SKSE" / "Plugins" / "GrassControl.ini").read_bytes() == DEL_USUARIO
-    assert (mo2.mods / propio / "SKSE" / "Plugins" / "GrassControl.ini").read_bytes() == b"de sky-claw"
+    if se_mueve:
+        mo2.asentar()
+        assert (mo2.mods / NGIO / "SKSE" / "Plugins" / "GrassControl.ini").read_bytes() == DEL_USUARIO
+        assert not origen.exists()
+    else:
+        with pytest.raises(GrassIniError, match="Desactivá") as rechazo:
+            mo2.asentar()
+        assert propio in str(rechazo.value)
+        assert {ruta: ruta.read_bytes() for ruta in mo2.mods.rglob("*") if ruta.is_file()} == antes
+    assert en_propio.read_bytes() == suyo
+    assert mo2.efectivo() == DEL_USUARIO
 
 
 def test_una_corrida_cortada_despues_de_copiar_se_termina_en_la_siguiente(

@@ -8,6 +8,7 @@ El comportamiento de cada carpeta sale de archivos junto a los ejecutables:
 
 * ``loader.txt`` (opcional): código con el que sale el loader SIN crear el juego;
 * ``juego.txt``: primera línea, milisegundos que vive; segunda, código de salida;
+* ``sin_leer.txt`` (opcional): el juego lo borra apenas leyó su ``juego.txt``, que recién ahí se puede reescribir;
 * ``precache.txt`` (opcional): carpeta ``Grass`` física. Si existe ``PrecacheGrass.txt``, el juego hace de NGIO: escribe
   un ``.cgid`` por celda de la lista (una por línea desde la segunda), anota el avance en el flag y al final lo borra.
   Como NGIO, se saltea las celdas que el flag ya nombra: así retoma después de una caída;
@@ -45,6 +46,7 @@ static class Juego {
   static int Main() {
     string dir = AppDomain.CurrentDomain.BaseDirectory;
     string[] plan = File.ReadAllLines(Path.Combine(dir, "juego.txt"));
+    File.Delete(Path.Combine(dir, "sin_leer.txt"));
     string flag = Path.Combine(dir, "PrecacheGrass.txt");
     string precache = Path.Combine(dir, "precache.txt");
     string crash = Path.Combine(dir, "crash.txt");

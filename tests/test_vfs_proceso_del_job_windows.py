@@ -175,11 +175,16 @@ def test_el_skyrim_del_usuario_fuera_del_job_no_se_confunde_con_el_del_ritual(
 ) -> None:
     """Mismo ejecutable, misma ruta y ya abierto: lo único que los distingue es a qué Job pertenecen."""
     juego = _skyrim_falso.instalar(compilados, tmp_path / "juego", vive_ms=60_000)
+    sin_leer = juego.with_name("sin_leer.txt")
+    sin_leer.touch()
     del_usuario = subprocess.Popen([str(juego)], cwd=juego.parent, creationflags=0x08000000)  # noqa: S603
     nombre = generar_nombre_de_job()
     job = Win32JobObject(nombre)
     try:
-        time.sleep(0.3)  # que haya leído su plan antes de reescribirlo para el del ritual
+        limite = time.monotonic() + 30
+        while sin_leer.exists():  # recién con su plan leído se puede reescribir para el del ritual
+            assert del_usuario.poll() is None and time.monotonic() < limite, "el juego no llegó a leer su plan"
+            time.sleep(0.02)
         assert del_usuario.poll() is None, "el Skyrim del usuario tiene que seguir abierto durante toda la prueba"
         _skyrim_falso.instalar_plan(juego.parent, vive_ms=500, codigo=3)
         worker = _lanzar(workers, tmp_path, job, nombre, juego)

@@ -35,6 +35,8 @@ y se hace con MO2 cerrado.
 4. Verificá el perfil, la operación y los mundos en el pedido de aprobación. Si hay un
    `GrassControl.ini` en `overwrite` que tapa a los mods, Sky-Claw te avisa antes de pasarlo
    al mod correspondiente. Conserva sus bytes y guarda el INI anterior del mod si es distinto.
+   Con la caché activa no lo mueve, porque el juego pasaría a usar los ajustes anteriores.
+   Elegí **Desactivar** y volvé a intentarlo.
 5. Dejá Sky-Claw y MO2 abiertos. Podés recargar el panel. Se muestran archivos, tamaño,
    tiempo y caídas observados. Evitá cambiar el perfil, mover mods o lanzar Skyrim a mano
    durante la generación.

@@ -611,16 +611,20 @@ def test_si_la_otra_corrida_suelta_el_marcador_no_se_reserva_ni_se_pide_retirar_
     assert not _nombrados(resultado.bloqueo)
 
 
-def test_el_aviso_entra_completo_en_el_mensaje_que_ven_la_forja_y_el_agente(tmp_path: pathlib.Path) -> None:
-    """El gestor corta el mensaje: un nombre de archivo cortado no se puede buscar."""
+@pytest.mark.parametrize("largo", [57, 105, 150, 240])
+def test_el_aviso_entra_completo_en_el_mensaje_que_ven_la_forja_y_el_agente(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, largo: int
+) -> None:
+    """El gestor corta el mensaje: un nombre de archivo cortado no se puede buscar. ``largo`` es el de la carpeta de
+    estado: 57 con un usuario de Windows de 20 letras, 240 cerca del máximo que admite una ruta."""
     from sky_claw.app.agent.tools.grass_tools import GENERAR, _resultado
+    from sky_claw.local.tools import grass_cache_fence as fence
 
     scope = _scope_de_mo2(tmp_path)
-    run_id = "0123456789abcdef" * 2
     assert adquirir_fence(
         tmp_path / "estado",
         scope,
-        run_id=run_id,
+        run_id="0123456789abcdef" * 2,
         intento=12,
         lanzamiento="solicitado_sin_atribucion",
         pid=2147483646,
@@ -628,12 +632,15 @@ def test_el_aviso_entra_completo_en_el_mensaje_que_ven_la_forja_y_el_agente(tmp_
         modo="new",
         creado="2026-12-31T00:00:00",
     ).ok
-    aviso = bloqueo_por_fence_scope(tmp_path / "estado", scope)
+    en_disco = {ruta.name: fence.leer_fence(ruta) for ruta in (tmp_path / "estado" / "fence").iterdir()}
+    monkeypatch.setattr(fence, "leer_fence", lambda ruta: en_disco[ruta.name])
+    raiz = pathlib.Path("C:/" + "e" * (largo - 3))
+
+    aviso = bloqueo_por_fence_scope(raiz, scope)
+
     assert aviso is not None
-    # La carpeta de la prueba es más larga que la real, que cuelga del usuario de Windows.
-    real = aviso.replace(str(tmp_path / "estado"), "C:\\Users\\" + "u" * 20 + "\\.sky_claw\\state\\grass_cache")
-
-    visible = _resultado(GENERAR, {"success": False, "message": real}, modo="new")["message"]
-
-    assert visible == real
-    assert _nombrados(visible) == _marcadores(tmp_path)
+    visible = _resultado(GENERAR, {"success": False, "message": aviso}, modo="new")["message"]
+    assert visible == aviso
+    assert _nombrados(visible) == set(en_disco) and len(en_disco) == 6
+    assert str(raiz / "fence") in visible
+    assert "previo SIN cierre" in visible and "SkyrimSE.exe" in visible and "NO alcanza" in visible

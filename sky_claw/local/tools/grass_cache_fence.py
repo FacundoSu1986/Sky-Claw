@@ -406,6 +406,8 @@ def bloqueo_por_fence_scope(raiz_estado: pathlib.Path, scope: FenceScope) -> str
     return _aviso_de_bloqueo(raiz_estado, scope)
 
 
+#: Lo que muestra el gestor de trabajos de un mensaje: lo que sobra se corta, y los nombres van al final.
+_TOPE_DEL_AVISO = 700
 #: Otro proceso retiró el marcador entre la creación exclusiva que falló y la lectura para el aviso.
 _BLOQUEO_FUGAZ = "Otra corrida de grass tenía reservados estos recursos y los acaba de soltar. Volvé a intentarlo."
 
@@ -414,7 +416,8 @@ def _aviso_de_bloqueo(raiz_estado: pathlib.Path, scope: FenceScope, *, propio: s
     """Qué bloquea y qué archivos hay que retirar, o ``None`` si nada bloquea. ``propio`` no se bloquea a sí mismo.
 
     Nombra TODOS los marcadores: una corrida cortada deja uno por recurso, y con sólo el primero el siguiente intento
-    volvía a bloquear. El gestor de trabajos corta el mensaje a 700 caracteres, así que describe una corrida sola.
+    volvía a bloquear. Para que entren en ``_TOPE_DEL_AVISO`` describe una corrida sola, y ninguna si la carpeta de
+    estado es larga: el detalle está dentro de cada marcador, los nombres no están en otro lado.
     """
     nombres: list[str] = []
     corridas: dict[str, str] = {}
@@ -439,10 +442,17 @@ def _aviso_de_bloqueo(raiz_estado: pathlib.Path, scope: FenceScope, *, propio: s
     detalle = next(iter(corridas.values()), "marcadores ilegibles")
     if len(corridas) > 1:
         detalle += f" y {len(corridas) - 1} más"
-    return (
+    retirar = f"sacá de '{raiz_estado / FENCE_DIR}': {', '.join(nombres)}"
+    completo = (
         f"Hay un ritual de grass previo SIN cierre demostrado ({detalle}). Cerrá el juego y comprobá que no quede en "
         "uso ningún SkyrimSE.exe, lanzamiento ni archivo suyo (que el PID haya terminado NO alcanza). Recién entonces "
-        f"sacá de '{raiz_estado / FENCE_DIR}': {', '.join(nombres)}"
+        f"{retirar}"
+    )
+    if len(completo) <= _TOPE_DEL_AVISO:
+        return completo
+    return (
+        "Ritual de grass previo SIN cierre demostrado. Comprobá que no quede en uso SkyrimSE.exe ni archivos suyos "
+        f"(que el PID termine NO alcanza); recién ahí {retirar}"
     )
 
 

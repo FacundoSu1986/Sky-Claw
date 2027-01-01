@@ -6,7 +6,8 @@ al juego, y el gate de sombra (I-3) rechaza la corrida. Le pasa a cualquiera que
 
 **La propiedad:** *el contenido efectivo del INI es el mismo antes y después; sólo cambia la capa que lo provee.* Por
 eso el movimiento es definitivo y no hay nada que restaurar: va al mod habilitado que ya provee ese INI o, si no hay
-ninguno, al que trae la DLL que lo creó. Es lo mismo que haría a mano quien use MO2.
+ninguno, al que trae la DLL que lo creó. Es lo mismo que haría a mano quien use MO2. Si un mod de Sky-Claw activo gana
+sobre ese destino con otro contenido, vaciar ``overwrite`` lo destaparía: no se mueve nada y se pide desactivarlo.
 
 El archivo de ``overwrite`` se borra recién con la copia verificada y sólo si no cambió mientras tanto. Una caída en
 el medio deja dos copias iguales, y la próxima corrida termina el trabajo. Si el destino tenía OTRO contenido (ya
@@ -89,19 +90,25 @@ def buscar_ini_en_overwrite(
     """El INI ``rel`` que está en ``overwrite`` y adónde iría. ``None`` si no hay ninguno. Sólo lectura.
 
     Raises:
-        GrassIniError: no hay mod habilitado al que pasarlo, o algo de la cadena no se puede leer sin riesgo.
+        GrassIniError: no hay mod habilitado al que pasarlo, pasarlo cambiaría el INI que ve el juego, o algo de la
+            cadena no se puede leer sin riesgo.
     """
+    tapa: str | None = None
     try:
         origen = _resolver_sin_enlaces(overwrite, rel.parts)
         if origen is None:
             return None
         datos = _leer(overwrite, origen)
+        previo: bytes | None = None
         elegido = mod_que_provee((rel,), modlist_txt=modlist_txt, mods_dir=mods_dir, omitir=_es_de_skyclaw)
         if elegido is not None:
-            mod, destino = elegido
-            previo = _leer(mods_dir, destino)
-            return IniEnOverwrite(rel, origen, destino, mod, datos, None if previo == datos else previo)
-        elegido = mod_que_provee(DLL_QUE_CREA[rel], modlist_txt=modlist_txt, mods_dir=mods_dir, omitir=_es_de_skyclaw)
+            previo = _leer(mods_dir, elegido[1])
+        else:
+            elegido = mod_que_provee(
+                DLL_QUE_CREA[rel], modlist_txt=modlist_txt, mods_dir=mods_dir, omitir=_es_de_skyclaw
+            )
+        if elegido is not None:
+            tapa = _mod_propio_que_ganaria(rel, elegido[0], datos, modlist_txt=modlist_txt, mods_dir=mods_dir)
     except (OSError, ValueError, VfsAttestationError) as exc:
         raise GrassIniError(f"No se pudo revisar {rel.name} en overwrite: {exc}") from exc
     if elegido is None:
@@ -110,8 +117,30 @@ def buscar_ini_en_overwrite(
             f"lo usa. En MO2, abrí «Overwrite» y pasá ese archivo a tu mod (o borralo si no lo cambiaste), y volvé a "
             "intentar."
         )
-    mod, dll = elegido
-    return IniEnOverwrite(rel, origen, dll.with_name(rel.name), mod, datos, None)
+    mod, provee = elegido
+    if tapa is not None:
+        raise GrassIniError(
+            f"Hay un {rel.name} en overwrite y el mod '{tapa}' está activo con otro: pasarlo a '{mod}' cambiaría los "
+            f"ajustes que usa el juego. Desactivá la caché de pasto (o '{tapa}' en MO2) y volvé a intentar."
+        )
+    # El INI existente conserva su grafía; al lado de la DLL se crea con la de siempre.
+    destino = provee if previo is not None else provee.with_name(rel.name)
+    return IniEnOverwrite(rel, origen, destino, mod, datos, None if previo == datos else previo)
+
+
+def _mod_propio_que_ganaria(
+    rel: pathlib.PurePosixPath, destino: str, datos: bytes, *, modlist_txt: pathlib.Path, mods_dir: pathlib.Path
+) -> str | None:
+    """El mod de Sky-Claw que, sin el INI de ``overwrite``, le daría al juego otro contenido que ``destino``."""
+    gana = mod_que_provee(
+        (rel, *DLL_QUE_CREA[rel]),  # ``destino`` puede no tener el INI todavía: también cuenta por su DLL
+        modlist_txt=modlist_txt,
+        mods_dir=mods_dir,
+        omitir=lambda nombre: nombre != destino and not _es_de_skyclaw(nombre),
+    )
+    if gana is None or gana[0] == destino or _leer(mods_dir, gana[1]) == datos:
+        return None
+    return gana[0]
 
 
 def asentar_si_hace_falta(

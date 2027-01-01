@@ -2139,11 +2139,13 @@ def _robar_la_lease(rig: Rig, lease: str) -> None:
 
 
 @pytest.mark.parametrize("lease", ["grass-cache", "load-order"])
-@pytest.mark.parametrize("momento", ["apartar", "confirmar", "descartar", "revertir_modlist", "restaurar_overwrite"])
+@pytest.mark.parametrize(
+    "momento", ["recuperar", "apartar", "confirmar", "descartar", "revertir_modlist", "restaurar_overwrite"]
+)
 async def test_cada_efecto_pregunta_a_la_base_si_la_lease_sigue_siendo_nuestra(
     rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any, monkeypatch: pytest.MonkeyPatch, lease: str, momento: str
 ) -> None:
-    """``lease_lost`` sólo cuenta lo que ya vio el latido, que puede tardar segundos. Se enumeran los cinco efectos."""
+    """``lease_lost`` sólo cuenta lo que ya vio el latido, que puede tardar segundos. Se enumeran los seis efectos."""
     rig.certificar()
     efectos: list[str] = []
 
@@ -2180,7 +2182,10 @@ async def test_cada_efecto_pregunta_a_la_base_si_la_lease_sigue_siendo_nuestra(
             _robar_la_lease(rig, lease)
         raise ga.ActivacionNoVerificadaError("MO2 reescribió el archivo")
 
-    if momento == "apartar":
+    if momento == "recuperar":
+        _anotar(ga, "_recuperar_corridas_muertas")
+        _robar_despues_de(gp, "_exigir_procesos_cerrados")
+    elif momento == "apartar":
         _anotar(ga, "apartar_overwrite_grass")
         _robar_despues_de(gp, "_publicar_bajo_locks")
     elif momento == "confirmar":
@@ -2440,6 +2445,30 @@ async def test_el_grasscontrol_que_ngio_dejo_en_overwrite_pasa_a_su_mod_al_activ
     publicado = (rig.mod / "SKSE" / "Plugins" / "GrassControl.ini").read_text(encoding="utf-8")
     assert parsear_grasscontrol_ini(publicado).obtener("Overwrite-grass-distance") == "9000"
     assert [NGIO in aviso for aviso in resultado["avisos"]] == [True]
+    assert (await _estado(rig, almacen)).estado is ga.EstadoGrass.FRESCA
+
+
+async def test_con_la_cache_activa_el_ini_de_overwrite_se_queda_hasta_desactivar(
+    rig: Rig, almacen: AlmacenDeJournal, lock_manager: Any
+) -> None:
+    """Sacarlo destapaba el INI del mod de caché: el juego cambiaba de ajustes sin que nadie lo pidiera."""
+    await _activado(rig, almacen, lock_manager)
+    en_overwrite = rig.overwrite / "SKSE" / "Plugins" / "GrassControl.ini"
+    _grasscontrol(en_overwrite, **{"Overwrite-grass-distance": "9000"})
+    del_usuario, antes = en_overwrite.read_bytes(), _bytes_del_arbol(rig.raiz)
+    informe = await _estado(rig, almacen)
+    assert informe.bloquea_la_activacion is True and informe.mod_habilitado is True
+
+    rechazo = await _activar(rig, almacen, lock_manager)
+
+    assert rechazo["estado"] == "BLOCKED" and "Desactivá" in rechazo["message"], rechazo
+    assert _bytes_del_arbol(rig.raiz) == antes
+
+    # Seguir lo que dice el mensaje destraba y conserva los ajustes del usuario.
+    assert (await _desactivar(rig, lock_manager))["success"] is True
+    resultado = await _activar(rig, almacen, lock_manager)
+    assert resultado["success"] is True, resultado["message"]
+    assert rig.ini_del_usuario.read_bytes() == del_usuario and not en_overwrite.exists()
     assert (await _estado(rig, almacen)).estado is ga.EstadoGrass.FRESCA
 
 
@@ -2721,6 +2750,10 @@ def _publicacion_pendiente(rig: Rig, almacen: AlmacenDeJournal, *, duenio: Any, 
         ("apartado", "otra_maquina", False),
         ("apartado", "sin_maquina", False),
         pytest.param("apartado", "enlace", False, marks=symlink_guard),
+        ("apartado", "cortado_al_devolver", True),
+        ("apartado", "alterado", False),
+        ("apartado", "ocupado", False),
+        ("apartado", "perdido", False),
         ("publicacion", "muerto", True),
         ("publicacion", "sin_confirmar", True),
         ("publicacion", "apartada", True),
@@ -2751,8 +2784,18 @@ async def test_se_ofrece_recuperar_exactamente_lo_que_la_recuperacion_cierra(
     if tipo == "apartado":
         apartado = _apartar(rig, duenio=duenio)
         ruta, enlazable = apartado.ruta, rig.overwrite_grass
+        uno, otro = (apartado.carpeta / nombre for nombre in sorted(ARTEFACTOS)[:2])
         if situacion == "confirmado":
             apartado.marcar_confirmado()
+        elif situacion == "cortado_al_devolver":
+            uno.rename(rig.overwrite_grass / uno.name)
+            (rig.overwrite_grass / otro.name).write_bytes(otro.read_bytes())
+        elif situacion == "alterado":
+            otro.write_bytes(b"alterado")
+        elif situacion == "ocupado":
+            (rig.overwrite_grass / otro.name).write_bytes(b"de otra corrida")
+        elif situacion == "perdido":
+            otro.unlink()
     else:
         pub = _publicacion_pendiente(
             rig, almacen, duenio=duenio, previo=situacion in {"apartada", "sin_mod_ni_backup", "publicada"}
@@ -2776,6 +2819,7 @@ async def test_se_ofrece_recuperar_exactamente_lo_que_la_recuperacion_cierra(
         enlazable.symlink_to(tmp_path / "afuera", target_is_directory=True)
 
     antes = ruta.read_bytes()
+    arbol = _bytes_del_arbol(rig.raiz) if situacion != "enlace" else None
     informe = await _estado(rig, almacen)
     (del_journal,) = [d for d in informe.diagnosticos if d.estado is ga.EstadoGrass.BLOQUEADA_POR_JOURNAL]
     assert ruta.read_bytes() == antes, "consultar no escribe"
@@ -2791,6 +2835,8 @@ async def test_se_ofrece_recuperar_exactamente_lo_que_la_recuperacion_cierra(
     assert bool(del_journal.recuperacion) is cierra, del_journal
     assert informe.por_recuperar == ((del_journal.recuperacion,) if cierra else ())
     assert ruta.exists() is not cierra
+    if tipo == "apartado" and not cierra and arbol is not None:
+        assert _bytes_del_arbol(rig.raiz) == arbol, "lo que no se puede cerrar no se devuelve a medias"
 
 
 async def test_con_el_duenio_vivo_el_detalle_dice_como_seguir(

@@ -284,6 +284,11 @@ def test_las_claves_de_una_version_mas_nueva_viajan_en_su_seccion() -> None:
         ("Smooth-grass-placement", "on", "off", False),
         ("Ray-cast-height", "150", "150.000000", True),
         ("Ray-cast-height", "150", "180.000000", False),
+        ("DynDOLOD-Grass-Mode", "2", " 2 ", True),
+        ("DynDOLOD-Grass-Mode", "2", "2.0", False),
+        ("Overwrite-min-grass-size", "50", "50.000000", False),
+        ("Overwrite-grass-distance", "9000", "9000.000000", True),
+        ("overwrite-grass-fade-range", "-1", "-1.000000", True),
         ("Skip-pregenerate-world-spaces", '"B;a"', "A;b", True),
         ("Ray-cast-texture-forms", "1812A:Skyrim.esm", "1812a:skyrim.esm;", True),
         ("Ray-cast-texture-forms", "1812A:Skyrim.esm", "", False),
@@ -292,6 +297,37 @@ def test_las_claves_de_una_version_mas_nueva_viajan_en_su_seccion() -> None:
 )
 def test_dos_formas_de_escribir_lo_mismo_no_son_un_cambio(clave: str, uno: str, otro: str, iguales: bool) -> None:
     assert (valor_comparable(clave, uno) == valor_comparable(clave, otro)) is iguales
+
+
+def test_cada_clave_numerica_se_compara_con_el_tipo_que_le_da_ngio() -> None:
+    """Los tipos salen de ``Config.h`` de NGIO-NG: leer ``2.0`` como entero le da 0. Una clave numérica nueva rompe
+    esta lista hasta que se mire su tipo, porque un ``-1`` de fábrica no dice si es entero o decimal."""
+    enteras, decimales = set(), set()
+    for clave, fabrica in DEFAULTS_GRASSCONTROL_2_3_1.items():
+        if fabrica.lstrip("-").replace(".", "", 1).isdigit():
+            iguales = valor_comparable(clave, "7") == valor_comparable(clave, "7.000000")
+            (decimales if iguales else enteras).add(clave)
+    assert enteras == {
+        "Ray-cast-mode",
+        "Super-dense-mode",
+        "Collision-preload-grid",
+        "Ensure-max-grass-types-setting",
+        "Overwrite-min-grass-size",
+        "DynDOLOD-Grass-Mode",
+        "Max-Failures",
+        "Freeze-check-time",
+    }
+    assert decimales == {
+        "Ray-cast-height",
+        "Ray-cast-depth",
+        "Ray-cast-texture-width",
+        "Ray-cast-width",
+        "Ray-cast-width-multiplier",
+        "Overwrite-grass-distance",
+        "Overwrite-grass-fade-range",
+        "Overwrite-grass-fade-in-time",
+        "Global-grass-scale",
+    }
 
 
 def test_escribir_grasscontrol_es_atomico_sin_bak_y_roundtrip(tmp_path: pathlib.Path) -> None:

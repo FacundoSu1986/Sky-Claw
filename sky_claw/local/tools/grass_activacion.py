@@ -842,29 +842,46 @@ class Apartado:
         """Borra los ``.cgid`` apartados (redundantes: el mod publicado los tiene) y el journal."""
         self._retirar()
 
+    def _ubicar(self, archivo: Mapping[str, Any]) -> tuple[pathlib.Path | None, pathlib.Path, bool]:
+        """``(origen, destino, ya está en el destino)`` de un ``.cgid`` que se puede devolver sin pisar nada.
+
+        Sólo lectura. ``origen`` es ``None`` si ya no queda copia en el apartado."""
+        relativa = _ruta_segura(archivo["ruta"])
+        origen = self.carpeta.joinpath(*relativa.split("/"))
+        destino = self.grass_overwrite.joinpath(*relativa.split("/"))
+        if not os.path.lexists(origen):
+            if not (os.path.lexists(destino) and _es_el_cgid_apartado(destino, archivo["sha256"])):
+                raise OSError(f"'{relativa}' no está ni en el apartado ni en overwrite/Grass")
+            return None, destino, True
+        # Lo apartado vuelve sólo si es lo que se apartó (review CodeRabbit #1212): un archivo cambiado o reemplazado
+        # por un enlace queda donde está, con el journal, para revisión (HOLD).
+        if not _es_el_cgid_apartado(origen, archivo["sha256"]):
+            raise _ConflictoAlRestaurarError(f"'{origen}' cambió desde que se apartó: no se devuelve")
+        ya_esta = os.path.lexists(destino)
+        # Hermano del chequeo del origen (review CodeRabbit #1212): un enlace en el destino con los mismos bytes no es
+        # «ya restaurado»; aceptarlo borraba el único archivo regular y cerraba el journal.
+        if ya_esta and not _es_el_cgid_apartado(destino, archivo["sha256"]):
+            raise _ConflictoAlRestaurarError(f"'{destino}' ya existe y no es el archivo que se apartó")
+        return origen, destino, ya_esta
+
+    def exigir_restaurable(self) -> None:
+        """Las pruebas de :meth:`restaurar` sobre TODOS los archivos, sin mover ninguno."""
+        self._exigir_cadena_sin_enlaces(con_destino=True)
+        for archivo in self.documento["archivos"]:
+            self._ubicar(archivo)
+
     def restaurar(self) -> None:
         """Devuelve cada ``.cgid`` a ``overwrite/Grass`` y retira el journal. Nunca pisa un archivo distinto."""
         self._exigir_cadena_sin_enlaces(con_destino=True)
         for archivo in self.documento["archivos"]:
-            relativa = _ruta_segura(archivo["ruta"])
-            origen = self.carpeta.joinpath(*relativa.split("/"))
-            destino = self.grass_overwrite.joinpath(*relativa.split("/"))
-            if os.path.lexists(origen):
-                # Lo apartado vuelve sólo si es lo que se apartó (review CodeRabbit #1212): un archivo cambiado o
-                # reemplazado por un enlace queda donde está, con el journal, para revisión (HOLD).
-                if not _es_el_cgid_apartado(origen, archivo["sha256"]):
-                    raise _ConflictoAlRestaurarError(f"'{origen}' cambió desde que se apartó: no se devuelve")
-                if os.path.lexists(destino):
-                    # Hermano del chequeo del origen (review CodeRabbit #1212): un enlace en el destino con los mismos
-                    # bytes no es «ya restaurado»; aceptarlo borraba el único archivo regular y cerraba el journal.
-                    if not _es_el_cgid_apartado(destino, archivo["sha256"]):
-                        raise _ConflictoAlRestaurarError(f"'{destino}' ya existe y no es el archivo que se apartó")
-                    os.unlink(origen)
-                    continue
-                destino.parent.mkdir(parents=True, exist_ok=True)
-                os.rename(origen, destino)
-            elif not (os.path.lexists(destino) and _es_el_cgid_apartado(destino, archivo["sha256"])):
-                raise OSError(f"'{relativa}' no está ni en el apartado ni en overwrite/Grass")
+            origen, destino, ya_esta = self._ubicar(archivo)
+            if origen is None:
+                continue
+            if ya_esta:
+                os.unlink(origen)
+                continue
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(origen, destino)
         self._retirar()
 
 
@@ -954,7 +971,8 @@ def _revisar_apartado(
 ) -> Apartado | InformeDeRecuperacion:
     """El apartado si se lo puede recuperar, o el informe de por qué no se lo toca. Sólo lectura.
 
-    La usan la recuperación y el estado que la ofrece: con las mismas pruebas, lo que se ofrece es lo que se intenta."""
+    La usan la recuperación y el estado que la ofrece: con las mismas pruebas, lo que se ofrece es lo que se intenta.
+    Un solo archivo que no se pueda devolver frena a todos: a medias, el apartado quedaba repartido en dos carpetas."""
     try:
         documento = _leer_journal(ruta)
     except FileNotFoundError:
@@ -972,11 +990,16 @@ def _revisar_apartado(
         return InformeDeRecuperacion(Veredicto.HOLD_TERMINALITY_UNKNOWN, ruta, detalle)
     apartado = Apartado(data_root=data_root, documento=documento)
     try:
-        apartado._exigir_cadena_sin_enlaces(con_destino=not apartado.confirmado)
+        if apartado.confirmado:
+            apartado._exigir_cadena_sin_enlaces(con_destino=False)
+        else:
+            apartado.exigir_restaurable()
+    except _ConflictoAlRestaurarError as exc:
+        return InformeDeRecuperacion(Veredicto.CONCURRENT_MODIFICATION, ruta, str(exc))
     except _RutaNoConfiableError as exc:
         return InformeDeRecuperacion(Veredicto.HOLD_RUTA_NO_CONFIABLE, ruta, str(exc))
     except OSError as exc:
-        return InformeDeRecuperacion(Veredicto.RESTORE_FAILED, ruta, f"no se pudo comprobar la carpeta ({exc})")
+        return InformeDeRecuperacion(Veredicto.RESTORE_FAILED, ruta, f"no se pudo comprobar el apartado ({exc})")
     return apartado
 
 
@@ -1305,6 +1328,9 @@ async def _activar_bajo_locks(
     try:
         perfil = await asyncio.to_thread(gp.resolver_perfil, data_root / "profiles", perfil_mo2)
         await asyncio.to_thread(gp._exigir_procesos_cerrados, process_lister)
+        # Mirar los procesos tarda, y recuperar ya mueve archivos: hermano del chequeo previo de la generación.
+        if not await gp.siguen_las_leases(tx, lo_tx):
+            return _resultado(_A.LEASE_PERDIDA, "Se perdió la exclusividad antes de empezar: no se cambió nada.")
         await mutar_hasta_terminal(
             functools.partial(
                 _recuperar_corridas_muertas, data_root=data_root, mods_dir=mods_dir, almacen=almacen, maquina=maquina

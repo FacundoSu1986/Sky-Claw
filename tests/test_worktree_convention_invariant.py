@@ -259,7 +259,7 @@ def test_consulta_git_conserva_un_valor_vacio_del_entorno(monkeypatch: pytest.Mo
     """En Windows, restaurar una cadena vacía en os.environ puede quitarla del entorno nativo."""
     if not (RAIZ / ".git").exists():
         pytest.skip("Distribución sin metadatos git: no hay registro que auditar")
-    indice = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+    indice = int(os.environ.get("GIT_CONFIG_COUNT") or "0")
     monkeypatch.setenv("GIT_CONFIG_COUNT", str(indice + 1))
     monkeypatch.setenv(f"GIT_CONFIG_KEY_{indice}", "skyclaw.pruebaVacio")
     monkeypatch.setenv(f"GIT_CONFIG_VALUE_{indice}", "")
