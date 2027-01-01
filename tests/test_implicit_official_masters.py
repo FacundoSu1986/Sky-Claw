@@ -358,14 +358,14 @@ def test_f1_plugins_ilegible_no_cablea_sensores(tmp_path: pathlib.Path, monkeypa
         mods={"Mod": {"Mod.esp": ["Skyrim.esm"]}},
     )
     plugins = mo2 / "profiles" / "Default" / "plugins.txt"
-    original = pathlib.Path.read_text
+    original = pathlib.Path.read_bytes
 
     def _falla(self: pathlib.Path, *args, **kwargs):
         if self == plugins:
             raise OSError("permiso denegado")
         return original(self, *args, **kwargs)
 
-    monkeypatch.setattr(pathlib.Path, "read_text", _falla)
+    monkeypatch.setattr(pathlib.Path, "read_bytes", _falla)
     resolver = build_mo2_profile_sources_resolver(game=game, mo2=mo2, profile="Default")
     assert resolver is not None
 

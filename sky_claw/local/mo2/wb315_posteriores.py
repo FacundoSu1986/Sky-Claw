@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from sky_claw.local.mo2 import wb315_lectura, wb315_primarios
 from sky_claw.local.mo2.ganadores import _clave_de_mod, _coincidencias_de_mod
+from sky_claw.local.mo2.plugins_txt import codificacion_de_plugins, texto_de_plugins
 from sky_claw.local.mo2.vfs_attestation import parsear_modlist_bytes
 from sky_claw.local.mo2.wb315_externo import DiagnosticoIncompletoError
 from sky_claw.local.mo2.wrye_bash_contract import _path
@@ -63,7 +64,8 @@ def filas(foto: Foto, archivo: str) -> list[str]:
     datos = foto[archivo]
     if not isinstance(datos, bytes) or len(datos) > 1024**2:
         raise ValueError("Captura incompleta del perfil de WB315.")
-    return [f for f in datos.decode("utf-8-sig").splitlines() if f.strip() and not f.lstrip().startswith("#")]
+    texto = datos.decode("utf-8-sig") if archivo == "modlist.txt" else texto_de_plugins(datos)
+    return [f for f in texto.splitlines() if f.strip() and not f.lstrip().startswith("#")]
 
 
 def _mod(fila: str) -> str:
@@ -80,18 +82,18 @@ def restar(foto: Foto, *, mods: Iterable[str] = (), plugins: Iterable[str] = ())
     """Los demás bytes no se tocan. La comparación siguiente tiene que ver cualquier otra diferencia."""
     fuera_mods, fuera = {_clave_de_mod(m) for m in mods}, {p.lower() for p in plugins}
 
-    def queda(archivo: str, linea: bytes) -> bool:
-        fila = linea.decode()
+    def queda(archivo: str, linea: bytes, codificacion: str) -> bool:
+        fila = linea.decode(codificacion)
         if not fila.strip():
             return True
         return _mod(fila) not in fuera_mods if archivo == "modlist.txt" else _plugin(fila).lower() not in fuera
 
-    return {
-        archivo: None
-        if datos is None
-        else b"".join(f for f in datos.removeprefix(codecs.BOM_UTF8).splitlines(keepends=True) if queda(archivo, f))
-        for archivo, datos in foto.items()
-    }
+    def resto(archivo: str, datos: bytes) -> bytes:
+        datos = datos.removeprefix(codecs.BOM_UTF8)
+        codificacion = "utf-8" if archivo == "modlist.txt" else codificacion_de_plugins(datos)
+        return b"".join(f for f in datos.splitlines(keepends=True) if queda(archivo, f, codificacion))
+
+    return {archivo: None if datos is None else resto(archivo, datos) for archivo, datos in foto.items()}
 
 
 def comparar_mods(post: Foto, actual: Foto) -> tuple[tuple[str, ...], tuple[str, ...]]:

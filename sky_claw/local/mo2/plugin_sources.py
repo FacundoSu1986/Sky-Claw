@@ -47,6 +47,8 @@ import pathlib
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
 
+from sky_claw.local.mo2.plugins_txt import texto_de_plugins_tolerante
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
@@ -476,10 +478,9 @@ def _read_entries(path: pathlib.Path | None) -> tuple[str, ...] | None:
     if path is None:
         return ()
     try:
-        # utf-8-sig: MO2 escribe plugins.txt con BOM. errors="replace": un byte
-        # suelto no debe tirar la decodificación y borrar el load order entero
-        # (best-effort real; precedente en chain_preview_service — review #252).
-        text = path.read_text(encoding="utf-8-sig", errors="replace")
+        # Tolerante: un byte suelto no debe tirar la decodificación y borrar el load
+        # order entero (best-effort real; precedente en chain_preview_service — review #252).
+        text = texto_de_plugins_tolerante(path.read_bytes())
     except OSError as exc:
         logger.debug("No se pudo leer el load order %s: %s", path, exc)
         return None

@@ -1,0 +1,60 @@
+"""Con qué codificación se guardó un ``plugins.txt``/``loadorder.txt``. Hoja sin dependencias del repo.
+
+MO2 escribe ``plugins.txt`` con la página de códigos de Windows (``QStringConverter::Encoding::System`` en
+``CreationGamePlugins::writePluginList``) y LOOT en Windows-1252. Un plugin con acento o eñe deja entonces un
+archivo que NO es UTF-8 válido y está sano: leerlo como UTF-8 estricto frena las etapas, y con ``replace`` rompe
+el nombre y ya no coincide con el archivo de ``Data``. Otras páginas de códigos (cp1250, cp1251) no se reconocen:
+se leen como cp1252.
+
+Todo lector que necesite los NOMBRES pasa por acá. Los que sólo comparan identidad de bytes
+(``vfs_attestation``, ``grass_publicacion``) usan ``latin-1`` a propósito y no cambian. ``modlist.txt`` no entra:
+MO2 lo escribe en UTF-8.
+"""
+
+from __future__ import annotations
+
+import codecs
+import re
+
+__all__ = ["codificacion_de_plugins", "texto_de_plugins", "texto_de_plugins_tolerante"]
+
+
+def codificacion_de_plugins(datos: bytes) -> str:
+    """``utf-8`` o ``cp1252``, decidido por el archivo ENTERO (una lista no mezcla codificaciones).
+
+    Raises:
+        UnicodeDecodeError: no es ninguna de las dos: un byte sin letra en cp1252 o un NUL (UTF-16, archivo roto).
+    """
+    if b"\0" in datos:
+        nul = datos.index(b"\0")
+        raise UnicodeDecodeError("utf-8", datos, nul, nul + 1, "NUL en una lista de plugins")
+    try:
+        datos.decode("utf-8")
+    except UnicodeDecodeError:
+        datos.decode("cp1252")
+        return "cp1252"
+    return "utf-8"
+
+
+def texto_de_plugins(datos: bytes) -> str:
+    """La lista como texto, sin BOM. Lanza ``UnicodeDecodeError`` si no se puede leer entera."""
+    datos = datos.removeprefix(codecs.BOM_UTF8)
+    return datos.decode(codificacion_de_plugins(datos))
+
+
+#: Lo que delata una lista UTF-8 dañada: una letra ``À``-``ÿ`` o un signo como ``’`` enteros (en cp1252 serían ``Ã`` o
+#: ``â€`` más un símbolo), o dos letras no ASCII seguidas. Un par suelto (``É…``) no prueba nada, por más que se repita.
+#: La duda que queda (``MAÇÃ….esp`` en cp1252) no tiene salida: esos mismos bytes también son UTF-8.
+_UTF8_DANADO = re.compile("[À-ÿ\u2000-\u203f]|[^\x00-\x7f\ufffd]{2}")
+
+
+def texto_de_plugins_tolerante(datos: bytes) -> str:
+    """Como :func:`texto_de_plugins`, para quien prefiere un nombre roto antes que perder la lista entera."""
+    sin_bom = datos.removeprefix(codecs.BOM_UTF8)
+    try:
+        return sin_bom.decode("utf-8")
+    except UnicodeDecodeError:
+        como_utf8 = sin_bom.decode("utf-8", errors="replace")
+    if len(sin_bom) != len(datos) or _UTF8_DANADO.search(como_utf8):
+        return como_utf8
+    return sin_bom.decode("cp1252", errors="replace")

@@ -474,7 +474,7 @@ def _entradas_del_lote(
     config: SynthesisConfig, grupos: tuple[str, ...], huella: str | None, *, dentro_de_data: bool
 ) -> set[str]:
     """Verifica los mismos bytes que recibió el CLI. Las salidas previas no son entradas."""
-    from sky_claw.local.loot.outcome import parse_load_order_bytes
+    from sky_claw.local.loot.outcome import entradas_de_plugins
 
     plugins, data = config.load_order_file_path, config.data_folder_path
     if plugins is None or data is None:
@@ -483,12 +483,7 @@ def _entradas_del_lote(
         foto = plugins.read_bytes()
         if huella is not None and hashlib.sha256(foto).hexdigest() != huella:
             raise SynthesisValidationError("plugins.txt cambió antes de validar los masters de Synthesis")
-        foto.decode("utf-8-sig")
-        activos = {
-            entrada.decode("utf-8").strip().lower()
-            for entrada, activo in parse_load_order_bytes(foto.removeprefix(b"\xef\xbb\xbf"))
-            if activo and entrada.strip()
-        }
+        activos = {nombre.lower() for nombre, activo in entradas_de_plugins(foto) if activo and nombre}
         activos.update(nombre.lower() for nombre in implicit_official_masters(data))
         # El worker ve Data virtual. El host brokered sólo ve el Data físico, por eso allí
         # se repite la comprobación semántica y la visibilidad se exige dentro de USVFS.

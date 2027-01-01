@@ -13,6 +13,7 @@ from typing import NoReturn, Protocol
 from sky_claw.app.db.rollback_veto import exception_forbids_rollback, mark_unknown_terminality
 from sky_claw.app.security.links import link_kind
 from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
+from sky_claw.local.mo2.plugins_txt import texto_de_plugins_tolerante
 from sky_claw.local.mo2.vfs_attestation import (
     VfsAttestationChallenge,
     build_attestation_challenge,
@@ -128,7 +129,7 @@ def _read_expected_plugins(
         raise SynthesisExecutionError("El perfil MO2 activo no tiene un plugins.txt regular legible para atestar USVFS")
     _validar_ruta_sin_enlaces(load_order_path, field="load_order_file_path")
     try:
-        raw_text = load_order_path.read_text(encoding="utf-8-sig", errors="replace")
+        raw_text = texto_de_plugins_tolerante(load_order_path.read_bytes())
     except OSError as exc:
         raise SynthesisExecutionError(f"No se pudo leer {load_order_path}: {exc}") from exc
 
