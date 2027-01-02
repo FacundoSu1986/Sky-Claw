@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import functools
 import inspect
+import os
 import pathlib
-from typing import TYPE_CHECKING, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Final, ParamSpec, TypeVar
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -28,6 +29,18 @@ class PathViolationError(Exception):
 # ---------------------------------------------------------------------------
 
 
+#: Nombres de dispositivo reservados por Win32 (``CreateFile`` los abre como
+#: dispositivo, no como archivo/carpeta), comparados sin distinguir mayúsculas.
+#: Fuente única compartida con ``bodyslide_headless`` (SEC-06 / P1-D).
+DISPOSITIVOS_RESERVADOS_WIN32: Final[frozenset[str]] = frozenset(
+    {"con", "prn", "aux", "nul", "conin$", "conout$"}
+    | {f"{base}{d}" for base in ("com", "lpt") for d in "0123456789\u00b9\u00b2\u00b3"}
+)
+
+#: Caracteres que Win32 prohíbe en un componente de ruta (además de 0x00–0x1F).
+CARACTERES_PROHIBIDOS_WIN32: Final[frozenset[str]] = frozenset('<>:"/\\|?*')
+
+
 def assert_safe_component(name: str | None, *, field: str = "name") -> str:
     """Validate that *name* is a single safe path component.
 
@@ -37,6 +50,11 @@ def assert_safe_component(name: str | None, *, field: str = "name") -> str:
     - contains no path separators (``/`` or ``\\``)
     - contains no NUL bytes
     - contains no ASCII control characters (U+0000–U+001F)
+    - contains no Win32-forbidden characters (``<>:"/\\|?*``)
+    - does not end with a dot or space (Win32 trims them and can collapse
+      components like ``"..."`` or ``"... "`` onto the parent root)
+    - is not a reserved Win32 device name (``CON``, ``NUL``, ``COM0-9``, etc.,
+      with or without extension/spaces before the first dot)
 
     Unicode letters, digits, spaces, hyphens, underscores, dots embedded
     in a longer name (e.g. ``"mod_v1.2"``) are all accepted.
@@ -71,15 +89,30 @@ def assert_safe_component(name: str | None, *, field: str = "name") -> str:
     for ch in name:
         if ord(ch) < 0x20:
             raise PathViolationError(f"{field}: control character {ch!r} (U+{ord(ch):04X}) is not allowed")
+    if any(ch in CARACTERES_PROHIBIDOS_WIN32 for ch in name):
+        raise PathViolationError(f"{field}: contains characters forbidden on Win32, got {name!r}")
+    if name.endswith((".", " ")):
+        raise PathViolationError(f"{field}: must not end with a dot or space (Win32 trims them), got {name!r}")
+    raiz_del_nombre = name.split(".", 1)[0].rstrip(" ").casefold()
+    if raiz_del_nombre in DISPOSITIVOS_RESERVADOS_WIN32:
+        raise PathViolationError(f"{field}: reserved Win32 device name {name!r} is not allowed")
     return name
 
 
-def safe_join(root: str | pathlib.Path, untrusted: str | pathlib.Path) -> pathlib.Path:
+def safe_join(
+    root: str | pathlib.Path,
+    untrusted: str | pathlib.Path,
+    *,
+    allow_root: bool = True,
+) -> pathlib.Path:
     """Join *untrusted* onto *root* and verify the result stays inside *root*.
 
     Unlike the ``/`` operator on :class:`pathlib.Path`, this function fully
     resolves both paths and rejects any result that escapes *root* — whether
-    via ``..`` segments, absolute overrides, or symlink chains.
+    via ``..`` segments, absolute overrides, or symlink chains. It also
+    validates every raw component with :func:`assert_safe_component` so
+    Win32-hostile segments (such as ``"..."`` or ``"CON"``) cannot collapse
+    onto *root* or collide with reserved devices.
 
     Parameters
     ----------
@@ -87,6 +120,9 @@ def safe_join(root: str | pathlib.Path, untrusted: str | pathlib.Path) -> pathli
         The trusted sandbox root directory.
     untrusted:
         An attacker-controlled relative path to append.
+    allow_root:
+        When ``False``, reject results that resolve to *root* itself
+        (including ``""`` and ``"."``).
 
     Returns
     -------
@@ -96,17 +132,28 @@ def safe_join(root: str | pathlib.Path, untrusted: str | pathlib.Path) -> pathli
     Raises
     ------
     PathViolationError
-        When the resolved candidate escapes *root*.
+        When the resolved candidate escapes *root*, contains an unsafe
+        segment, or collapses onto *root* when forbidden.
     """
+    untrusted_str = os.fspath(untrusted)
+    if "\x00" in untrusted_str:
+        raise PathViolationError("untrusted: NUL byte is not allowed")
     root_resolved = pathlib.Path(root).resolve()
     candidate = (root_resolved / untrusted).resolve()
     try:
         candidate.relative_to(root_resolved)
     except ValueError as exc:
         raise PathViolationError(
-            f"Untrusted path {str(untrusted)!r} escapes root {str(root_resolved)!r} "
+            f"Untrusted path {untrusted_str!r} escapes root {str(root_resolved)!r} "
             f"(would resolve to {str(candidate)!r})"
         ) from exc
+    ruta_cruda = pathlib.PureWindowsPath(untrusted_str)
+    if ruta_cruda.drive or ruta_cruda.is_absolute() or pathlib.PurePosixPath(untrusted_str).is_absolute():
+        raise PathViolationError(f"Untrusted path {untrusted_str!r} must be relative without drive")
+    for segmento in ruta_cruda.parts:
+        assert_safe_component(segmento, field="untrusted")
+    if candidate == root_resolved and (not allow_root or bool(ruta_cruda.parts)):
+        raise PathViolationError(f"Untrusted path {untrusted_str!r} must not resolve to root {str(root_resolved)!r}")
     return candidate
 
 

@@ -48,6 +48,11 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Literal
 
+from sky_claw.app.security.path_validator import (
+    CARACTERES_PROHIBIDOS_WIN32,
+    DISPOSITIVOS_RESERVADOS_WIN32,
+)
+
 #: Extensión de artefacto de malla y morfos que un batch build emite (minúsculas).
 EXTENSION_DE_ARTEFACTO_NIF = ".nif"
 EXTENSION_DE_ARTEFACTO_TRI = ".tri"
@@ -182,17 +187,11 @@ def _validar_nombre(value: object, nombre: str) -> str:
     return v
 
 
-#: Nombres de dispositivo reservados por Win32 (``CreateFile`` los abre como
-#: dispositivo, no como archivo/carpeta), comparados sin distinguir mayúsculas.
-#: Incluye ``COM0``/``LPT0`` y las variantes con superíndice ``¹²³`` que la
-#: documentación de Win32 («Naming Files, Paths, and Namespaces») lista.
-_DISPOSITIVOS_WIN32 = frozenset(
-    {"con", "prn", "aux", "nul", "conin$", "conout$"}
-    | {f"{base}{d}" for base in ("com", "lpt") for d in "0123456789\u00b9\u00b2\u00b3"}
-)
+#: Nombres de dispositivo reservados por Win32 (fuente única en ``path_validator``, SEC-06).
+_DISPOSITIVOS_WIN32 = DISPOSITIVOS_RESERVADOS_WIN32
 
-#: Caracteres que Win32 prohíbe en un componente de ruta (además de 0-31).
-_CARACTERES_PROHIBIDOS_WIN32 = frozenset('<>:"/\\|?*')
+#: Caracteres que Win32 prohíbe en un componente de ruta (fuente única en ``path_validator``, SEC-06).
+_CARACTERES_PROHIBIDOS_WIN32 = CARACTERES_PROHIBIDOS_WIN32
 
 
 def _validar_nombre_de_grupo(value: object) -> str:
