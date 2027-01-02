@@ -323,7 +323,7 @@ class SandboxPromotionFlow:
         huérfano en disco. El promote corre como task shieldeada: ante una
         cancelación se espera su desenlace real y recién entonces se limpia.
         """
-        promote_task = asyncio.ensure_future(self._sandbox.promote(clone))
+        promote_task = asyncio.ensure_future(self._sandbox.promote(clone, approved_diff=diff))
         # Review Codex #320/#322: registrar la task ANTES de await-earla —
         # desenlace_promocion() deriva de ella el resultado terminal aunque
         # una cancelación posterior impida al caller ver el result.
@@ -343,8 +343,8 @@ class SandboxPromotionFlow:
                 await asyncio.shield(cleanup)
             raise
         except SandboxDriftError as exc:
-            # El árbol real cambió en la ventana de aprobación: promover
-            # pisaría cambios vivos. El propio promote ya cortó; descartar.
+            # Cambió la copia revisada o el destino real. La promoción ya
+            # se detuvo y revirtió cualquier escritura que alcanzara a aplicar.
             with contextlib.suppress(Exception):
                 await self._sandbox.discard(clone)
             result["success"] = False
