@@ -105,8 +105,12 @@ nul
 !.claude/skills/
 .claude/worktrees/
 
-# Local agent artifacts (skills/cache/state — keep on disk, untrack from git)
-.agents/
+# Local agent artifacts (skills/cache/state — keep on disk, untrack from git). Solo se
+# versiona el puntero a la skill del repo, para Codex y Antigravity.
+.agents/*
+!.agents/skills/
+.agents/skills/*
+!.agents/skills/revision-antes-del-pr/
 
 # Auditoría y extracción
 extract_audit.py

@@ -5,23 +5,30 @@ una, la primitiva que ya la resuelve. Se pudre en silencio de dos maneras: se re
 primitiva y la skill manda a usar algo que no existe, o ``.gitignore`` vuelve a tapar la
 carpeta y la skill deja de viajar con el repo.
 
+Codex y Antigravity buscan las skills del proyecto en ``.agents/skills/``. Ahí vive un puntero, no
+una copia: dos textos de la misma skill se separan. Solo se repite la cabecera, que es lo que cada
+herramienta usa para decidir cuándo activarla, y acá se exige que sea idéntica.
+
 **Límite:** verifica que lo citado exista, no que la lista de familias siga siendo la más
 frecuente. Para eso hay que repetir la medición (``evidencia.md``, «Cómo actualizarla»).
 """
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 _RAIZ = Path(__file__).resolve().parent.parent
 _CARPETA = _RAIZ / ".claude" / "skills" / "revision-antes-del-pr"
 _SKILL = _CARPETA / "SKILL.md"
 _EVIDENCIA = _CARPETA / "evidencia.md"
+_PUNTERO = _RAIZ / ".agents" / "skills" / "revision-antes-del-pr" / "SKILL.md"
 
 _FAMILIAS = (
     "Afirmar más de lo que se comprobó",
@@ -39,18 +46,30 @@ _FAMILIAS = (
 )
 
 
-def _cabecera_y_cuerpo() -> tuple[dict[str, str], str]:
-    texto = _SKILL.read_text(encoding="utf-8")
+def _cabecera_y_cuerpo(archivo: Path = _SKILL) -> tuple[dict[str, str], str]:
+    texto = archivo.read_text(encoding="utf-8")
     assert texto.startswith("---\n"), "falta el frontmatter"
     cabecera, cuerpo = texto[4:].split("\n---\n", 1)
-    campos = dict(linea.split(":", 1) for linea in cabecera.splitlines() if ":" in linea)
-    return {clave.strip(): valor.strip() for clave, valor in campos.items()}, cuerpo
+    return yaml.safe_load(cabecera), cuerpo
 
 
 def test_frontmatter_de_la_skill_coincide_con_su_carpeta() -> None:
     campos, _ = _cabecera_y_cuerpo()
+    assert set(campos) == {"name", "description"}
     assert campos["name"] == _CARPETA.name
     assert 0 < len(campos["description"]) <= 1024
+
+
+def test_puntero_para_codex_y_antigravity_lleva_a_la_misma_skill() -> None:
+    original, _ = _cabecera_y_cuerpo()
+    campos, cuerpo = _cabecera_y_cuerpo(_PUNTERO)
+    assert campos == original
+    assert f"`{_SKILL.relative_to(_RAIZ).as_posix()}`" in cuerpo
+    assert not re.search(r"^### ", cuerpo, re.MULTILINE), "el puntero copió las familias en vez de señalarlas"
+
+
+def test_agents_md_nombra_la_skill_para_los_demas_agentes() -> None:
+    assert f"`{_SKILL.relative_to(_RAIZ).as_posix()}`" in (_RAIZ / "AGENTS.md").read_text(encoding="utf-8")
 
 
 def test_familias_de_la_skill_y_de_la_evidencia_son_las_mismas() -> None:
@@ -74,8 +93,9 @@ def test_simbolos_citados_por_la_skill_existen_en_su_archivo() -> None:
     assert not faltantes, f"la skill cita símbolos que ya no existen: {faltantes}"
 
 
-def test_rutas_citadas_por_la_skill_existen() -> None:
-    _, cuerpo = _cabecera_y_cuerpo()
+@pytest.mark.parametrize("archivo", [_SKILL, _PUNTERO], ids=["skill", "puntero"])
+def test_rutas_citadas_por_la_skill_existen(archivo: Path) -> None:
+    _, cuerpo = _cabecera_y_cuerpo(archivo)
     rutas = set(
         re.findall(r"`((?:sky_claw|tests|docs|scripts|\.github|\.claude)/[\w./-]+?\.(?:py|md))(?::\w+)?`", cuerpo)
     )
@@ -85,12 +105,17 @@ def test_rutas_citadas_por_la_skill_existen() -> None:
 
 
 @pytest.mark.skipif(shutil.which("git") is None or not (_RAIZ / ".git").exists(), reason="distribución sin git")
-@pytest.mark.parametrize("archivo", ["SKILL.md", "evidencia.md"])
-def test_gitignore_versiona_la_skill(archivo: str) -> None:
+@pytest.mark.parametrize("archivo", [_SKILL, _EVIDENCIA, _PUNTERO], ids=["skill", "evidencia", "puntero"])
+def test_gitignore_versiona_la_skill(archivo: Path) -> None:
+    # Sin los GIT_* heredados (un hook los exporta): si no, git podría mirar otro repositorio.
+    entorno = {clave: valor for clave, valor in os.environ.items() if not clave.startswith("GIT_")}
     resultado = subprocess.run(
-        ["git", "check-ignore", "-q", "--no-index", f".claude/skills/revision-antes-del-pr/{archivo}"],
+        ["git", "check-ignore", "-q", "--no-index", archivo.relative_to(_RAIZ).as_posix()],
         cwd=_RAIZ,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        env=entorno,
     )
-    assert resultado.returncode == 1, "`.claude/skills/` quedó ignorado: la skill no entraría al repo"
+    assert resultado.returncode in (0, 1), f"git no pudo decidir: {resultado.returncode} {resultado.stderr}"
+    assert resultado.returncode == 1, "quedó ignorado: la skill no entraría al repo"
