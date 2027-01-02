@@ -160,6 +160,10 @@ ejecutando (Linux, `uv 0.11.32`, Pillow 11.3.0 y 12.3.0); lo que sigue sin verif
   porque la próxima mayor no está verificada. Con 13.0.0 pasan los tests que tocan PIL o
   `native_parallax` (2761 corridos en Linux; el CI de Windows lo confirma) y el único cambio necesario fue
   declararla en `PILLOW_ESTADOS` de R7 como `OBSERVADA_NO_CERTIFICADA`.
+  **Actualización 2027-01-02:** el extra y `[dev]` pasan a `pillow==13.0.0`. Ese día salió 13.1.0, CI la instaló por el
+  rango y fallaron 19 tests: entrega los DDS clásicos de 8 bits con el códec `raw` (`BGR`/`BGRA`) en vez de `dds_rgb`,
+  y acepta BC1 sRGB (DXGI 72). `decode.py` los rechaza. El ejecutable no cambia: sus locks ya fijaban 13.0.0. Subir a
+  13.1.0 queda como cambio propio y es lo que permitiría retirar la excepción de CVE-2026-137940.
 - **BC5 llega sin Z.** Pillow 11.3.0, 12.3.0 y 13.0.0 decodifican BC5 como RGB con B = 0 (bloque armado a mano), así
   que `NormalDecoder` reconstruye `Z = sqrt(1 − x² − y²)`. BC5 con signo (BC5S) se rechaza.
 - **Entrada no confiable** (revisión de Codex en #756; los archivos vienen de mods). `NormalDecoder` solo
