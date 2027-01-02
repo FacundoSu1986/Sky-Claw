@@ -131,6 +131,7 @@ from sky_claw.app.gui.views.forge_dashboard import (
 )
 from sky_claw.app.gui.views.sections.arranque import aviso_del_cierre, contenido_del_arranque, pantalla_de_arranque
 from sky_claw.app.gui.views.sections.voz import BORRADOR, LEER
+from sky_claw.app.security.keyring_reader import leer_secreto_de_keyring
 from sky_claw.config import Config, clave_generica_es_de, hay_clave_en_perfil_aislado
 from sky_claw.local.mo2.version_de_mod import MOTIVO_SIN_COMPARAR
 
@@ -712,10 +713,7 @@ def save_settings(
     # — AppContext ya la usa como fallback (app_context._make_llm_provider /
     # reload_llm_provider) y en ese caso pertenece al provider actual.
     if provider in ("anthropic", "deepseek", "openai") and not api_key:
-        try:
-            has_slot = bool(keyring.get_password("sky_claw", f"{provider}_api_key"))
-        except Exception:
-            has_slot = False
+        has_slot = bool(leer_secreto_de_keyring(f"{provider}_api_key", logger=logger))
         if not has_slot:
             guardada: Config | None = None
             current_provider = ""
@@ -724,10 +722,7 @@ def save_settings(
                 current_provider = str(guardada._data.get("llm_provider") or "")
             except Exception:
                 logger.exception("No se pudo leer el provider actual desde %s", config_path)
-            try:
-                has_generic = bool(keyring.get_password("sky_claw", "llm_api_key"))
-            except Exception:
-                has_generic = False
+            has_generic = bool(leer_secreto_de_keyring("llm_api_key", logger=logger))
             if not (
                 has_generic and clave_generica_es_de(provider, current_provider)
             ) and not hay_clave_en_perfil_aislado(provider, guardada):
@@ -807,14 +802,24 @@ def _updates_feedback(result: UpdateScanResult) -> dict[str, str]:
     return {"text": texto, "type": tipo}
 
 
+def _refrescar_clave_de_nexus(engine: Any) -> None:
+    """Le pasa al motor la Nexus key guardada, por si el usuario la cambió en Ajustes en esta misma sesión.
+
+    El MasterlistClient se creó en start_full con la key vieja y seguiría
+    fallando hasta reiniciar (review Codex #228). Si no se puede leer, sigue
+    la que ya tenía.
+    """
+    nexus_key = leer_secreto_de_keyring("nexus_api_key", logger=logger)
+    if nexus_key:
+        engine.set_nexus_api_key(nexus_key)
+
+
 def _build_settings_data(config_path: Path) -> dict[str, Any]:
     """Arma los datos que la pantalla de Ajustes muestra (view pura).
 
     Provider/chat id salen del TOML; el estado de cada secreto (badge
     Configurada/Sin clave) se consulta en keyring sin exponer el valor.
     """
-    import keyring
-
     app_state = get_app_state_instance()
     provider, chat_id, modo_local_defecto, descargas_auto = "deepseek", "", False, False
     try:
@@ -827,10 +832,7 @@ def _build_settings_data(config_path: Path) -> dict[str, Any]:
         logger.exception("No se pudo leer la config para Ajustes; se muestran defaults")
 
     def _configured(key: str) -> bool:
-        try:
-            return bool(keyring.get_password("sky_claw", key))
-        except Exception:
-            return False
+        return bool(leer_secreto_de_keyring(key, logger=logger))
 
     key_status: dict[str, bool] = {
         key: _configured(key) for key in ("nexus_api_key", "search_api_key", "telegram_bot_token")
@@ -1417,17 +1419,7 @@ def main_page() -> None:
             return
         store.set(_updates_in_flight, True)
 
-        # Refrescar la Nexus key desde keyring por si el usuario la cambió en
-        # Ajustes en esta misma sesión: el MasterlistClient se creó en start_full
-        # con la key vieja y seguiría fallando hasta reiniciar (review Codex #228).
-        try:
-            import keyring
-
-            nexus_key = keyring.get_password("sky_claw", "nexus_api_key") or ""
-            if nexus_key:
-                engine.set_nexus_api_key(nexus_key)
-        except Exception:
-            logger.exception("No se pudo refrescar la Nexus API key desde keyring")
+        _refrescar_clave_de_nexus(engine)
 
         async def _scan() -> None:
             try:

@@ -550,7 +550,8 @@ def test_toda_llamada_al_keyring_sobrevive_a_un_backend_que_falla() -> None:
     """El estado que impone el aislamiento (y el de un Linux headless sin backend) no puede tumbar a ningún sitio."""
     total, sin_proteger = _llamadas_a_keyring_sin_proteger()
 
-    assert total >= 20, f"el análisis solo vio {total} llamadas: ¿cambió la forma de llamar al keyring?"
+    # Piso contra un análisis vacío, no un censo: baja cuando las lecturas pasan al lector compartido (#940: de 24 a 19).
+    assert total >= 19, f"el análisis solo vio {total} llamadas: ¿cambió la forma de llamar al keyring?"
     assert sin_proteger == [], f"llamadas sin captura de KeyringError/Exception: {sin_proteger}"
 
 

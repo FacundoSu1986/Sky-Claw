@@ -77,23 +77,25 @@ def validate_credentials(
     return None
 
 
-def _search_key_ausente() -> bool:
-    """Confirma que ``search_api_key`` no está en el backend, sin volcar secretos."""
+def _leer_del_llavero(nombre: str) -> tuple[bool, str | None]:
+    """``(se pudo leer, valor)``, sin volcar secretos: al registro va sólo la clase del fallo.
+
+    A diferencia de ``leer_secreto_de_keyring``, separa «no se pudo leer» de
+    «no está guardada»: tomarlas por lo mismo pisaría el ``ws_auth_token``
+    vigente o daría por desactivada una búsqueda que sigue activa (#940).
+    """
     try:
-        return keyring.get_password("sky_claw", "search_api_key") is None
-    except keyring.errors.NoKeyringError:
-        logger.warning("Sin backend de keyring: no se puede confirmar la desactivación de search_api_key.")
+        return True, keyring.get_password("sky_claw", nombre)
     except (keyring.errors.KeyringError, OSError) as exc:
-        logger.warning(
-            "No se pudo leer search_api_key del keyring (%s); no se confirma la desactivación.",
-            type(exc).__name__,
-        )
+        logger.warning("No se pudo leer %s del keyring (%s).", nombre, type(exc).__name__)
     except Exception as exc:  # noqa: BLE001 — backend nativo: se clasifica por clase, sin mensaje
-        logger.error(
-            "Error inesperado del keyring al leer search_api_key (%s); no se confirma la desactivación.",
-            type(exc).__name__,
-        )
-    return False
+        logger.error("Error inesperado del keyring al leer %s (%s).", nombre, type(exc).__name__)
+    return False, None
+
+
+def _search_key_ausente() -> bool:
+    """Confirma que ``search_api_key`` no está en el backend."""
+    return _leer_del_llavero("search_api_key") == (True, None)
 
 
 def _desactivar_search_key() -> bool:
@@ -505,6 +507,17 @@ class SetupWizardModal:
                 )
                 return
 
+            # Se lee ANTES de guardar nada: sin saber si ya hay un token no se
+            # puede decidir si generarlo, y pisar el vigente cortaría la conexión.
+            token_legible, ws_token = _leer_del_llavero("ws_auth_token")
+            if not token_legible:
+                ui.notify(
+                    "No se pudo leer el almacén de claves del sistema, así que no se guardó ninguna clave. "
+                    "El asistente sigue abierto para reintentar.",
+                    type="negative",
+                )
+                return
+
             from sky_claw.config import Config
 
             cfg = Config(self._config_path)
@@ -535,8 +548,8 @@ class SetupWizardModal:
                 if v:
                     keyring.set_password("sky_claw", k, v)
 
-            existing_ws = keyring.get_password("sky_claw", "ws_auth_token")
-            if not existing_ws:
+            # ``Config`` pudo pasar al llavero un token que estaba sólo en el TOML.
+            if not ws_token and not cfg._data.get("ws_auth_token"):
                 keyring.set_password("sky_claw", "ws_auth_token", secrets.token_hex(32))
 
             cfg._data["llm_provider"] = provider

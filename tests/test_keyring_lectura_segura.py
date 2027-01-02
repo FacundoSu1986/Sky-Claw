@@ -12,7 +12,7 @@ Los logs llevan SOLO el nombre de la clase: ni el mensaje ni el traceback, porqu
 mensaje de un backend puede arrastrar datos sensibles.
 
 La segunda mitad del archivo son anclas AST que enumeran la familia (no un caso a mano):
-qué rutas del agente y del contexto delegan sus lecturas, y qué ``try`` de producción envuelven
+qué rutas del agente, del contexto y de la ventana delegan sus lecturas, y que ningún ``try`` de producción envuelve
 ``keyring.get_password`` con un ``except Exception`` sin clasificar.
 """
 
@@ -254,40 +254,28 @@ def test_detector_de_try_sin_clasificar_sintetico(fuente: str, esperadas: list[s
     assert _try_sin_clasificar(fuente) == esperadas
 
 
-#: Hermanos de la GUI pendientes de clasificación (#940). Congelados por igualdad literal:
-#: un ``except Exception`` nuevo sobre ``keyring.get_password`` rompe este test, y el
-#: día que se clasifique un hermano hay que sacarlo de acá.
-#:
-#: Enumerados por AST, no a mano (la lista manual se había dejado ``_validate_and_save``).
-#: ``save_settings`` aparece dos veces: son dos ``try`` distintos dentro de la misma función.
-#: ``LocalConfig._migrate_and_get`` (``local_config.py``), el hermano de forma MIXTA
-#: ``(KeyringError, OSError, Exception)`` que el detector original no veía, ya está clasificado y salió
-#: de esta lista (con tests de comportamiento en ``test_local_config_keyring_lectura.py``).
-#:
-#: Los que quedan, y por qué siguen acá:
-#: - ``setup_wizard._validate_and_save``: manejador de FRONTERA de UI (muestra el error al usuario con
-#:   ``ui.notify`` en vez de degradar a «no configurado») y no tiene tests de comportamiento; clasificarlo
-#:   sin uno sería inventar el contrato.
-#: - ``sky_claw_gui.py``: se clasifica en un cambio separado de AppContext.
-_HERMANOS_PENDIENTES = {
-    "sky_claw/app/gui/setup_wizard.py": ["_validate_and_save"],
-    "sky_claw/app/gui/sky_claw_gui.py": ["_configured", "_on_check_updates", "save_settings", "save_settings"],
-}
+def test_ningun_try_sobre_keyring_queda_sin_clasificar() -> None:
+    """La familia entera se recorre por AST: un ``except Exception`` nuevo sobre ``keyring.get_password`` rompe esto.
 
-
-def test_los_try_sin_clasificar_sobre_keyring_estan_congelados() -> None:
+    Los últimos que quedaban eran los de la ventana (#940). No hay lista de excepciones a propósito: lo que se lee
+    del llavero pasa por ``leer_secreto_de_keyring`` o clasifica ``KeyringError`` antes de capturar todo.
+    """
     encontrados: dict[str, list[str]] = {}
     for ruta in _produccion():
         funciones = _try_sin_clasificar(ruta.read_text(encoding="utf-8"))
         if funciones:
             encontrados[ruta.relative_to(_RAIZ).as_posix()] = funciones
 
-    assert encontrados == _HERMANOS_PENDIENTES
+    assert encontrados == {}
 
 
-def test_tools_y_app_context_canalizan_sus_lecturas_por_el_lector_compartido() -> None:
+def test_tools_app_context_y_la_ventana_canalizan_sus_lecturas_por_el_lector_compartido() -> None:
     fuera: list[str] = []
-    rutas = [*sorted((_RAIZ / _PAQUETE_TOOLS).rglob("*.py")), _RAIZ / "sky_claw/app_context.py"]
+    rutas = [
+        *sorted((_RAIZ / _PAQUETE_TOOLS).rglob("*.py")),
+        _RAIZ / "sky_claw/app_context.py",
+        _RAIZ / "sky_claw/app/gui/sky_claw_gui.py",
+    ]
     for ruta in rutas:
         arbol = ast.parse(ruta.read_text(encoding="utf-8"))
         for nodo in ast.walk(arbol):

@@ -17,6 +17,7 @@ Contratos cubiertos:
 from __future__ import annotations
 
 import asyncio
+import logging
 import pathlib
 import tomllib
 from dataclasses import dataclass, field
@@ -498,6 +499,62 @@ def test_excepcion_del_guardado_no_filtra_valor_sintetico(harness: _Harness, cap
     assert resultado.completed == []
     assert SYN_LEAK not in caplog.text
     assert SYN_LEAK not in resultado.mensajes
+
+
+@pytest.mark.parametrize(
+    ("error", "nivel"),
+    [
+        (keyring.errors.NoKeyringError(SYN_LEAK), logging.WARNING),
+        (keyring.errors.KeyringLocked(SYN_LEAK), logging.WARNING),
+        (OSError(SYN_LEAK), logging.WARNING),
+        (RuntimeError(SYN_LEAK), logging.ERROR),
+    ],
+    ids=lambda valor: type(valor).__name__ if isinstance(valor, Exception) else "",
+)
+def test_si_no_se_puede_leer_el_token_interno_no_se_guarda_ninguna_clave(
+    harness: _Harness, caplog: pytest.LogCaptureFixture, error: Exception, nivel: int
+) -> None:
+    """#940: «no se pudo leer» no es «no existe». Tomarlo por ausente pisaría el ``ws_auth_token`` vigente."""
+    esc = harness.build(stored={"ws_auth_token": "token-vigente"}, get_errors={"ws_auth_token": error})
+    with caplog.at_level(logging.DEBUG):
+        resultado = asyncio.run(
+            esc.ejecutar(api_key=SYN_LLM, nexus_key=SYN_NEXUS, search_key=SYN_NEW, telegram_token=SYN_TELEGRAM)
+        )
+
+    assert resultado.negative == [
+        "No se pudo leer el almacén de claves del sistema, así que no se guardó ninguna clave. "
+        "El asistente sigue abierto para reintentar."
+    ]
+    assert resultado.backend.sets == []
+    assert resultado.backend.store == {"ws_auth_token": "token-vigente"}
+    assert resultado.completed == []
+    assert resultado.overlay.deleted is False
+    assert _toml(resultado.config_path).get("first_run") is not False
+    avisos = [r for r in caplog.records if r.name == sw.logger.name and r.levelno >= logging.WARNING]
+    assert [r.levelno for r in avisos] == [nivel]
+    assert "ws_auth_token" in avisos[0].getMessage()
+    assert type(error).__name__ in avisos[0].getMessage()
+    assert SYN_LEAK not in caplog.text
+
+
+@pytest.mark.parametrize("vigente", ["token-vigente", "", None])
+def test_el_token_interno_se_genera_solo_si_falta(harness: _Harness, vigente: str | None) -> None:
+    esc = harness.build(stored={} if vigente is None else {"ws_auth_token": vigente})
+    resultado = asyncio.run(esc.ejecutar(nexus_key=SYN_NEXUS, search_key=SYN_NEW))
+
+    assert resultado.completed == [True]
+    token = resultado.backend.store["ws_auth_token"]
+    assert token == vigente if vigente else len(token) == 64
+
+
+def test_el_token_interno_que_solo_esta_en_el_toml_pasa_al_llavero_sin_cambiar(harness: _Harness) -> None:
+    """``Config`` lo migra al abrirse, después de la primera lectura del llavero: no cuenta como faltante."""
+    esc = harness.build(stored={}, toml={"ws_auth_token": "token-del-toml"})
+    resultado = asyncio.run(esc.ejecutar(nexus_key=SYN_NEXUS, search_key=SYN_NEW))
+
+    assert resultado.completed == [True]
+    assert resultado.backend.store["ws_auth_token"] == "token-del-toml"
+    assert "ws_auth_token" not in _toml(resultado.config_path)
 
 
 def test_credencial_historica_en_toml_no_resucita(harness: _Harness) -> None:
