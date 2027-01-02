@@ -115,9 +115,8 @@ begin
   if not IsCriticalType(sig) then
     Exit;
 
-  { 'fid', no 'formID': la local ocultaria a la funcion FormID (Pascal no
-    distingue mayusculas). }
-  fid := IntToHex(FormID(e), 8);
+  { La clave debe coincidir con la de list_all_conflicts para el mismo orden de carga. }
+  fid := IntToHex(GetLoadOrderFormID(e), 8);
   winner := GetFileName(GetFile(WinningOverride(e)));
 
   AddMessage('DUMP_BEGIN|' + fid + '|' + EditorID(e) + '|' + sig);

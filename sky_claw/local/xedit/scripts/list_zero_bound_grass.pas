@@ -77,7 +77,7 @@ begin
   else
     Exit;
 
-  AddMessage('ZEROBOUND|' + IntToHex(FormID(e), 8) + '|' + EditorID(win) + '|' +
+  AddMessage('ZEROBOUND|' + IntToHex(GetLoadOrderFormID(e), 8) + '|' + EditorID(win) + '|' +
              GetFileName(GetFile(win)) + '|' + GetFileName(GetFile(e)) + '|' + reason);
   Inc(zeroCount);
 end;

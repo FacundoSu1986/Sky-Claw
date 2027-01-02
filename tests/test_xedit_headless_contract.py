@@ -517,3 +517,17 @@ def test_list_all_conflicts_descarta_itm_y_benignos() -> None:
     """Mismo filtro que el script oficial de xEdit "Detect conflict between elements"."""
     fuente = _sin_comentarios_ni_strings((_SCRIPTS_DIR / "list_all_conflicts.pas").read_text(encoding="utf-8"))
     assert re.search(r"ConflictAllForMainRecord\(e\)\s*<\s*caOverride", fuente)
+
+
+@pytest.mark.parametrize("nombre", sorted(_scripts_pascal()))
+def test_los_formids_identifican_el_registro_en_el_orden_de_carga(nombre: str) -> None:
+    """El mismo registro conserva la clave entre master y overrides, también en cachés y parches.
+
+    En el rig, FormID devolvió el prefijo 02 tanto para Dawnguard como para
+    Dragonborn. Este último ocupaba el lugar 04 en el orden que cargó xEdit.
+    """
+    fuente = _sin_comentarios_ni_strings(_scripts_pascal()[nombre])
+    assert not re.search(r"\b(?:Fixed)?FormID\s*\(", fuente, re.IGNORECASE), nombre
+    claves = re.findall(r"\bIntToHex\s*\(\s*GetLoadOrderFormID\s*\(\s*(\w+)\s*\)\s*,\s*8\s*\)", fuente, re.IGNORECASE)
+    esperadas = ["e", "ltex", "wrld"] if nombre == "list_grass_worldspaces.pas" else ["e"]
+    assert sorted(clave.casefold() for clave in claves) == esperadas, nombre

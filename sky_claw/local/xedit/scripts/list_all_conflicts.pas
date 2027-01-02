@@ -120,7 +120,8 @@ begin
     Exit;
 
   sig := Signature(e);
-  fid := IntToHex(FormID(e), 8);
+  { FormID es relativo al archivo. Dos masters distintos pueden compartir ese prefijo. }
+  fid := IntToHex(GetLoadOrderFormID(e), 8);
   edid := EditorID(e);
 
   { The winning record is the last override in load order. }

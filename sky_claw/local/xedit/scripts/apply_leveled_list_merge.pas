@@ -136,9 +136,8 @@ end;
 }
 function GetFormIDString(e: IInterface): string;
 begin
-  // Sin local 'formId': ocultaria a la funcion FormID (Pascal no distingue
-  // mayusculas).
-  Result := IntToHex(FormID(e), 8);
+  // La misma lista puede tener indices distintos en dos plugins que la sobrescriben.
+  Result := IntToHex(GetLoadOrderFormID(e), 8);
 end;
 
 {
