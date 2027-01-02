@@ -451,15 +451,18 @@ class UIBroadcastServer:
             return
 
         client_id = id(websocket)
-        # F6a: registrar bajo lock y rechazar si hay una rotación en curso — un
-        # socket que valida con el token viejo justo cuando rota no debe quedar
-        # en el set (cierra la carrera validate-viejo → rotación → add). El
-        # rechazo usa 1008 (rotación), no 4001 (lockout).
+        # F6a / SEC-13: registrar bajo lock, rechazar si hay una rotación en curso
+        # o si el token rotó/fue revocado entre el validate inicial y la toma del
+        # lock, y ejecutar el close() FUERA del lock (igual que WebApp._handle_ws_ui).
+        reject_rotation = False
         async with self._clients_lock:
-            if self._token_rotating:
-                await websocket.close(self._ROTATION_CLOSE_CODE, "Token rotated -- reconnect required")
-                return
-            self._clients.add(websocket)
+            if self._token_rotating or not self._auth.validate(token):
+                reject_rotation = True
+            else:
+                self._clients.add(websocket)
+        if reject_rotation:
+            await websocket.close(self._ROTATION_CLOSE_CODE, "Token rotated -- reconnect required")
+            return
         self._logger.info(f"✅ UI client connected ({len(self._clients)} total)")
 
         try:

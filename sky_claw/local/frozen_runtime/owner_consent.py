@@ -100,6 +100,10 @@ from collections.abc import Callable, Mapping
 from enum import StrEnum
 from types import MappingProxyType
 
+from sky_claw.app.security.telegram_reenvio import (
+    contiene_senales_de_reenvio_telegram,
+    tiene_clave_reenvio_directa,
+)
 from sky_claw.local.frozen_runtime import approval as approval_module
 from sky_claw.local.frozen_runtime.approval import (
     ApprovalScope,
@@ -404,8 +408,10 @@ def verificar_identidad_telegram(
     test diferencial que impide que las dos implementaciones se separen:
 
     1. ``from.id`` es un entero igual al operador configurado;
-    2. el mensaje no es reenviado (``forward_date``/``forward_from``), ni lo es
-       el mensaje al que responde;
+    2. el mensaje no trae señales de reenvío ni canal externo
+       (``CLAVES_SENALES_REENVIO_TELEGRAM``: ``forward_origin``, ``forward_date``,
+       ``via_bot``, ``sender_chat``, ``external_reply``, etc.), ni tampoco la cadena
+       ``reply_to_message``;
     3. el chat es privado (``chat.id == from.id``), y si el update declara
        ``type``, es ``private``;
     4. hay operador configurado: sin él, nadie está autorizado (fail-closed).
@@ -460,13 +466,13 @@ def verificar_identidad_telegram(
     mensaje = carga.get("message")
     mensaje = mensaje if isinstance(mensaje, Mapping) else {}
     for candidato in (update, carga, mensaje):
-        if candidato.get("forward_date") is not None or candidato.get("forward_from") is not None:
+        if tiene_clave_reenvio_directa(candidato):
             raise IdentidadPropietarioNoVerificadaError("el mensaje es reenviado: un reenvío no prueba quién respondió")
-    respuesta = update.get("reply_to_message") or carga.get("reply_to_message") or mensaje.get("reply_to_message")
-    if isinstance(respuesta, Mapping) and (
-        respuesta.get("forward_date") is not None or respuesta.get("forward_from") is not None
-    ):
-        raise IdentidadPropietarioNoVerificadaError("la respuesta cita un mensaje reenviado")
+    for candidato in (update, carga, mensaje):
+        if "reply_to_message" in candidato and candidato["reply_to_message"] is not None:
+            respuesta = candidato["reply_to_message"]
+            if not isinstance(respuesta, Mapping) or contiene_senales_de_reenvio_telegram(respuesta):
+                raise IdentidadPropietarioNoVerificadaError("la respuesta cita un mensaje reenviado")
 
     chat = update.get("chat")
     if not isinstance(chat, Mapping):

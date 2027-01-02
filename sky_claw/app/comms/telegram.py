@@ -13,7 +13,7 @@ import hashlib
 import logging
 import secrets
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -27,6 +27,10 @@ from sky_claw.app.comms.golden_master_hitl import (
 from sky_claw.app.comms.telegram_polling import normalizar_operador_telegram_estricto
 from sky_claw.app.comms.telegram_sender import TelegramRateLimitError
 from sky_claw.app.security.network_gateway import EgressViolationError, NetworkGatewayTimeoutError
+from sky_claw.app.security.telegram_reenvio import (
+    contiene_senales_de_reenvio_telegram,
+    tiene_clave_reenvio_directa,
+)
 from sky_claw.local.mo2.version_de_mod import MOTIVO_SIN_COMPARAR
 from sky_claw.logging_config import correlation_id_var
 
@@ -517,7 +521,8 @@ class TelegramWebhook:
 
         Args:
             message_or_callback: Diccionario con datos del mensaje o callback_query.
-                Para mensajes: debe contener 'from' y opcionalmente 'forward_date'/'forward_from'.
+                Para mensajes: debe contener 'from' y ninguna señal de ``CLAVES_SENALES_REENVIO_TELEGRAM``
+                (``forward_origin``, ``forward_date``, ``via_bot``, ``sender_chat``, ``external_reply``, etc.).
                 Para callbacks: debe contener 'from' y 'message'.
 
         Returns:
@@ -534,25 +539,25 @@ class TelegramWebhook:
         if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id != self._allowed_user_id:
             return False
 
-        # Verificar que no sea un mensaje reenviado (para callbacks, verificar el mensaje original)
-        if message_or_callback.get("forward_date") is not None:
-            return False
-        if message_or_callback.get("forward_from") is not None:
+        # SEC-07: rechazar toda señal de reenvío o canal externo (Bot API >= 7.0 y legacy).
+        if tiene_clave_reenvio_directa(message_or_callback):
             return False
 
-        # Para callbacks, verificar también el mensaje asociado
-        message = message_or_callback.get("message", {})
-        if message:
-            if message.get("forward_date") is not None:
-                return False
-            if message.get("forward_from") is not None:
-                return False
-
-        # Verificar reply_to_message — un reply a un mensaje reenviado también es sospechoso
-        reply_msg = message_or_callback.get("reply_to_message") or message.get("reply_to_message")
-        if reply_msg and (reply_msg.get("forward_date") is not None or reply_msg.get("forward_from") is not None):
-            logger.warning("Blocked: reply to forwarded message from potentially unauthorized source")
+        # Para callbacks, verificar también el mensaje asociado.
+        raw_message = message_or_callback.get("message")
+        if raw_message is not None and not isinstance(raw_message, Mapping):
             return False
+        message: Mapping[str, Any] = raw_message if isinstance(raw_message, Mapping) else {}
+        if tiene_clave_reenvio_directa(message):
+            return False
+
+        # Verificar reply_to_message en ambos niveles (directo y anidado, sin que uno oculte al otro).
+        for origen in (message_or_callback, message):
+            if "reply_to_message" in origen and origen["reply_to_message"] is not None:
+                reply_msg = origen["reply_to_message"]
+                if not isinstance(reply_msg, Mapping) or contiene_senales_de_reenvio_telegram(reply_msg):
+                    logger.warning("Blocked: reply to forwarded message from potentially unauthorized source")
+                    return False
 
         return True
 

@@ -13,10 +13,11 @@ require("dotenv").config();
 
 // Configuration
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
-const ALLOWED_USER_ID = parseInt(process.env.ALLOWED_USER_ID, 10);
+const RAW_ALLOWED_USER_ID = String(process.env.ALLOWED_USER_ID ?? "").trim();
+const ALLOWED_USER_ID = /^\d+$/.test(RAW_ALLOWED_USER_ID) ? Number(RAW_ALLOWED_USER_ID) : NaN;
 const WS_PORT = 8080;
 
-if (!TELEGRAM_BOT_TOKEN || isNaN(ALLOWED_USER_ID)) {
+if (!TELEGRAM_BOT_TOKEN || !Number.isSafeInteger(ALLOWED_USER_ID) || ALLOWED_USER_ID <= 0) {
     console.error("CRITICAL ERROR: Please provide TELEGRAM_BOT_TOKEN and ALLOWED_USER_ID in .env");
     process.exit(1);
 }
@@ -192,14 +193,58 @@ function checkRateLimit(userId) {
     return true;
 }
 
-bot.on("message:text", async (ctx) => {
-    const userId = ctx.from.id;
+// SEC-12: Paridad exacta con `sky_claw/app/security/telegram_reenvio.py` (anclada por test).
+const FORWARD_SIGNAL_KEYS = Object.freeze([
+    "forward_date",
+    "forward_from",
+    "forward_origin",
+    "forward_from_chat",
+    "forward_from_message_id",
+    "forward_sender_name",
+    "is_automatic_forward",
+    "external_reply",
+    "sender_chat",
+    "business_connection_id",
+    "via_bot",
+    "sender_business_bot",
+]);
+const MAX_REPLY_DEPTH = 16;
 
-    // Zero Trust validation
-    if (userId !== ALLOWED_USER_ID) {
-        // Drop silently to prevent log spam/probing
+function hasForwardOrChannelSignals(msg) {
+    if (!msg || typeof msg !== "object") return false;
+    let current = msg;
+    for (let depth = 0; depth <= MAX_REPLY_DEPTH; depth++) {
+        for (const key of FORWARD_SIGNAL_KEYS) {
+            if (current[key] !== undefined && current[key] !== null) {
+                return true;
+            }
+        }
+        if (current.reply_to_message === undefined || current.reply_to_message === null) {
+            return false;
+        }
+        if (typeof current.reply_to_message !== "object") {
+            return true;
+        }
+        current = current.reply_to_message;
+    }
+    return true;
+}
+
+function isAuthorizedPrivateOperatorMessage(ctx) {
+    if (!ctx || !ctx.from || typeof ctx.from.id !== "number") return false;
+    if (ctx.from.id !== ALLOWED_USER_ID || ctx.from.is_bot === true) return false;
+    if (!ctx.chat || ctx.chat.type !== "private" || ctx.chat.id !== ALLOWED_USER_ID) return false;
+    if (!ctx.message || typeof ctx.message !== "object") return false;
+    return !hasForwardOrChannelSignals(ctx.message);
+}
+
+bot.on("message:text", async (ctx) => {
+    // SEC-12: Zero Trust validation (operador en su chat privado, sin reenvíos ni canal externo).
+    if (!isAuthorizedPrivateOperatorMessage(ctx)) {
+        // Drop silently to prevent log spam/probing and avoid burning operator rate-limit quota
         return;
     }
+    const userId = ctx.from.id;
 
     // GTG-03: Rate limit check
     if (!checkRateLimit(userId)) {
