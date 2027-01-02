@@ -13,7 +13,7 @@ import threading
 import time
 from collections import deque
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 
@@ -121,7 +121,8 @@ class TestUIBroadcastRateLimiter:
 
         await server._handler(FakeWebSocket())
 
-        server._auth.validate.assert_called_once_with("tok-16")
+        # Gate inicial pre-lock + revalidación bajo _clients_lock (SEC-13).
+        assert server._auth.validate.call_args_list == [call("tok-16"), call("tok-16")]
 
 
 # ═══════════════════════════════════════════════════════════════════════
