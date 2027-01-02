@@ -344,6 +344,8 @@ async def test_worker_xedit_grass_ejecuta_sobre_clon_y_lee_overlay_virtual(
     ]
     assert [a for a in args if a.lower().startswith("-m:")] == [f"-M:{entorno['profile_clone'].resolve()}{os.sep}"]
     assert f"-script:{script}" in args
+    assert args.count("-DontCacheSave") == 1, "el análisis no puede dejar .refcache en Data u overwrite"
+    assert "-DontCache" not in args and "-DontCacheLoad" not in args
     assert "-IKnowWhatImDoing" not in args
     assert "-quickautoclean" not in args
     # El log temporal -R: debe limpiarse al salir.

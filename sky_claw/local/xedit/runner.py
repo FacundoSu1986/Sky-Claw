@@ -900,6 +900,7 @@ class XEditRunner:
             # Sin -autoexit xEdit deja la GUI abierta tras el script y el
             # subproceso bloquea hasta el timeout (xEdit 4.0.2, "Auto Exit").
             "-autoexit",
+            _script_lifecycle.SIN_GUARDAR_REFERENCIAS,
             f"-script:{script_name}",
             # -D: es el directorio Data (donde viven los plugins), igual que
             # quick_auto_clean / launch_interactive — no la raíz del juego.
@@ -1369,6 +1370,7 @@ class XEditRunner:
             "-IKnowWhatImDoing",  # Requerido para operaciones de escritura
             "-autoload",  # Sin él aparece el diálogo de selección de plugins
             "-autoexit",  # Sin él la GUI queda abierta hasta el timeout
+            _script_lifecycle.SIN_GUARDAR_REFERENCIAS,
             f"-script:{script_path}",
             f"-D:{self._data_dir}",  # Directorio Data, no la raíz del juego
         ]

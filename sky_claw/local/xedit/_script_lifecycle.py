@@ -73,6 +73,11 @@ from typing import Any, Protocol, Self
 
 logger = logging.getLogger(__name__)
 
+# En modo script xEdit puede dejar .refcache en Data o en el overwrite compartido
+# de MO2. Incluso al generar un parche, la caché es una escritura ajena al encargo.
+# Permitimos leer referencias existentes (https://tes5edit.github.io/whatsnew).
+SIN_GUARDAR_REFERENCIAS = "-DontCacheSave"
+
 # ---------------------------------------------------------------------------
 # Vocabulario medido en el rig (SSEEdit 4.1.5f)
 # ---------------------------------------------------------------------------
