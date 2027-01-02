@@ -155,6 +155,22 @@ def test_wb315_exige_la_misma_prueba_y_conserva_el_recibo(tmp_path, monkeypatch)
     assert d.a.ruta.read_bytes() == recibo
 
 
+@pytest.mark.parametrize("con_ini", [False, True])
+def test_el_perfil_portable_respeta_el_rechazo_del_resolver_incluso_sin_ini(escenario, monkeypatch, con_ini):
+    from sky_claw.app.core import path_resolver
+
+    perfil, mod, _ = escenario
+    raiz = perfil.parent.parent
+    if con_ini:
+        (raiz / "ModOrganizer.ini").write_text("[Settings]\n", encoding="utf-8")
+    informe = dag.construir_evidencia_frescura(dag.capturar_perfil(perfil))
+    _instalar(perfil, mod.name)
+    assert dag.evaluar_frescura_de_informe(informe, perfil=perfil) == FRESCO
+    monkeypatch.setattr(path_resolver, "parsear_metadata_instancia_mo2", lambda contenido, directorio: None)
+    assert dag.evaluar_frescura_de_informe(informe, perfil=perfil) == dag.StageReadinessState.STALE
+    assert dag.evaluar_frescura_de_informe(informe, perfil=perfil, mods_dir=mod.parent) == FRESCO
+
+
 def test_un_directorio_declarado_pero_inaccesible_no_hereda_la_cache_portable(escenario):
     from sky_claw.app.core.path_resolver import MODS_DIR_UNAVAILABLE
 

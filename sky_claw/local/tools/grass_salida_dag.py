@@ -19,9 +19,8 @@ def _directorio_de_mods(perfil: Path) -> Path | None:
 
     raiz = perfil.parent.parent
     datos = _leer_archivo(raiz / "ModOrganizer.ini", obligatorio=False)
-    if datos is None:
-        return raiz / "mods"
-    instancia = parsear_metadata_instancia_mo2(datos.decode("utf-8-sig"), raiz)
+    contenido = "" if datos is None else datos.decode("utf-8-sig")
+    instancia = parsear_metadata_instancia_mo2(contenido, raiz)
     return instancia.mods if instancia is not None and instancia.raiz_datos == raiz else None
 
 
