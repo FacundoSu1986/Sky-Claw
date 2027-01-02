@@ -552,6 +552,17 @@ def test_el_censo_de_lanzamientos_script_esta_congelado() -> None:
     )
 
 
+@pytest.mark.parametrize("clave", sorted(CENSO_DE_LANZAMIENTOS_SCRIPT))
+def test_todo_script_inhibe_el_guardado_de_referencias(clave: tuple[str, str]) -> None:
+    """El censo incluye también los scripts de escritura. Sólo el parche es una salida pedida."""
+    flags = [
+        nodo
+        for nodo in ast.walk(_funcion(*clave))
+        if isinstance(nodo, ast.Attribute) and nodo.attr == "SIN_GUARDAR_REFERENCIAS"
+    ]
+    assert len(flags) == 1, f"{clave} debe evitar archivos .refcache en Data y overwrite"
+
+
 def test_las_clases_del_censo_son_cerradas() -> None:
     assert set(CENSO_DE_LANZAMIENTOS_SCRIPT.values()) <= {"lectura", "escritura"}
     excluidos = {clave for clave, clase in CENSO_DE_LANZAMIENTOS_SCRIPT.items() if clase == "escritura"}

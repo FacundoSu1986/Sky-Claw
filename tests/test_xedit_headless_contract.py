@@ -153,6 +153,9 @@ async def test_todo_lanzador_headless_cierra_solo_y_apunta_a_data(
     assert "-autoload" in args, f"{nombre}: sin -autoload aparece el diálogo de selección de plugins"
     assert f"-D:{game / 'Data'}" in args, f"{nombre}: -D: debe apuntar a Data, no a la raíz del juego"
     assert f"-D:{game}" not in args
+    # La política de caché del modo script deja intacto el comando de QuickAutoClean.
+    assert args.count("-DontCacheSave") == (0 if nombre == "quick_auto_clean" else 1)
+    assert "-DontCache" not in args and "-DontCacheLoad" not in args
 
 
 @pytest.mark.parametrize("nombre", sorted(_LANZADORES_CON_LOG))

@@ -1854,6 +1854,7 @@ async def _xedit_grass_handler(manifest: VfsWorkerManifest) -> VfsToolExecution:
             "-SSE",
             "-autoload",
             "-autoexit",
+            _script_lifecycle.SIN_GUARDAR_REFERENCIAS,
             f"-script:{script_name}",
             f"-D:{virtual_data_dir}",
             f"-P:{clone_plugins_txt}",
