@@ -149,6 +149,44 @@ def test_safe_join_controla_allow_root_y_nul_byte(tmp_path: pathlib.Path) -> Non
         safe_join(tmp_path, "mod\x00evil")
 
 
+@pytest.mark.parametrize(
+    "untrusted",
+    [
+        "CON",
+        "sub/Mod.",
+        "a:b",
+        "../fuera",
+        "sub/../otro",
+        "mod\x00evil",
+        "/etc/shadow",
+        "C:\\Windows\\x.dll",
+        "C:x.dll",
+        "\\\\host\\share\\x.dll",
+        "//host/share/x.dll",
+    ],
+    ids=repr,
+)
+def test_safe_join_rechaza_la_ruta_cruda_sin_resolver_nada_en_disco(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    untrusted: str,
+) -> None:
+    # En Windows, resolver un UNC o un dispositivo ya abre la ruta (red incluida) antes del rechazo.
+    resueltas: list[str] = []
+    real_resolve = pathlib.Path.resolve
+
+    def espia(self: pathlib.Path, strict: bool = False) -> pathlib.Path:
+        resueltas.append(str(self))
+        return real_resolve(self, strict=strict)
+
+    with monkeypatch.context() as parche:
+        parche.setattr(pathlib.Path, "resolve", espia)
+        with pytest.raises(PathViolationError):
+            safe_join(tmp_path, untrusted)
+
+    assert resueltas == []
+
+
 # ---------------------------------------------------------------------------
 # Regresión E2E: FOMOD (_install_fomod) y hermano simple (_install_simple)
 # ---------------------------------------------------------------------------

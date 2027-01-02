@@ -138,6 +138,20 @@ def safe_join(
     untrusted_str = os.fspath(untrusted)
     if "\x00" in untrusted_str:
         raise PathViolationError("untrusted: NUL byte is not allowed")
+    # La ruta cruda se valida ANTES de tocar el disco: en Windows, ``resolve()`` sobre
+    # un UNC o un dispositivo ya lo abre (red incluida) aunque después se rechace.
+    ruta_cruda = pathlib.PureWindowsPath(untrusted_str)
+    if ruta_cruda.drive or ruta_cruda.is_absolute() or pathlib.PurePosixPath(untrusted_str).is_absolute():
+        raise PathViolationError(
+            f"Untrusted path {untrusted_str!r} escapes root {str(root)!r}: must be relative without drive"
+        )
+    if ".." in ruta_cruda.parts:
+        raise PathViolationError(
+            f"Untrusted path {untrusted_str!r} escapes root {str(root)!r}: '..' segments are not allowed"
+        )
+    for segmento in ruta_cruda.parts:
+        assert_safe_component(segmento, field="untrusted")
+    # Resolver sigue haciendo falta: un enlace dentro de *root* puede apuntar afuera.
     root_resolved = pathlib.Path(root).resolve()
     candidate = (root_resolved / untrusted).resolve()
     try:
@@ -147,11 +161,6 @@ def safe_join(
             f"Untrusted path {untrusted_str!r} escapes root {str(root_resolved)!r} "
             f"(would resolve to {str(candidate)!r})"
         ) from exc
-    ruta_cruda = pathlib.PureWindowsPath(untrusted_str)
-    if ruta_cruda.drive or ruta_cruda.is_absolute() or pathlib.PurePosixPath(untrusted_str).is_absolute():
-        raise PathViolationError(f"Untrusted path {untrusted_str!r} must be relative without drive")
-    for segmento in ruta_cruda.parts:
-        assert_safe_component(segmento, field="untrusted")
     if candidate == root_resolved and (not allow_root or bool(ruta_cruda.parts)):
         raise PathViolationError(f"Untrusted path {untrusted_str!r} must not resolve to root {str(root_resolved)!r}")
     return candidate
