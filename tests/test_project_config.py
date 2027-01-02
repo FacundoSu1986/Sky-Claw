@@ -716,17 +716,21 @@ def test_pillow_es_dependencia_dev_declarada_para_research_parallax() -> None:
     pillow = [d for d in dev if d.name == "pillow"]
     assert len(pillow) == 1, f"se esperaba exactamente un pillow en [dev], hay {len(pillow)}"
 
-    # pillow>=13.0,<14. Piso: pip-audit --strict reporta 8 avisos nuevos sobre 12.3.0 (CVE-2026-112395, -112397,
-    # -112400, -112404, -112895, -112896, -112897, -112899) y todos están corregidos en 13.0.0 (antes, 35 avisos
-    # sobre 11.3.0 corregidos en 12.3.0; el lock del extra native-parallax se audita en CI). Techo: la próxima
-    # mayor no está verificada (la suite de native_parallax se corrió contra 13.0.0).
-    assert pillow[0].specifier.contains(Version("13.0")), f"el rango de pillow no cubre 13.0: {pillow[0].specifier}"
-    assert pillow[0].specifier.contains(Version("13.9")), f"el rango de pillow no cubre 13.x: {pillow[0].specifier}"
-    assert not pillow[0].specifier.contains(Version("12.3")), (
-        f"el rango de pillow admite una versión con avisos de seguridad: {pillow[0].specifier}"
-    )
-    assert not pillow[0].specifier.contains(Version("14.0")), (
-        f"el rango de pillow no corta en 14: {pillow[0].specifier}"
+    # Versión EXACTA, igual que ruff y mypy: CI instala el extra con pip y un rango toma lo último publicado ese día.
+    # Con ``>=13.0,<14``, el 2027-01-02 salió 13.1.0, que entrega los DDS clásicos con otro códec, y 19 tests de
+    # native_parallax pasaron a fallar en todos los PRs. Subirla es un cambio propio: verificar ``decode.py``,
+    # declararla en ``PILLOW_ESTADOS`` (R7) y regenerar los dos locks.
+    [pin] = list(pillow[0].specifier)
+    assert pin.operator == "==" and "*" not in pin.version, f"pillow admite más de una versión: {pin}"
+    # 12.3.0 y anteriores tienen avisos de seguridad corregidos recién en 13.0.0 (ADR 0014).
+    assert Version(pin.version) >= Version("13.0.0"), f"pillow fija una versión con avisos de seguridad: {pin}"
+
+    with (REPO_ROOT / "uv.lock").open("rb") as file:
+        en_uv_lock = [p["version"] for p in tomllib.load(file)["package"] if p["name"] == "pillow"]
+    lock_del_extra = (REPO_ROOT / "requirements-native-parallax.lock").read_text(encoding="utf-8")
+    assert en_uv_lock == [pin.version], f"uv.lock instala {en_uv_lock} y CI {pin.version}"
+    assert f"\npillow=={pin.version} " in lock_del_extra, (
+        f"el ejecutable no lleva la versión que prueba CI: {pin.version}"
     )
 
     runtime = [Requirement(d).name for d in pyproject["project"]["dependencies"]]
