@@ -19,7 +19,7 @@
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",
-      "sha256": "7118876251904c611730e7969141dc9451c1bce62905fa4b4576566aedf0c276",
+      "sha256": "224391de698da10c456a20a41f33b1d59eb04564a28981f3b00e02837dd82f6a",
       "bytes": 35318,
       "referenced_by": [
         "root_notice"
@@ -690,11 +690,11 @@
       ]
     },
     {
-      "path": "licenses/third_party/texts/pillow_licenses__LICENSE_6644596ba12c.txt",
-      "sha256": "6644596ba12c005c174b7a03d86c2ffe5f3fa7ecdf37d9aa8f71f3516e57c7a2",
-      "bytes": 76888,
+      "path": "licenses/third_party/texts/pillow_licenses__LICENSE_db53f488a52e.txt",
+      "sha256": "db53f488a52e7c58f3f895c2f5b84e3d7469cedd601ebebb8f6f65caf1667c72",
+      "bytes": 76886,
       "referenced_by": [
-        "pillow==13.0.0"
+        "pillow==13.1.0"
       ]
     },
     {
@@ -2942,9 +2942,9 @@
       "document_coverage": "FULL_TEXT_VERIFIED"
     },
     {
-      "component_id": "pypi:pillow@13.0.0",
+      "component_id": "pypi:pillow@13.1.0",
       "name": "pillow",
-      "version": "13.0.0",
+      "version": "13.1.0",
       "type": "pypi_package",
       "profiles": [
         "native-parallax"
@@ -2957,7 +2957,7 @@
       "remediation_phase": "PR-LIC-01-IMPL",
       "unresolved_questions": "",
       "license_documents": [
-        "licenses/third_party/texts/pillow_licenses__LICENSE_6644596ba12c.txt"
+        "licenses/third_party/texts/pillow_licenses__LICENSE_db53f488a52e.txt"
       ],
       "document_coverage": "FULL_TEXT_VERIFIED"
     },

@@ -14,8 +14,9 @@ Contenedores y formatos (todo lo demás se RECHAZA con ``FormatoNoSoportadoError
   señal). Solo RGB/RGBA de **8 bits por canal**, comprobado sobre el layout real y no solo sobre el modo
   que Pillow informa: en un PNG el ``rawmode`` del tile (``RGB;16B`` es de 16 bits y Pillow lo abre como
   ``RGB``), y en un DDS sin comprimir las máscaras de canal (565, 1555 y 4444 serían cuantizados en
-  silencio, y R16G16 deja un canal en cero). Grises, paleta y 16 bits se rechazan.
-- **BC5**: guarda solo X e Y. Pillow 11.3.0, 12.3.0 y 13.0.0 lo devuelven como RGB con B = 0 (verificado
+  silencio, y R16G16 deja un canal en cero). Grises, paleta y 16 bits se rechazan. Desde Pillow 13.1.0 las
+  máscaras BGR y BGRA llegan como ``rawmode`` y sin los bits por píxel: esos se leen de la cabecera.
+- **BC5**: guarda solo X e Y. Pillow 11.3.0, 12.3.0, 13.0.0 y 13.1.0 lo devuelven como RGB con B = 0 (verificado
   ejecutando con un bloque armado a mano, NP-C0), así que Z se reconstruye como
   ``sqrt(1 − x² − y²)``. Los píxeles con ``x² + y² > 1`` quedan con Z = 0, se renormalizan y se
   cuentan en ``clamped_pixels``.
@@ -64,6 +65,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
+    from PIL import ImageFile
 
 __all__ = [
     "ArchivoNormalInvalidoError",
@@ -157,9 +159,10 @@ def exigir_dependencias() -> None:
 # verificados para normales (los formatos con pérdida las deforman).
 _CONTENEDORES_ADMITIDOS = ("PNG", "DDS")
 
-# Códecs del plugin DDS de Pillow (11.3.0, 12.3.0 y 13.0.0, verificado ejecutando): ``dds_rgb`` (DDS sin comprimir
-# con máscaras de la cabecera clásica) y ``raw`` (sin comprimir con cabecera DX10), ambos SIN pixel_format;
-# ``bcn`` para los de bloques, con pixel_format. Cualquier otro se rechaza: no está verificado.
+# Códecs del plugin DDS de Pillow (11.3.0, 12.3.0, 13.0.0 y 13.1.0, verificado ejecutando): ``dds_rgb`` (DDS sin
+# comprimir con máscaras de la cabecera clásica) y ``raw`` (sin comprimir con cabecera DX10 y, desde 13.1.0, también
+# la clásica con máscaras BGR o BGRA), ambos SIN pixel_format; ``bcn`` para los de bloques, con pixel_format.
+# Cualquier otro se rechaza: no está verificado.
 _CODECS_DDS_SIN_COMPRIMIR = frozenset({"dds_rgb", "raw"})
 _CODEC_DDS_BLOQUES = "bcn"
 # Formatos de bloques con prueba en tests/test_native_parallax_decode.py (bloques sintéticos armados a mano). ``BC1`` es ``DXT1`` con
@@ -168,13 +171,20 @@ _FORMATOS_DDS_DE_BLOQUES_VERIFICADOS = frozenset({"DXT1", "BC1", "BC5", "BC7"})
 _FORMATOS_DXT5 = frozenset({"DXT5", "BC3"})
 
 
-# Layouts de 8 bits por canal que Pillow entrega como RGB/RGBA (verificado ejecutando, Pillow 12.3.0 y 13.0.0): el
+# Layouts de 8 bits por canal que Pillow entrega como RGB/RGBA (verificado ejecutando, Pillow 12.3.0, 13.0.0 y 13.1.0): el
 # ``rawmode`` del tile de un PNG y de un DDS DX10 sin comprimir, y las máscaras de un DDS sin comprimir de
 # cabecera clásica (el códec ``dds_rgb`` acepta CUALQUIER máscara y reescala cada canal a 8 bits sin avisar).
 _RAWMODES_DE_8_BITS = frozenset({"RGB", "RGBA"})
 _MASCARAS_DE_8_BITS = frozenset({0xFF, 0xFF00, 0xFF0000, 0xFF000000})
-_CODECS_CON_RAWMODE = frozenset({"zip", "raw"})  # ``zip``: PNG; ``raw``: DDS DX10 sin comprimir
+_CODEC_DDS_RAW = "raw"
+_CODECS_CON_RAWMODE = frozenset({"zip", _CODEC_DDS_RAW})  # ``zip``: PNG; ``raw``: DDS sin comprimir
 _CODEC_DDS_MASCARAS = "dds_rgb"
+# Pillow 13.1.0 elige ``BGR`` o ``BGRA`` mirando SOLO las máscaras de la cabecera clásica: un X8R8G8B8 (32 bits, el cuarto
+# byte es relleno) lo lee de a 3 bytes y corre todos los colores sin ningún error (verificado ejecutando). Por eso el par
+# se completa con los bits por píxel de la cabecera; el valor es el ``rawmode`` con el que se lee bien. Otro par se rechaza.
+_RAWMODE_CORRECTO_POR_BITS = {("BGR", 24): "BGR", ("BGR", 32): "BGRX", ("BGRA", 32): "BGRA"}
+# ``dwRGBBitCount`` en un DDS: 4 bytes de firma, 72 hasta ``DDS_PIXELFORMAT`` y 12 dentro de ella.
+_DESPLAZAMIENTO_BITS_POR_PIXEL_DDS = 88
 
 
 def _tiles(imagen: object) -> tuple[tuple[str, object], ...]:
@@ -192,6 +202,24 @@ def _tiles(imagen: object) -> tuple[tuple[str, object], ...]:
     return tuple(pares)
 
 
+def _bits_por_pixel_dds(imagen: ImageFile.ImageFile) -> int | None:
+    """Bits por píxel que declara la cabecera del DDS abierto, sin mover la posición de lectura de Pillow.
+
+    Se lee del MISMO archivo abierto y no de la ruta: así la cabecera comprobada es la de los píxeles que se decodifican.
+    ``None`` si no se puede leer: el que llama rechaza el archivo.
+    """
+    archivo = imagen.fp
+    if archivo is None:
+        return None
+    posicion = archivo.tell()
+    try:
+        archivo.seek(_DESPLAZAMIENTO_BITS_POR_PIXEL_DDS)
+        crudo = archivo.read(4)
+    finally:
+        archivo.seek(posicion)
+    return int.from_bytes(crudo, "little") if len(crudo) == 4 else None
+
+
 def _mascaras_de_8_bits(args: object) -> bool:
     """``args`` del códec ``dds_rgb``: ``(bits por píxel, máscaras)`` con un byte entero por canal."""
     if not isinstance(args, tuple) or len(args) != 2:
@@ -205,13 +233,19 @@ def _mascaras_de_8_bits(args: object) -> bool:
     return un_byte_por_canal and len(set(mascaras)) == len(mascaras)
 
 
-def _ocho_bits_por_canal(tiles: tuple[tuple[str, object], ...]) -> bool:
-    """``True`` si TODOS los tiles son de 8 bits por canal. Lo que no se reconoce cuenta como que no lo es."""
+def _ocho_bits_por_canal(tiles: tuple[tuple[str, object], ...], bits_dds: int | None = None) -> bool:
+    """``True`` si TODOS los tiles son de 8 bits por canal. Lo que no se reconoce cuenta como que no lo es.
+
+    ``bits_dds``: bits por píxel de la cabecera, solo para un DDS. Sin ellos ``BGR`` y ``BGRA`` no se aceptan.
+    """
     if not tiles:
         return False
     for codec, args in tiles:
         if codec in _CODECS_CON_RAWMODE:
-            verificado = isinstance(args, str) and args in _RAWMODES_DE_8_BITS
+            verificado = isinstance(args, str) and (
+                args in _RAWMODES_DE_8_BITS
+                or (codec == _CODEC_DDS_RAW and (args, bits_dds) in _RAWMODE_CORRECTO_POR_BITS)
+            )
         elif codec == _CODEC_DDS_MASCARAS:
             verificado = _mascaras_de_8_bits(args)
         else:
@@ -220,6 +254,16 @@ def _ocho_bits_por_canal(tiles: tuple[tuple[str, object], ...]) -> bool:
         if not verificado:
             return False
     return True
+
+
+def _respetar_bits_por_pixel(imagen: ImageFile.ImageFile, bits_dds: int) -> None:
+    """Hace que Pillow avance los bytes que declara la cabecera (ver ``_RAWMODE_CORRECTO_POR_BITS``). Va antes de ``load()``."""
+    tiles = []
+    for tile in imagen.tile:
+        if tile.codec_name == _CODEC_DDS_RAW and isinstance(tile.args, str):
+            tile = tile._replace(args=_RAWMODE_CORRECTO_POR_BITS.get((tile.args, bits_dds), tile.args))
+        tiles.append(tile)
+    imagen.tile = tiles
 
 
 def _formato_de_pixel_dds(imagen: object) -> str | None:
@@ -247,15 +291,18 @@ def _exigir_formato_verificado(
     tiles: tuple[tuple[str, object], ...],
     formato_dds: str | None,
     dxt5: CanalesDXT5,
+    bits_dds: int | None,
 ) -> None:
     """Rechaza lo no verificado ANTES de decodificar los píxeles (``load()`` es lo caro y lo riesgoso)."""
     if formato not in _CONTENEDORES_ADMITIDOS:
         raise FormatoNoSoportadoError(f"{nombre}: contenedor '{formato}' no soportado (solo PNG y DDS)")
     if modo not in _MODOS_ADMITIDOS:
         raise FormatoNoSoportadoError(f"{nombre}: modo '{modo}' no soportado (se espera RGB o RGBA de 8 bits)")
-    if not _ocho_bits_por_canal(tiles):
+    if not _ocho_bits_por_canal(tiles, bits_dds):
+        bits = "" if bits_dds is None else f", {bits_dds} bits por píxel"
         raise FormatoNoSoportadoError(
-            f"{nombre}: {formato} con canales que no son de 8 bits ({list(tiles)!r}); se espera RGB o RGBA de 8 bits"
+            f"{nombre}: {formato} con canales que no son de 8 bits ({list(tiles)!r}{bits}); "
+            "se espera RGB o RGBA de 8 bits"
         )
     codecs = frozenset(codec for codec, _ in tiles)
     if formato == "DDS" and formato_dds in _FORMATOS_DXT5 and codecs == {_CODEC_DDS_BLOQUES} and modo == "RGBA":
@@ -356,7 +403,10 @@ class NormalDecoder:
                     modo = imagen.mode
                     tiles = _tiles(imagen)
                     formato_dds = _formato_de_pixel_dds(imagen) if formato == "DDS" else None
-                    _exigir_formato_verificado(ruta.name, formato, modo, tiles, formato_dds, self.dxt5)
+                    bits_dds = _bits_por_pixel_dds(imagen) if formato == "DDS" else None
+                    _exigir_formato_verificado(ruta.name, formato, modo, tiles, formato_dds, self.dxt5, bits_dds)
+                    if bits_dds is not None:
+                        _respetar_bits_por_pixel(imagen, bits_dds)
                     imagen.load()
                     pixeles = np.asarray(imagen)
         # Un DDS con FourCC o formato DXGI que Pillow no implementa lanza NotImplementedError al abrir.

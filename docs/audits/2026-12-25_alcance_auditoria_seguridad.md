@@ -203,9 +203,9 @@ pedido viene del chat de la GUI con el toggle prendido
   `docs/audits/2026-11-21_pr977_gateway_agent_reconnect.md` y sus dos hallazgos ya
   refutados, para no repetirlos.
 - CI: `.github/workflows/ci.yml:321` (bandit `-ll`), `:330`/`:344`/`:356`
-  (`pip-audit --strict` sobre los 3 locks), `:369` (`npm audit`). Excepciones abiertas y
-  fechadas: `orjson` (cerrada) y **`pillow` CVE-2026-137940** (abierta, vence
-  2027-01-31, `pending_ooda_status.md`). ¿El script de vigencia falla solo?
+  (`pip-audit --strict` sobre los 3 locks), `:369` (`npm audit`). Excepciones
+  fechadas: `orjson` (cerrada) y `pillow` CVE-2026-137940 (cerrada el
+  2027-01-02 con 13.1.0, `pending_ooda_status.md`).
 - Lo que **no** cubre el CI y vale más que el SAST: `bandit -ll` no ve inyección de
   argumentos hacia ejecutables ni confusión de rutas. Eso se audita a mano.
 
@@ -254,7 +254,7 @@ evidencia nueva. Sí verificar dos cosas:
   `SECURITY.md` dice que un texto nuevo las esquiva. Medirlas está bien; apoyarse en
   ellas para cerrar un hallazgo, no.
 - Vulnerabilidades de LOOT/xEdit/DynDOLOD/MO2 (fuera de alcance declarado).
-- Re-verificar `pillow`/`orjson` a mano: ya hay job y test de vigencia.
+- Re-verificar `pillow`/`orjson` a mano: ya hay job que los audita.
 
 ---
 

@@ -48,7 +48,7 @@ from sky_claw.local.native_parallax.integrate import (  # noqa: E402
 )
 from sky_claw.local.native_parallax.lote import ParametrosDelLote, _medir  # noqa: E402
 from sky_claw.local.native_parallax.metrics import acuerdo_normal  # noqa: E402
-from tests.test_native_parallax_decode import _bloque_bc5, _bloque_bc7_modo6, _dds  # noqa: E402
+from tests.test_native_parallax_decode import _bloque_bc5, _bloque_bc7_modo6, _dds, _dds_clasico  # noqa: E402
 from tests.test_native_parallax_integrate import _normal_del_coseno  # noqa: E402
 
 _RAIZ = pathlib.Path(__file__).resolve().parents[1]
@@ -108,7 +108,14 @@ def _png_rgba(ruta: pathlib.Path) -> None:
 
 
 def _dds_clasico_rgba(ruta: pathlib.Path) -> None:
-    """Códec ``dds_rgb``: Pillow escribe un DDS sin comprimir de cabecera clásica."""
+    """Códec ``dds_rgb``: cabecera clásica con las máscaras en orden RGBA, que Pillow lee por el camino general."""
+    rgb = _por_pixel(_rgb_por_bloque())
+    rgba = np.concatenate((rgb, np.full(rgb.shape[:2] + (1,), 40, dtype=np.uint8)), axis=-1)
+    ruta.write_bytes(_dds_clasico(0x41, 32, 0xFF, 0xFF00, 0xFF0000, 0xFF000000, rgba.tobytes(), lado=_LADO))
+
+
+def _dds_clasico_bgra(ruta: pathlib.Path) -> None:
+    """A8R8G8B8, el DDS sin comprimir que escribe Pillow: códec ``raw`` desde 13.1.0, ``dds_rgb`` hasta 13.0.0."""
     rgb = _por_pixel(_rgb_por_bloque())
     alfa = np.full(rgb.shape[:2] + (1,), 40, dtype=np.uint8)
     imagen.fromarray(np.concatenate((rgb, alfa), axis=-1), mode="RGBA").save(ruta, format="DDS")
@@ -166,6 +173,7 @@ _RECETAS_PNG: dict[str, Callable[[pathlib.Path], None]] = {"RGB": _png_rgb, "RGB
 _RECETAS: dict[str, Callable[[pathlib.Path], None]] = {
     **{f"DDS_{k}": v for k, v in _RECETAS_DE_BLOQUES.items()},
     **{f"DDS_{k}": v for k, v in _RECETAS_SIN_COMPRIMIR.items()},
+    "DDS_clasico_bgra": _dds_clasico_bgra,
     **{f"PNG_{k}": v for k, v in _RECETAS_PNG.items()},
 }
 
@@ -297,6 +305,15 @@ def test_hay_una_receta_por_cada_formato_que_el_decodificador_acepta() -> None:
     assert set(_RECETAS_SIN_COMPRIMIR) == decode._CODECS_DDS_SIN_COMPRIMIR
     assert set(_RECETAS_PNG) == set(decode._MODOS_ADMITIDOS)
     assert decode._CONTENEDORES_ADMITIDOS == ("PNG", "DDS")
+
+
+@pytest.mark.parametrize("codec", sorted(_RECETAS_SIN_COMPRIMIR))
+def test_cada_receta_sin_comprimir_usa_de_verdad_el_codec_que_nombra(tmp_path: pathlib.Path, codec: str) -> None:
+    # Pillow 13.1.0 cambió de códec una receta sin avisar: el nombre seguía diciendo ``dds_rgb`` y nadie lo recorría.
+    ruta = tmp_path / "n.dds"
+    _RECETAS_SIN_COMPRIMIR[codec](ruta)
+    with imagen.open(ruta) as abierta:
+        assert {nombre for nombre, _ in decode._tiles(abierta)} == {codec}
 
 
 def _parametros(modo: ModoNormalizacion, bordes: Bordes = Bordes.PERIODICOS) -> ParametrosDelLote:

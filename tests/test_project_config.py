@@ -722,8 +722,8 @@ def test_pillow_es_dependencia_dev_declarada_para_research_parallax() -> None:
     # declararla en ``PILLOW_ESTADOS`` (R7) y regenerar los dos locks.
     [pin] = list(pillow[0].specifier)
     assert pin.operator == "==" and "*" not in pin.version, f"pillow admite más de una versión: {pin}"
-    # 12.3.0 y anteriores tienen avisos de seguridad corregidos recién en 13.0.0 (ADR 0014).
-    assert Version(pin.version) >= Version("13.0.0"), f"pillow fija una versión con avisos de seguridad: {pin}"
+    # 13.0.0 tiene CVE-2026-137940, corregido en 13.1.0; las anteriores, más avisos (ADR 0014).
+    assert Version(pin.version) >= Version("13.1.0"), f"pillow fija una versión con avisos de seguridad: {pin}"
 
     with (REPO_ROOT / "uv.lock").open("rb") as file:
         en_uv_lock = [p["version"] for p in tomllib.load(file)["package"] if p["name"] == "pillow"]

@@ -164,7 +164,12 @@ ejecutando (Linux, `uv 0.11.32`, Pillow 11.3.0 y 12.3.0); lo que sigue sin verif
   rango y fallaron 19 tests: entrega los DDS clásicos de 8 bits con el códec `raw` (`BGR`/`BGRA`) en vez de `dds_rgb`,
   y acepta BC1 sRGB (DXGI 72). `decode.py` los rechaza. El ejecutable no cambia: sus locks ya fijaban 13.0.0. Subir a
   13.1.0 queda como cambio propio y es lo que permitiría retirar la excepción de CVE-2026-137940.
-- **BC5 llega sin Z.** Pillow 11.3.0, 12.3.0 y 13.0.0 decodifican BC5 como RGB con B = 0 (bloque armado a mano), así
+  **Actualización 2027-01-02 (13.1.0):** el extra, `[dev]` y los dos locks pasan a `pillow==13.1.0`, que corrige
+  CVE-2026-137940, y se retira la excepción del CI. `decode.py` acepta `BGR`/`BGRA` del códec `raw`, pero solo junto con los
+  bits por píxel que lee de la cabecera: 13.1.0 elige el códec mirando solo las máscaras y lee un X8R8G8B8 (32 bits sin
+  alfa) de a 3 bytes, con los colores corridos y sin ningún error (verificado ejecutando). Ese caso se decodifica como
+  `BGRX` y da lo mismo que con 13.0.0. BC1 sRGB se acepta igual que BC7 sRGB y R8G8B8A8 sRGB: los bytes no cambian.
+- **BC5 llega sin Z.** Pillow 11.3.0, 12.3.0, 13.0.0 y 13.1.0 decodifican BC5 como RGB con B = 0 (bloque armado a mano), así
   que `NormalDecoder` reconstruye `Z = sqrt(1 − x² − y²)`. BC5 con signo (BC5S) se rechaza.
 - **Entrada no confiable** (revisión de Codex en #756; los archivos vienen de mods). `NormalDecoder` solo
   acepta PNG y DDS; de los DDS de bloques, DXT1, BC5 y BC7 (los que tienen prueba), más los sin comprimir con

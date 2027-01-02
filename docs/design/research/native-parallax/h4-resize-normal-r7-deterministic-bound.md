@@ -529,7 +529,9 @@ desajuste queda registrado como decisión pendiente, no enmendado.
   para `13.0.0`, que reemplaza a `12.3.0` en el CI porque `pip-audit` reporta 8
   avisos sobre `12.3.0` corregidos solo en `13.0.0`: el gate de bit-exactitud
   pasa contra ese binario (verificado ejecutando en Linux) y su `Resample.c`
-  tampoco se auditó. El test fija la tabla de versiones (`PILLOW_ESTADOS`) y
+  tampoco se auditó. Y para `13.1.0`, que reemplaza a `13.0.0` por
+  CVE-2026-137940: el gate pasa contra ese binario (verificado ejecutando en
+  Linux) y su `Resample.c` difiere del de `13.0.0`. El test fija la tabla de versiones (`PILLOW_ESTADOS`) y
   rechaza cualquier otra, parches incluidos.
 - **Nada sobre JPEG.** El modelo trata la RGB decodificada como la verdad; el
   error de compresión JPEG no está acotado por `q/2`.
@@ -646,7 +648,7 @@ R7_WORST_CASE_PREMISE              = CONJECTURE_NOT_FALSIFIED   (gate #717 §6.1
 R7_IMPL_BOUND                      = asin(sqrt(3) * E_b / L)   (E_b = u*(2+L) + (2m+2n+8)*u_d, u = 2**-24)
 R7_IMPL_CERTIFIED_VERSION          = Pillow 11.3.0 @ 89f1f4626a2aaf5f3d5ca6437f41def2998fbe09 (Windows/AMD64; NO extrapolar a otras versiones)
 R7_PILLOW_CERTIFICATION            = BOUND_COMPUTATIONALLY_CERTIFIED   (SOLO para 11.3.0 @ 89f1f462, Windows/AMD64; NO extrapolar; el certificado numerico GLOBAL sigue BLOCKED por R7_NUMERIC_DERIVATION)
-R7_PILLOW_VERSIONES                = 11.3.0 CERTIFICADA; 12.3.0 OBSERVADA_NO_CERTIFICADA; 13.0.0 OBSERVADA_NO_CERTIFICADA   (el CI corrio 12.3.0 desde #756 y corre 13.0.x desde que 12.3.0 acumulo 8 avisos corregidos solo en 13.0.0; NO extrapolar: solo 11.3.0 esta certificada; otra version = recertificar o declararla)
+R7_PILLOW_VERSIONES                = 11.3.0 CERTIFICADA; 12.3.0 OBSERVADA_NO_CERTIFICADA; 13.0.0 OBSERVADA_NO_CERTIFICADA; 13.1.0 OBSERVADA_NO_CERTIFICADA   (el CI corrio 12.3.0 desde #756, 13.0.0 desde que 12.3.0 acumulo 8 avisos corregidos solo en 13.0.0, y corre 13.1.0 desde que corrige CVE-2026-137940; NO extrapolar: solo 11.3.0 esta certificada; otra version = recertificar o declararla)
 R7_SUFICIENTE_THRESHOLD_NUM        = 0.8660770023307574   (umbral peor caso CON margen de implementacion; +3.7725e-05 sobre el ideal)
 R7_SUFICIENTE_THRESHOLD_NUM_ESTRICTO = 0.8660773906537476 (normas del campo limpio y del cuantizado separadas, k = 2; +3.88e-07 sobre el anterior)
 R7_IMPL_TIGHTNESS                  = NOT_TIGHT   (holgura medida >= 4.4x; peor caso observado 1.37*u)

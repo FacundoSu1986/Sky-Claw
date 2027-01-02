@@ -186,7 +186,7 @@ Original verbatim license/NOTICE texts for every package are indexed by SHA-256 
 | Package | Version | Concluded License | Notes |
 |---|---|---|---|
 | `numpy` | `2.4.6` | `BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 AND Apache-2.0` | Full aggregated verbatim LICENSE preserved in `licenses/third_party/texts/` |
-| `pillow` | `13.0.0` | `MIT-CMU` | Full aggregated verbatim LICENSE preserved in `licenses/third_party/texts/` |
+| `pillow` | `13.1.0` | `MIT-CMU` | Full aggregated verbatim LICENSE preserved in `licenses/third_party/texts/` |
 
 Both executable profiles exclude Microsoft runtime DLLs. The native-parallax
 build compiles unmodified NumPy 2.4.6 sources for Windows x64, using NumPy's

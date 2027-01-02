@@ -101,13 +101,12 @@ dependencies = [
 native-parallax = [
     # <2.5: ver el comentario de ``dev`` (la línea 2.5.x exige Python >=3.12).
     "numpy>=1.26,<2.5",
-    # >=13.0: pip-audit --strict reporta 8 avisos sobre Pillow 12.3.0 (CVE-2026-112395, -112397, -112400,
-    # -112404, -112895, -112896, -112897, -112899) cuya única versión corregida es 13.0.0 (antes, 35 avisos
-    # sobre 11.3.0 corregidos entre 12.1.1 y 12.3.0); el lock del extra se audita en CI.
+    # >=13.1: 13.0.0 tiene CVE-2026-137940 (división entera en ``ImageMath``), corregido en 13.1.0. Las anteriores suman
+    # 8 avisos más sobre 12.3.0 y 35 sobre 11.3.0; el lock del extra se audita en CI.
     # ==: un rango deja que CI (pip) instale lo último publicado. Con ``<14``, Pillow 13.1.0 puso en rojo todos los
-    # PRs el día que salió (2027-01-02): entrega los DDS clásicos con otro códec y ``decode.py`` los rechaza. 13.0.0
-    # es la que fijan los dos locks y lleva el ejecutable; verificada en ADR 0014. Ancla: tests/test_project_config.py.
-    "pillow==13.0.0",
+    # PRs el día que salió (2027-01-02), porque entrega los DDS clásicos con otro códec. 13.1.0 es la que fijan los dos
+    # locks y lleva el ejecutable; ``decode.py`` se adaptó y verificó con ella (ADR 0014). Ancla: tests/test_project_config.py.
+    "pillow==13.1.0",
 ]
 dev = [
     "pytest>=7.4,<9",
@@ -156,7 +155,7 @@ dev = [
     # Misma versión que el extra ``native-parallax`` (ver su comentario): los tests deben correr con
     # la misma versión de Pillow que el producto, y dos rangos disjuntos harían irresoluble
     # ``uv sync --extra dev --extra native-parallax``.
-    "pillow==13.0.0",
+    "pillow==13.1.0",
 ]
 
 [tool.pytest.ini_options]
