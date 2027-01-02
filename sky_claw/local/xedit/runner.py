@@ -49,10 +49,9 @@ DEFAULT_QAC_TIMEOUT = 900
 # Only allow safe script names: alphanumeric, underscores, hyphens, dots.
 _SAFE_SCRIPT_NAME = re.compile(r"^[a-zA-Z0-9_\-]+\.pas$")
 
-# Only allow safe plugin names: alphanumeric, hyphens, underscores, spaces,
-# dots, with valid Skyrim extensions only (.esp, .esm, .esl).  Max 260 chars
-# (Windows MAX_PATH).
-_SAFE_PLUGIN_NAME = re.compile(r"^[a-zA-Z0-9_\- .]{1,255}\.(esp|esm|esl)$")
+# Una coma es parte del nombre (Bashed Patch, 0.esp). Cada plugin se pasa
+# como un solo argumento. \Z también rechaza el salto de línea final.
+_SAFE_PLUGIN_NAME = re.compile(r"^[a-zA-Z0-9_\- .,]{1,255}\.(esp|esm|esl)\Z")
 
 # Safe FormID pattern (hexadecimal, 8 characters, optional colon separator)
 _SAFE_FORM_ID = re.compile(r"^[0-9A-Fa-f]{6}:?[0-9A-Fa-f]{2}$")
