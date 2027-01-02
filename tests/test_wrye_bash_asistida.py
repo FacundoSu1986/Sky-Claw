@@ -1224,21 +1224,21 @@ async def test_un_testigo_imposible_no_prueba_frescura(tmp_path: pathlib.Path) -
 def test_un_byte_invalido_ajeno_al_plugin_vuelve_ilegible_el_archivo(tmp_path: pathlib.Path) -> None:
     """El decodificado era por entrada y con ``replace``: una línea corrupta se colaba."""
     _, plugins = _perfil_con_plugins(tmp_path, "")
-    plugins.write_bytes(f"# comentario roto \xff\n*Skyrim.esm\n*{BASHED_PATCH_NAME}\n".encode("latin-1"))
+    plugins.write_bytes(f"# comentario roto \x81\n*Skyrim.esm\n*{BASHED_PATCH_NAME}\n".encode("latin-1"))
 
     assert estado_en_plugins_txt(plugins, BASHED_PATCH_NAME) is EstadoEnPlugins.ILEGIBLE
 
 
-def test_la_lectura_concuerda_con_el_consumidor_aguas_abajo_en_utf8_invalido(tmp_path: pathlib.Path) -> None:
+def test_la_lectura_concuerda_con_el_consumidor_aguas_abajo_en_un_archivo_ilegible(tmp_path: pathlib.Path) -> None:
     """Concordancia con ``_plugins_habilitados``: mismo archivo, misma conclusión.
 
-    ``etapas_previas_lods`` (etapa 9) lee el mismo ``plugins.txt`` con ``utf-8-sig``
-    estricto y devuelve ``None``. Si esta etapa respondiera ``HABILITADO``, la 6 diría
-    que el patch está activo y la 9 se negaría a correr: dos verdades sobre el mismo
-    archivo.
+    ``etapas_previas_lods`` (etapa 9) lee el mismo ``plugins.txt`` y devuelve ``None`` si no
+    es UTF-8 ni la codificación de Windows (``\\x81`` no es nada en cp1252). Si esta etapa
+    respondiera ``HABILITADO``, la 6 diría que el patch está activo y la 9 se negaría a
+    correr: dos verdades sobre el mismo archivo.
     """
     _, plugins = _perfil_con_plugins(tmp_path, "")
-    plugins.write_bytes(b"*Skyrim.esm\n\xc3\x28\n*" + BASHED_PATCH_NAME.encode() + b"\n")
+    plugins.write_bytes(b"*Skyrim.esm\n\x81\x28\n*" + BASHED_PATCH_NAME.encode() + b"\n")
 
     assert _plugins_habilitados(plugins) is None
     assert estado_en_plugins_txt(plugins, BASHED_PATCH_NAME) is EstadoEnPlugins.ILEGIBLE

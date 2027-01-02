@@ -235,7 +235,7 @@ def _orden_de_grupos(tmp: pathlib.Path, _mp: pytest.MonkeyPatch) -> EvidenciaDeE
 
 
 def _plugins_ilegible(tmp: pathlib.Path, _mp: pytest.MonkeyPatch) -> EvidenciaDeEtapasPrevias:
-    rutas = _perfil(tmp, plugins=b"*" + BASHED.encode() + b"\n\xc3\x28\n*Synthesis.esp\n")
+    rutas = _perfil(tmp, plugins=b"*" + BASHED.encode() + b"\n\x81\x28\n*Synthesis.esp\n")
     return verificar_etapas_previas_de_lods(**_legado(rutas))
 
 
@@ -550,7 +550,7 @@ def test_con_perfil_no_se_lee_el_plugins_txt_por_ruta(
 
 @pytest.mark.parametrize("raices", [True, False], ids=["con_raices", "sin_game_ni_mo2"])
 @pytest.mark.parametrize(
-    "capturado", [None, b"*Skyrim.esm\n\xc3\x28\n*Synthesis.esp\n"], ids=["ausencia_probada", "ilegible"]
+    "capturado", [None, b"*Skyrim.esm\n\x81\x28\n*Synthesis.esp\n"], ids=["ausencia_probada", "ilegible"]
 )
 def test_plugins_capturado_ausente_o_ilegible_falla_cerrado_sin_volver_al_disco(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, raices: bool, capturado: bytes | None
@@ -654,7 +654,10 @@ _VARIANTES_DE_PLUGINS = {
     # libloadorder corta líneas SOLO en ``\n``: un ``\x0b`` no separa entradas. ``splitlines()`` sí lo hacía y
     # veía un ``*Synthesis.esp`` habilitado que el juego no carga.
     "separador_no_canonico": b"*Skyrim.esm\n*" + BASHED.encode() + b"\n*Otro.esp\x0b*Synthesis.esp\n",
-    "utf8_invalido": b"*Skyrim.esm\n\xc3\x28\n*Synthesis.esp\n",
+    # MO2 guarda los acentos con la codificación de Windows: no es UTF-8 y está sano.
+    "acento_de_windows": "*Espada Élfica.esp\n".encode("cp1252") + _COMPLETO,
+    # ``\x81`` no es nada ni en UTF-8 ni en cp1252.
+    "ilegible": b"*Skyrim.esm\n\x81\x28\n*Synthesis.esp\n",
 }
 
 
@@ -676,7 +679,13 @@ def test_legado_y_perfil_dan_la_misma_etapa7_para_los_mismos_bytes(tmp_path: pat
     con_perfil = _con_perfil(rutas, tmp_path, raices=False)
 
     assert legado.estado_de(DEPENDENCIA_ETAPA_7) is con_perfil.estado_de(DEPENDENCIA_ETAPA_7)
-    esperado_fresco = variante in {"bom", "crlf", "comentarios_y_vacias", "ultima_linea_sin_salto"}
+    esperado_fresco = variante in {
+        "bom",
+        "crlf",
+        "comentarios_y_vacias",
+        "ultima_linea_sin_salto",
+        "acento_de_windows",
+    }
     assert (legado.estado_de(DEPENDENCIA_ETAPA_7) is FRESH) is esperado_fresco
 
 

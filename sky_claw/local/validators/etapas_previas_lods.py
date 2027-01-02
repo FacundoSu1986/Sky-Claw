@@ -48,7 +48,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
-from sky_claw.local.loot.outcome import parse_load_order_bytes
+from sky_claw.local.loot.outcome import entradas_de_plugins
 from sky_claw.local.mo2.grass_overlay import hay_cache_de_pasto_visible
 from sky_claw.local.mo2.vfs_attestation import VfsAttestationError, parsear_modlist_bytes
 from sky_claw.local.tools import stage_readiness
@@ -288,25 +288,20 @@ def estados_para_publicar(
     return {dep: estado.value for dep, estado in normalizada.estados.items()}
 
 
-_BOM_UTF8 = b"\xef\xbb\xbf"
-
-
 def _plugins_habilitados_de_bytes(datos: bytes | None) -> list[str] | None:
     """Plugins habilitados, EN ORDEN, según los bytes de un ``plugins.txt``; ``None`` = no hay load order legible.
 
     El MISMO criterio que ``wrye_bash_asistida.estado_en_plugins_txt`` (concordancia anclada en
-    ``tests/test_wrye_bash_asistida.py``): BOM tolerado, el archivo ENTERO validado como UTF-8 estricto
-    y la sintaxis delegada en el parser canónico :func:`parse_load_order_bytes` (``*`` activa, ``#``
-    comenta, cortes SOLO en ``\\n``, como libloadorder). ``None`` (ausencia probada) no es «vacío».
+    ``tests/test_wrye_bash_asistida.py``): los dos leen con :func:`entradas_de_plugins` (BOM y acentos de
+    Windows admitidos, el archivo ENTERO validado, ``*`` activa, ``#`` comenta, cortes SOLO en ``\\n``,
+    como libloadorder). ``None`` (ausencia probada) no es «vacío».
     """
     if not isinstance(datos, bytes):
         return None
-    datos = datos.removeprefix(_BOM_UTF8)
     try:
-        datos.decode("utf-8")
+        return [nombre for nombre, activo in entradas_de_plugins(datos) if activo]
     except UnicodeDecodeError:
         return None
-    return [entrada.decode("utf-8").strip() for entrada, activo in parse_load_order_bytes(datos) if activo]
 
 
 def _plugins_habilitados_ordenados(plugins_txt: pathlib.Path) -> list[str] | None:

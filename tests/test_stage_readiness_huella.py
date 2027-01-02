@@ -65,6 +65,17 @@ def test_output_filtrado_tambien_en_loadorder(tmp_path: Path) -> None:
     assert huella_perfil(tmp_path, outputs_plugins=("Synthesis.esp",)) == inicial
 
 
+@pytest.mark.parametrize("codificacion", ["utf-8", "cp1252"])
+def test_un_plugin_con_eszett_no_se_confunde_con_el_output(tmp_path: Path, codificacion: str) -> None:
+    """``casefold`` iguala ``ß`` con ``ss``: deshabilitar ese plugin ajeno no cambiaba la huella."""
+    _perfil(tmp_path)
+    plugins = tmp_path / "plugins.txt"
+    plugins.write_bytes("*Skyrim.esm\r\n*NoGraßIAS.esp\r\n".encode(codificacion))
+    activo = huella_perfil(tmp_path, outputs_plugins=("NoGrassIAS.esp",))
+    plugins.write_bytes("*Skyrim.esm\r\nNoGraßIAS.esp\r\n".encode(codificacion))
+    assert huella_perfil(tmp_path, outputs_plugins=("NoGrassIAS.esp",)) != activo
+
+
 def test_apertura_del_perfil_no_puede_quedar_bloqueada_por_fifo(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -41,6 +41,7 @@ import pathlib
 from typing import TYPE_CHECKING
 
 from sky_claw.app.orchestrator.active_plugins import PluginListSource, parse_active_plugins
+from sky_claw.local.mo2.plugins_txt import texto_de_plugins
 from sky_claw.local.xedit.conflict_analyzer import ConflictAnalyzer, ConflictReport
 
 if TYPE_CHECKING:
@@ -126,7 +127,7 @@ class RecordConflictScanner:
                 lo_path = profile_dir / candidate
                 if lo_path.exists():
                     plugins = parse_active_plugins(
-                        lo_path.read_text(encoding="utf-8-sig"),
+                        texto_de_plugins(lo_path.read_bytes()),
                         source=source,
                     )
                     # Fallback propio de record-conflicts: un candidato que existe

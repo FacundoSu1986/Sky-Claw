@@ -591,14 +591,20 @@ def test_la_prueba_de_codificacion_cubre_todos_los_formatos_de_mods() -> None:
         (codecs.BOM_UTF8, "utf-8"),
         (codecs.BOM_UTF16_LE, "utf-16-le"),
         (codecs.BOM_UTF16_BE, "utf-16-be"),
+        (b"", "utf-16-le"),
+        (b"", "utf-16-be"),
+        (b"", "iso-8859-1"),
+        (b"", "windows-1252"),
+        (b"", "gb18030"),  # de varios bytes: el lector de XML solo no la acepta
     ],
 )
 async def test_preview_agente_e_instalacion_leen_el_mismo_fomod(
     instalacion: Any, monkeypatch: pytest.MonkeyPatch, sufijo: str, marca: bytes, codificacion: str
 ) -> None:
-    """Un XML con BOM y comentario inicial es válido aun sin declaración de codificación."""
+    """Un XML con BOM y comentario inicial es válido aun sin declaración. Los FOMOD viejos declaran la suya."""
     monkeypatch.setattr("rarfile.RarFile", _RarFalso)
-    xml = (
+    declaracion = "" if codificacion.startswith("utf-") else f'<?xml version="1.0" encoding="{codificacion}"?>\n'
+    xml = declaracion + (
         "<!-- configuración -->\n<config><moduleName>Magia del Ñire</moduleName>"
         '<requiredInstallFiles><file source="luz.esp" destination="luz.esp"/></requiredInstallFiles></config>'
     )
@@ -613,6 +619,33 @@ async def test_preview_agente_e_instalacion_leen_el_mismo_fomod(
     assert previa.has_fomod and previa.mod_name == resultado.mod_name
     assert agente["success"] and agente["files_to_install"] == ["luz.esp"]
     assert herramienta.read_fomod_xml(archivo) == xml
+
+
+@pytest.mark.parametrize(
+    "encabezado",
+    [
+        pytest.param("<?xml version='1.0' encoding = 'UTF-8' ?>", id="utf-8"),
+        pytest.param('<?xml version="1.0" encoding="utf-16"?>', id="utf-16 en un texto de 8 bits"),
+        pytest.param('<?xml version="1.0"?><!-- encoding="iso-8859-1" -->', id="encoding fuera del encabezado"),
+    ],
+)
+def test_un_fomod_en_utf8_se_sigue_leyendo_igual(encabezado: str) -> None:
+    xml = f"{encabezado}<config><moduleName>Ñire</moduleName></config>"
+    assert fomod_installer._decodificar_xml_fomod(xml.encode()) == xml
+
+
+@pytest.mark.parametrize("codificacion", ["klingon", "rot13", "utf-8-bogus"])
+def test_una_codificacion_que_no_existe_es_un_error_de_fomod(codificacion: str) -> None:
+    datos = f'<?xml version="1.0" encoding="{codificacion}"?><config/>'.encode()
+    with pytest.raises(FomodParseError, match="desconocida"):
+        fomod_installer._decodificar_xml_fomod(datos)
+
+
+@pytest.mark.parametrize("codificacion", ["ascii", "windows-1252", "undefined"])
+def test_un_texto_que_contradice_su_encabezado_es_un_error_de_fomod(codificacion: str) -> None:
+    datos = f'<?xml version="1.0" encoding="{codificacion}"?><config>'.encode() + b"\x81</config>"
+    with pytest.raises(FomodParseError, match="no es válido"):
+        fomod_installer._decodificar_xml_fomod(datos)
 
 
 @pytest.mark.parametrize("sufijo", sorted(_LECTORES_FOMOD))

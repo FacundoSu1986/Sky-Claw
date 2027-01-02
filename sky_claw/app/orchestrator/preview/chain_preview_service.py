@@ -40,6 +40,7 @@ from sky_claw.app.orchestrator.preview.manifest import (
     PreviewManifest,
     StageChangeSet,
 )
+from sky_claw.local.mo2.plugins_txt import texto_de_plugins_tolerante
 from sky_claw.local.tools.dyndolod_runner import ReadinessMode
 from sky_claw.local.tools.dyndolod_service import DynDOLODPipelineService
 from sky_claw.local.tools.dyndolod_workspace import Stage9Coordination, WorkspaceResuelto
@@ -339,7 +340,7 @@ class ChainPreviewService:
     async def _read_plugin_order(path: pathlib.Path) -> tuple[bytes, list[str]]:
         """Si falla la captura inicial, el preview falla antes de escanear o publicar."""
         contenido = await asyncio.to_thread(path.read_bytes)
-        text = contenido.decode("utf-8", errors="replace")
+        text = texto_de_plugins_tolerante(contenido)
         order: list[str] = []
         for raw in text.splitlines():
             line = raw.strip()

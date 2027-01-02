@@ -489,6 +489,7 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         "sky_claw/local/local_config.py",
         "sky_claw/local/mo2/mod_effectivity.py",
         "sky_claw/local/mo2/papelera.py",  # papelera de mods: guarda la entrada que le pasa `vfs`; solo nombra el modlist
+        "sky_claw/local/mo2/plugins_txt.py",  # codificación de plugins.txt: sólo aclara en el docstring que el modlist no entra
         "sky_claw/local/mo2/ganadores.py",  # recibe `enabled` ya normalizado por read_enabled_mods; solo lo nombra en el docstring
         "sky_claw/local/native_parallax/cli.py",  # NP-A0g: solo nombra el modlist en docstrings y ayuda; lo lee diagnostico_perfil
         "sky_claw/local/validators/preflight.py",

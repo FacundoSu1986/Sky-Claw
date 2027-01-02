@@ -15,6 +15,7 @@ import contextlib
 import logging
 import os
 import pathlib
+import re
 import shutil
 import tempfile
 import uuid
@@ -34,7 +35,7 @@ from sky_claw.app.security.path_validator import (
 )
 from sky_claw.local.espacio_extraccion import EspacioInsuficienteError, copiar_si_entra, extraccion_acotada
 from sky_claw.local.fomod.models import CompositeDependency
-from sky_claw.local.fomod.parser import FomodParseError, parse_fomod
+from sky_claw.local.fomod.parser import FomodParseError, parse_fomod_string
 from sky_claw.local.fomod.plugin_state import FileStateProvider
 from sky_claw.local.fomod.resolver import FomodResolver
 from sky_claw.local.thread_bridge import esperar_hilo_ininterrumpible
@@ -151,12 +152,34 @@ def _serialize_dependency(dependency: CompositeDependency | None) -> dict[str, A
     }
 
 
+#: La codificación que declara el encabezado ``<?xml … encoding="…"?>``: sólo vale en el primer byte del archivo.
+_ENCODING_DECLARADO = re.compile(rb"""<\?xml\s[^>]*?\sencoding\s*=\s*["']([A-Za-z][A-Za-z0-9._-]*)["']""")
+
+
+def _codificacion_del_xml(datos: bytes) -> str:
+    """La marca de orden de bytes y, si no hay, la declarada en el encabezado.
+
+    Un XML en UTF-16 sin marca se reconoce por el byte nulo de su primera letra. Un ``utf-16`` declarado en un texto
+    de 8 bits se contradice a sí mismo: se lee como UTF-8.
+    """
+    if datos.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return "utf-16"
+    if b"\0" in datos[:2]:
+        return "utf-16-be" if datos[0] == 0 else "utf-16-le"
+    declarada = _ENCODING_DECLARADO.match(datos)
+    if declarada is None or declarada[1].lower() in (b"utf-8", b"utf-16", b"utf-16le", b"utf-16be"):
+        return "utf-8-sig"
+    return declarada[1].decode("ascii")
+
+
 def _decodificar_xml_fomod(datos: bytes) -> str:
-    """Usa la marca de orden de bytes también al leer sin instalar (p. ej. Mysticism)."""
-    codificacion = "utf-16" if datos.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)) else "utf-8-sig"
+    """El mismo lector para ver las opciones y para instalar: UTF-16 (p. ej. Mysticism), ``iso-8859-1`` y demás."""
+    codificacion = _codificacion_del_xml(datos)
     try:
         return datos.decode(codificacion)
-    except UnicodeDecodeError as exc:
+    except LookupError as exc:
+        raise FomodParseError(f"fomod/ModuleConfig.xml declara una codificación desconocida: {codificacion}.") from exc
+    except UnicodeError as exc:
         raise FomodParseError(f"El texto de fomod/ModuleConfig.xml no es válido en {codificacion}.") from exc
 
 
@@ -547,7 +570,7 @@ class FomodInstaller:
         """Install using FOMOD configuration."""
         try:
             _exigir_xml_razonable(fomod_xml_path.stat().st_size)
-            config = parse_fomod(fomod_xml_path)
+            config = parse_fomod_string(_decodificar_xml_fomod(fomod_xml_path.read_bytes()))
         except FomodParseError as exc:
             return InstallResult(
                 mod_name=fallback_name,
@@ -716,7 +739,3 @@ class FomodInstaller:
                 )
 
         return copied
-
-
-# Re-import for preview
-from sky_claw.local.fomod.parser import parse_fomod_string  # noqa: E402

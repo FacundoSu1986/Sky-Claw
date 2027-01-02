@@ -69,7 +69,7 @@ import stat
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, TypeGuard
 
-from sky_claw.local.loot.outcome import parse_load_order_bytes
+from sky_claw.local.loot.outcome import entradas_de_plugins
 from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
 
 if TYPE_CHECKING:
@@ -533,23 +533,19 @@ def huella_de_artefacto(ruta: pathlib.Path) -> HuellaDeArtefacto:
 def estado_en_plugins_txt(plugins_txt: pathlib.Path, nombre: str) -> EstadoEnPlugins:
     """Estado de *nombre* en el ``plugins.txt`` del perfil.
 
-    Decodifica con ``utf-8-sig`` (la misma que el consumidor aguas abajo,
-    ``etapas_previas_lods._plugins_habilitados``: con BOM, un lector sin esa tolerancia
-    reporta ``AUSENTE`` sobre un perfil válido) y delega la SINTAXIS en
-    :func:`sky_claw.local.loot.outcome.parse_load_order_bytes`, cuya semántica está
-    verificada contra libloadorder (``*`` activa, ``#`` comenta, ``\\r\\n``/``\\n``
-    indistintos), en vez de escribir un segundo parser que pudiera divergir.
+    Lee con :func:`sky_claw.local.loot.outcome.entradas_de_plugins`, el mismo lector que el
+    consumidor aguas abajo (``etapas_previas_lods._plugins_habilitados``): tolera el BOM, acepta
+    la codificación de Windows con que MO2 guarda los acentos y delega la SINTAXIS en
+    ``parse_load_order_bytes``, cuya semántica está verificada contra libloadorder (``*``
+    activa, ``#`` comenta, ``\\r\\n``/``\\n`` indistintos), en vez de escribir un segundo parser que pudiera divergir.
 
     Si el archivo aparece más de una vez (el caso ``+X``/``-X`` duplicado de #835) gana
     ``HABILITADO``: alcanza con que UNA línea lo active para que el motor lo cargue.
 
     **Un byte inválido en cualquier parte del archivo lo vuelve** ``ILEGIBLE``: se valida
-    el archivo ENTERO como UTF-8 estricto antes de parsear. El decodificado era por
-    entrada y con ``errors="replace"``, así que una línea corrupta —incluso una que no
-    fuera el plugin buscado— se sustituía por U+FFFD y el archivo seguía respondiendo
-    ``HABILITADO``. El consumidor aguas abajo (``_plugins_habilitados``, ``utf-8-sig``
-    ``strict``) devuelve ``None`` para ese mismo archivo: dos lectores del mismo perfil
-    afirmando cosas distintas, y el de esta etapa era el optimista.
+    el archivo ENTERO antes de parsear ("no pude leer el perfil" jamás colapsa en "el plugin
+    no está"). El consumidor aguas abajo devuelve ``None`` para ese mismo archivo: si uno
+    fuera más optimista, dos lectores del mismo perfil afirmarían cosas distintas.
     """
     try:
         data = plugins_txt.read_bytes()
@@ -558,20 +554,15 @@ def estado_en_plugins_txt(plugins_txt: pathlib.Path, nombre: str) -> EstadoEnPlu
     except OSError:
         return EstadoEnPlugins.ILEGIBLE
 
-    # utf-8-sig, como el consumidor aguas abajo: sin esto, un BOM al inicio deja el
-    # nombre de la primera línea pegado a él y el plugin se reporta AUSENTE.
-    data = data.removeprefix(_BOM_UTF8)
-    # Validación ESTRICTA del archivo completo — el mismo criterio que utf-8-sig
-    # ``strict``: "no pude leer el perfil" jamás colapsa en "el plugin no está".
     try:
-        data.decode("utf-8")
+        entradas = entradas_de_plugins(data)
     except UnicodeDecodeError:
         return EstadoEnPlugins.ILEGIBLE
 
     objetivo = nombre.casefold()
     encontrado = False
-    for entrada, activo in parse_load_order_bytes(data):
-        if entrada.decode("utf-8").strip().casefold() != objetivo:
+    for entrada, activo in entradas:
+        if entrada.casefold() != objetivo:
             continue
         encontrado = True
         if activo:
