@@ -243,6 +243,7 @@ class _ConsultaEtapa6:
     resolver: Callable[[], pathlib.Path | None] | None
     recibo: ReciboEtapa6 | None = None
     captura: dict[str, bytes | None] | None = None
+    mods_dir: object = None
 
 
 class SynthesisPipelineService:
@@ -1248,11 +1249,12 @@ class SynthesisPipelineService:
             if consulta is not None:
                 consulta.recibo = recibo
                 consulta.captura = captura_actual
+                consulta.mods_dir = mods
             return evaluar_etapa6(
                 perfil=perfil,
                 game=game,
                 mo2=mo2,
-                mods_dir=mods if isinstance(mods, pathlib.Path) else None,
+                mods_dir=mods,
                 outputs_plugins=outputs_plugins,
                 grupos_synthesis=grupos,
                 outputs_mods=mods_salida,
@@ -1669,6 +1671,7 @@ class SynthesisPipelineService:
                                 settings_fingerprint,
                                 settings_profile.profile_group_names,
                                 runner._config.pipeline_settings_path,
+                                consulta.mods_dir,
                             )
                 except BaseException as exc:
                     # SnapshotTransactionLock cubre archivos que existían antes;

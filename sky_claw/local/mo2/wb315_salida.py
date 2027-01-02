@@ -27,6 +27,7 @@ from sky_claw.local.mo2.wb315_vista import Entrada
 from sky_claw.local.mo2.wrye_bash_contract import _path
 from sky_claw.local.tools import etapa6_testigos as testigos
 from sky_claw.local.tools import stage_readiness as dag
+from sky_claw.local.tools.grass_salida_dag import capturas_sin_cache_propia
 from sky_claw.local.tools.output_targets import bashed_patch_en_overlay
 from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME as ESP
 from sky_claw.local.validators.plugin_header import PluginHeaderError, read_plugin_header
@@ -258,8 +259,10 @@ def inspeccionar(
     previos = {_nombre(f) for a in ("plugins.txt", "loadorder.txt") for f in filas(post, a)}
     if previos & {p.lower() for p in plugins}:
         raise ValueError("Una salida posterior coincide con un plugin previo o con el Bashed Patch.")
-    libres, activas = posteriores.comparar_mods(post, actual)
     mods_dir = externo.validar_instancia(mo, juego, perfil.name)
+    # El inventario y el ganador siguen usando la lista íntegra, incluida la caché.
+    viva, previa = capturas_sin_cache_propia(perfil, actual, post, mods_dir=mods_dir, wb315=True)
+    libres, activas = posteriores.comparar_mods(previa, viva)
     esp = exigir_destino(mo, juego, publicado=reserva.sha256_salida)
     privado = exigir_privado(mo, perfil.name, reserva)
     activos = parsear_modlist_bytes(actual["modlist.txt"] or b"")

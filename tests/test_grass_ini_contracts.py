@@ -831,6 +831,8 @@ LECTORES_O_ATESTADORES_INI_GRASS: frozenset[str] = frozenset(
         # El servicio delega la escritura. La preparación vincula la huella y el pedido anuncia el cambio.
         "sky_claw/local/tools/grass_cache_service.py",
         "sky_claw/local/tools/grass_preparacion.py",
+        # Comprueba las rutas de los INI permitidos en la salida certificada y en el mod de GCH.
+        "sky_claw/local/tools/grass_salida_dag.py",
         "sky_claw/app/orchestrator/tool_strategies/generate_grass_cache.py",
         # PR-C grass cache: lee po3_SeasonsOfSkyrim.ini en solo lectura para armar el plan estacional.
         "sky_claw/local/tools/grass_preflight.py",

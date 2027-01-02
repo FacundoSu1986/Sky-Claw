@@ -15,6 +15,7 @@ import tempfile
 from collections.abc import Sequence
 
 from sky_claw.app.security.links import link_kind_or_raise, reject_unclassified_reparse_point
+from sky_claw.local.tools.grass_salida_dag import capturas_sin_cache_propia
 from sky_claw.local.tools.stage_readiness import (
     OUTPUTS_MODS_POSTERIORES,
     OUTPUTS_PLUGINS_POSTERIORES,
@@ -90,6 +91,7 @@ def guardar_recibos_synthesis(
     settings_sha256: str,
     grupos_del_perfil: tuple[str, ...],
     settings_path: pathlib.Path | None = None,
+    mods_dir: object = None,
 ) -> None:
     """El servicio llama dentro del lock, con el lote validado y antes de confirmar la publicación."""
     if capturar_perfil(perfil) != captura:
@@ -98,7 +100,8 @@ def guardar_recibos_synthesis(
     grupos = agrupar_salidas([ruta.name for ruta in salidas])
     # Una corrida parcial reemplaza sólo sus grupos. Los ESP de los otros grupos
     # habilitados siguen siendo salidas, igual que al verificar el perfil completo.
-    entradas = _entradas(captura, grupos_del_perfil)
+    (comparada,) = capturas_sin_cache_propia(perfil, captura, mods_dir=mods_dir)
+    entradas = _entradas(comparada, grupos_del_perfil)
     for grupo, miembros in grupos.items():
         datos = {
             "esquema": _ESQUEMA,
@@ -127,10 +130,16 @@ def verificar_recibos_synthesis(
     settings: pathlib.Path | None,
     raiz_administrada: pathlib.Path | None,
     obligatorio: bool,
+    mods_dir: pathlib.Path | None = None,
 ) -> None:
     """Recalcula la identidad por grupo sobre la misma captura que sustenta el resto del guard."""
     grupos = agrupar_salidas(salidas)
+    # Un recibo v1 anterior puede incluir la fila. Su identidad exacta sigue siendo válida.
     entradas = _entradas(captura, tuple(grupos))
+    alternativas = {entradas}
+    (comparada,) = capturas_sin_cache_propia(perfil, captura, mods_dir=mods_dir)
+    if comparada is not captura:
+        alternativas.add(_entradas(comparada, tuple(grupos)))
     sha_settings = None
     for grupo, miembros in grupos.items():
         archivos = [ganadores[nombre.lower()] for _, nombre in miembros]
@@ -162,7 +171,7 @@ def verificar_recibos_synthesis(
             raise ValueError(f"Recibo inválido para {grupo}.esp")
         if datos.get("perfil") != _perfil(perfil) or datos.get("perfil_synthesis") != perfil_synthesis:
             raise ValueError(f"{grupo}.esp fue generado para otro perfil. Volvé a ejecutar Synthesis.")
-        if datos.get("entradas") != entradas:
+        if not isinstance(datos.get("entradas"), str) or datos["entradas"] not in alternativas:
             raise ValueError(f"Cambiaron las entradas de {grupo}.esp. Volvé a ejecutar Synthesis.")
         if settings is None:
             raise ValueError(

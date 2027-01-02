@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 from sky_claw.app.security.links import link_kind_or_raise
 from sky_claw.local.loot.outcome import entradas_de_plugins, parse_load_order_bytes
 from sky_claw.local.mo2.plugins_txt import codificacion_de_plugins
+from sky_claw.local.tools.grass_salida_dag import capturas_sin_cache_propia
 from sky_claw.local.tools.wrye_bash_runner import BASHED_PATCH_NAME
 
 logger = logging.getLogger(__name__)
@@ -172,7 +173,7 @@ def evaluar_etapa6(
     perfil: pathlib.Path,
     game: pathlib.Path,
     mo2: pathlib.Path,
-    mods_dir: pathlib.Path | None,
+    mods_dir: object,
     outputs_plugins: Iterable[str],
     almacen: object,
     captura: dict[str, bytes | None],
@@ -230,8 +231,11 @@ def evaluar_etapa6(
             vista = salida.inspeccionar(mo2, game, perfil, recibo.wb315, recibo.captura, actual=actual, plugins=outputs)
             outputs = (*outputs, *vista.salidas.plugins)
             mods_salida = (*mods_salida, *vista.salidas.mods)
-        if huella_de_captura(actual, outputs_plugins=outputs, outputs_mods=mods_salida) != huella_de_captura(
-            recibo.captura, outputs_plugins=outputs, outputs_mods=mods_salida
+        comparada, previa = capturas_sin_cache_propia(
+            perfil, actual, recibo.captura, mods_dir=mods_dir, wb315=recibo.wb315 is not None
+        )
+        if huella_de_captura(comparada, outputs_plugins=outputs, outputs_mods=mods_salida) != huella_de_captura(
+            previa, outputs_plugins=outputs, outputs_mods=mods_salida
         ):
             return StageReadinessState.STALE
         plugins = actual["plugins.txt"]
@@ -243,7 +247,8 @@ def evaluar_etapa6(
         ):
             return StageReadinessState.STALE
         mods = () if actual["modlist.txt"] is None else parsear_modlist_bytes(actual["modlist.txt"])
-        ganador = bashed_patch_en_overlay(game=game, mo2=mo2, mods_dir=mods_dir, mods_habilitados=mods)
+        raiz_mods = mods_dir if isinstance(mods_dir, pathlib.Path) else None
+        ganador = bashed_patch_en_overlay(game=game, mo2=mo2, mods_dir=raiz_mods, mods_habilitados=mods)
         if ganador is None or not ganador.cobertura_completa:
             return StageReadinessState.STALE
         for componente in (ganador.ruta.parent, *ganador.ruta.parent.parents):
@@ -376,6 +381,7 @@ def evaluar_frescura_de_informe(
     outputs_plugins_extra: Iterable[str] = (),
     outputs_mods_extra: Iterable[str] = (),
     tx_loot: int | None = None,
+    mods_dir: object = None,
 ) -> StageReadinessState:
     """Compara la captura autenticada del informe contra el perfil VIVO.
 
@@ -409,6 +415,7 @@ def evaluar_frescura_de_informe(
             from sky_claw.local.mo2.wb315_salida import comprobar_salida_de_loot
 
             comparada = comprobar_salida_de_loot(perfil, actual, tx_loot, huella_base, efectivos)
+        comparada, guardada = capturas_sin_cache_propia(perfil, comparada, guardada, mods_dir=mods_dir)
         # Frescura SIMÉTRICA (mismo patrón que ``evaluar_etapa6``): se re-hashean
         # AMBOS lados con las mismas exclusiones. Los nombres dinámicos salen de
         # las dos capturas, así que un output preexistente o uno nuevo se excluye
@@ -503,6 +510,7 @@ async def evaluar_guard_etapa5(
     grupos_synthesis: Iterable[str] = (),
     outputs_plugins_extra: Iterable[str] = (),
     outputs_mods_extra: Iterable[str] = (),
+    mods_dir: object = None,
 ) -> VeredictoEtapa5:
     """Regla ÚNICA de los guards 5→6 y 5→8 (y de la etapa 9).
 
@@ -550,6 +558,7 @@ async def evaluar_guard_etapa5(
         outputs_plugins_extra=outputs_plugins_extra,
         outputs_mods_extra=outputs_mods_extra,
         tx_loot=tx_id,
+        mods_dir=mods_dir,
     )
     if estado is StageReadinessState.COMMITTED_FRESH:
         detalle = "el sort de LOOT está commiteado y el perfil activo sigue fresco"

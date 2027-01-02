@@ -122,4 +122,5 @@ def verificar_synthesis_activa(
         settings=configuracion.settings_path if configuracion else None,
         raiz_administrada=raiz_administrada if raiz_administrada and _propia(raiz_administrada) else None,
         obligatorio=exigir_administrado or exigir_recibo,
+        mods_dir=mods_dir,
     )

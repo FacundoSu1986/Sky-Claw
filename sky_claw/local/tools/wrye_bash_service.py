@@ -1128,11 +1128,16 @@ class WryeBashPipelineService:
             # COMMITTED de la MISMA TX que el último manifiesto (#1177) Y la
             # frescura vigente del perfil. El backend que construye repite
             # la comprobación tras el preflight y la adquisición del lock.
+            # El panel de lectura también admite una instancia sin resolver de mods.
+            # En ese caso se lee su metadata. Una raíz declarada pero inaccesible
+            # conserva su centinela y nunca habilita la carpeta portable.
+            resolver_mods = getattr(self._path_resolver, "get_mo2_mods_path_best_effort", None)
             veredicto = await evaluar_guard_etapa5(
                 journal=journal,
                 agent_id="loot-sorting-service",
                 raiz=perfil,
                 perfil=perfil,
+                mods_dir=resolver_mods() if resolver_mods is not None else None,
             )
         except Exception as exc:  # noqa: BLE001 — fallo de journal nunca libera la etapa
             logger.warning("No se pudo consultar el journal para el guard Stage 5→6: %s", exc)
