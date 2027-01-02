@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from sky_claw.app_context import AppContext
 from sky_claw.config import Config, SystemPaths
-from sky_claw.local.xedit.runner import XEditRunner
+from sky_claw.local.xedit.runner import XEditRunner, XEditValidationError
 
 
 @pytest.fixture
@@ -221,6 +221,42 @@ async def test_la_configuracion_no_amplia_las_raices_ni_admite_otro_binario(sesi
         assert str(invalido) not in respuesta["error"]
         assert not (invalido.parent / "Edit Scripts").exists()
     assert not llamadas
+
+
+@pytest.mark.parametrize("plugins", [[], ["-opcion.esp"], ["A.esm", "B.esl\n"], ["A.esm", "../B.esl"]])
+async def test_la_seleccion_privada_se_valida_antes_de_buscar_el_ejecutable(tmp_path: Path, plugins: list[str]) -> None:
+    runner = XEditRunner(tmp_path / "SSEEdit.exe", tmp_path, tmp_path, seleccion_privada=True)
+    with pytest.raises(XEditValidationError):
+        await runner.run_script("list_all_conflicts.pas", plugins)
+    assert not list(tmp_path.iterdir())
+
+
+async def test_la_carga_se_coteja_con_la_misma_seleccion_que_se_envio(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    exe = tmp_path / "SSEEdit.exe"
+    exe.touch()
+    runner = XEditRunner(exe, tmp_path, tmp_path, seleccion_privada=True)
+    solicitados = ["A.esm", "B.esl"]
+
+    async def proceso(args: list[str], **kwargs: Any) -> tuple[str, str, int, bool]:
+        archivo = next(Path(a[3:]) for a in args if a.startswith("-P:"))
+        assert archivo.read_bytes() == b"*A.esm\r\n*B.esl\r\n"
+        # El llamador reutiliza su lista mientras se espera al subproceso.
+        solicitados.pop()
+        return (
+            "[00:01] Background Loader: [A.esm] File loaded (CRC32:1A2B3C4D)\n"
+            "SUMMARY|total_conflicts=0|critical=0|minor=0\n",
+            "",
+            0,
+            True,
+        )
+
+    monkeypatch.setattr(runner, "_execute_headless", proceso)
+    with pytest.raises(XEditValidationError, match="carga"):
+        await runner.run_script("list_all_conflicts.pas", solicitados)
+    assert solicitados == ["A.esm"]
+    assert not list(tmp_path.glob("lectura-*"))
 
 
 async def test_no_acepta_un_resumen_valido_si_xedit_omitio_un_plugin(

@@ -872,8 +872,6 @@ class XEditRunner:
 
         # El caller declara la selección, nunca una ruta. También se aísla el
         # plugins.sseviewsettings que SSEEdit escribe al lado de la lista.
-        if not plugins or any(not _SAFE_PLUGIN_NAME.fullmatch(p) or p.startswith("-") for p in plugins):
-            raise XEditValidationError("La selección privada de xEdit requiere nombres de plugin válidos.")
         with tempfile.TemporaryDirectory(dir=self._output_dir.absolute(), prefix="lectura-") as carpeta:
             lista = pathlib.Path(carpeta) / "plugins.txt"
             contenido = "".join(f"*{p}\r\n" for p in plugins).encode("utf-8")
@@ -920,6 +918,9 @@ class XEditRunner:
             XEditValidationError: If inputs fail validation.
             XEditTimeoutError: If xEdit times out.
         """
+        # El archivo -P: y la comprobación de carga deben usar los mismos nombres
+        # aunque el llamador reutilice su lista mientras se espera a xEdit.
+        plugins = list(plugins)
         self._validate_inputs(script_name, plugins)
 
         if self._validator is not None:
@@ -1630,6 +1631,8 @@ class XEditRunner:
         if not _SAFE_SCRIPT_NAME.match(script_name):
             raise XEditValidationError(f"Invalid script name: {script_name!r}. Must match {_SAFE_SCRIPT_NAME.pattern}")
 
+        if self._seleccion_privada and (not plugins or any(p.startswith("-") for p in plugins)):
+            raise XEditValidationError("La selección privada de xEdit requiere nombres de plugin válidos.")
         for plugin in plugins:
-            if not _SAFE_PLUGIN_NAME.match(plugin):
+            if not _SAFE_PLUGIN_NAME.fullmatch(plugin):
                 raise XEditValidationError(f"Invalid plugin name: {plugin!r}. Must match {_SAFE_PLUGIN_NAME.pattern}")
