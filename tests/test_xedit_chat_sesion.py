@@ -12,7 +12,7 @@ import pytest
 from pydantic import ValidationError
 
 from sky_claw.app_context import AppContext
-from sky_claw.config import Config
+from sky_claw.config import Config, SystemPaths
 from sky_claw.local.xedit.runner import XEditRunner
 
 
@@ -60,7 +60,17 @@ async def sesion(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytes
 
     async def proceso(self: XEditRunner, args: list[str], **kwargs: Any) -> tuple[str, str, int, bool]:
         llamadas.append((self, args))
-        return "CONFLICT|00012345|Espada|WEAP|B.esl|A.esm\nSUMMARY|total_conflicts=1|critical=0|minor=1\n", "", 0, True
+        lineas = (
+            "[00:00] Background Loader: [A.esm] File loaded (CRC32:11223344)\n"
+            "[00:01] Background Loader: [B.esl] File loaded (CRC32:55667788)\n"
+            "CONFLICT|00012345|Espada|WEAP|B.esl|A.esm\nSUMMARY|total_conflicts=1|critical=0|minor=1\n"
+        )
+        (lista,) = [Path(a[3:]) for a in args if a.startswith("-P:")]
+        assert lista.parent.parent == SystemPaths.runtime_state_dir() / "xedit_chat"
+        assert lista.parent.name.startswith("lectura-")
+        assert lista.name == "plugins.txt"
+        assert lista.read_bytes() == b"*A.esm\r\n*B.esl\r\n"
+        return lineas, "", 0, True
 
     monkeypatch.setattr(XEditRunner, "_execute_headless", proceso)
     ctx = AppContext(
@@ -107,7 +117,8 @@ async def test_arranque_real_comparte_un_runner_y_stagea_el_script(sesion: Any) 
     for runner, args in llamadas:
         assert runner.xedit_path == exe
         assert args[0] == str(exe)
-        assert args[-2:] == SCRIPT["plugins"]
+        (lista,) = [Path(a[3:]) for a in args if a.startswith("-P:")]
+        assert not lista.parent.exists()
         assert "-script:list_all_conflicts.pas" in args
         assert f"-D:{exe.parents[1] / 'Skyrim' / 'Data'}" in args
     assert (exe.parent / "Edit Scripts" / "list_all_conflicts.pas").is_file()
@@ -117,8 +128,8 @@ async def test_sin_lista_usa_los_activos_del_perfil_de_la_sesion(sesion: Any) ->
     chat, _, llamadas = sesion
     respuesta = json.loads(await chat.execute(ANALISIS, {"profile": "Default"}))
     assert respuesta.get("total_conflicts") == 1, respuesta
-    assert llamadas[0][1][-2:] == ["A.esm", "B.esl"]
-    assert "Apagado.esp" not in llamadas[0][1]
+    assert len(llamadas) == 1
+    assert any(a.startswith("-P:") for a in llamadas[0][1])
 
 
 @pytest.mark.parametrize("sesion", ["sin_configurar"], indirect=True)
@@ -210,6 +221,31 @@ async def test_la_configuracion_no_amplia_las_raices_ni_admite_otro_binario(sesi
         assert str(invalido) not in respuesta["error"]
         assert not (invalido.parent / "Edit Scripts").exists()
     assert not llamadas
+
+
+async def test_no_acepta_un_resumen_valido_si_xedit_omitio_un_plugin(
+    sesion: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chat, exe, _ = sesion
+    listas: list[Path] = []
+
+    async def parcial(self: XEditRunner, args: list[str], **kwargs: Any) -> tuple[str, str, int, bool]:
+        listas.append(next(Path(a[3:]) for a in args if a.startswith("-P:")))
+        return (
+            "[00:01] Background Loader: [A.esm] File loaded (CRC32:1A2B3C4D)\n"
+            "[00:01] Background Loader: [B.esl] Loading file\n"
+            "SUMMARY|total_conflicts=0|critical=0|minor=0\n",
+            "",
+            0,
+            True,
+        )
+
+    monkeypatch.setattr(XEditRunner, "_execute_headless", parcial)
+    for nombre, args in ((ANALISIS, {}), (DIAGNOSTICO, SCRIPT)):
+        respuesta = json.loads(await chat.execute(nombre, args))
+        assert "carga" in respuesta["error"] and "total_conflicts" not in respuesta
+    assert len(set(listas)) == 2 and all(not archivo.parent.exists() for archivo in listas)
+    assert (exe.parents[1] / "MO2" / "profiles" / "Elegido" / "plugins.txt").read_bytes().startswith(b"\xef\xbb\xbf")
 
 
 async def test_la_cancelacion_del_proveedor_se_propaga(sesion: Any, monkeypatch: pytest.MonkeyPatch) -> None:

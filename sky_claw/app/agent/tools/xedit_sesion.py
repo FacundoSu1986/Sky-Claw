@@ -85,6 +85,7 @@ class ProveedorXEditLectura:
                 game_path=juego,
                 output_dir=SystemPaths.runtime_state_dir() / "xedit_chat",
                 path_validator=self._validator,
+                seleccion_privada=True,
             )
             self._clave = (exe, juego)
         return self._runner
