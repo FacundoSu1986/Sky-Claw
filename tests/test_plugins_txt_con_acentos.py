@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from sky_claw.app.agent.tools.system_tools import plugins_activos_xedit
 from sky_claw.app.orchestrator import plugin_limit_guard
 from sky_claw.app.orchestrator.preview.chain_preview_service import ChainPreviewService
 from sky_claw.local.loot.outcome import entradas_de_plugins
@@ -55,6 +56,13 @@ def _activos_del_lote(ruta: pathlib.Path) -> set[str]:
     return synthesis_runner._entradas_del_lote(config, ("Otro",), None, dentro_de_data=False)  # type: ignore[arg-type]
 
 
+def _activos_xedit(ruta: pathlib.Path) -> list[str]:
+    perfil = ruta.parent / "profiles" / "Elegido"
+    perfil.mkdir(parents=True)
+    (perfil / "plugins.txt").write_bytes(ruta.read_bytes())
+    return plugins_activos_xedit(SimpleNamespace(data_root=ruta.parent), perfil.name)
+
+
 def _diff(ruta: pathlib.Path) -> object:
     return synthesis_activacion.calcular_diff_de_captura(
         captura=_captura(ruta.read_bytes()), salidas=("Synthesis.esp",), administrada=False
@@ -68,6 +76,7 @@ def _minusculas(nombres: Any) -> set[str]:
 #: Lectores que devuelven los nombres: leen los tres o no sirven.
 LECTORES: dict[str, Callable[[pathlib.Path], Any]] = {
     "entradas_de_plugins": lambda r: [n for n, activo in entradas_de_plugins(r.read_bytes()) if activo],
+    "xEdit del chat": _activos_xedit,
     "etapa 9": etapas_previas_lods._plugins_habilitados_ordenados,
     "LOOT": loot_service._read_plugin_order,
     "fuentes de plugins": lambda r: [e.lstrip("*") for e in plugin_sources._read_entries(r) or ()],
@@ -135,6 +144,8 @@ def test_un_archivo_ilegible_se_sigue_rechazando(ilegible: pathlib.Path) -> None
         texto_de_plugins(ilegible.read_bytes())
     with pytest.raises(UnicodeDecodeError):
         entradas_de_plugins(ilegible.read_bytes())
+    with pytest.raises(UnicodeDecodeError):
+        _activos_xedit(ilegible)
     assert etapas_previas_lods._plugins_habilitados(ilegible) is None
     assert estado_en_plugins_txt(ilegible, "Synthesis.esp") is EstadoEnPlugins.ILEGIBLE
     with pytest.raises(synthesis_activacion.DiffDeActivacionError, match="no se pueden leer"):
@@ -193,6 +204,7 @@ def test_el_perfil_vfs_de_loot_lee_los_signos_que_latin1_no_tiene(tmp_path: path
 # ── Censo ────────────────────────────────────────────────────────────────────────
 #: Quién interpreta una lista de plugins y cómo resuelve la codificación. Un módulo nuevo rompe el censo a propósito.
 CENSO = {
+    "sky_claw/app/agent/tools/system_tools.py": "plugins_txt",
     "sky_claw/app/orchestrator/active_plugins.py": "recibe texto: lo decodifica quien llama",
     "sky_claw/app/orchestrator/plugin_limit_guard.py": "plugins_txt",
     "sky_claw/app/orchestrator/record_conflict_scan.py": "plugins_txt",
