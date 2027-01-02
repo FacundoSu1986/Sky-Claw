@@ -769,6 +769,34 @@ def test_la_identidad_de_telegram_se_verifica_contra_el_transporte() -> None:
             {"from": {"id": OPERADOR}, "chat": {"id": OPERADOR, "type": "private"}, "forward_from": {"id": 1}},
             id="forward_from",
         ),
+        pytest.param(
+            {
+                "from": {"id": OPERADOR},
+                "chat": {"id": OPERADOR, "type": "private"},
+                "forward_origin": {"type": "user", "date": 1, "sender_user": {"id": 999}},
+            },
+            id="forward_origin-bot-api-7",
+        ),
+        pytest.param(
+            {
+                "from": {"id": OPERADOR},
+                "chat": {"id": OPERADOR, "type": "private"},
+                "reply_to_message": {"message_id": 2, "forward_origin": {"type": "hidden_user", "date": 1}},
+            },
+            id="reply-a-forward_origin",
+        ),
+        pytest.param(
+            {"from": {"id": OPERADOR}, "chat": {"id": OPERADOR, "type": "private"}, "via_bot": {"id": 5}},
+            id="via_bot",
+        ),
+        pytest.param(
+            {"from": {"id": OPERADOR}, "chat": {"id": OPERADOR, "type": "private"}, "sender_chat": {"id": -1001}},
+            id="sender_chat",
+        ),
+        pytest.param(
+            {"from": {"id": OPERADOR}, "chat": {"id": OPERADOR, "type": "private"}, "external_reply": {"origin": {}}},
+            id="external_reply",
+        ),
         pytest.param({"from": {}, "chat": {"id": OPERADOR, "type": "private"}}, id="sin-from-id"),
         pytest.param({"from": {"id": str(OPERADOR)}, "chat": {"id": OPERADOR}}, id="id-como-texto"),
         pytest.param({"from": {"id": True}, "chat": {"id": OPERADOR}}, id="id-booleano"),
@@ -812,6 +840,13 @@ def test_la_identidad_de_telegram_acepta_un_callback_query() -> None:
         pytest.param(
             {"from": {"id": OPERADOR}, "message": {"forward_date": 1, "chat": {"id": OPERADOR}}}, id="reenviado"
         ),
+        pytest.param(
+            {
+                "from": {"id": OPERADOR},
+                "message": {"forward_origin": {"type": "user", "date": 1}, "chat": {"id": OPERADOR, "type": "private"}},
+            },
+            id="callback-forward_origin",
+        ),
     ],
 )
 def test_un_callback_query_no_autorizado_se_rechaza(callback: dict) -> None:
@@ -839,6 +874,15 @@ def test_la_verificacion_concuerda_con_el_guard_del_transporte() -> None:
         {"from": {"id": OPERADOR}, "chat": {"id": -100123, "type": "private"}},
         {"from": {"id": OPERADOR}, "chat": {"id": OPERADOR}, "forward_date": 1},
         {"from": {"id": OPERADOR}, "chat": {"id": OPERADOR}, "forward_from": {"id": 1}},
+        {"from": {"id": OPERADOR}, "chat": {"id": OPERADOR}, "forward_origin": {"type": "user", "date": 1}},
+        {"from": {"id": OPERADOR}, "chat": {"id": OPERADOR}, "via_bot": {"id": 5}},
+        {"from": {"id": OPERADOR}, "chat": {"id": OPERADOR}, "sender_chat": {"id": -1001}},
+        {"from": {"id": OPERADOR}, "chat": {"id": OPERADOR}, "external_reply": {"origin": {}}},
+        {
+            "from": {"id": OPERADOR},
+            "chat": {"id": OPERADOR},
+            "reply_to_message": {"message_id": 2, "forward_origin": {"type": "hidden_user", "date": 1}},
+        },
         {"from": {}, "chat": {"id": OPERADOR}},
         # La forma en que llega un botón: el guard del transporte recibe el
         # callback_query entero, así que las dos implementaciones tienen que

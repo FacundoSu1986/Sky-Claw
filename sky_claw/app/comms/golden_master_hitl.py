@@ -51,6 +51,9 @@ from sky_claw.app.security.network_gateway import (
     EgressViolationError,
     NetworkGatewayTimeoutError,
 )
+from sky_claw.app.security.telegram_reenvio import (
+    contiene_senales_de_reenvio_telegram as _contiene_senales_de_reenvio_o_canal,
+)
 from sky_claw.local.frozen_runtime import approval as _approval_module
 from sky_claw.local.frozen_runtime.autorizacion_hitl_transicion import (
     AutorizacionTransicionError,
@@ -116,19 +119,6 @@ _ETIQUETA_DECISION: dict[DecisionConsentimiento, str] = {
     DecisionConsentimiento.RECHAZAR: "RECHAZADA",
     DecisionConsentimiento.CANCELAR: "CANCELADA",
 }
-_CLAVES_REENVIO_ADICIONALES = (
-    "forward_date",
-    "forward_from",
-    "forward_origin",
-    "forward_from_chat",
-    "forward_from_message_id",
-    "forward_sender_name",
-    "is_automatic_forward",
-    "sender_chat",
-    "business_connection_id",
-    "via_bot",
-    "sender_business_bot",
-)
 _CLAVES_UPDATE_NO_MENSAJE = (
     "edited_message",
     "channel_post",
@@ -479,16 +469,6 @@ class _SolicitudCofre:
 
 def _es_entero_estricto(valor: object) -> bool:
     return isinstance(valor, int) and not isinstance(valor, bool)
-
-
-def _contiene_senales_de_reenvio_o_canal(obj: object) -> bool:
-    if not isinstance(obj, Mapping):
-        return False
-    for clave in _CLAVES_REENVIO_ADICIONALES:
-        if obj.get(clave) is not None:
-            return True
-    respuesta = obj.get("reply_to_message")
-    return isinstance(respuesta, Mapping) and _contiene_senales_de_reenvio_o_canal(respuesta)
 
 
 def _validar_forma_privada_strict(raw_update: Mapping[str, object]) -> None:

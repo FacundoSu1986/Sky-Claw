@@ -304,6 +304,14 @@ class WebApp:
                 rotating = True
                 reject_code = self._ws_ui_reject_code
                 reject_message = self._ws_ui_reject_message
+            elif not self._validate_ws_auth(request):
+                # SEC-13: el token validó antes de ``await ws.prepare(request)``, pero la
+                # rotación completa ocurrió mientras ``prepare`` estaba suspendido y ya
+                # bajó ``_token_rotating`` a ``False``. Revalidar bajo el lock evita
+                # admitir el token revocado y cierra con 1008 (no 4001) para reconectar.
+                rotating = True
+                reject_code = aiohttp.WSCloseCode.POLICY_VIOLATION
+                reject_message = b"Token rotated -- reconnect required"
             else:
                 self._ws_ui_clients.add(ws)
         if rotating:

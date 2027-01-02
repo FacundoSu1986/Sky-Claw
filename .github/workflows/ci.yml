@@ -378,9 +378,9 @@ jobs:
       - name: NPM ci (Telegram gateway)
         working-directory: sky_claw/app/comms/telegram_gateway_node
         run: npm ci
-      - name: Test agent reconnect (Telegram gateway)
+      - name: Test Telegram gateway (reconnect & allowlist)
         working-directory: sky_claw/app/comms/telegram_gateway_node
-        run: node --test tests/test_agent_reconnect.js
+        run: node --test tests/test_agent_reconnect.js tests/test_telegram_gateway_allowlist.js
       - name: NPM audit (Telegram gateway)
         working-directory: sky_claw/app/comms/telegram_gateway_node
         run: npm audit --audit-level=high
