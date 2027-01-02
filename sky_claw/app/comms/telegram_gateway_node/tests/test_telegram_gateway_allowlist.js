@@ -21,7 +21,8 @@ const OPERADOR = 123456789;
 const TERCERO = 987654321;
 const TOKEN_WS = "token-ws-sec12-test";
 
-function cargarGateway() {
+function cargarGateway(t) {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: 1700000000000 });
     let handlerTexto = null;
     let handlerConexion = null;
 
@@ -62,6 +63,7 @@ function cargarGateway() {
         require: (nombre) => modulos[nombre] ?? requireReal(nombre),
         __dirname: path.dirname(ENTRADA),
         Buffer,
+        Date,
         console: { log: () => {}, warn: () => {}, error: () => {} },
         process: {
             env: {
@@ -126,8 +128,8 @@ function armarCtx({ from, chat, texto = "hola", extra = {} }) {
     };
 }
 
-test("SEC-12: acepta mensaje directo del operador en chat privado limpio", async () => {
-    const { handlerTexto, handlerConexion } = cargarGateway();
+test("SEC-12: acepta mensaje directo del operador en chat privado limpio", async (t) => {
+    const { handlerTexto, handlerConexion } = cargarGateway(t);
     const enviados = await conectarDaemon(handlerConexion);
     const operador = { id: OPERADOR, is_bot: false, first_name: "Operador" };
     const privado = { id: OPERADOR, type: "private" };
@@ -153,8 +155,8 @@ test("SEC-12: acepta mensaje directo del operador en chat privado limpio", async
     assert.equal(comandos[0].payload.text, "estado del orden");
 });
 
-test("SEC-12: rechaza grupos, supergrupos, chat.id distinto y remitentes bot o terceros", async () => {
-    const { handlerTexto, handlerConexion } = cargarGateway();
+test("SEC-12: rechaza grupos, supergrupos, chat.id distinto y remitentes bot o terceros", async (t) => {
+    const { handlerTexto, handlerConexion } = cargarGateway(t);
     const enviados = await conectarDaemon(handlerConexion);
     const operador = { id: OPERADOR, is_bot: false, first_name: "Operador" };
     const tercero = { id: TERCERO, is_bot: false, first_name: "Tercero" };
@@ -178,8 +180,8 @@ test("SEC-12: rechaza grupos, supergrupos, chat.id distinto y remitentes bot o t
     assert.equal(comandos.length, 0);
 });
 
-test("SEC-12: rechaza todas las señales de reenvío y canal externo (directas y en reply_to_message)", async () => {
-    const { handlerTexto, handlerConexion } = cargarGateway();
+test("SEC-12: rechaza todas las señales de reenvío y canal externo (directas y en reply_to_message)", async (t) => {
+    const { handlerTexto, handlerConexion } = cargarGateway(t);
     const enviados = await conectarDaemon(handlerConexion);
     const operador = { id: OPERADOR, is_bot: false, first_name: "Operador" };
     const privado = { id: OPERADOR, type: "private" };
@@ -219,4 +221,49 @@ test("SEC-12: rechaza todas las señales de reenvío y canal externo (directas y
     const { ctx: limpio } = armarCtx({ from: operador, chat: privado, texto: "mensaje legítimo" });
     await handlerTexto(limpio);
     assert.equal(enviados.filter((m) => m.type === "command").length, 1);
+});
+
+test("el reloj simulado controla el límite de mensajes", async (t) => {
+    const { handlerTexto, handlerConexion } = cargarGateway(t);
+    const enviados = await conectarDaemon(handlerConexion);
+    const from = { id: OPERADOR, is_bot: false };
+    const chat = { id: OPERADOR, type: "private" };
+
+    for (let i = 0; i < 5; i++) {
+        await handlerTexto(armarCtx({ from, chat }).ctx);
+    }
+    const bloqueado = armarCtx({ from, chat });
+    await handlerTexto(bloqueado.ctx);
+    assert.equal(bloqueado.respuestas.length, 1);
+    assert.equal(enviados.filter((m) => m.type === "command").length, 5);
+
+    t.mock.timers.tick(12_000);
+    await handlerTexto(armarCtx({ from, chat }).ctx);
+    const comandos = enviados.filter((m) => m.type === "command");
+    assert.equal(comandos.length, 6);
+    assert.equal(comandos[5].metadata.timestamp - comandos[0].metadata.timestamp, 12_000);
+});
+
+test("el reloj simulado controla el plazo de autenticación", async (t) => {
+    const { handlerConexion } = cargarGateway(t);
+    const cierres = [];
+    const socket = () => ({
+        readyState: 1,
+        _handlers: {},
+        on(evento, cb) { this._handlers[evento] = cb; },
+        send: () => {},
+        close: (...args) => cierres.push(args),
+    });
+    const sinAutenticar = socket();
+    handlerConexion(sinAutenticar, { socket: { remoteAddress: "127.0.0.1" } });
+    t.mock.timers.tick(4_999);
+    assert.equal(cierres.length, 0);
+    t.mock.timers.tick(1);
+    assert.deepEqual(cierres, [[4001, "Authentication timeout"]]);
+
+    const autenticado = socket();
+    handlerConexion(autenticado, { socket: { remoteAddress: "127.0.0.1" } });
+    await autenticado._handlers.message(JSON.stringify({ type: "auth", token: TOKEN_WS }));
+    t.mock.timers.tick(5_000);
+    assert.equal(cierres.length, 1);
 });
