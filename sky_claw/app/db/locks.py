@@ -53,6 +53,7 @@ import contextlib
 import contextvars
 import logging
 import math
+import os
 import pathlib
 import sqlite3
 import threading
@@ -230,6 +231,21 @@ CREATE TABLE IF NOT EXISTS resource_locks (
 _COLUMNAS_DUENO_DE_LEASE = (("owner_token", "REAL"), ("owner_pid", "INTEGER"), ("owner_create_time", "REAL"))
 
 
+# Una versión anterior reasigna acquired_at sin escribir el dueño. El token puede repetirse entre
+# procesos, incluso en una retoma válida tras un retroceso del reloj. UPDATE OF detecta la toma aunque
+# todos los valores coincidan. La renovación sólo escribe expires_at y conserva el dueño.
+_INVALIDAR_DUENO_HEREDADO_SQL = """\
+CREATE TRIGGER IF NOT EXISTS resource_locks_invalidar_dueno_heredado
+AFTER UPDATE OF acquired_at ON resource_locks
+WHEN NEW.owner_token IS NOT NULL AND NEW.owner_token IS OLD.owner_token
+  AND NEW.owner_pid IS OLD.owner_pid AND NEW.owner_create_time IS OLD.owner_create_time
+BEGIN
+    UPDATE resource_locks SET owner_token = NULL, owner_pid = NULL, owner_create_time = NULL
+    WHERE resource_id = NEW.resource_id;
+END
+"""
+
+
 async def _crear_esquema_en_conn(conn: aiosqlite.Connection) -> None:
     """Crea ``resource_locks`` y le agrega las columnas del dueño si faltan (idempotente).
 
@@ -242,6 +258,7 @@ async def _crear_esquema_en_conn(conn: aiosqlite.Connection) -> None:
     for nombre, tipo in _COLUMNAS_DUENO_DE_LEASE:
         if nombre not in existentes:
             await conn.execute(f"ALTER TABLE resource_locks ADD COLUMN {nombre} {tipo}")
+    await conn.execute(_INVALIDAR_DUENO_HEREDADO_SQL)
 
 
 _ACQUIRE_SQL = """\
@@ -265,11 +282,14 @@ _RENEW_SQL = """\
 UPDATE resource_locks
 SET expires_at = ?
 WHERE resource_id = ? AND agent_id = ? AND acquired_at = ? AND expires_at > ?
+  AND owner_token = acquired_at AND owner_pid = ?
 """
 
 _RELEASE_SQL = """\
 DELETE FROM resource_locks
 WHERE resource_id = ? AND agent_id = ? AND acquired_at = ?
+  AND owner_token = acquired_at AND owner_pid = ?
+  AND (? = 0 OR owner_create_time = ?)
 """
 
 _RELEASE_ANY_SQL = """\
@@ -335,8 +355,8 @@ class LockInfo:
 # base. El token es SOLO identidad: tras un retroceso del reloj puede quedar por
 # delante de él, así que el vencimiento (``expires_at`` y el predicado de
 # ``_ACQUIRE_SQL``) se mide con la lectura real del reloj, nunca con el token.
-# Límite: dos PROCESOS distintos no comparten este estado; cerrarlo exigiría
-# una identidad persistida en ``resource_locks`` (cambio de esquema).
+# Dos procesos no comparten este contador. Por eso la renovación y la liberación comprueban
+# también el PID, y la recuperación contrasta el nacimiento del dueño que comprobó muerto.
 _CERROJO_DE_TOKENS = threading.Lock()
 _ULTIMO_TOKEN_POR_BASE: dict[str, float] = {}
 
@@ -776,6 +796,7 @@ class DistributedLockManager:
         agent_id: str,
         *,
         acquired_at: float | None = None,
+        dueno_muerto: tuple[int, float] | None = None,
     ) -> bool:
         """Release a lock held by the given agent.
 
@@ -794,6 +815,9 @@ class DistributedLockManager:
             and logs a warning: no production caller may omit it, and a
             silent no-op would leave the resource locked until the TTL
             expires (a 10-minute spurious contention incident).
+        dueno_muerto:
+            Sólo para recuperación. Exige que el PID y la hora de creación
+            del proceso muerto sigan en la fila al ejecutar el DELETE.
 
         Returns
         -------
@@ -819,7 +843,15 @@ class DistributedLockManager:
             # del lifecycle se propaga (política PROPAGATE): `_safe_release` lo
             # absorbe loggeando y la lease expira por TTL. Legacy: commit manual
             # actual intacto.
-            params = (resource_id, agent_id, acquired_at)
+            # El dueño normal sólo opera sobre su propio PID, incluso si al tomar el candado
+            # no pudo leer su fecha de creación. Recuperar otro PID exige la identidad completa.
+            if dueno_muerto is None:
+                pid, inicio = os.getpid(), None
+            else:
+                pid, inicio = dueno_muerto
+                if proceso_dueno_sigue_vivo(pid, inicio):
+                    return False
+            params = (resource_id, agent_id, acquired_at, pid, dueno_muerto is not None, inicio)
             if self._lifecycle is not None:
                 async with (
                     self._lifecycle.transaction(self._db_path) as conn,
@@ -898,7 +930,7 @@ class DistributedLockManager:
                     new_expires_at = now + ttl_seconds
                     async with conn.execute(
                         _RENEW_SQL,
-                        (new_expires_at, resource_id, agent_id, acquired_at, now),
+                        (new_expires_at, resource_id, agent_id, acquired_at, now, os.getpid()),
                     ) as cursor:
                         renewed = cursor.rowcount > 0
                 # commit del wrapper ya terminó acá
@@ -919,7 +951,7 @@ class DistributedLockManager:
                 conn = self._ensure_conn()
                 async with conn.execute(
                     _RENEW_SQL,
-                    (now + ttl_seconds, resource_id, agent_id, acquired_at, now),
+                    (now + ttl_seconds, resource_id, agent_id, acquired_at, now, os.getpid()),
                 ) as cursor:
                     renewed = cursor.rowcount > 0
                 await conn.commit()
