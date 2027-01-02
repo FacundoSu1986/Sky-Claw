@@ -51,6 +51,12 @@ async def async_copy2(src: pathlib.Path, dst: pathlib.Path) -> None:
 
 def _promover_staging(staging: pathlib.Path, destino: pathlib.Path) -> None:
     """Publica *staging* de forma atómica y restaura el destino si falla."""
+    staging_res = staging.resolve()
+    destino_res = destino.resolve()
+    if staging_res == destino_res or staging_res.is_relative_to(destino_res):
+        raise PathViolationError(
+            f"El destino de instalación {str(destino_res)!r} contiene o coincide con el staging {str(staging_res)!r}"
+        )
     respaldo = destino.with_name(f".{destino.name}.skyclaw-backup-{uuid.uuid4().hex}")
     tenia_destino = destino.exists() or destino.is_symlink()
     if tenia_destino:
@@ -592,7 +598,7 @@ class FomodInstaller:
         # The FOMOD content root is the parent of the fomod/ directory.
         content_root = fomod_xml_path.parent.parent
 
-        mod_dest = safe_join(mo2_mods_dir, mod_name)
+        mod_dest = safe_join(mo2_mods_dir, mod_name, allow_root=False)
         staging = pathlib.Path(tempfile.mkdtemp(prefix=".skyclaw-staging-", dir=mo2_mods_dir))
         try:
             if mod_dest.is_dir():
@@ -639,7 +645,7 @@ class FomodInstaller:
             content_root = extract_dir
 
         mod_name = assert_safe_component(mod_name, field="mod_name")
-        mod_dest = safe_join(mo2_mods_dir, mod_name)
+        mod_dest = safe_join(mo2_mods_dir, mod_name, allow_root=False)
         staging = pathlib.Path(tempfile.mkdtemp(prefix=".skyclaw-staging-", dir=mo2_mods_dir))
         copied: list[str] = []
         try:
@@ -656,7 +662,7 @@ class FomodInstaller:
                 if src_file.is_dir():
                     continue
                 rel = src_file.relative_to(content_root)
-                dest_file = safe_join(staging, rel)
+                dest_file = safe_join(staging, rel, allow_root=False)
 
                 await aiofiles.os.makedirs(dest_file.parent, exist_ok=True)
                 await async_copy2(src_file, dest_file)
@@ -719,7 +725,7 @@ class FomodInstaller:
                     child_rel = child.relative_to(src)
 
                     try:
-                        child_dest = safe_join(dest, child_rel)
+                        child_dest = safe_join(dest, child_rel, allow_root=False)
                     except PathViolationError as exc:
                         logger.critical("FOMOD child dest escapes sandbox — skipping: %s", exc)
                         continue
