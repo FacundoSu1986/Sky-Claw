@@ -544,6 +544,22 @@ async def resolve_fomod(
     )
 
 
+def plugins_activos_xedit(mo2: Any, profile: str) -> list[str]:
+    """Lee únicamente los plugins marcados por MO2 en el perfil de la sesión."""
+    from sky_claw.app.orchestrator.active_plugins import parse_active_plugins
+    from sky_claw.app.security.links import exigir_contencion_fisica, link_kind_or_raise
+    from sky_claw.app.security.path_validator import assert_safe_component
+    from sky_claw.local.mo2.plugins_txt import texto_de_plugins
+
+    assert_safe_component(profile, field="profile")
+    raiz = mo2.data_root
+    carpeta = exigir_contencion_fisica(raiz, raiz / "profiles" / profile, exigir_existencia=True)
+    archivo = carpeta / "plugins.txt"
+    if link_kind_or_raise(archivo) or not archivo.is_file():
+        raise OSError("No hay un plugins.txt legible en el perfil.")
+    return parse_active_plugins(texto_de_plugins(archivo.read_bytes()), source="plugins_txt")
+
+
 async def analyze_esp_conflicts(
     mo2: Any,
     xedit_runner: Any,
@@ -563,10 +579,10 @@ async def analyze_esp_conflicts(
         )
     target_plugins = plugins
     if target_plugins is None:
-        target_plugins = []
-        async for mod_name, enabled in mo2.read_modlist(profile):
-            if enabled and mod_name.endswith((".esp", ".esm", ".esl")):
-                target_plugins.append(mod_name)
+        try:
+            target_plugins = await asyncio.to_thread(plugins_activos_xedit, mo2, profile)
+        except (OSError, ValueError):
+            return json.dumps({"error": "No se pudo leer plugins.txt del perfil de MO2."})
     if not target_plugins:
         return json.dumps({"error": f"No plugins found for profile {profile!r}."})
     from sky_claw.local.xedit.conflict_analyzer import ConflictAnalyzer

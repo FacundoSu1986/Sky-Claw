@@ -228,6 +228,12 @@ async def test_el_tool_usa_el_perfil_de_sesion(tool: str, monkeypatch: pytest.Mo
     acá.
     """
     mo2 = _FakeMO2()
+
+    def plugins_del_perfil(instancia: _FakeMO2, profile: str) -> list[str]:
+        instancia.perfiles_vistos.append(("plugins.txt", profile))
+        return []
+
+    monkeypatch.setattr(system_tools, "plugins_activos_xedit", plugins_del_perfil)
     registry = _registry(
         registry=_FakeRegistry(),
         mo2=mo2,
