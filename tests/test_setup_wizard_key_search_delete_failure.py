@@ -453,7 +453,7 @@ def test_password_delete_error_con_ausencia_comprobada_es_benigno(harness: _Harn
 def test_fallo_de_lectura_impide_verificar_la_ausencia(harness: _Harness) -> None:
     esc = harness.build(
         stored={"search_api_key": SYN_OLD},
-        get_error=OSError("lectura indisponible"),
+        get_errors={"search_api_key": OSError("lectura indisponible")},
     )
     resultado = asyncio.run(esc.ejecutar(search_key=""))
 
@@ -535,6 +535,17 @@ def test_si_no_se_puede_leer_el_token_interno_no_se_guarda_ninguna_clave(
     assert "ws_auth_token" in avisos[0].getMessage()
     assert type(error).__name__ in avisos[0].getMessage()
     assert SYN_LEAK not in caplog.text
+
+
+def test_si_no_se_puede_leer_el_token_interno_tampoco_se_borra_la_clave_de_busqueda(harness: _Harness) -> None:
+    """El aviso dice que no se guardó nada: con la búsqueda vacía, su borrado también tiene que esperar."""
+    guardadas = {"search_api_key": SYN_OLD, "ws_auth_token": "token-vigente"}
+    esc = harness.build(stored=guardadas, get_errors={"ws_auth_token": OSError("lectura indisponible")})
+    resultado = asyncio.run(esc.ejecutar(search_key=""))
+
+    assert resultado.completed == []
+    assert resultado.backend.deletes == []
+    assert resultado.backend.store == guardadas
 
 
 @pytest.mark.parametrize("vigente", ["token-vigente", "", None])

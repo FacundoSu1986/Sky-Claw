@@ -497,23 +497,23 @@ class SetupWizardModal:
         # wizard sigue abierto. Las credenciales ya escritas no se revierten:
         # se informa que la aplicación puede haber quedado parcial.
         try:
-            # Un campo vacío en búsqueda es una intención explícita de desactivar.
-            # Se resuelve ANTES de escribir otros secretos para no mutar de más
-            # cuando el backend no permite confirmar el borrado.
-            if not search_key and not _desactivar_search_key():
-                ui.notify(
-                    "No se pudo desactivar la clave de búsqueda; el wizard sigue abierto para reintentar.",
-                    type="negative",
-                )
-                return
-
-            # Se lee ANTES de guardar nada: sin saber si ya hay un token no se
+            # Se lee ANTES de guardar o borrar nada: sin saber si ya hay un token no se
             # puede decidir si generarlo, y pisar el vigente cortaría la conexión.
             token_legible, ws_token = _leer_del_llavero("ws_auth_token")
             if not token_legible:
                 ui.notify(
                     "No se pudo leer el almacén de claves del sistema, así que no se guardó ninguna clave. "
                     "El asistente sigue abierto para reintentar.",
+                    type="negative",
+                )
+                return
+
+            # Un campo vacío en búsqueda es una intención explícita de desactivar.
+            # Se resuelve ANTES de escribir otros secretos para no mutar de más
+            # cuando el backend no permite confirmar el borrado.
+            if not search_key and not _desactivar_search_key():
+                ui.notify(
+                    "No se pudo desactivar la clave de búsqueda; el wizard sigue abierto para reintentar.",
                     type="negative",
                 )
                 return
