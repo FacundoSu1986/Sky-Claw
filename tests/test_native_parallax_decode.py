@@ -5,7 +5,7 @@ Qué se prueba y con qué evidencia:
 - PNG/uncompressed/BC1: el camino RGB. El vector se reescala a [-1, 1]³ y se renormaliza, igual que el
   oráculo ``research.authored_dataset.decode_normal_image`` (ADR 0014, decisión 2: el producto NO
   importa research; este test sí, como oráculo de equivalencia).
-- BC5: Pillow 11.3.0 lo decodifica como RGB con B = 0 (verificado ejecutando); el decodificador
+- BC5: Pillow lo decodifica como RGB con B = 0 (verificado ejecutando); el decodificador
   reconstruye Z = sqrt(1 − x² − y²) y cuenta los píxeles fuera del disco unidad (Z = 0).
 - BC7: bloques de modo 6 con índices en cero, armados a mano (colores sólidos).
 - Convención: la salida es DirectX; una fuente OpenGL se pasa a DirectX invirtiendo Y.
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import dataclasses
 import importlib.util
+import io
 import re
 import struct
 import sys
@@ -133,10 +134,12 @@ def _png_con_un_agregado(*, entre: bytes = b"", despues: bytes = b"") -> bytes:
     )
 
 
-def _dds_clasico(flags: int, bits: int, masc_r: int, masc_g: int, masc_b: int, masc_a: int, payload: bytes) -> bytes:
+def _dds_clasico(
+    flags: int, bits: int, masc_r: int, masc_g: int, masc_b: int, masc_a: int, payload: bytes, *, lado: int = 4
+) -> bytes:
     """DDS sin comprimir de cabecera clásica: el formato de píxel lo describen las máscaras de canal."""
     formato_de_pixel = struct.pack("<II4sIIIII", 32, flags, b"\0\0\0\0", bits, masc_r, masc_g, masc_b, masc_a)
-    cabecera = struct.pack("<7I", 124, _DDSD_BASICO, 4, 4, len(payload), 0, 1)
+    cabecera = struct.pack("<7I", 124, _DDSD_BASICO, lado, lado, len(payload), 0, 1)
     cabecera += b"\0" * 44 + formato_de_pixel + struct.pack("<5I", 0x1000, 0, 0, 0, 0)
     return b"DDS " + cabecera + payload
 
@@ -606,7 +609,7 @@ def test_dds_sin_comprimir_con_cabecera_dx10_se_acepta(tmp_path: Path) -> None:
 _BLOQUE_BC1 = struct.pack("<HHI", (16 << 11) | (32 << 5) | 31, 0, 0)
 
 
-@pytest.mark.parametrize("dxgi", [70, 71], ids=["bc1-typeless", "bc1-unorm"])
+@pytest.mark.parametrize("dxgi", [70, 71, 72], ids=["bc1-typeless", "bc1-unorm", "bc1-unorm-srgb"])
 def test_bc1_con_cabecera_dx10_decodifica_igual_que_dxt1(tmp_path: Path, dxgi: int) -> None:
     clasico = NormalDecoder().decode(_escribir(tmp_path, "a.dds", _dds(4, 4, _BLOQUE_BC1, fourcc=b"DXT1")))
 
@@ -627,6 +630,7 @@ _DXGI_ACEPTADOS: dict[int, str | None] = {
     29: None,  # R8G8B8A8_UNORM_SRGB
     70: "BC1",  # BC1_TYPELESS
     71: "BC1",  # BC1_UNORM
+    72: "BC1",  # BC1_UNORM_SRGB  (desde Pillow 13.1.0; los bytes son los mismos, igual que en 29 y 99)
     82: "BC5",  # BC5_TYPELESS
     83: "BC5",  # BC5_UNORM
     97: "BC7",  # BC7_TYPELESS
@@ -749,6 +753,42 @@ def test_dds_clasico_que_no_es_de_8_bits_por_canal_se_rechaza(
 
 
 @pytest.mark.parametrize(
+    ("flags", "bits", "mr", "mg", "mb", "ma"),
+    [caso[1:] for caso in _DDS_CLASICOS_DE_8_BITS],
+    ids=[caso[0] for caso in _DDS_CLASICOS_DE_8_BITS],
+)
+def test_dds_clasico_lee_cada_pixel_en_su_lugar(
+    tmp_path: Path, flags: int, bits: int, mr: int, mg: int, mb: int, ma: int
+) -> None:
+    """Dieciséis píxeles distintos: con uno solo repetido, una lectura corrida de a un byte puede pasar sin verse.
+
+    Pillow 13.1.0 elige el orden de los canales por las máscaras y no mira los bits por píxel, así que lee un X8R8G8B8 de a
+    3 bytes en vez de 4 y corre todos los colores sin ningún error.
+    """
+    colores = [(200 - 7 * i, 64 + 5 * i, 255 - 3 * i) for i in range(16)]
+    pixeles = b"".join(
+        sum(
+            valor * (mascara & -mascara) for mascara, valor in zip((mr, mg, mb, ma), (*color, 17), strict=True)
+        ).to_bytes(bits // 8, "little")
+        for color in colores
+    )
+    ruta = _escribir(tmp_path, "n.dds", _dds_clasico(flags, bits, mr, mg, mb, ma, pixeles))
+
+    resultado = NormalDecoder().decode(ruta)
+
+    esperado = np.array([_vector(color) for color in colores]).reshape(4, 4, 3)
+    np.testing.assert_allclose(resultado.normal, esperado, rtol=0, atol=1e-12)
+
+
+def test_dds_clasico_con_pixeles_de_menos_da_error_tipado(tmp_path: Path) -> None:
+    # X8R8G8B8 con datos para 24 bits por píxel: leído de a 3 bytes alcanzaría justo y parecería sano.
+    ruta = _escribir(tmp_path, "n.dds", _dds_clasico(_DDPF_RGB, 32, 0xFF0000, 0xFF00, 0xFF, 0, b"\x80" * 3 * 16))
+
+    with pytest.raises(ArchivoNormalInvalidoError):
+        NormalDecoder().decode(ruta)
+
+
+@pytest.mark.parametrize(
     "tiles",
     [
         (),
@@ -758,6 +798,8 @@ def test_dds_clasico_que_no_es_de_8_bits_por_canal_se_rechaza(
         (("zip", ["RGB"]),),
         (("zip", "RGB;16B"),),
         (("raw", "L"),),
+        (("raw", "BGR"),),  # sin los bits de la cabecera no se sabe si es de 24 o de 32
+        (("raw", "BGRA"),),
         (("dds_rgb", None),),
         (("dds_rgb", (32,)),),
         (("dds_rgb", (32, "mascaras")),),
@@ -772,6 +814,26 @@ def test_lo_que_no_se_reconoce_cuenta_como_que_no_es_de_8_bits(tiles: tuple[tupl
     assert decode._ocho_bits_por_canal(tiles) is False
 
 
+@pytest.mark.parametrize("rawmode", ["BGR", "BGRA"])
+@pytest.mark.parametrize("bits", [None, 0, 8, 16, 24, 32, 64])
+def test_bgr_solo_vale_en_un_dds_y_con_los_bits_que_le_corresponden(rawmode: str, bits: int | None) -> None:
+    permitido = (rawmode, bits) in {("BGR", 24), ("BGR", 32), ("BGRA", 32)}
+
+    assert decode._ocho_bits_por_canal((("raw", rawmode),), bits) is permitido
+    assert decode._ocho_bits_por_canal((("zip", rawmode),), bits) is False  # un PNG nunca es BGR
+
+
+def test_sin_la_cabecera_legible_no_hay_bits_por_pixel(tmp_path: Path) -> None:
+    assert decode._bits_por_pixel_dds(SimpleNamespace(fp=None)) is None
+    assert decode._bits_por_pixel_dds(SimpleNamespace(fp=io.BytesIO(b"DDS " + b"\0" * 86))) is None
+    with Image.open(
+        _escribir(tmp_path, "n.dds", _dds_clasico(_DDPF_RGB, 24, 0xFF0000, 0xFF00, 0xFF, 0, b"\0" * 48))
+    ) as im:
+        antes = im.fp.tell()
+        assert decode._bits_por_pixel_dds(im) == 24
+        assert im.fp.tell() == antes  # Pillow sigue leyendo desde donde estaba
+
+
 def test_un_tile_ilegible_falla_cerrado() -> None:
     # Si Pillow cambiara la forma de ``tile`` o de sus elementos, el decodificador debe rechazar y no suponer.
     assert decode._tiles(object()) == (("?", None),)
@@ -784,6 +846,7 @@ def test_un_tile_ilegible_falla_cerrado() -> None:
 def test_la_lista_cerrada_de_layouts_de_8_bits_esta_congelada() -> None:
     assert frozenset({"RGB", "RGBA"}) == decode._RAWMODES_DE_8_BITS
     assert frozenset({0xFF, 0xFF00, 0xFF0000, 0xFF000000}) == decode._MASCARAS_DE_8_BITS
+    assert decode._RAWMODE_CORRECTO_POR_BITS == {("BGR", 24): "BGR", ("BGR", 32): "BGRX", ("BGRA", 32): "BGRA"}
 
 
 # ---------------------------------------------------------------------------
