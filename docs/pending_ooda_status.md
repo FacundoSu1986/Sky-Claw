@@ -348,6 +348,18 @@
 > producto, verificado por historia de git y por lectura del código del Forge. **No** es una
 > reverificación integral del resto de la tabla.
 
+> **Avance parcial de T-27 y T-25 (2027-01-02).** La activación de pasto
+> en el perfil de prueba invalidaba el orden de LOOT, el parche de Wrye Bash
+> y la publicación de Synthesis. Las comparaciones de las etapas 5, 6 y 7
+> conservan la captura original y sólo apartan la caché del propio perfil
+> tras comprobar su certificado, manifiesto y contenido. El guard de
+> Synthesis reconoce también la activación del consumidor de la caché si
+> su carpeta sólo aporta los archivos previstos. WB315 sigue comprobando
+> las fuentes y el parche ganador. El contraste con 315 archivos reales
+> acredita las huellas de entrada. Faltan la cadena completa con LOD, el
+> aislamiento por herramienta y la aceptación de la matriz de T-25.
+> Ver `tests/test_cache_propia_etapas_previas.py`.
+
 La narrativa fechada, las refutaciones y la secuencia completa de decisiones se
 preservan en el [historial OODA de julio de
 2026](audits/2026-07_historial_ooda.md). Antes de iniciar un ítem, volver a

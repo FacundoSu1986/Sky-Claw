@@ -419,6 +419,9 @@ KNOWN_MODLIST_CENSUS: dict[str, set[str]] = {
         # Compara las filas del recibo con las vigentes y usa las habilitadas sólo como CONJUNTO. La prioridad la
         # interpreta `wb315_salida` (familia A), que exige los mismos ganadores para todas las fuentes.
         "sky_claw/local/mo2/wb315_posteriores.py",
+        # Sólo compara fotos del perfil. Aparta una salida certificada sin inferir la prioridad
+        # de los proveedores ni escribir la lista. El ganador lo verifica cada consumidor.
+        "sky_claw/local/tools/grass_salida_dag.py",
         "sky_claw/local/fomod/plugin_state.py",
         "sky_claw/local/mo2/vfs.py",
         "sky_claw/local/mo2/vfs_attestation.py",

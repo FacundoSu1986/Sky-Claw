@@ -2115,6 +2115,7 @@ class GrassCacheService:
                 agent_id=self.LOOT_AGENT_ID,
                 raiz=perfil,
                 perfil=perfil,
+                mods_dir=getattr(self._profile_manager, "mods_dir", None),
             )
         except Exception as exc:  # noqa: BLE001 — fallo de journal nunca libera la etapa
             logger.warning("No se pudo consultar el journal para el guard Stage 5→8: %s", exc)

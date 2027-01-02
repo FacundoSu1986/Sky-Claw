@@ -441,6 +441,7 @@ class ExecuteSynthesisPipelineStrategy:
                 settings=configuracion.settings_path,
                 raiz_administrada=None,
                 obligatorio=True,
+                mods_dir=raices.mods_dir,
             )
             if self._profile_getter() != perfil or capturar_perfil(directorio) != captura:
                 raise ValueError("El perfil activo cambió al comprobar la publicación anterior")
