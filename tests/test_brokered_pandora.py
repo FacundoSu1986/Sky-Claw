@@ -19,6 +19,7 @@ import asyncio
 import contextlib
 import functools
 import hashlib
+import inspect
 import json
 import pathlib
 from types import SimpleNamespace
@@ -449,11 +450,12 @@ async def test_sin_plugins_txt_legible_el_job_no_se_arma(tmp_path: pathlib.Path)
 # ---------------------------------------------------------------------------
 
 BARRERA = "_CONTENCION_PANDORA_VERIFICADA"
+CAMPOS_BROKER = tuple(n for n in inspect.signature(resolve_pandora_lanzador).parameters if n != "backend")
 
 
 @pytest.fixture
-def barrera_levantada(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(brokered_pandora, BARRERA, True)
+def barrera_baja(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(brokered_pandora, BARRERA, False)
 
 
 def _resolver(backend: object, **cambios: Any) -> object:
@@ -471,15 +473,16 @@ def _resolver(backend: object, **cambios: Any) -> object:
     return resolve_pandora_lanzador(**kwargs)
 
 
-def test_la_barrera_es_un_literal_bajo_hasta_el_rig() -> None:
-    """Se levanta en un PR propio, con evidencia de rig: nunca como efecto lateral ni por configuración."""
+def test_la_barrera_es_un_unico_literal_true_tras_el_rig() -> None:
+    """M0–M5 permiten elegir el broker. La configuración no puede levantar la barrera por su cuenta."""
     arbol = ast.parse((PAQUETE / "local/mo2/brokered_pandora.py").read_text(encoding="utf-8"))
     valores = [
         nodo.value
         for nodo in arbol.body
         if isinstance(nodo, ast.Assign) and any(ast.unparse(t) == BARRERA for t in nodo.targets)
     ]
-    assert [ast.literal_eval(valor) for valor in valores] == [False]
+    assert len(valores) == 1
+    assert ast.literal_eval(valores[0]) is True
 
 
 @pytest.mark.parametrize("valor", ["standalone", " Standalone "])
@@ -488,15 +491,15 @@ def test_standalone_no_devuelve_lanzador(valor: str) -> None:
 
 
 @pytest.mark.parametrize("valor", ["brokered", "BROKERED", "otro", "", None, 3])
+@pytest.mark.usefixtures("barrera_baja")
 def test_con_la_barrera_baja_todo_pedido_no_standalone_falla_cerrado(valor: object) -> None:
     assert isinstance(_resolver(valor), VfsRequiredPandoraLanzador)
 
 
-@pytest.mark.usefixtures("barrera_levantada")
-def test_con_la_barrera_levantada_solo_brokered_completo_construye_el_lanzador() -> None:
+def test_solo_brokered_completo_construye_el_lanzador_sin_forzar_la_barrera() -> None:
     assert isinstance(_resolver("brokered"), BrokeredPandoraLanzador)
     assert isinstance(_resolver("otro"), VfsRequiredPandoraLanzador)
-    for faltante in ("broker", "instance_id", "profile", "data_root", "mods_dir", "install_root", "virtual_data_dir"):
+    for faltante in CAMPOS_BROKER:
         assert isinstance(_resolver("brokered", **{faltante: None}), VfsRequiredPandoraLanzador), faltante
 
 
@@ -705,12 +708,21 @@ async def test_la_salida_anterior_solo_vuelve_si_pandora_termino(
         journal.commit_transaction.assert_not_awaited()
 
 
+@pytest.mark.parametrize("faltante", [None, *CAMPOS_BROKER])
 async def test_pedir_brokered_sin_poder_cumplirlo_no_muta_nada(
-    tmp_path: pathlib.Path, gestores: dict[str, Any], caplog: pytest.LogCaptureFixture
+    tmp_path: pathlib.Path,
+    gestores: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    faltante: str | None,
 ) -> None:
     esc = _escenario(tmp_path)
     _generacion_anterior(esc)
-    guardia = _resolver("brokered")
+    if faltante is None:
+        monkeypatch.setattr(brokered_pandora, BARRERA, False)
+        guardia = _resolver("brokered")
+    else:
+        guardia = _resolver("brokered", **{faltante: None})
     assert isinstance(guardia, VfsRequiredPandoraLanzador)
     runner = PandoraRunner(PandoraConfig(pandora_exe=esc.exe, game_path=esc.juego, lanzador=guardia))
     journal = _journal()
@@ -722,7 +734,10 @@ async def test_pedir_brokered_sin_poder_cumplirlo_no_muta_nada(
         ).generate_animations()
 
     assert resultado["success"] is False
-    assert BARRERA in resultado["message"] and "standalone" in resultado["message"]
+    if faltante is None:
+        assert BARRERA in resultado["message"] and "standalone" in resultado["message"]
+    else:
+        assert "Pandora no se lanza fuera de MO2" in resultado["message"]
     con_etapa = [vars(r) for r in caplog.records if hasattr(r, "pipeline_stage")]
     assert con_etapa and all(r.get("tx_id", "ausente") is None for r in con_etapa), "sin transacción, tx_id va en None"
     local.assert_not_awaited()
@@ -743,7 +758,6 @@ def _mo2(esc: SimpleNamespace) -> SimpleNamespace:
     return SimpleNamespace(data_root=esc.mo2, mods_dir=esc.mo2 / "mods", install_root=esc.mo2, root=esc.mo2)
 
 
-@pytest.mark.usefixtures("barrera_levantada")
 def test_app_context_resuelve_el_lanzador_desde_la_clave_de_la_config(tmp_path: pathlib.Path) -> None:
     from sky_claw.app_context import AppContext
 

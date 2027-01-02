@@ -187,9 +187,10 @@ does not see the mods of the profile. `pandora_backend = "brokered"` runs it
 inside MO2; only the launch changes (`sky_claw/local/tools/pandora_lanzador.py`),
 the output, lock, journal and rollback stay the same. The worker refuses to run
 if another copy of `Settings.json` shadows the pinned one, and nothing is
-restored while Pandora may still be alive. It is off until the real rig run
-(`_CONTENCION_PANDORA_VERIFICADA` in `sky_claw/local/mo2/brokered_pandora.py`):
-asking for it today fails closed, it never falls back to standalone. Anchor:
+restored while Pandora may still be alive. The [Windows M0–M5 checks](../../docs/validation/2026-12-31_pandora_smoke_rig/RESULTADOS.md)
+and owner approval enabled the brokered option (`_CONTENCION_PANDORA_VERIFICADA`
+in `sky_claw/local/mo2/brokered_pandora.py`). `standalone` remains the default.
+An explicit brokered request fails closed if unavailable and never falls back to standalone. Anchor:
 `tests/test_brokered_pandora.py`.
 
 Which exact severity Pandora uses for a node reversion is
