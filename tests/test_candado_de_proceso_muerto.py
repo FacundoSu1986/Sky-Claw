@@ -27,7 +27,7 @@ import psutil
 import pytest
 
 from sky_claw.app.core.db_lifecycle import DatabaseLifecycleManager
-from sky_claw.app.db.locks import DistributedLockManager, LockAcquisitionError
+from sky_claw.app.db.locks import DistributedLockManager, LockAcquisitionError, LockInfo
 from sky_claw.local.tools import bodyslide_operador as bo
 from sky_claw.local.tools import rollback_reconciler as rr
 from sky_claw.local.tools.bodyslide_journal import AlmacenDeJournal, Veredicto
@@ -72,12 +72,17 @@ def _gestor(base: pathlib.Path, **extra: Any) -> DistributedLockManager:
     return DistributedLockManager(base, max_retries=1, backoff_base=0.01, backoff_max=0.02, **extra)
 
 
-@pytest.fixture
-async def gestor(base: pathlib.Path) -> Any:
-    manager = _gestor(base)
-    await manager.initialize()
-    yield manager
-    await manager.close()
+@pytest.fixture(params=[False, True], ids=["conexion_propia", "lifecycle"])
+async def gestor(base: pathlib.Path, request: pytest.FixtureRequest) -> Any:
+    lifecycle = DatabaseLifecycleManager() if request.param else None
+    manager = _gestor(base, lifecycle=lifecycle)
+    try:
+        await manager.initialize()
+        yield manager
+    finally:
+        await manager.close()
+        if lifecycle is not None:
+            await lifecycle.shutdown_all()
 
 
 def _morir_con_el_candado(base: pathlib.Path, recurso: str = RECURSO) -> None:
@@ -131,6 +136,9 @@ async def test_la_lease_de_un_proceso_que_murio_se_reconoce_y_sigue_excluyendo(
     info = await gestor.get_lock_info(RECURSO)
     assert info is not None and not info.is_expired
     assert info.de_un_proceso_muerto is True
+    # Una operación ordinaria de otro proceso carece de la autoridad del barrido.
+    assert not await gestor.renew_lock(RECURSO, info.agent_id, acquired_at=info.acquired_at)
+    assert not await gestor.release_lock(RECURSO, info.agent_id, acquired_at=info.acquired_at)
     with pytest.raises(LockAcquisitionError):
         await gestor.acquire_lock(RECURSO, "bodyslide-tool")
 
@@ -150,6 +158,104 @@ async def test_una_version_anterior_que_retoma_el_candado_no_hereda_al_muerto(
     assert info.dueno is None
     assert info.de_un_proceso_muerto is False
     assert await _barrer(gestor, con_pruebas_propias=True) == (False, ["prueba"])
+
+
+def _vencer(base: pathlib.Path, token: float) -> None:
+    # El token puede ir por delante del vencimiento tras un retroceso del reloj.
+    with closing(sqlite3.connect(base)) as conexion:
+        cambio = conexion.execute(
+            "UPDATE resource_locks SET expires_at=? WHERE resource_id=? AND acquired_at=?", (token - 1, RECURSO, token)
+        )
+        assert cambio.rowcount == 1
+        conexion.commit()
+
+
+def _retomar_con_la_version_anterior(base: pathlib.Path, token: float) -> None:
+    with closing(sqlite3.connect(base)) as conexion:
+        cambio = conexion.execute(
+            _TOMA_ANTERIOR + " WHERE resource_locks.expires_at < ?",
+            (RECURSO, "bodyslide-tool", token, token + 600, token),
+        )
+        assert cambio.rowcount == 1
+        conexion.commit()
+
+
+@pytest.mark.parametrize("sucesor", ["anterior", "anterior_durante_el_barrido", "actual_durante_el_barrido"])
+async def test_una_retoma_con_el_mismo_token_queda_a_salvo_del_barrido(
+    gestor: DistributedLockManager, base: pathlib.Path, monkeypatch: pytest.MonkeyPatch, sucesor: str
+) -> None:
+    """El dueño puede cambiar antes de leer la fila o entre la lectura del muerto y su DELETE."""
+    _morir_con_el_candado(base)
+    leer = gestor.get_lock_info
+    muerto = await leer(RECURSO)
+    assert muerto is not None and muerto.de_un_proceso_muerto
+    token = muerto.acquired_at
+    monkeypatch.setattr("sky_claw.app.db.locks.time.time", lambda: token)
+    actual = sucesor == "actual_durante_el_barrido"
+
+    async def retomar() -> None:
+        _vencer(base, token)
+        if actual:
+            nueva = await gestor.acquire_lock(RECURSO, "bodyslide-tool")
+            assert nueva.acquired_at == token
+        else:
+            _retomar_con_la_version_anterior(base, token)
+
+    if sucesor == "anterior":
+        await retomar()
+    else:
+
+        async def leer_y_relevar(recurso: str) -> LockInfo | None:
+            previa = await leer(recurso)
+            await retomar()
+            return previa
+
+        monkeypatch.setattr(gestor, "get_lock_info", leer_y_relevar)
+
+    assert await _barrer(gestor, con_pruebas_propias=True) == (False, ["prueba"])
+    resultado = await leer(RECURSO)
+    assert resultado is not None and resultado.acquired_at == token and not resultado.de_un_proceso_muerto
+    assert resultado.dueno == ((os.getpid(), psutil.Process().create_time()) if actual else None)
+    if actual:
+        assert await gestor.renew_lock(RECURSO, "bodyslide-tool", acquired_at=token)
+        assert await gestor.release_lock(RECURSO, "bodyslide-tool", acquired_at=token)
+
+
+async def test_el_barrido_no_puede_soltar_un_proceso_vivo_ni_confundir_un_pid_reutilizado(
+    gestor: DistributedLockManager,
+) -> None:
+    lease = await gestor.acquire_lock(RECURSO, "bodyslide-tool")
+    pid, inicio = os.getpid(), psutil.Process().create_time()
+    for observado in ((pid, inicio), (pid, inicio - 1)):
+        assert not await gestor.release_lock(
+            RECURSO, lease.agent_id, acquired_at=lease.acquired_at, dueno_muerto=observado
+        )
+    assert await gestor.renew_lock(RECURSO, lease.agent_id, acquired_at=lease.acquired_at)
+    info = await gestor.get_lock_info(RECURSO)
+    assert info is not None and info.dueno == (pid, inicio)
+
+
+async def test_si_no_se_lee_el_nacimiento_solo_el_propio_titular_renueva_y_suelta(
+    gestor: DistributedLockManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sky_claw.app.db.locks.identidad_del_proceso_actual", lambda: (os.getpid(), None))
+    lease = await gestor.acquire_lock(RECURSO, "bodyslide-tool")
+    assert await _barrer(gestor, con_pruebas_propias=True) == (False, ["prueba"])
+    assert await gestor.renew_lock(RECURSO, lease.agent_id, acquired_at=lease.acquired_at)
+    assert await gestor.release_lock(RECURSO, lease.agent_id, acquired_at=lease.acquired_at)
+
+
+async def test_un_titular_atrasado_no_renueva_ni_suelta_la_retoma_anterior_con_token_identico(
+    gestor: DistributedLockManager, base: pathlib.Path
+) -> None:
+    lease = await gestor.acquire_lock(RECURSO, "bodyslide-tool")
+    token = lease.acquired_at
+    _vencer(base, token)
+    _retomar_con_la_version_anterior(base, token)
+    assert not await gestor.renew_lock(RECURSO, "bodyslide-tool", ttl=20, acquired_at=token)
+    assert not await gestor.release_lock(RECURSO, "bodyslide-tool", acquired_at=token)
+    info = await gestor.get_lock_info(RECURSO)
+    assert info is not None and info.dueno is None and info.expires_at == token + 600
 
 
 @pytest.mark.parametrize("con_lifecycle", [False, True], ids=["conexion_propia", "lifecycle"])

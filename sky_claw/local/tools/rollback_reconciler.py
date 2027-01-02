@@ -499,7 +499,7 @@ async def _bajo_el_lock_del_ritual(
     """
     info = await lock_manager.get_lock_info(resource_id)
     if info is not None and not info.is_expired:
-        if not (con_pruebas_propias and info.de_un_proceso_muerto):
+        if not (con_pruebas_propias and info.dueno is not None and info.de_un_proceso_muerto):
             logger.info(
                 "Reconciliación de '%s' salteada: el lock '%s' sigue vivo (ritual en curso).",
                 nombre,
@@ -507,11 +507,14 @@ async def _bajo_el_lock_del_ritual(
             )
             acc.omitidos.append(nombre)
             return
-        # Por el token: si otro arranque ya la soltó y tomó una nueva, este DELETE no la toca y la toma de abajo falla.
+        # Otro proceso puede retomar el recurso con el mismo token entre la lectura y el DELETE.
+        # Sólo se suelta si la fila sigue identificando al proceso que se comprobó muerto.
         logger.info(
             "El lock '%s' quedó de un Sky-Claw que ya no existe: se suelta para reconciliar '%s'.", resource_id, nombre
         )
-        await lock_manager.release_lock(resource_id, info.agent_id, acquired_at=info.acquired_at)
+        await lock_manager.release_lock(
+            resource_id, info.agent_id, acquired_at=info.acquired_at, dueno_muerto=info.dueno
+        )
 
     try:
         lease = await adquirir_lease_definitiva(
