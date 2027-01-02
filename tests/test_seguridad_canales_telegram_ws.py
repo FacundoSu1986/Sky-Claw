@@ -334,6 +334,57 @@ def test_sec07_sec12_ancla_los_cuatro_hermanos_comparten_la_misma_lista_de_senal
     assert claves_js == CLAVES_SENALES_REENVIO_TELEGRAM
 
 
+def _arboles_del_producto() -> dict[str, ast.Module]:
+    return {
+        ruta.relative_to(RAIZ).as_posix(): ast.parse(ruta.read_text(encoding="utf-8"))
+        for ruta in sorted((RAIZ / "sky_claw").rglob("*.py"))
+    }
+
+
+def _modulos_con_literal(arboles: dict[str, ast.Module], literales: set[str]) -> set[str]:
+    return {
+        rel
+        for rel, arbol in arboles.items()
+        if any(
+            isinstance(nodo, ast.Constant) and isinstance(nodo.value, str) and nodo.value in literales
+            for nodo in ast.walk(arbol)
+        )
+    }
+
+
+def test_ancla_el_censo_de_verificadores_telegram_y_servidores_ws_es_cerrado() -> None:
+    """Enumera las dos familias en todo ``sky_claw/``: un miembro nuevo rompe acá hasta que se lo clasifique.
+
+    Las anclas de arriba y abajo miran por nombre a los hermanos conocidos; solas no ven a un
+    verificador nuevo con su propia lista de señales ni a un servidor WS nuevo sin revalidación.
+    """
+    from sky_claw.app.security.telegram_reenvio import CLAVES_SENALES_REENVIO_TELEGRAM
+
+    arboles = _arboles_del_producto()
+
+    # Las señales de reenvío se escriben en un solo módulo Python.
+    assert _modulos_con_literal(arboles, set(CLAVES_SENALES_REENVIO_TELEGRAM)) == {
+        "sky_claw/app/security/telegram_reenvio.py"
+    }
+    # Quién interpreta updates crudos de Telegram. ``telegram_polling`` solo filtra por chat y delega en
+    # ``TelegramWebhook.process_update``; los otros tres validan con la fuente única.
+    assert _modulos_con_literal(arboles, {"callback_query"}) == {
+        "sky_claw/app/comms/golden_master_hitl.py",
+        "sky_claw/app/comms/telegram.py",
+        "sky_claw/app/comms/telegram_polling.py",
+        "sky_claw/local/frozen_runtime/owner_consent.py",
+    }
+    # Quién acepta conexiones WebSocket: los dos que revalidan el token bajo su lock.
+    servidores_ws = {
+        rel
+        for rel, arbol in arboles.items()
+        for nodo in ast.walk(arbol)
+        if isinstance(nodo, ast.Call)
+        and ast.unparse(nodo.func).rsplit(".", 1)[-1] in {"WebSocketResponse", "serve", "unix_serve"}
+    }
+    assert servidores_ws == {"sky_claw/app/comms/ws_daemon.py", "sky_claw/app/web/app.py"}
+
+
 def test_sec13_ancla_ambos_servidores_ws_revalidan_token_bajo_lock() -> None:
     """Tanto ``WebApp._handle_ws_ui`` como ``UIBroadcastServer._handler`` revalidan el token dentro de su ``async with``."""
     objetivos = (
