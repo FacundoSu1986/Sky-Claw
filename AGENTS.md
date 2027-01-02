@@ -63,6 +63,11 @@ Gestión de mods de Skyrim SE/AE vía Mod Organizer 2 (LOOT, xEdit, DynDOLOD…)
 - Una rama + un PR por cambio; no commitear directo a `main`. El revisor
   automático (`qodo-merge-adversarial.yml`) corre **solo** en `pull_request`:
   un push directo saltea el único control que empíricamente ataja defectos acá.
+- **Antes de abrir o actualizar un PR**, pasá la skill `revision-antes-del-pr`
+  (`.claude/skills/revision-antes-del-pr/SKILL.md`): los defectos que CodeRabbit más repite acá y
+  cómo evitarlos. Codex y Antigravity la encuentran por `.agents/skills/`; cualquier otro agente lee
+  el archivo. Ancla: `tests/test_claude_skill_revision_antes_del_pr.py`, que no verifica que la
+  revisión se haya hecho.
 - **Al cerrar una tarea del backlog** (`docs/TECHNICAL_REVIEW_TASKS.md`, T-XX):
   actualizar `docs/pending_ooda_status.md` en el mismo PR (o dejar constancia
   explícita si el cierre es parcial/cubre solo un runner). El título del PR
