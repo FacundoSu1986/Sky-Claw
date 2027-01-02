@@ -34,7 +34,7 @@ from sky_claw.local.xedit.script_staging import StagedScript, stage_scripts
 from sky_claw.logging_config import subprocess_error_extra
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import AsyncIterator, Callable, Sequence
 
     from sky_claw.app.security.path_validator import PathValidator
     from sky_claw.local.xedit.patch_orchestrator import PatchPlan
@@ -770,6 +770,7 @@ class XEditRunner:
         output_dir: Directory for output files (default: xedit_path/output).
         timeout: Maximum execution time in seconds.
         path_validator: Optional validator for path sandboxing.
+        seleccion_privada: Para diagnósticos del chat, usa y verifica una lista propia por consulta.
     """
 
     def __init__(
@@ -779,6 +780,8 @@ class XEditRunner:
         output_dir: pathlib.Path | None = None,
         timeout: int | None = None,
         path_validator: PathValidator | None = None,
+        *,
+        seleccion_privada: bool = False,
     ) -> None:
         self._xedit_path = xedit_path
         self._game_path = game_path
@@ -786,6 +789,7 @@ class XEditRunner:
         self._timeout = DEFAULT_TIMEOUT if timeout is None else timeout
         self._qac_timeout = DEFAULT_QAC_TIMEOUT if timeout is None else timeout
         self._validator = path_validator
+        self._seleccion_privada = seleccion_privada
         self._script_generator = ScriptGenerator()
 
         # Ensure output directory exists
@@ -859,6 +863,35 @@ class XEditRunner:
             script_names,
         )
 
+    @contextlib.asynccontextmanager
+    async def _seleccion_de_lectura(self, plugins: list[str]) -> AsyncIterator[list[str]]:
+        """SSEEdit 4.1.5f con -autoload decide por plugins.txt aunque reciba nombres en argv."""
+        if not self._seleccion_privada:
+            yield plugins
+            return
+
+        # El caller declara la selección, nunca una ruta. También se aísla el
+        # plugins.sseviewsettings que SSEEdit escribe al lado de la lista.
+        with tempfile.TemporaryDirectory(dir=self._output_dir.absolute(), prefix="lectura-") as carpeta:
+            lista = pathlib.Path(carpeta) / "plugins.txt"
+            contenido = "".join(f"*{p}\r\n" for p in plugins).encode("utf-8")
+            await asyncio.to_thread(lista.write_bytes, contenido)
+            yield [f"-P:{lista}"]
+
+    @staticmethod
+    def _exigir_carga_de_plugins(plugins: list[str], texto: str, hay_log: bool) -> None:
+        """Un SUMMARY válido puede corresponder a otra selección. Exigir la carga en el log de esta corrida."""
+        cargados = {
+            nombre.casefold()
+            for nombre in re.findall(
+                r"^\[\d+:\d{2}(?::\d{2})?\] Background Loader: \[([^\]\r\n]+)\] File loaded \(CRC32:[\da-fA-F]+\)$",
+                texto,
+                flags=re.MULTILINE,
+            )
+        }
+        if not hay_log or any(p.casefold() not in cargados for p in plugins):
+            raise XEditValidationError("El informe de xEdit no confirma la carga de todos los plugins solicitados.")
+
     async def run_script(
         self,
         script_name: str,
@@ -885,6 +918,9 @@ class XEditRunner:
             XEditValidationError: If inputs fail validation.
             XEditTimeoutError: If xEdit times out.
         """
+        # El archivo -P: y la comprobación de carga deben usar los mismos nombres
+        # aunque el llamador reutilice su lista mientras se espera a xEdit.
+        plugins = list(plugins)
         self._validate_inputs(script_name, plugins)
 
         if self._validator is not None:
@@ -906,23 +942,25 @@ class XEditRunner:
             f"-D:{self._data_dir}",
         ]
 
-        # Append plugins to load.
-        for plugin in plugins:
-            args.append(plugin)
-
-        logger.info("Running xEdit (read-only): %s", " ".join(args))
-
         # SSEEdit 4.1.5f en modo -script: abre el modal TfrmModuleSelect y -autoexit no cierra
         # el modo SSEScript al terminar (evidencia del rig, PR-I): sin el monitor la corrida
         # cuelga hasta el timeout. Solo LECTURA: execute_patch (escritura) queda fuera a propósito.
-        async with _script_lifecycle.MonitorDeScriptXEdit() as monitor:
+        async with (
+            self._seleccion_de_lectura(plugins) as seleccion,
+            _script_lifecycle.MonitorDeScriptXEdit() as monitor,
+        ):
+            args.extend(seleccion)
+            logger.info("Running xEdit (read-only): %s", " ".join(args))
             try:
-                stdout_text, stderr_text, return_code, _ = await self._execute_headless(
+                stdout_text, stderr_text, return_code, hay_log = await self._execute_headless(
                     args, timeout=timeout, al_iniciar_proceso=monitor.iniciar
                 )
             except XEditTimeoutError as exc:
                 # Tras el kill no hay -R: (A3 descartado): lo único que queda es lo que vio el monitor.
                 raise XEditTimeoutError(f"{exc}; {monitor.last_snapshot_summary()}") from exc
+
+        if self._seleccion_privada and return_code == 0:
+            self._exigir_carga_de_plugins(plugins, stdout_text, hay_log)
 
         if return_code != 0:
             logger.error(
@@ -1494,8 +1532,8 @@ class XEditRunner:
     ) -> tuple[str, str, int, bool]:
         """Devuelve protocolo, stderr, código y si el log propio aportó texto.
 
-        Solo QuickAutoClean exige el informe real. Los scripts mantienen el
-        protocolo por stdout cuando la herramienta no escribe el log.
+        QuickAutoClean y los diagnósticos con selección privada exigen el
+        informe real. Los demás scripts admiten el protocolo por stdout.
 
         El log vive en ``output_dir`` con nombre único por corrida y se borra
         tras leerlo (mismo criterio que el ``.pas`` temporal, U-12).
@@ -1593,6 +1631,8 @@ class XEditRunner:
         if not _SAFE_SCRIPT_NAME.match(script_name):
             raise XEditValidationError(f"Invalid script name: {script_name!r}. Must match {_SAFE_SCRIPT_NAME.pattern}")
 
+        if self._seleccion_privada and (not plugins or any(p.startswith("-") for p in plugins)):
+            raise XEditValidationError("La selección privada de xEdit requiere nombres de plugin válidos.")
         for plugin in plugins:
-            if not _SAFE_PLUGIN_NAME.match(plugin):
+            if not _SAFE_PLUGIN_NAME.fullmatch(plugin):
                 raise XEditValidationError(f"Invalid plugin name: {plugin!r}. Must match {_SAFE_PLUGIN_NAME.pattern}")

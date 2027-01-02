@@ -3098,8 +3098,18 @@ class AppContext:
             )
             self.loot_service = loot_service
 
+            from sky_claw.app.agent.tools.xedit_sesion import ProveedorXEditLectura
+
+            # --xedit-exe también trae el valor inicial del TOML. No resucitarlo si la
+            # configuración lo retira mientras el chat sigue abierto.
+            xedit_cli = str(xedit_exe) if xedit_exe and not local_cfg.xedit_exe else ""
             tool_registry = AsyncToolRegistry(
                 registry=self.database.registry,
+                xedit_runner_provider=ProveedorXEditLectura(
+                    resolver=path_service,
+                    validator=validator,
+                    ruta_configurada=lambda: str(local_cfg.xedit_exe or xedit_cli),
+                ),
                 mo2=mo2,
                 sync_engine=sync_engine,
                 loot_service=loot_service,

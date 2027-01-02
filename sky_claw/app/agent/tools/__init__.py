@@ -25,7 +25,7 @@ from typing import Any
 from sky_claw.app.comandos import construir_bashed_patch, ordenar_loot
 from sky_claw.app.orchestrator.sync_engine import CambiosDeModsCerradosError, cambiar_y_releer_mods
 from sky_claw.app.security.keyring_reader import leer_secreto_de_keyring
-from sky_claw.app.security.path_validator import assert_safe_component
+from sky_claw.app.security.path_validator import PathViolationError, assert_safe_component
 from sky_claw.config import SystemPaths
 from sky_claw.local.loot.cli import LOOTConfig, LOOTRunner
 from sky_claw.local.mo2.brokered_bodyslide import (
@@ -112,7 +112,7 @@ from .system_tools import (
 )
 from .xedit_bridge_tools import admitir_plugin_nativo, auditar_plugin_nativo
 from .xedit_operaciones import esquema, operar_xedit
-from .xedit_readonly_tool import run_xedit_script
+from .xedit_readonly_tool import _error_json, run_xedit_script
 
 logger = logging.getLogger(__name__)
 
@@ -222,6 +222,7 @@ class AsyncToolRegistry:
         # Lo arma el AppContext con el aviso del guard y su cleanup; None = run_synthesis falla cerrada.
         synthesis_jobs: Any | None = None,
         grass_jobs: GestorDeTrabajosDeGrass | None = None,
+        xedit_runner_provider: Callable[[list[str]], Any] | None = None,
     ) -> None:
         self._registry = registry
         self._bodyslide_jobs = bodyslide_jobs
@@ -233,7 +234,11 @@ class AsyncToolRegistry:
         self._vfs_broker = vfs_broker
         self._vfs_instance_id = vfs_instance_id
         self._sync_engine = sync_engine
+        if xedit_runner is not None and xedit_runner_provider is not None:
+            raise ValueError("Se debe elegir una sola fuente de xEdit.")
         self._xedit_runner = xedit_runner
+        self._xedit_runner_provider = xedit_runner_provider
+        self._lock_xedit = asyncio.Lock()
         self._loot_service = loot_service
         self._hitl = hitl
         self._downloader = downloader
@@ -264,6 +269,30 @@ class AsyncToolRegistry:
         self._wrye_bash_service = wrye_bash_service
         self._tools: dict[str, ToolDescriptor] = {}
         self._register_builtins()
+
+    async def _diagnostico_xedit(self, *, plugins: list[str] | None, script_name: str | None = None) -> str:
+        """Ambos diagnósticos comparten resolución, staging y exclusión dentro de la sesión."""
+        from . import system_tools
+        from .xedit_sesion import DiagnosticoNoDisponibleError
+
+        async with self._lock_xedit:
+            runner = self._xedit_runner
+            if self._xedit_runner_provider is not None:
+                try:
+                    if plugins is None:
+                        plugins = await asyncio.to_thread(
+                            system_tools.plugins_activos_xedit, self._mo2, self._mo2_profile
+                        )
+                    runner = await asyncio.to_thread(self._xedit_runner_provider, plugins)
+                except DiagnosticoNoDisponibleError as exc:
+                    return _error_json(str(exc))
+                except (OSError, ValueError, RuntimeError, PathViolationError):
+                    logger.warning("No se pudo preparar el diagnóstico xEdit", exc_info=True)
+                    return _error_json("No se pudo validar xEdit, el juego o los plugins del perfil.")
+            if script_name is not None:
+                assert plugins is not None  # XEditAnalysisParams siempre exige plugins.
+                return await run_xedit_script(runner, script_name, plugins)
+            return await analyze_esp_conflicts(self._mo2, runner, profile=self._mo2_profile, plugins=plugins)
 
     def sondeo_xedit_activo(self, argumentos: dict[str, Any]) -> bool:
         """El router consulta el mismo gestor y la misma lista de permisos que la ejecución."""
@@ -746,7 +775,7 @@ class AsyncToolRegistry:
             name="run_xedit_script",
             description="Ejecuta un diagnóstico xEdit read-only conocido por Sky-Claw.",
             params_model=XEditAnalysisParams,
-            fn=lambda script_name, plugins: run_xedit_script(self._xedit_runner, script_name, plugins),
+            fn=lambda script_name, plugins: self._diagnostico_xedit(plugins=plugins, script_name=script_name),
         )
         # ADR 0018: auditoría nativa con el xEdit Bridge. Hermanas GUI en tool_strategies/
         # (auditar_plugin_nativo, admitir_plugin_nativo); el ancla es test_xedit_bridge_superficies.
@@ -818,9 +847,7 @@ class AsyncToolRegistry:
             name="analyze_esp_conflicts",
             description="Analyze record-level ESP conflicts.",
             params_model=AnalyzeConflictsParams,
-            fn=lambda plugins=None: analyze_esp_conflicts(
-                self._mo2, self._xedit_runner, profile=self._mo2_profile, plugins=plugins
-            ),
+            fn=lambda plugins=None: self._diagnostico_xedit(plugins=plugins),
         )
         # Consolidation (obs #187): run_pandora / run_bodyslide are backed by the
         # M-02/M-03 runners (unified _process subprocess handling). The duplicate
